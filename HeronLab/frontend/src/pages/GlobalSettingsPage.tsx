@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { api, LLMProfile, StorageSettings } from "../api";
+import {
+  getThemePreference,
+  resolveTheme,
+  setThemePreference,
+  subscribeTheme,
+  ThemePreference,
+  ResolvedTheme,
+} from "../theme";
 
 export const GlobalSettingsPage: React.FC = () => {
   const [storage, setStorage] = useState<StorageSettings>({
@@ -10,6 +18,10 @@ export const GlobalSettingsPage: React.FC = () => {
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
   const [statusMsg, setStatusMsg] = useState("");
   const [testResults, setTestResults] = useState<Record<string, string>>({});
+  const [themePref, setThemePrefState] = useState<ThemePreference>(() => getThemePreference());
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
+    resolveTheme(getThemePreference())
+  );
 
   // New LLM profile form
   const [name, setName] = useState("");
@@ -31,7 +43,15 @@ export const GlobalSettingsPage: React.FC = () => {
 
   useEffect(() => {
     loadAll();
+    return subscribeTheme((pref, resolved) => {
+      setThemePrefState(pref);
+      setResolvedTheme(resolved);
+    });
   }, []);
+
+  const handleThemeChange = (pref: ThemePreference) => {
+    setThemePreference(pref);
+  };
 
   const handleSaveStorage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,13 +105,54 @@ export const GlobalSettingsPage: React.FC = () => {
   return (
     <div>
       {statusMsg && (
-        <div className="panel">
+        <div className="panel panel--accent">
           <strong>Status:</strong> {statusMsg}
         </div>
       )}
 
       <div className="panel">
-        <h2>1. Mother Data Workspace & Obsidian Vault</h2>
+        <h2>1. Appearance (Day / Night Mode)</h2>
+        <div className="theme-switcher" role="radiogroup" aria-label="Theme Mode">
+          <button
+            type="button"
+            className={`theme-option ${themePref === "system" ? "active" : ""}`}
+            onClick={() => handleThemeChange("system")}
+          >
+            <span className="theme-swatch" aria-hidden="true">
+              <span style={{ background: "#1446A0" }} />
+              <span style={{ background: "#0A1D47" }} />
+            </span>
+            System ({resolvedTheme === "day" ? "Day" : "Night"})
+          </button>
+          <button
+            type="button"
+            className={`theme-option ${themePref === "day" ? "active" : ""}`}
+            onClick={() => handleThemeChange("day")}
+          >
+            <span className="theme-swatch" aria-hidden="true">
+              <span style={{ background: "#1446A0" }} />
+              <span style={{ background: "#FFB703" }} />
+              <span style={{ background: "#FFFDF7" }} />
+            </span>
+            Day · Cloisonné Blue
+          </button>
+          <button
+            type="button"
+            className={`theme-option ${themePref === "night" ? "active" : ""}`}
+            onClick={() => handleThemeChange("night")}
+          >
+            <span className="theme-swatch" aria-hidden="true">
+              <span style={{ background: "#0A1D47" }} />
+              <span style={{ background: "#FFC300" }} />
+              <span style={{ background: "#132B63" }} />
+            </span>
+            Night · Midnight Cobalt
+          </button>
+        </div>
+      </div>
+
+      <div className="panel">
+        <h2>2. Mother Data Workspace &amp; Obsidian Vault</h2>
         <p className="muted">
           Heron isolates each module&apos;s raw/intermediate files under the mother data root, and publishes
           only clean <code>output/</code> Markdown artifacts into your single Obsidian Vault.
@@ -126,7 +187,7 @@ export const GlobalSettingsPage: React.FC = () => {
       </div>
 
       <div className="panel">
-        <h2>2. Global LLM API Profile Pool (OpenAI-Compatible)</h2>
+        <h2>3. Global LLM API Profile Pool (OpenAI-Compatible)</h2>
         <p className="muted">
           Register your LLM endpoints once here. Individual tools (Textbook Deconstruction, future Video Notes /
           Past Papers) bind specific roles to profiles from this shared pool.

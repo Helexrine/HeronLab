@@ -58,12 +58,12 @@ export const TextbookSettingsPanel: React.FC<Props> = ({ onClose, onUpdated }) =
   if (!settings) return <div className="panel">Loading tool settings...</div>;
 
   return (
-    <div className="panel" style={{ borderColor: "#0969da" }}>
+    <div className="panel panel--accent">
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
         <h2 style={{ margin: 0 }}>Textbook Tool Settings (OCR · Role Models · English Presets)</h2>
         {onClose && <button onClick={onClose}>Close Settings</button>}
       </div>
-      {msg && <div style={{ marginBottom: 8, color: "#116329" }}>{msg}</div>}
+      {msg && <div className="status-inline status-inline--success">{msg}</div>}
 
       <div className="grid-2">
         <div>
@@ -229,7 +229,7 @@ export const TextbookSettingsPanel: React.FC<Props> = ({ onClose, onUpdated }) =
         Save OCR &amp; Model Routing Settings
       </button>
 
-      <hr style={{ margin: "16px 0", border: "none", borderTop: "1px solid #d0d7de" }} />
+      <hr className="panel-divider" />
 
       <h3>3. Editable English Extraction Presets (Prompt Profiles)</h3>
       <div className="row" style={{ marginBottom: 8 }}>

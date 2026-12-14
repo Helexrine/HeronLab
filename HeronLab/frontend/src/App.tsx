@@ -7,19 +7,31 @@ export const App: React.FC = () => {
   const ActiveComponent = current.component;
 
   return (
-    <div>
+    <div className="app-shell">
       <header className="topbar">
-        <span className="topbar-brand">Heron Toolbox</span>
-        {HERON_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            className={`tab-btn ${tab.id === activeTab ? "active" : ""}`}
-            onClick={() => setActiveTab(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
+        <div className="topbar-inner">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <span className="brand-mark-inner" />
+            </span>
+            <div>
+              <div className="brand-title">HeronLab</div>
+              <div className="brand-sub">Learning Toolbox</div>
+            </div>
+          </div>
+          <nav className="topbar-nav" aria-label="Primary">
+            {HERON_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`tab-btn ${tab.id === activeTab ? "active" : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+        </div>
       </header>
       <main className="container">
         <ActiveComponent />

@@ -216,7 +216,7 @@ export const TextbookToolPage: React.FC = () => {
             {showSettings ? "Hide Tool Settings" : "Tool Settings (OCR / Models / Presets)"}
           </button>
         </div>
-        {msg && <div style={{ marginTop: 8, color: "#0969da" }}>{msg}</div>}
+        {msg && <div className="status-inline">{msg}</div>}
       </div>
 
       {showSettings && (

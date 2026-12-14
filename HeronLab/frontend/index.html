@@ -1,9 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN" data-theme="day">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Heron — Modular Learning Toolbox</title>
+    <title>HeronLab</title>
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem("heron.theme") || "system";
+          var resolved =
+            pref === "day" || pref === "night"
+              ? pref
+              : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "night"
+                : "day";
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.style.colorScheme = resolved === "night" ? "dark" : "light";
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
