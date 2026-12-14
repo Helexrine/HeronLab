@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capabilities for HeronLab","local":true,"windows":["main"],"permissions":["core:default",{"identifier":"shell:allow-execute","allow":[{"args":true,"name":"binaries/heron-backend","sidecar":true}]}]}}
