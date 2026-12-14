@@ -1,0 +1,59 @@
+"""Heron FastAPI application entrypoint with pluggable module registration."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from backend.core.db import get_db
+from backend.modules.textbook.router import router as textbook_router
+from backend.modules.textbook.settings import ensure_builtin_presets
+from backend.routers.global_settings import router as global_router
+from backend.routers.jobs import router as jobs_router
+
+# Pluggable module metadata registry (new modules such as past_papers, video_notes, knowledge_hub plug in here)
+REGISTERED_MODULES: list[dict[str, Any]] = [
+    {
+        "id": "textbook",
+        "name": "Textbook Deconstruction",
+        "description": "Syllabus & textbook digitization, on-demand chapter sub-agent refinement, and progressive syllabus mapping.",
+        "api_prefix": "/api/modules/textbook",
+        "status": "active",
+    },
+]
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Heron Learning Toolbox", version="0.1.0")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Ensure DB & default presets are initialized on startup
+    db = get_db()
+    ensure_builtin_presets(db)
+
+    app.include_router(global_router)
+    app.include_router(jobs_router)
+    app.include_router(textbook_router)
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"ok": True, "modules": REGISTERED_MODULES}
+
+    # Serve built frontend if frontend/dist exists
+    dist_dir = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    if dist_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="frontend")
+
+    return app
+
+
+app = create_app()

@@ -1,0 +1,511 @@
+"""Chapter-level LLM Sub-agent Harness: structured JSON extraction, Block/Warn quality gate, and English Markdown renderer."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from backend.core.db import HeronDB, get_db
+from backend.core.llm_client import LLMClient
+from backend.modules.textbook.settings import get_preset
+from backend.modules.textbook.state import file_sha256, load_state, save_state
+
+BLOCK_ID_RE = re.compile(r"<!--\s*blk\s+([a-zA-Z0-9_-]+)\s*-->")
+IMAGE_REF_RE = re.compile(r"!\[[^\]]*\]\((images/[^)\s]+)\)")
+
+CHAPTER_OUTPUT_SCHEMA_GUIDE = """Return STRICT JSON (no markdown fences, no commentary) with this exact structure:
+{
+  "chapter_no": "5",
+  "chapter_title": "Radians",
+  "overview": "2-4 sentences high-density overview of what this chapter establishes and how ideas connect.",
+  "glossary": [
+    {
+      "term": "Radian",
+      "symbol": "\\\\text{rad}",
+      "definition": "Rigorous English definition.",
+      "intuition": "Geometric, physical, or statistical interpretation.",
+      "page": "114"
+    }
+  ],
+  "themes": [
+    {
+      "no": 1,
+      "title": "Radian measure and circular geometry",
+      "guidance": "Concise synthesis explaining when and how the KPs in this theme work together.",
+      "kp_ids": ["KP-BOOK-5.1-1"]
+    }
+  ],
+  "knowledge_points": [
+    {
+      "id": "KP-BOOK-5.1-1",
+      "section": "5.1",
+      "title": "Converting degrees and radians & exact values",
+      "pages": ["114", "115"],
+      "block_ids": ["b0114-2"],
+      "core_statement": "Rigorous statement of the theorem, definition, or method in English with LaTeX.",
+      "derivation_or_proof": "Step-by-step algebraic/calculus derivation or proof chain (leave empty only if pure definition).",
+      "formulas_with_examples": [
+        {
+          "name": "Arc length formula",
+          "formula_latex": "l = r\\\\theta",
+          "conditions": "$\\\\theta$ must be in radians; $r > 0$.",
+          "worked_example_problem": "Find the arc length of a sector of radius $6\\\\text{ cm}$ and angle $0.8\\\\text{ rad}$.",
+          "worked_example_solution": "Step 1: Confirm angle is in radians ($\\\\theta = 0.8$). Step 2: $l = r\\\\theta = 6 \\\\times 0.8 = 4.8\\\\text{ cm}$.",
+          "source_page": "118"
+        }
+      ],
+      "pitfalls": ["Using degrees directly in $l = r\\\\theta$ without converting to radians."],
+      "prereq_notes": "Basic circle circumference $C = 2\\\\pi r$."
+    }
+  ]
+}"""
+
+
+def _check_balanced_latex(text: str) -> bool:
+    """Verify $ and $$ delimiters are balanced (ignoring escaped \\$)."""
+    if not text:
+        return True
+    cleaned = text.replace(r"\$", "")
+    # Remove balanced $$ ... $$ blocks first
+    dd_count = cleaned.count("$$")
+    if dd_count % 2 != 0:
+        return False
+    without_dd = cleaned.replace("$$", "")
+    return without_dd.count("$") % 2 == 0
+
+
+def validate_chapter_payload(
+    payload: Any,
+    chapter_md: str,
+    preset: dict[str, Any],
+) -> tuple[list[str], list[str]]:
+    """Quality gate returning (block_errors, warnings)."""
+    block_errors: list[str] = []
+    warnings: list[str] = []
+
+    if not isinstance(payload, dict):
+        return ["Output payload is not a JSON object."], warnings
+
+    kps = payload.get("knowledge_points")
+    if not isinstance(kps, list) or len(kps) == 0:
+        block_errors.append("`knowledge_points` must be a non-empty list.")
+        return block_errors, warnings
+
+    valid_blocks = set(BLOCK_ID_RE.findall(chapter_md))
+    seen_ids: set[str] = set()
+
+    for idx, kp in enumerate(kps):
+        if not isinstance(kp, dict):
+            block_errors.append(f"knowledge_points[{idx}] is not an object.")
+            continue
+        kid = str(kp.get("id") or "").strip()
+        title = str(kp.get("title") or "").strip()
+        if not kid or not title:
+            block_errors.append(f"knowledge_points[{idx}] missing `id` or `title`.")
+            continue
+        if kid in seen_ids:
+            block_errors.append(f"Duplicate KP id: {kid}")
+        seen_ids.add(kid)
+
+        # Verify block_ids exist in source markdown when source has block anchors
+        bids = kp.get("block_ids") or []
+        if valid_blocks and bids:
+            missing = [b for b in bids if b not in valid_blocks]
+            if missing:
+                block_errors.append(
+                    f"KP {kid} cites non-existent block_ids: {missing[:5]}"
+                )
+
+        # Check LaTeX delimiter balance across text fields
+        for field_name in ("core_statement", "derivation_or_proof", "prereq_notes"):
+            val = str(kp.get(field_name) or "")
+            if not _check_balanced_latex(val):
+                block_errors.append(f"KP {kid} has unbalanced LaTeX `$` in `{field_name}`.")
+
+        for f_idx, fm in enumerate(kp.get("formulas_with_examples") or []):
+            if not isinstance(fm, dict):
+                continue
+            for fn in ("conditions", "worked_example_problem", "worked_example_solution"):
+                if not _check_balanced_latex(str(fm.get(fn) or "")):
+                    block_errors.append(
+                        f"KP {kid} formula[{f_idx}] has unbalanced LaTeX `$` in `{fn}`."
+                    )
+            if preset.get("require_formula_examples") and not str(
+                fm.get("worked_example_solution") or ""
+            ).strip():
+                warnings.append(f"KP {kid} formula '{fm.get('name', f_idx)}' lacks a worked example.")
+
+        if preset.get("require_derivation") and not str(kp.get("derivation_or_proof") or "").strip():
+            warnings.append(f"KP {kid} ('{title}') has no derivation/proof under derivation preset.")
+
+    glossary = payload.get("glossary") or []
+    if preset.get("require_glossary") and len(glossary) == 0:
+        warnings.append("Preset requires a centralized Terminology & Notation glossary, but `glossary` is empty.")
+
+    return block_errors, warnings
+
+
+def _format_pages(pages: list[Any]) -> str:
+    clean = [str(p).strip() for p in (pages or []) if str(p).strip()]
+    if not clean:
+        return "N/A"
+    if len(clean) == 1:
+        return f"p. {clean[0]}"
+    return f"pp. {clean[0]}–{clean[-1]}"
+
+
+def render_chapter_markdown(
+    payload: dict[str, Any],
+    *,
+    doc_id: str,
+    subject: str,
+    syllabus_id: str,
+    book_code: str,
+    chapter_no: str,
+    preset_id: str,
+    syllabus_refs: list[str] | None = None,
+) -> str:
+    """Deterministically render validated chapter JSON to high-density English Markdown with YAML frontmatter."""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    ch_title = str(payload.get("chapter_title") or f"Chapter {chapter_no}").strip()
+    overview = str(payload.get("overview") or "").strip()
+    glossary = payload.get("glossary") or []
+    kps = payload.get("knowledge_points") or []
+    themes = payload.get("themes") or []
+
+    kp_map = {str(kp["id"]): kp for kp in kps if isinstance(kp, dict) and kp.get("id")}
+    refs_yaml = json.dumps(syllabus_refs or [], ensure_ascii=False)
+
+    lines: list[str] = [
+        "---",
+        "heron_managed: true",
+        f'heron_doc_id: "{doc_id}"',
+        'module: "textbook"',
+        f'subject: "{subject}"',
+        f'syllabus_id: "{syllabus_id}"',
+        f'book_code: "{book_code}"',
+        f'chapter: "{chapter_no}"',
+        f'preset: "{preset_id}"',
+        f"syllabus_points: {refs_yaml}",
+        f'updated_at: "{now}"',
+        "---",
+        "",
+        f"# Chapter {chapter_no}: {ch_title}",
+        "",
+    ]
+    if overview:
+        lines.extend([overview, ""])
+
+    # 1. Original Textbook Index (rapid scan & jump back to book)
+    lines.extend(
+        [
+            "## Original Textbook Index",
+            "",
+            "| KP ID | Section | Knowledge Point | Textbook Pages |",
+            "| --- | --- | --- | --- |",
+        ]
+    )
+    for kp in kps:
+        kid = kp["id"]
+        sec = kp.get("section") or "-"
+        title = kp["title"].replace("|", "\\|")
+        pg = _format_pages(kp.get("pages") or [])
+        lines.append(f"| `{kid}` | {sec} | [[#{title}\\|{title}]] | {pg} |")
+    lines.append("")
+
+    # 2. Centralized Glossary (if present)
+    if glossary:
+        lines.extend(
+            [
+                "## Terminology & Notation Glossary",
+                "",
+                "| Term | Symbol | Formal Definition | Intuition / Role | Page |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+        )
+        for item in glossary:
+            term = str(item.get("term") or "").replace("|", "\\|")
+            sym = str(item.get("symbol") or "-").strip()
+            sym_fmt = f"${sym.strip('$')}$" if sym and sym != "-" else "-"
+            defn = str(item.get("definition") or "").replace("|", "\\|")
+            intu = str(item.get("intuition") or "-").replace("|", "\\|")
+            pg = str(item.get("page") or "-")
+            lines.append(f"| **{term}** | {sym_fmt} | {defn} | {intu} | {pg} |")
+        lines.append("")
+
+    # 3. Themes & Deep Knowledge Points
+    rendered_ids: set[str] = set()
+    all_formulas: list[dict[str, Any]] = []
+
+    def _append_kp(kp: dict[str, Any]) -> None:
+        rendered_ids.add(kp["id"])
+        pg = _format_pages(kp.get("pages") or [])
+        sec = kp.get("section") or ""
+        sec_tag = f" (§{sec}, {pg})" if sec else f" ({pg})"
+        lines.append(f"### {kp['title']}")
+        lines.append(f"*Source: `{book_code}`{sec_tag} · ID: `{kp['id']}`*")
+        lines.append("")
+
+        core = str(kp.get("core_statement") or "").strip()
+        if core:
+            lines.extend(["**Core Statement & Method**", "", core, ""])
+
+        deriv = str(kp.get("derivation_or_proof") or "").strip()
+        if deriv:
+            lines.extend(["**Derivation / Proof**", "", deriv, ""])
+
+        formulas = kp.get("formulas_with_examples") or []
+        if formulas:
+            lines.append("**Key Formulas & Worked Examples**")
+            lines.append("")
+            for fm in formulas:
+                all_formulas.append(fm)
+                fname = str(fm.get("name") or "Formula").strip()
+                expr = str(fm.get("formula_latex") or "").strip().strip("$").strip()
+                cond = str(fm.get("conditions") or "").strip()
+                prob = str(fm.get("worked_example_problem") or "").strip()
+                sol = str(fm.get("worked_example_solution") or "").strip()
+                spg = str(fm.get("source_page") or "").strip()
+                lines.append(f"- **{fname}**" + (f" *(p. {spg})*" if spg else ""))
+                if expr:
+                    lines.extend(["", f"  $$\n  {expr}\n  $$", ""])
+                if cond:
+                    lines.append(f"  *Conditions:* {cond}")
+                if prob or sol:
+                    lines.append(f"  > **Worked Example:** {prob}")
+                    if sol:
+                        lines.append(f"  > **Solution:** {sol}")
+                lines.append("")
+
+        pitfalls = kp.get("pitfalls") or []
+        if pitfalls:
+            lines.append("**Pitfalls & Edge Cases**")
+            for p in pitfalls:
+                lines.append(f"- {p}")
+            lines.append("")
+
+        prereq = str(kp.get("prereq_notes") or "").strip()
+        if prereq:
+            lines.append(f"*Builds on:* {prereq}")
+            lines.append("")
+
+    if themes:
+        for th in themes:
+            t_no = th.get("no", "")
+            t_title = str(th.get("title") or "Topic").strip()
+            t_guide = str(th.get("guidance") or "").strip()
+            lines.append(f"## {t_no}. {t_title}" if t_no else f"## {t_title}")
+            lines.append("")
+            if t_guide:
+                lines.extend([t_guide, ""])
+            for kid in th.get("kp_ids") or []:
+                if kid in kp_map and kid not in rendered_ids:
+                    _append_kp(kp_map[kid])
+
+    # Render any KPs not assigned to a theme
+    remaining = [kp for kp in kps if kp["id"] not in rendered_ids]
+    if remaining:
+        if themes:
+            lines.extend(["## Additional Knowledge Points", ""])
+        for kp in remaining:
+            _append_kp(kp)
+
+    # 4. Formula Quick Reference
+    if all_formulas:
+        lines.extend(
+            [
+                "## Formula Quick Reference",
+                "",
+                "| Formula | Expression | Conditions | Page |",
+                "| --- | --- | --- | --- |",
+            ]
+        )
+        for fm in all_formulas:
+            fname = str(fm.get("name") or "").replace("|", "\\|")
+            expr = str(fm.get("formula_latex") or "").strip().strip("$").replace("|", "\\|")
+            cond = str(fm.get("conditions") or "-").replace("|", "\\|")
+            spg = str(fm.get("source_page") or "-")
+            lines.append(f"| {fname} | `${expr}$` | {cond} | {spg} |")
+        lines.append("")
+
+    return "\n".join(lines).strip() + "\n"
+
+
+async def run_chapter_refinement(
+    workspace: dict[str, Any],
+    chapter_meta: dict[str, Any],
+    *,
+    preset_id: str,
+    profile_id: str,
+    custom_feedback: str = "",
+    llm_client: LLMClient | None = None,
+    db: HeronDB | None = None,
+) -> dict[str, Any]:
+    """Execute one isolated Chapter Sub-agent pass, validate, render Markdown, and update state & SQLite."""
+    database = db or get_db()
+    client = llm_client or LLMClient(db=database)
+    ws_dir = Path(workspace["workspace_path"])
+    ch_no = str(chapter_meta["chapter_no"])
+    padded = str(chapter_meta.get("padded_no") or (ch_no.zfill(2) if ch_no.isdigit() else ch_no))
+    ch_md_path = ws_dir / chapter_meta["chapter_md_rel"]
+    if not ch_md_path.exists():
+        raise FileNotFoundError(f"Chapter Markdown not found: {ch_md_path}")
+
+    chapter_md = ch_md_path.read_text(encoding="utf-8")
+    preset = get_preset(preset_id, db=database)
+    if not preset:
+        raise ValueError(f"Preset '{preset_id}' not found.")
+
+    book_code = workspace["slug"].upper()
+    system_prompt = (
+        f"{preset['system_prompt']}\n\n"
+        f"{preset.get('extra_instructions', '')}\n\n"
+        f"{CHAPTER_OUTPUT_SCHEMA_GUIDE}"
+    ).strip()
+
+    feedback_block = (
+        f"\n\n=== USER REAL-TIME LEARNING FEEDBACK / OVERRIDE INSTRUCTIONS ===\n"
+        f"You MUST prioritize and follow these adjustments for this chapter:\n{custom_feedback.strip()}\n"
+        if custom_feedback.strip()
+        else ""
+    )
+
+    user_prompt = (
+        f"Book Code: {book_code}\n"
+        f"Subject: {workspace['subject']}\n"
+        f"Chapter: {ch_no} — {chapter_meta['title']} (pp. {chapter_meta['start_page']}–{chapter_meta['end_page']})\n"
+        f"Use KP ID format `KP-{book_code}-<section>-<seq>`."
+        f"{feedback_block}\n\n"
+        f"=== CHAPTER SOURCE MARKDOWN ===\n{chapter_md}"
+    )
+
+    state = load_state(ws_dir, workspace["id"], workspace["slug"], workspace["title"], workspace["subject"])
+    ch_state = state["chapters"].get(ch_no, {})
+    prev_version = int(ch_state.get("version") or 0)
+    state["chapters"][ch_no] = {
+        **ch_state,
+        "status": "running",
+        "preset_id": preset_id,
+        "custom_feedback": custom_feedback.strip(),
+    }
+    save_state(ws_dir, state)
+
+    try:
+        payload = await client.chat_json(
+            profile_id=profile_id,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=0.15,
+        )
+        block_errors, warnings = validate_chapter_payload(payload, chapter_md, preset)
+
+        # One targeted repair pass if Block gate fails
+        if block_errors:
+            repair_prompt = (
+                f"Your previous JSON failed validation with these blocking errors:\n"
+                + "\n".join(f"- {e}" for e in block_errors)
+                + "\n\nFix ALL blocking errors and return the complete corrected JSON only.\n\n"
+                + f"Previous JSON:\n{json.dumps(payload, ensure_ascii=False)[:24000]}"
+            )
+            payload = await client.chat_json(
+                profile_id=profile_id,
+                system_prompt=system_prompt,
+                user_prompt=repair_prompt,
+                temperature=0.1,
+            )
+            block_errors, warnings = validate_chapter_payload(payload, chapter_md, preset)
+            if block_errors:
+                raise ValueError("Chapter validation failed after repair: " + "; ".join(block_errors))
+
+        # Persist validated KP JSON
+        kp_dir = ws_dir / "parsed" / "kp"
+        os.makedirs(kp_dir, exist_ok=True)
+        kp_json_path = kp_dir / f"ch{padded}.json"
+        kp_json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # Render full English refinement Markdown into output/chapters/chNN/
+        slug = chapter_meta.get("slug") or f"Chapter_{ch_no}"
+        md_filename = f"Chapter{padded}_{slug}_Refinement.md"
+        out_ch_dir = ws_dir / "output" / "chapters" / f"ch{padded}"
+        os.makedirs(out_ch_dir, exist_ok=True)
+        out_md_path = out_ch_dir / md_filename
+
+        doc_id = f"doc-tb-{workspace['slug']}-ch{padded}"
+        md_content = render_chapter_markdown(
+            payload,
+            doc_id=doc_id,
+            subject=workspace["subject"],
+            syllabus_id=f"syl-{workspace['id']}",
+            book_code=book_code,
+            chapter_no=ch_no,
+            preset_id=preset_id,
+        )
+        out_md_path.write_text(md_content, encoding="utf-8")
+
+        # Copy chapter-referenced images into output/chapters/chNN/images/
+        ocr_img_dir = ws_dir / "ocr" / "images"
+        if ocr_img_dir.is_dir():
+            referenced = set(IMAGE_REF_RE.findall(chapter_md))
+            if referenced:
+                dest_img_dir = out_ch_dir / "images"
+                os.makedirs(dest_img_dir, exist_ok=True)
+                for ref in referenced:
+                    src_img = ocr_img_dir / Path(ref).name
+                    if src_img.exists():
+                        shutil.copy2(src_img, dest_img_dir / src_img.name)
+
+        # Register KPs in SQLite
+        stem = Path(md_filename).stem
+        kp_records = []
+        for kp in payload.get("knowledge_points") or []:
+            kp_records.append(
+                {
+                    "id": kp["id"],
+                    "title": kp["title"],
+                    "pages": kp.get("pages") or [],
+                    "block_ids": kp.get("block_ids") or [],
+                    "obsidian_link": f"[[{stem}#{kp['title']}|{kp['title']}]]",
+                    "is_beyond_syllabus": False,
+                    "summary_en": str(kp.get("core_statement") or "")[:300],
+                }
+            )
+        database.replace_chapter_kps(workspace["id"], ch_no, kp_records)
+
+        # Update atomic state.json
+        new_version = prev_version + 1
+        state = load_state(ws_dir, workspace["id"], workspace["slug"], workspace["title"], workspace["subject"])
+        state["chapters"][ch_no] = {
+            "status": "done",
+            "version": new_version,
+            "preset_id": preset_id,
+            "custom_feedback": custom_feedback.strip(),
+            "kp_count": len(kp_records),
+            "glossary_count": len(payload.get("glossary") or []),
+            "warnings": warnings,
+            "input_hash": file_sha256(ch_md_path),
+            "output_rel_path": f"chapters/ch{padded}/{md_filename}",
+            "doc_id": doc_id,
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        save_state(ws_dir, state)
+
+        return {
+            "chapter_no": ch_no,
+            "version": new_version,
+            "kp_count": len(kp_records),
+            "warnings": warnings,
+            "output_rel_path": f"chapters/ch{padded}/{md_filename}",
+        }
+    except Exception as exc:
+        state = load_state(ws_dir, workspace["id"], workspace["slug"], workspace["title"], workspace["subject"])
+        state["chapters"][ch_no] = {
+            **state["chapters"].get(ch_no, {}),
+            "status": "failed",
+            "error": str(exc),
+        }
+        save_state(ws_dir, state)
+        raise
