@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day" data-lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HeronLab — Textbook Deconstruction Guide</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("heron.guide.theme");
+          if (t !== "day" && t !== "night") {
+            t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day";
+          }
+          var l = localStorage.getItem("heron.guide.lang") === "en" ? "en" : "zh";
+          document.documentElement.dataset.theme = t;
+          document.documentElement.dataset.lang = l;
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="../assets/guide.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <a class="brand" href="../index.html">
+            <span class="brand-mark" aria-hidden="true"><span class="brand-mark-inner"></span></span>
+            <div>
+              <div class="brand-title">HeronLab</div>
+              <div class="brand-sub">User Guide</div>
+            </div>
+          </a>
+          <nav class="topbar-nav" aria-label="Guide Navigation">
+            <a class="nav-link" href="../index.html">
+              <span class="lang-zh">总览</span><span class="lang-en">Overview</span>
+            </a>
+            <a class="nav-link" href="./framework.html">
+              <span class="lang-zh">框架与设置</span><span class="lang-en">Framework &amp; Settings</span>
+            </a>
+            <a class="nav-link active" href="./textbook.html">
+              <span class="lang-zh">教材解构模块</span><span class="lang-en">Textbook Module</span>
+            </a>
+          </nav>
+        </div>
+        <div class="topbar-controls">
+          <button type="button" id="lang-toggle-btn" class="ctrl-btn">中文 / EN</button>
+          <button type="button" id="theme-toggle-btn" class="ctrl-btn">☀ 白天 · 景泰蓝</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <div class="doc-layout">
+        <aside class="toc-sidebar" aria-label="Table of Contents">
+          <div class="toc-title">
+            <span class="lang-zh">本页目录</span><span class="lang-en">ON THIS PAGE</span>
+          </div>
+          <ul class="toc-list">
+            <li><a href="#workbench"><span class="lang-zh">1. 左右分栏工作台</span><span class="lang-en">1. Split Workbench</span></a></li>
+            <li><a href="#tool-settings"><span class="lang-zh">2. 教材工具设置弹窗</span><span class="lang-en">2. Tool Settings Modal</span></a></li>
+            <li><a href="#step-ab"><span class="lang-zh">3. 步骤 A &amp; B：考纲与教材导入</span><span class="lang-en">3. Steps A &amp; B: Ingestion</span></a></li>
+            <li><a href="#step-b2"><span class="lang-zh">4. 步骤 B2：目录确认与切分</span><span class="lang-en">4. Step B2: TOC Slicing</span></a></li>
+            <li><a href="#step-c"><span class="lang-zh">5. 步骤 C：按需章节精炼</span><span class="lang-en">5. Step C: Chapter Refine</span></a></li>
+            <li><a href="#step-d"><span class="lang-zh">6. 步骤 D：考纲映射与同步</span><span class="lang-en">6. Step D: Mapping &amp; Sync</span></a></li>
+            <li><a href="#jobs-faq"><span class="lang-zh">7. 后台任务与常见问题</span><span class="lang-en">7. Jobs &amp; FAQ</span></a></li>
+          </ul>
+        </aside>
+
+        <div>
+          <article class="doc-panel" id="workbench">
+            <span class="kicker">02 · TEXTBOOK DECONSTRUCTION</span>
+            <h2>
+              <span class="lang-zh">1. 左右可调分栏工作台</span>
+              <span class="lang-en">1. Resizable Split-Pane Workbench</span>
+            </h2>
+            <p>
+              <span class="lang-zh">教材解构模块采用桌面级左右分栏设计，左侧管理多本教材工作区，右侧专注当前教材的完整解构流水线：</span>
+              <span class="lang-en">The Textbook module uses a desktop split-pane layout: the left sidebar manages workspaces while the right pane drives the active textbook pipeline.</span>
+            </p>
+            <ul>
+              <li>
+                <strong><span class="lang-zh">左侧工作区面板</span><span class="lang-en">Left Workspace Sidebar</span></strong>：
+                <span class="lang-zh">顶部配备拆分排序下拉控件（左侧显示当前模式 <code>默认 / 时间 / 名称</code>，右侧 <code>⇅</code> 按钮展开下拉菜单）与 <code>+</code> 快捷新建按钮。每张工作区卡片展示教材标题、学科徽章与路径标识。</span>
+                <span class="lang-en">Features a split sort dropdown (<code>Default / Time / Name</code> chip + <code>⇅</code> menu trigger) and a <code>+</code> quick-create button. Each card shows title, subject badge, and slug.</span>
+              </li>
+              <li>
+                <strong><span class="lang-zh">拖拽分栏条</span><span class="lang-en">Vertical Resizer</span></strong>：
+                <span class="lang-zh">拖动左右面板之间的黄色分栏条可自由调整侧栏宽度（240px–460px），松手自动持久化记忆。</span>
+                <span class="lang-en">Drag the vertical separator between panes (240px–460px); width persists automatically.</span>
+              </li>
+              <li>
+                <strong><span class="lang-zh">右侧顶部操作栏</span><span class="lang-en">Right Action Bar</span></strong>：
+                <span class="lang-zh">单行精简展示 <strong>教材设置</strong>、<strong>刷新</strong> 与 <strong>同步到 Obsidian</strong>，避免按钮换行溢出。</span>
+                <span class="lang-en">Single-row action bar with <strong>Tool Settings</strong>, <strong>Refresh</strong>, and <strong>Sync Obsidian</strong>.</span>
+              </li>
+            </ul>
+          </article>
+
+          <article class="doc-panel" id="tool-settings">
+            <h2>
+              <span class="lang-zh">2. 教材工具设置弹窗（OCR · 模型路由 · 英文预设）</span>
+              <span class="lang-en">2. Tool Settings Modal (OCR · Routing · Presets)</span>
+            </h2>
+            <p>
+              <span class="lang-zh">在开始处理教材前，点击工作台右上角 <strong>教材设置</strong> 完成三项配置：</span>
+              <span class="lang-en">Before processing a textbook, open <strong>Tool Settings</strong> to configure three areas:</span>
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th><span class="lang-zh">配置项</span><span class="lang-en">Section</span></th>
+                  <th><span class="lang-zh">说明</span><span class="lang-en">Details</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>1. OCR Engine</strong></td>
+                  <td>
+                    <span class="lang-zh">支持三种模式：<code>mineru_local</code>（推荐本地 GPU，可一键检测服务在线状态）、<code>vlm_api</code>（使用全局模型池中支持视觉的模型逐页 OCR，可调 DPI）、<code>manual_import</code>（直接导入已有 <code>.md</code> 或 <code>middle_json.json</code>）。</span>
+                    <span class="lang-en">Choose <code>mineru_local</code> (local GPU with health check), <code>vlm_api</code> (vision LLM OCR with configurable DPI), or <code>manual_import</code> (existing <code>.md</code> / <code>middle_json.json</code>).</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>2. LLM Role Routing</strong></td>
+                  <td>
+                    <span class="lang-zh">从全局模型池分别为 <strong>考纲与目录提取</strong>、<strong>章节精炼 Sub-agent</strong>、<strong>考纲映射</strong> 绑定最合适的模型，并设置章节并发数（1–12）。</span>
+                    <span class="lang-en">Bind models from the Global LLM Pool to <strong>Syllabus &amp; TOC</strong>, <strong>Chapter Sub-agent</strong>, and <strong>Syllabus Mapping</strong>, plus set chapter concurrency (1–12).</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>3. English Presets</strong></td>
+                  <td>
+                    <span class="lang-zh">内置 <code>pure_math_derivation</code>（纯数推导）与 <code>applied_science_glossary</code>（应用科学术语表）两套英文提取模板，支持实时编辑 System Prompt、勾选术语表/推导/公式例题要求，或点击 <code>+ 新建预设</code> 保存自定义模板。</span>
+                    <span class="lang-en">Edit built-in English presets (<code>pure_math_derivation</code>, <code>applied_science_glossary</code>) or create custom prompt profiles with glossary, derivation, and worked-example toggles.</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </article>
+
+          <article class="doc-panel" id="step-ab">
+            <h2>
+              <span class="lang-zh">3. 步骤 A &amp; B：考纲与教材全文数字化</span>
+              <span class="lang-en">3. Steps A &amp; B: Syllabus &amp; Textbook Digitization</span>
+            </h2>
+            <div class="step-grid">
+              <div class="step-box">
+                <div class="step-box-head">
+                  <span class="step-num">STEP A</span>
+                  <h4><span class="lang-zh">考纲数字化</span><span class="lang-en">Syllabus Digitization</span></h4>
+                </div>
+                <p>
+                  <span class="lang-zh">上传考纲 PDF/Markdown，或粘贴本地文件路径点击 <strong>本地导入</strong>。解析完成后会在下方代码框列出提取出的全部考点编号与标题。</span>
+                  <span class="lang-en">Upload a syllabus PDF/Markdown or paste a local path and click <strong>Import Local</strong>. Extracted syllabus codes and titles appear below once complete.</span>
+                </p>
+              </div>
+              <div class="step-box">
+                <div class="step-box-head">
+                  <span class="step-num">STEP B</span>
+                  <h4><span class="lang-zh">教材全文数字化</span><span class="lang-en">Full Textbook Digitization</span></h4>
+                </div>
+                <p>
+                  <span class="lang-zh">先填好 <strong>页码偏移（PDF 页码 - 印刷页码）</strong>，再上传或本地导入教材 PDF / <code>middle_json.json</code>。完成后自动生成目录草稿。</span>
+                  <span class="lang-en">Set <strong>Page Offset (PDF page - printed page)</strong> first, then upload or import the textbook PDF / <code>middle_json.json</code> to generate the TOC draft.</span>
+                </p>
+              </div>
+            </div>
+          </article>
+
+          <article class="doc-panel" id="step-b2">
+            <h2>
+              <span class="lang-zh">4. 步骤 B2：确认目录并切分章节（一次性配置）</span>
+              <span class="lang-en">4. Step B2: Confirm TOC &amp; Slice Chapters</span>
+            </h2>
+            <p>
+              <span class="lang-zh">检查自动提取出的章节编号、标题与起止页码，可直接在表格内修改、点击 <strong>+ 新增章节</strong> 补齐，或点击 <strong>移除</strong>（经红框确认后）删除多余行。核对无误后点击 <strong>确认目录并生成粗粒度映射</strong>：</span>
+              <span class="lang-en">Verify or edit chapter numbers, titles, and page ranges directly in the table. Click <strong>Confirm TOC &amp; Build Coarse Map</strong> when ready:</span>
+            </p>
+            <ul>
+              <li><span class="lang-zh">按确定性规则将整本教材切片为独立章节原始数据，后续重跑精炼无需再做 OCR。</span><span class="lang-en">Deterministically slices the textbook into per-chapter chunks so future refinements never re-run OCR.</span></li>
+              <li><span class="lang-zh">若已导入考纲，将自动触发第一阶段粗粒度「考纲-章节」映射。</span><span class="lang-en">Automatically triggers Stage-1 coarse Syllabus-to-Chapter mapping when a syllabus is present.</span></li>
+            </ul>
+          </article>
+
+          <article class="doc-panel" id="step-c">
+            <h2>
+              <span class="lang-zh">5. 步骤 C：按需章节精炼工作台</span>
+              <span class="lang-en">5. Step C: On-Demand Chapter Refinement</span>
+            </h2>
+            <p>
+              <span class="lang-zh">不必一次性跑完整本书——只需勾选你当前正在学习的章节即可按需精炼：</span>
+              <span class="lang-en">Process only the chapters you are studying right now instead of the entire book at once:</span>
+            </p>
+            <ol>
+              <li><span class="lang-zh">在顶部选择 <strong>提取预设（英文输出）</strong>，并可在 <strong>实时学习反馈</strong> 中追加针对性要求（例如「展开每一步分部积分推导并附带 2 道例题」）。</span><span class="lang-en">Select an <strong>Extraction Preset</strong> and optionally add <strong>Learning Feedback</strong> (e.g., requesting expanded derivations or extra worked examples).</span></li>
+              <li><span class="lang-zh">勾选目标章节复选框，点击 <strong>精炼所选章节</strong> 启动并行 Sub-agent 任务。</span><span class="lang-en">Check target chapters and click <strong>Refine Selected</strong> to launch parallel sub-agent refinement.</span></li>
+              <li><span class="lang-zh">完成后状态徽章变为 <code>DONE</code>，版本号与知识点数自动更新；点击 <strong>查看 MD</strong> 可就地预览，或点击 <strong>在 Obsidian 打开</strong> 直接跳转。</span><span class="lang-en">Once <code>DONE</code>, click <strong>View MD</strong> to inspect the generated Markdown inline or jump straight into Obsidian.</span></li>
+            </ol>
+          </article>
+
+          <article class="doc-panel" id="step-d">
+            <h2>
+              <span class="lang-zh">6. 步骤 D：渐进式考纲映射与 Obsidian 同步</span>
+              <span class="lang-en">6. Step D: Progressive Mapping &amp; Obsidian Sync</span>
+            </h2>
+            <p>
+              <span class="lang-zh">每当有新章节完成精炼，系统会自动将粗粒度映射升级为精确到知识点的细粒度映射，并统计 <strong>已覆盖考点</strong>、<strong>教材未覆盖</strong> 与 <strong>超纲知识点</strong>。</span>
+              <span class="lang-en">As chapters are refined, coarse mappings automatically upgrade into fine-grained knowledge-point links, tracking <strong>Covered</strong>, <strong>Uncovered</strong>, and <strong>Beyond Syllabus</strong> counts.</span>
+            </p>
+            <ul>
+              <li><span class="lang-zh">点击 <strong>重建映射</strong> 可随时强制全量重算映射大纲。</span><span class="lang-en">Click <strong>Rebuild Map</strong> anytime to recompute the full syllabus outline.</span></li>
+              <li><span class="lang-zh">点击右上角 <strong>同步到 Obsidian</strong>，仅将干净的 <code>output/</code> 最终笔记与图片同步到你的 Obsidian Vault，绝不污染中间缓存。</span><span class="lang-en">Click <strong>Sync Obsidian</strong> to publish clean <code>output/</code> Markdown &amp; images to your Obsidian Vault without polluting it with raw caches.</span></li>
+            </ul>
+          </article>
+
+          <article class="doc-panel" id="jobs-faq">
+            <h2>
+              <span class="lang-zh">7. 后台任务日志与常见问题</span>
+              <span class="lang-en">7. Background Jobs &amp; FAQ</span>
+            </h2>
+            <p>
+              <span class="lang-zh">工作台底部的 <strong>后台任务与日志</strong> 面板会在有任务处于 <code>running</code> / <code>queued</code> 状态时每 2.5 秒自动轮询刷新，完整展示最近 5 条任务的执行日志与报错详情。</span>
+              <span class="lang-en">The <strong>Background Jobs &amp; Logs</strong> panel auto-polls every 2.5s while any job is <code>running</code> or <code>queued</code>, displaying live logs for the 5 most recent jobs.</span>
+            </p>
+            <div class="callout callout--warn">
+              <span class="lang-zh"><strong>常见问题排查</strong>：<br />• <strong>点击精炼提示未配置模型</strong>：请先在顶栏「⚙ 设置 → LLM 模型池」添加模型，再到「教材设置 → 角色模型路由」完成绑定。<br />• <strong>同步到 Obsidian 显示 skipped</strong>：请确认在「⚙ 设置 → 存储」中已填写有效的 Obsidian Vault 路径并保存。</span>
+              <span class="lang-en"><strong>Troubleshooting</strong>:<br />• <strong>Missing model error during refine</strong>: Add a profile in ⚙ Settings → LLM Pool first, then bind it in Tool Settings → LLM Role Routing.<br />• <strong>Obsidian sync skipped</strong>: Ensure a valid Obsidian Vault path is saved under ⚙ Settings → Storage.</span>
+            </div>
+          </article>
+
+          <footer class="doc-footer">
+            <a href="./framework.html"><span class="lang-zh">← 上一篇：框架与设置</span><span class="lang-en">← Prev: Framework &amp; Settings</span></a>
+            <a href="../index.html"><span class="lang-zh">返回指南总览 ↑</span><span class="lang-en">Back to Overview ↑</span></a>
+          </footer>
+        </div>
+      </div>
+    </main>
+
+    <script src="../assets/guide.js"></script>
+  </body>
+</html>

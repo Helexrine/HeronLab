@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day" data-lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HeronLab — Framework &amp; Settings Guide</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("heron.guide.theme");
+          if (t !== "day" && t !== "night") {
+            t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day";
+          }
+          var l = localStorage.getItem("heron.guide.lang") === "en" ? "en" : "zh";
+          document.documentElement.dataset.theme = t;
+          document.documentElement.dataset.lang = l;
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="../assets/guide.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <a class="brand" href="../index.html">
+            <span class="brand-mark" aria-hidden="true"><span class="brand-mark-inner"></span></span>
+            <div>
+              <div class="brand-title">HeronLab</div>
+              <div class="brand-sub">User Guide</div>
+            </div>
+          </a>
+          <nav class="topbar-nav" aria-label="Guide Navigation">
+            <a class="nav-link" href="../index.html">
+              <span class="lang-zh">总览</span><span class="lang-en">Overview</span>
+            </a>
+            <a class="nav-link active" href="./framework.html">
+              <span class="lang-zh">框架与设置</span><span class="lang-en">Framework &amp; Settings</span>
+            </a>
+            <a class="nav-link" href="./textbook.html">
+              <span class="lang-zh">教材解构模块</span><span class="lang-en">Textbook Module</span>
+            </a>
+          </nav>
+        </div>
+        <div class="topbar-controls">
+          <button type="button" id="lang-toggle-btn" class="ctrl-btn">中文 / EN</button>
+          <button type="button" id="theme-toggle-btn" class="ctrl-btn">☀ 白天 · 景泰蓝</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <div class="doc-layout">
+        <aside class="toc-sidebar" aria-label="Table of Contents">
+          <div class="toc-title">
+            <span class="lang-zh">本页目录</span><span class="lang-en">ON THIS PAGE</span>
+          </div>
+          <ul class="toc-list">
+            <li><a href="#launch"><span class="lang-zh">1. 安装与启动方式</span><span class="lang-en">1. Install &amp; Launch</span></a></li>
+            <li><a href="#layout"><span class="lang-zh">2. 界面框架与顶栏导航</span><span class="lang-en">2. Shell &amp; Topbar</span></a></li>
+            <li><a href="#settings-general"><span class="lang-zh">3. 设置 · 通用（语言）</span><span class="lang-en">3. Settings · General</span></a></li>
+            <li><a href="#settings-theme"><span class="lang-zh">4. 设置 · 主题与字体</span><span class="lang-en">4. Settings · Theme &amp; Fonts</span></a></li>
+            <li><a href="#settings-storage"><span class="lang-zh">5. 设置 · 存储与 Obsidian</span><span class="lang-en">5. Settings · Storage</span></a></li>
+            <li><a href="#settings-llm"><span class="lang-zh">6. 设置 · LLM 模型池</span><span class="lang-en">6. Settings · LLM Pool</span></a></li>
+            <li><a href="#safety"><span class="lang-zh">7. 安全确认与退出清理</span><span class="lang-en">7. Safety &amp; Cleanup</span></a></li>
+          </ul>
+        </aside>
+
+        <div>
+          <article class="doc-panel" id="launch">
+            <span class="kicker">01 · CORE FRAMEWORK</span>
+            <h2>
+              <span class="lang-zh">1. 安装与启动方式</span>
+              <span class="lang-en">1. Installation &amp; Launch</span>
+            </h2>
+            <p>
+              <span class="lang-zh">HeronLab 采用 Tauri v2（Rust 原生外壳 + WebView2）封装，并内置独立的 Python FastAPI Sidecar 引擎，无需目标电脑预先安装 Python 环境。</span>
+              <span class="lang-en">HeronLab is packaged with Tauri v2 (Rust shell + WebView2) and a standalone Python FastAPI sidecar—no pre-installed Python environment is required.</span>
+            </p>
+            <ul>
+              <li>
+                <strong><span class="lang-zh">安装包方式（推荐）</span><span class="lang-en">Installer (Recommended)</span></strong>：
+                <span class="lang-zh">运行 <code>HeronLab_0.1.0_x64-setup.exe</code> 按向导安装，随后从桌面快捷方式或开始菜单启动。</span>
+                <span class="lang-en">Run <code>HeronLab_0.1.0_x64-setup.exe</code> and launch from the Start Menu or desktop shortcut.</span>
+              </li>
+              <li>
+                <strong><span class="lang-zh">便携目录方式</span><span class="lang-en">Portable Folder</span></strong>：
+                <span class="lang-zh">直接双击 <code>heronlab.exe</code>（请确保同目录下保留 <code>heron-backend.exe</code>）。</span>
+                <span class="lang-en">Double-click <code>heronlab.exe</code> (keep <code>heron-backend.exe</code> in the same folder).</span>
+              </li>
+            </ul>
+            <div class="callout">
+              <span class="lang-zh"><strong>自动端口与数据目录</strong>：启动时 Rust 外壳会自动分配空闲本地端口并拉起后端，默认数据根目录位于 <code>%LOCALAPPDATA%\HeronLab\heron_data</code>，可在设置中自由修改。</span>
+              <span class="lang-en"><strong>Automatic Port &amp; Data Root</strong>: On startup, the Rust shell picks a free local port and launches the backend. Default data root is <code>%LOCALAPPDATA%\HeronLab\heron_data</code> and can be changed in Settings.</span>
+            </div>
+          </article>
+
+          <article class="doc-panel" id="layout">
+            <h2>
+              <span class="lang-zh">2. 界面框架与顶栏导航</span>
+              <span class="lang-en">2. Shell Layout &amp; Topbar Navigation</span>
+            </h2>
+            <p>
+              <span class="lang-zh">应用顶部为固定导航栏，将「业务模块」与「全局设置」清晰分离：</span>
+              <span class="lang-en">The sticky topbar cleanly separates active workflow modules from global configuration:</span>
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th><span class="lang-zh">区域</span><span class="lang-en">Region</span></th>
+                  <th><span class="lang-zh">作用</span><span class="lang-en">Purpose</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong><span class="lang-zh">左侧品牌区</span><span class="lang-en">Left Brand</span></strong></td>
+                  <td><span class="lang-zh">显示 HeronLab 几何徽标与工作台标识。</span><span class="lang-en">Displays the HeronLab geometric emblem and title.</span></td>
+                </tr>
+                <tr>
+                  <td><strong><span class="lang-zh">中部模块 Tab</span><span class="lang-en">Center Module Tabs</span></strong></td>
+                  <td><span class="lang-zh">在已注册的学习模块间切换（当前为「教材解构」，后续可扩展真题库、视频笔记等模块）。</span><span class="lang-en">Switch between pluggable learning modules (currently Textbook Deconstruction, extensible to future modules).</span></td>
+                </tr>
+                <tr>
+                  <td><strong><span class="lang-zh">右侧 ⚙ 设置按钮</span><span class="lang-en">Right ⚙ Settings Button</span></strong></td>
+                  <td><span class="lang-zh">打开分组标签式全局设置弹窗，不打断当前工作区的上下文状态。</span><span class="lang-en">Opens the Tabbed Settings Modal without leaving or losing your active workspace state.</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </article>
+
+          <article class="doc-panel" id="settings-general">
+            <h2>
+              <span class="lang-zh">3. 设置 · 通用（中英双语切换）</span>
+              <span class="lang-en">3. Settings · General (Bilingual Switch)</span>
+            </h2>
+            <p>
+              <span class="lang-zh">在设置弹窗的 <strong>通用</strong> 栏中，可以一键切换 <strong>中文（简体）</strong> 与 <strong>English</strong>。切换立即生效并持久保存，同时字体栈会自动按当前语言组合（中文界面自动启用「英文字体 + 中文字体」双栈，保证拉丁字母/数字与汉字均保持清晰排版）。</span>
+              <span class="lang-en">Under <strong>General</strong>, switch between <strong>中文（简体）</strong> and <strong>English</strong>. Changes apply immediately and persist across restarts, automatically adjusting the EN/ZH font fallback stack.</span>
+            </p>
+          </article>
+
+          <article class="doc-panel" id="settings-theme">
+            <h2>
+              <span class="lang-zh">4. 设置 · 主题（昼夜模式与 4 角色字体）</span>
+              <span class="lang-en">4. Settings · Theme (Day/Night &amp; 4-Role Fonts)</span>
+            </h2>
+            <h3><span class="lang-zh">昼夜蓝黄模式</span><span class="lang-en">Day / Night Blue-Yellow Modes</span></h3>
+            <ul>
+              <li><strong><span class="lang-zh">跟随系统（System）</span><span class="lang-en">System</span></strong>：<span class="lang-zh">自动随 Windows 深色/浅色模式实时切换。</span><span class="lang-en">Follows your Windows light/dark preference live.</span></li>
+              <li><strong><span class="lang-zh">白天 · 景泰蓝（Day）</span><span class="lang-en">Day · Cloisonné Blue</span></strong>：<span class="lang-zh">景泰蓝网格画布 + 暖象牙白卡片 + 日落黄主强调色。</span><span class="lang-en">Cloisonné blue grid canvas, warm ivory cards, and sunset yellow accents.</span></li>
+              <li><strong><span class="lang-zh">夜间 · 深夜钴蓝（Night）</span><span class="lang-en">Night · Midnight Cobalt</span></strong>：<span class="lang-zh">深夜钴蓝网格画布 + 深钴蓝卡片 + 朱砂金主强调色。</span><span class="lang-en">Midnight cobalt grid canvas, deep cobalt cards, and amber gold accents.</span></li>
+            </ul>
+
+            <h3><span class="lang-zh">4 角色字体与本机字体选择器</span><span class="lang-en">4-Role Typography &amp; Local Font Picker</span></h3>
+            <p>
+              <span class="lang-zh">应用将全部排版归一化为 4 个独立角色：<strong>标题字体（Heading）</strong>、<strong>界面字体（UI）</strong>、<strong>徽章字体（Badge）</strong>、<strong>等宽代码字体（Mono）</strong>。</span>
+              <span class="lang-en">Typography is normalized into 4 semantic roles: <strong>Heading</strong>, <strong>UI</strong>, <strong>Badge</strong>, and <strong>Monospace</strong>.</span>
+            </p>
+            <ol>
+              <li><span class="lang-zh">点击任一字体下拉框，顶部显示常用精选预设，每项均以该字体自身实时预览渲染。</span><span class="lang-en">Click any font picker to browse curated presets, each rendered in its own typeface.</span></li>
+              <li><span class="lang-zh">点击 <strong>本机已安装字体</strong> 展开栏，应用会通过 Rust 命令读取当前 Windows 系统已安装的全部字体，并可在底部搜索框输入关键字实时过滤。</span><span class="lang-en">Expand <strong>Installed local fonts</strong> to load your Windows system fonts via Rust and filter them with the bottom search input.</span></li>
+              <li><span class="lang-zh">如需重置，点击右上角红色 <strong>恢复默认字体</strong> 按钮，并在弹出的确认框中点击「是」。</span><span class="lang-en">Click <strong>Reset Fonts</strong> and confirm in the red dialog to restore all 4 roles to defaults.</span></li>
+            </ol>
+          </article>
+
+          <article class="doc-panel" id="settings-storage">
+            <h2>
+              <span class="lang-zh">5. 设置 · 存储与 Obsidian 知识库</span>
+              <span class="lang-en">5. Settings · Storage &amp; Obsidian Vault</span>
+            </h2>
+            <p>
+              <span class="lang-zh">HeronLab 严格区分「中间产物工作区」与「最终知识库输出」：</span>
+              <span class="lang-en">HeronLab strictly isolates intermediate artifacts from clean published notes:</span>
+            </p>
+            <ul>
+              <li><strong><span class="lang-zh">Heron 母数据目录</span><span class="lang-en">Mother Data Directory</span></strong>：<span class="lang-zh">存放 SQLite 注册表 <code>heron.db</code>、各模块原始 PDF/OCR/切分缓存 <code>workspaces/</code> 及提示词预设 <code>presets/</code>。</span><span class="lang-en">Stores <code>heron.db</code>, raw/OCR/parsed intermediates under <code>workspaces/</code>, and prompt presets under <code>presets/</code>.</span></li>
+              <li><strong><span class="lang-zh">Obsidian 知识库根目录</span><span class="lang-en">Obsidian Vault Root</span></strong>：<span class="lang-zh">填入你的 Obsidian Vault 本地路径（留空则仅保留在本地 <code>output/</code> 目录）。点击 <strong>保存并初始化目录</strong> 后右侧徽章将变为「已就绪」。</span><span class="lang-en">Point to your local Obsidian Vault folder (or leave empty for local-only outputs). Click <strong>Save &amp; Initialize Directories</strong> to verify readiness.</span></li>
+            </ul>
+            <div class="callout">
+              <span class="lang-zh"><strong>安全同步契约</strong>：所有由 HeronLab 同步进 Obsidian 的 Markdown 文件均带有 YAML 标记 <code>heron_managed: true</code>；你的手写笔记绝不会被覆盖或删除。</span>
+              <span class="lang-en"><strong>Safe Publish Contract</strong>: Files synced by HeronLab carry <code>heron_managed: true</code> in YAML frontmatter; your handwritten Obsidian notes are never overwritten.</span>
+            </div>
+          </article>
+
+          <article class="doc-panel" id="settings-llm">
+            <h2>
+              <span class="lang-zh">6. 设置 · 全局 LLM 模型池</span>
+              <span class="lang-en">6. Settings · Global LLM API Pool</span>
+            </h2>
+            <p>
+              <span class="lang-zh">所有模块共用同一个 OpenAI 兼容模型池，只需在此登记一次即可在各模块中按角色绑定：</span>
+              <span class="lang-en">Register your OpenAI-compatible endpoints once here and bind them to specific roles inside each module:</span>
+            </p>
+            <ol>
+              <li><span class="lang-zh">填写 <strong>配置名称</strong>、<strong>模型 ID</strong>、<strong>Base URL</strong>（如 <code>https://api.deepseek.com/v1</code>）与 <strong>API Key</strong>。</span><span class="lang-en">Enter <strong>Profile Name</strong>, <strong>Model ID</strong>, <strong>Base URL</strong>, and <strong>API Key</strong>.</span></li>
+              <li><span class="lang-zh">如果该模型支持图片输入（可用于 VLM OCR），请勾选 <strong>支持视觉</strong>；可按接口限流调整 <strong>最大并发数</strong>。</span><span class="lang-en">Check <strong>Supports Vision</strong> if usable for VLM OCR, and set <strong>Max Concurrency</strong> according to your rate limits.</span></li>
+              <li><span class="lang-zh">添加后点击列表中的 <strong>测试</strong> 按钮验证连通性与响应延迟；点击 <strong>删除</strong> 将弹出红色二次确认框防止误删。</span><span class="lang-en">Use <strong>Test</strong> in the table to verify connectivity and latency; <strong>Delete</strong> opens a red confirmation dialog before removing.</span></li>
+            </ol>
+          </article>
+
+          <article class="doc-panel" id="safety">
+            <h2>
+              <span class="lang-zh">7. 安全确认与退出清理</span>
+              <span class="lang-en">7. Confirmation Guardrails &amp; Clean Exit</span>
+            </h2>
+            <ul>
+              <li><span class="lang-zh">所有破坏性或全局重置操作（删除 LLM 模型、恢复默认字体、移除目录章节行）均使用应用内红框确认弹窗，支持按 <code>Esc</code> 键取消。</span><span class="lang-en">All destructive or global reset actions (deleting LLM profiles, resetting fonts, removing TOC rows) require an in-app red confirmation modal and can be cancelled with <code>Esc</code>.</span></li>
+              <li><span class="lang-zh">关闭 HeronLab 主窗口时，Rust 外壳会自动终止 <code>heron-backend.exe</code> 进程树，无后台僵尸进程残留。</span><span class="lang-en">Closing the HeronLab window automatically terminates the entire <code>heron-backend.exe</code> process tree with zero orphaned processes.</span></li>
+            </ul>
+          </article>
+
+          <footer class="doc-footer">
+            <a href="../index.html"><span class="lang-zh">← 返回指南总览</span><span class="lang-en">← Back to Overview</span></a>
+            <a href="./textbook.html"><span class="lang-zh">下一篇：教材解构模块 →</span><span class="lang-en">Next: Textbook Module →</span></a>
+          </footer>
+        </div>
+      </div>
+    </main>
+
+    <script src="../assets/guide.js"></script>
+  </body>
+</html>
