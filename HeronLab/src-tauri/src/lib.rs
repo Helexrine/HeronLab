@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -8,12 +9,39 @@ use tauri_plugin_shell::ShellExt;
 
 struct BackendState {
     base_url: String,
-    child: Arc<Mutex<Option<CommandChild>>>,
 }
 
 #[tauri::command]
 fn get_backend_url(state: tauri::State<'_, BackendState>) -> String {
     state.base_url.clone()
+}
+
+#[tauri::command]
+fn list_system_fonts() -> Vec<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let ps_script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }";
+        if let Ok(output) = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", ps_script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout);
+                let mut set = BTreeSet::new();
+                for line in text.lines() {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        set.insert(trimmed.to_string());
+                    }
+                }
+                return set.into_iter().collect();
+            }
+        }
+    }
+    Vec::new()
 }
 
 fn find_free_port() -> u16 {
@@ -62,7 +90,6 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .setup(move |app| {
-            // In debug mode, if a dev backend is already running on 127.0.0.1:8787, reuse it.
             let dev_backend_running =
                 cfg!(debug_assertions) && TcpStream::connect(("127.0.0.1", 8787)).is_ok();
 
@@ -92,19 +119,17 @@ pub fn run() {
                     *guard = Some(child);
                 }
 
-                // Wait briefly for FastAPI sidecar to bind its port
                 let _ = wait_for_port(p, Duration::from_secs(20));
                 p
             };
 
             app.manage(BackendState {
                 base_url: format!("http://127.0.0.1:{}", port),
-                child: Arc::clone(&child_slot),
             });
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_backend_url])
+        .invoke_handler(tauri::generate_handler![get_backend_url, list_system_fonts])
         .build(tauri::generate_context!())
         .expect("error while building HeronLab Tauri application");
 

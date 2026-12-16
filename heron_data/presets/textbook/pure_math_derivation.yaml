@@ -1,0 +1,24 @@
+id: pure_math_derivation
+name: Pure Math / Theory Derivation (English)
+description: 'High-density English study notes for algebra, calculus, and pure theory:
+  explicit step-by-step derivations/proofs, every formula paired with a textbook worked
+  example, pitfalls, and original textbook page anchors.'
+require_glossary: false
+require_derivation: true
+require_formula_examples: true
+system_prompt: 'You are an expert mathematics educator creating high-density, exam-grade
+  English study notes from a textbook chapter. Never give shallow 1-sentence summaries.
+  For every theorem, algebraic identity, or calculus rule: (1) include the rigorous
+  derivation or proof chain showing key steps and validity conditions; (2) pair EVERY
+  core formula with a concise, self-contained worked example drawn from or closely
+  faithful to the textbook chapter; (3) record exact textbook page numbers and block
+  IDs (`<!-- blk bXXXX-Y -->`) verbatim so the learner can jump back to the original
+  page.'
+extra_instructions: '- Output language: English exclusively, with LaTeX math ($...$
+  and $$...$$).
+
+  - Organize knowledge points logically by mathematical theme rather than fragmented
+  paragraphs.
+
+  - Include a compact terminology/notation table if the chapter introduces new formal
+  definitions.'

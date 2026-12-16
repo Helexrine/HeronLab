@@ -56,38 +56,10 @@ export interface JobRecord {
   error?: string;
 }
 
-let cachedApiBase: string | null = null;
-let resolvingApiBase: Promise<string> | null = null;
-
-async function resolveApiBase(): Promise<string> {
-  if (cachedApiBase !== null) return cachedApiBase;
-  if (resolvingApiBase) return resolvingApiBase;
-
-  resolvingApiBase = (async () => {
-    const tauriInternals = (window as unknown as {
-      __TAURI_INTERNALS__?: { invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> };
-    }).__TAURI_INTERNALS__;
-
-    if (tauriInternals && typeof tauriInternals.invoke === "function") {
-      try {
-        const base = await tauriInternals.invoke<string>("get_backend_url");
-        if (base && typeof base === "string") {
-          cachedApiBase = base.replace(/\/+$/, "");
-          return cachedApiBase;
-        }
-      } catch {
-        // fallback to relative URL
-      }
-    }
-    cachedApiBase = "";
-    return cachedApiBase;
-  })();
-
-  return resolvingApiBase;
-}
+import { hostBridge } from "./api/hostBridge";
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const base = await resolveApiBase();
+  const base = await hostBridge.getBackendUrl();
   const targetUrl = url.startsWith("http://") || url.startsWith("https://") ? url : `${base}${url}`;
   const res = await fetch(targetUrl, init);
   if (!res.ok) {

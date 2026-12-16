@@ -1,0 +1,222 @@
+export type ThemePreference = "system" | "day" | "night";
+export type ResolvedTheme = "day" | "night";
+export type AppLanguage = "zh" | "en";
+export type WorkspaceSortMode = "default" | "time" | "name";
+export type FontRole = "heading" | "ui" | "badge" | "mono";
+
+export interface FontRoleConfig {
+  en: string;
+  zh: string;
+}
+
+export interface FontSettings {
+  heading: FontRoleConfig;
+  ui: FontRoleConfig;
+  badge: FontRoleConfig;
+  mono: FontRoleConfig;
+}
+
+export interface AppSettings {
+  theme: ThemePreference;
+  language: AppLanguage;
+  fonts: FontSettings;
+  sidebarWidth: number;
+  workspaceSortMode: WorkspaceSortMode;
+}
+
+export interface FontPresetOption {
+  value: string;
+  label: string;
+}
+
+export const DEFAULT_FONT_SETTINGS: FontSettings = {
+  heading: { en: "Cambria", zh: "Microsoft YaHei" },
+  ui: { en: "Segoe UI", zh: "Microsoft YaHei" },
+  badge: { en: "Cascadia Mono", zh: "Microsoft YaHei" },
+  mono: { en: "Cascadia Mono", zh: "Microsoft YaHei" },
+};
+
+export const EN_FONT_PRESETS: Record<FontRole, FontPresetOption[]> = {
+  heading: [
+    { value: "Cambria", label: "Cambria" },
+    { value: "Times New Roman", label: "Times New Roman" },
+    { value: "Georgia", label: "Georgia" },
+    { value: "Segoe UI", label: "Segoe UI" },
+    { value: "Arial", label: "Arial" },
+  ],
+  ui: [
+    { value: "Segoe UI", label: "Segoe UI" },
+    { value: "Arial", label: "Arial" },
+    { value: "Cambria", label: "Cambria" },
+    { value: "Times New Roman", label: "Times New Roman" },
+    { value: "Verdana", label: "Verdana" },
+  ],
+  badge: [
+    { value: "Cascadia Mono", label: "Cascadia Mono" },
+    { value: "Consolas", label: "Consolas" },
+    { value: "Segoe UI", label: "Segoe UI" },
+    { value: "Courier New", label: "Courier New" },
+  ],
+  mono: [
+    { value: "Cascadia Mono", label: "Cascadia Mono" },
+    { value: "Consolas", label: "Consolas" },
+    { value: "Courier New", label: "Courier New" },
+  ],
+};
+
+export const ZH_FONT_PRESETS: FontPresetOption[] = [
+  { value: "Microsoft YaHei", label: "微软雅黑 (Microsoft YaHei)" },
+  { value: "SimSun", label: "宋体 (SimSun)" },
+  { value: "SimHei", label: "黑体 (SimHei)" },
+  { value: "KaiTi", label: "楷体 (KaiTi)" },
+  { value: "FangSong", label: "仿宋 (FangSong)" },
+  { value: "DengXian", label: "等线 (DengXian)" },
+];
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  theme: "system",
+  language: "zh",
+  fonts: {
+    heading: { ...DEFAULT_FONT_SETTINGS.heading },
+    ui: { ...DEFAULT_FONT_SETTINGS.ui },
+    badge: { ...DEFAULT_FONT_SETTINGS.badge },
+    mono: { ...DEFAULT_FONT_SETTINGS.mono },
+  },
+  sidebarWidth: 300,
+  workspaceSortMode: "default",
+};
+
+const SETTINGS_STORAGE_KEY = "heron.appSettings.v1";
+const LEGACY_THEME_KEY = "heron.theme";
+
+export function clampSidebarWidth(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_APP_SETTINGS.sidebarWidth;
+  return Math.max(240, Math.min(460, Math.round(value)));
+}
+
+function normalizeFontRole(raw: unknown, fallback: FontRoleConfig): FontRoleConfig {
+  if (!raw || typeof raw !== "object") return { ...fallback };
+  const obj = raw as Partial<FontRoleConfig>;
+  return {
+    en: typeof obj.en === "string" && obj.en.trim() ? obj.en.trim() : fallback.en,
+    zh: typeof obj.zh === "string" && obj.zh.trim() ? obj.zh.trim() : fallback.zh,
+  };
+}
+
+export function normalizeAppSettings(raw: unknown): AppSettings {
+  const obj = raw && typeof raw === "object" ? (raw as Partial<AppSettings>) : {};
+  const theme: ThemePreference =
+    obj.theme === "day" || obj.theme === "night" || obj.theme === "system"
+      ? obj.theme
+      : DEFAULT_APP_SETTINGS.theme;
+  const language: AppLanguage =
+    obj.language === "zh" || obj.language === "en" ? obj.language : DEFAULT_APP_SETTINGS.language;
+  const workspaceSortMode: WorkspaceSortMode =
+    obj.workspaceSortMode === "default" ||
+    obj.workspaceSortMode === "time" ||
+    obj.workspaceSortMode === "name"
+      ? obj.workspaceSortMode
+      : DEFAULT_APP_SETTINGS.workspaceSortMode;
+
+  const rawFonts = obj.fonts && typeof obj.fonts === "object" ? obj.fonts : {};
+  const fonts: FontSettings = {
+    heading: normalizeFontRole((rawFonts as Partial<FontSettings>).heading, DEFAULT_FONT_SETTINGS.heading),
+    ui: normalizeFontRole((rawFonts as Partial<FontSettings>).ui, DEFAULT_FONT_SETTINGS.ui),
+    badge: normalizeFontRole((rawFonts as Partial<FontSettings>).badge, DEFAULT_FONT_SETTINGS.badge),
+    mono: normalizeFontRole((rawFonts as Partial<FontSettings>).mono, DEFAULT_FONT_SETTINGS.mono),
+  };
+
+  return {
+    theme,
+    language,
+    fonts,
+    sidebarWidth: clampSidebarWidth(Number(obj.sidebarWidth)),
+    workspaceSortMode,
+  };
+}
+
+export function loadAppSettings(): AppSettings {
+  try {
+    const rawStr = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (rawStr) {
+      return normalizeAppSettings(JSON.parse(rawStr));
+    }
+    // Migrate legacy theme preference if present
+    const legacyTheme = window.localStorage.getItem(LEGACY_THEME_KEY);
+    if (legacyTheme === "day" || legacyTheme === "night" || legacyTheme === "system") {
+      return normalizeAppSettings({ theme: legacyTheme });
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return normalizeAppSettings(null);
+}
+
+export function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
+  const current = loadAppSettings();
+  const mergedFonts: FontSettings = {
+    heading: { ...current.fonts.heading, ...(patch.fonts?.heading || {}) },
+    ui: { ...current.fonts.ui, ...(patch.fonts?.ui || {}) },
+    badge: { ...current.fonts.badge, ...(patch.fonts?.badge || {}) },
+    mono: { ...current.fonts.mono, ...(patch.fonts?.mono || {}) },
+  };
+  const next = normalizeAppSettings({
+    ...current,
+    ...patch,
+    fonts: mergedFonts,
+  });
+
+  try {
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(LEGACY_THEME_KEY, next.theme);
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+export function formatFontFamily(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "sans-serif";
+  if (/^[a-zA-Z0-9-]+$/.test(trimmed)) return trimmed;
+  return `"${trimmed.replace(/"/g, '\\"')}"`;
+}
+
+function buildFontStack(role: FontRole, cfg: FontRoleConfig, lang: AppLanguage): string {
+  const fallback =
+    role === "heading"
+      ? "Georgia, serif"
+      : role === "mono" || role === "badge"
+        ? "Consolas, monospace"
+        : "sans-serif";
+  if (lang === "zh") {
+    return `${formatFontFamily(cfg.en)}, ${formatFontFamily(cfg.zh)}, ${fallback}`;
+  }
+  return `${formatFontFamily(cfg.en)}, ${fallback}`;
+}
+
+export function applyFontsToRoot(fonts: FontSettings, lang: AppLanguage): void {
+  const root = document.documentElement;
+  root.style.setProperty("--font-heading", buildFontStack("heading", fonts.heading, lang));
+  const uiStack = buildFontStack("ui", fonts.ui, lang);
+  root.style.setProperty("--font-ui", uiStack);
+  root.style.setProperty("--font-main", uiStack);
+  root.style.setProperty("--font-badge", buildFontStack("badge", fonts.badge, lang));
+  root.style.setProperty("--font-mono", buildFontStack("mono", fonts.mono, lang));
+  root.lang = lang === "zh" ? "zh-CN" : "en";
+}
+
+export function resolveTheme(pref: ThemePreference): ResolvedTheme {
+  if (pref === "day" || pref === "night") return pref;
+  if (typeof window !== "undefined" && window.matchMedia) {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day";
+  }
+  return "day";
+}
+
+export function applyThemeToRoot(pref: ThemePreference): ResolvedTheme {
+  const resolved = resolveTheme(pref);
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved === "night" ? "dark" : "light";
+  return resolved;
+}
