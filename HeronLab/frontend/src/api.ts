@@ -16,8 +16,76 @@ export interface LLMProfile {
   api_key_masked?: string;
 }
 
+export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli";
+
+export interface OCRProfile {
+  id: string;
+  name: string;
+  provider_type: OCRProviderType;
+  config: Record<string, any>;
+  is_default: boolean;
+  api_key_masked?: string;
+}
+
+export interface OCRServiceStatus {
+  online: boolean;
+  base_url: string;
+  managed: boolean;
+  pid: number | null;
+  error?: string;
+  recent_output: string[];
+}
+
+export interface SyllabusBookRef {
+  id: string;
+  title: string;
+  slug: string;
+}
+
+export interface SyllabusPoint {
+  code: string;
+  parent_code?: string;
+  title: string;
+  description?: string;
+}
+
+export interface SyllabusSummary {
+  id: string;
+  title: string;
+  subject: string;
+  source_file: string;
+  status: "pending" | "done" | "failed";
+  point_count: number;
+  books: SyllabusBookRef[];
+  updated_at: string;
+}
+
+export interface SyllabusDetail extends SyllabusSummary {
+  points: SyllabusPoint[];
+}
+
+export interface CoverageHit {
+  workspace_id: string;
+  book_title: string;
+  slug: string;
+  level: "refined" | "coarse";
+  chapters: string[];
+  kp_count: number;
+}
+
+export interface SyllabusCoverage {
+  syllabus_id: string;
+  books: SyllabusBookRef[];
+  total: number;
+  covered: number;
+  refined: number;
+  uncovered: number;
+  points: (SyllabusPoint & { status: "refined" | "coarse" | "uncovered"; covered_by: CoverageHit[] })[];
+}
+
 export interface TextbookToolSettings {
   ocr_provider: "mineru_local" | "vlm_api" | "manual_import";
+  default_ocr_profile_id: string;
   mineru_exe: string;
   mineru_host: string;
   mineru_port: number;
@@ -51,6 +119,10 @@ export interface JobRecord {
   status: "queued" | "running" | "done" | "failed";
   progress: number;
   message: string;
+  stage?: string;
+  started_at?: string;
+  finished_at?: string;
+  created_at?: string;
   logs: string[];
   result?: Record<string, unknown>;
   error?: string;
@@ -99,6 +171,30 @@ export const api = {
       { method: "POST" }
     ),
 
+  // Global OCR Model Pool
+  listOCRProfiles: () => req<OCRProfile[]>("/api/global/ocr-profiles"),
+  createOCRProfile: (body: Partial<OCRProfile>) =>
+    req<OCRProfile>("/api/global/ocr-profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  updateOCRProfile: (id: string, body: Partial<OCRProfile>) =>
+    req<OCRProfile>(`/api/global/ocr-profiles/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteOCRProfile: (id: string) =>
+    req<{ deleted: boolean }>(`/api/global/ocr-profiles/${id}`, { method: "DELETE" }),
+  testOCRProfile: (id: string) =>
+    req<{ ok: boolean; detail?: string }>(`/api/global/ocr-profiles/${id}/test`, { method: "POST" }),
+  ocrServiceStatus: (id: string) => req<OCRServiceStatus>(`/api/global/ocr-profiles/${id}/service`),
+  ocrServiceStart: (id: string) =>
+    req<OCRServiceStatus>(`/api/global/ocr-profiles/${id}/start`, { method: "POST" }),
+  ocrServiceStop: (id: string) =>
+    req<OCRServiceStatus>(`/api/global/ocr-profiles/${id}/stop`, { method: "POST" }),
+
   // Jobs
   listJobs: (workspaceId?: string) =>
     req<JobRecord[]>(
@@ -113,16 +209,68 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     }),
-  checkMineruHealth: () =>
-    req<{ online: boolean; base_url: string; error?: string }>(
-      "/api/modules/textbook/mineru-health"
-    ),
   listPresets: () => req<ExtractionPreset[]>("/api/modules/textbook/presets"),
   savePreset: (preset: ExtractionPreset) =>
     req<ExtractionPreset>("/api/modules/textbook/presets", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(preset),
+    }),
+
+  // Syllabus Library
+  listSyllabi: () => req<SyllabusSummary[]>("/api/modules/textbook/syllabi"),
+  getSyllabus: (id: string) => req<SyllabusDetail>(`/api/modules/textbook/syllabi/${id}`),
+  updateSyllabus: (id: string, body: { title: string; subject: string; points: SyllabusPoint[] }) =>
+    req<SyllabusDetail>(`/api/modules/textbook/syllabi/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteSyllabus: (id: string) =>
+    req<{ deleted: boolean }>(`/api/modules/textbook/syllabi/${id}`, { method: "DELETE" }),
+  syllabusCoverage: (id: string) =>
+    req<SyllabusCoverage>(`/api/modules/textbook/syllabi/${id}/coverage`),
+  bindSyllabus: (workspaceId: string, syllabusId: string) =>
+    req<{ syllabus_id: string; point_count: number }>(
+      `/api/modules/textbook/workspaces/${workspaceId}/syllabus/bind`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ syllabus_id: syllabusId }),
+      }
+    ),
+  createSyllabusFromFile: (
+    file: File,
+    opts: { title: string; subject: string; ocrProfileId: string; bindWorkspaceId: string }
+  ) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("title", opts.title);
+    fd.append("subject", opts.subject);
+    fd.append("ocr_profile_id", opts.ocrProfileId);
+    fd.append("bind_workspace_id", opts.bindWorkspaceId);
+    return req<{ syllabus: SyllabusSummary; job: JobRecord }>(
+      "/api/modules/textbook/syllabi/upload",
+      { method: "POST", body: fd }
+    );
+  },
+  createSyllabusFromPath: (opts: {
+    filePath: string;
+    title: string;
+    subject: string;
+    ocrProfileId: string;
+    bindWorkspaceId: string;
+  }) =>
+    req<{ syllabus: SyllabusSummary; job: JobRecord }>("/api/modules/textbook/syllabi/import-local", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        file_path: opts.filePath,
+        title: opts.title,
+        subject: opts.subject,
+        ocr_profile_id: opts.ocrProfileId,
+        bind_workspace_id: opts.bindWorkspaceId,
+      }),
     }),
 
   // Textbook Workspaces & Pipeline
@@ -148,20 +296,21 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ file_path: filePath }),
     }),
-  uploadBook: (id: string, file: File, pageOffset: number) => {
+  uploadBook: (id: string, file: File, pageOffset: number, ocrProfileId: string) => {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("page_offset", String(pageOffset));
+    fd.append("ocr_profile_id", ocrProfileId);
     return req<JobRecord>(`/api/modules/textbook/workspaces/${id}/book/upload`, {
       method: "POST",
       body: fd,
     });
   },
-  importLocalBook: (id: string, filePath: string, pageOffset: number) =>
+  importLocalBook: (id: string, filePath: string, pageOffset: number, ocrProfileId: string) =>
     req<JobRecord>(`/api/modules/textbook/workspaces/${id}/book/import-local`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file_path: filePath, page_offset: pageOffset }),
+      body: JSON.stringify({ file_path: filePath, page_offset: pageOffset, ocr_profile_id: ocrProfileId }),
     }),
   sliceToc: (id: string, chapters: any[], triggerCoarseMapping: boolean) =>
     req<{ chapters: any[]; mapping_job?: JobRecord }>(

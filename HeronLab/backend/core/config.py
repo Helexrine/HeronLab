@@ -40,6 +40,7 @@ def ensure_data_root_layout(root: Path) -> None:
         "workspaces/external",
         "presets",
         "presets/textbook",
+        "syllabi",
     ):
         target = root / rel if rel else root
         os.makedirs(target, exist_ok=True)

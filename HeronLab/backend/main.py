@@ -1,6 +1,7 @@
 """Heron FastAPI application entrypoint with pluggable module registration."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from backend.core.db import get_db
+from backend.core.mineru_manager import mineru_manager
 from backend.modules.textbook.router import router as textbook_router
 from backend.modules.textbook.settings import ensure_builtin_presets
 from backend.routers.global_settings import router as global_router
@@ -26,8 +28,14 @@ REGISTERED_MODULES: list[dict[str, Any]] = [
 ]
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    mineru_manager.stop_all()
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="Heron Learning Toolbox", version="0.1.0")
+    app = FastAPI(title="Heron Learning Toolbox", version="0.1.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],

@@ -13,8 +13,9 @@ import {
 } from "../settings/appSettings";
 import { ConfirmModal } from "./ConfirmModal";
 import { FontPicker } from "./FontPicker";
+import { OcrProfilesPanel } from "./OcrProfilesPanel";
 
-type SettingsTab = "general" | "theme" | "storage" | "llm";
+type SettingsTab = "general" | "theme" | "storage" | "llm" | "ocr";
 
 interface SettingsModalProps {
   open: boolean;
@@ -190,7 +191,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="modal-tabs" role="tablist">
-          {(["general", "theme", "storage", "llm"] as SettingsTab[]).map((tabId) => (
+          {(["general", "theme", "storage", "llm", "ocr"] as SettingsTab[]).map((tabId) => (
             <button
               key={tabId}
               type="button"
@@ -478,6 +479,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </table>
             </div>
           )}
+
+          {activeTab === "ocr" && <OcrProfilesPanel onStatus={setStatusMsg} />}
         </div>
       </div>
 

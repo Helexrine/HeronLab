@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, ExtractionPreset, LLMProfile, TextbookToolSettings } from "../../api";
+import { api, ExtractionPreset, LLMProfile, OCRProfile, TextbookToolSettings } from "../../api";
 import { useI18n } from "../../i18n";
 
 interface Props {
@@ -13,19 +13,21 @@ export const TextbookSettingsPanel: React.FC<Props> = ({ open, onClose, onUpdate
   const [settings, setSettings] = useState<TextbookToolSettings | null>(null);
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
   const [presets, setPresets] = useState<ExtractionPreset[]>([]);
+  const [ocrProfiles, setOcrProfiles] = useState<OCRProfile[]>([]);
   const [editingPreset, setEditingPreset] = useState<ExtractionPreset | null>(null);
-  const [mineruStatus, setMineruStatus] = useState<string>("");
   const [msg, setMsg] = useState("");
 
   const load = async () => {
-    const [cfg, profs, prs] = await Promise.all([
+    const [cfg, profs, prs, ocrs] = await Promise.all([
       api.getTextbookSettings(),
       api.listLLMProfiles(),
       api.listPresets(),
+      api.listOCRProfiles(),
     ]);
     setSettings(cfg);
     setProfiles(profs);
     setPresets(prs);
+    setOcrProfiles(ocrs);
     if (!editingPreset && prs.length > 0) {
       setEditingPreset(prs[0]);
     }
@@ -54,14 +56,6 @@ export const TextbookSettingsPanel: React.FC<Props> = ({ open, onClose, onUpdate
     await api.updateTextbookSettings(settings);
     setMsg(t("textbook.settings.saved"));
     onUpdated?.();
-  };
-
-  const handleCheckMineru = async () => {
-    setMineruStatus(t("common.testing"));
-    const res = await api.checkMineruHealth();
-    setMineruStatus(
-      res.online ? `Online (${res.base_url})` : `Offline (${res.base_url}): ${res.error}`
-    );
   };
 
   const handleSavePreset = async () => {
@@ -106,109 +100,22 @@ export const TextbookSettingsPanel: React.FC<Props> = ({ open, onClose, onUpdate
                 <div>
                   <h3>{t("textbook.settings.ocrTitle")}</h3>
                   <label className="field">
-                    {t("textbook.settings.ocrProvider")}
+                    {t("textbook.settings.defaultOcr")}
                     <select
-                      value={settings.ocr_provider}
+                      value={settings.default_ocr_profile_id}
                       onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          ocr_provider: e.target.value as TextbookToolSettings["ocr_provider"],
-                        })
+                        setSettings({ ...settings, default_ocr_profile_id: e.target.value })
                       }
                     >
-                      <option value="mineru_local">{t("textbook.settings.ocrMineru")}</option>
-                      <option value="vlm_api">{t("textbook.settings.ocrVlm")}</option>
-                      <option value="manual_import">{t("textbook.settings.ocrManual")}</option>
+                      <option value="">{t("textbook.settings.selectProfile")}</option>
+                      {ocrProfiles.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} · {t(`settings.ocr.type.${p.provider_type}`)}
+                        </option>
+                      ))}
                     </select>
                   </label>
-
-                  {settings.ocr_provider === "mineru_local" && (
-                    <>
-                      <label className="field">
-                        {t("textbook.settings.mineruExe")}
-                        <input
-                          type="text"
-                          value={settings.mineru_exe}
-                          onChange={(e) => setSettings({ ...settings, mineru_exe: e.target.value })}
-                        />
-                      </label>
-                      <div className="row">
-                        <label className="field" style={{ flex: 1 }}>
-                          {t("textbook.settings.host")}
-                          <input
-                            type="text"
-                            value={settings.mineru_host}
-                            onChange={(e) =>
-                              setSettings({ ...settings, mineru_host: e.target.value })
-                            }
-                          />
-                        </label>
-                        <label className="field" style={{ width: 95 }}>
-                          {t("textbook.settings.port")}
-                          <input
-                            type="number"
-                            value={settings.mineru_port}
-                            onChange={(e) =>
-                              setSettings({ ...settings, mineru_port: Number(e.target.value) })
-                            }
-                          />
-                        </label>
-                        <label className="field" style={{ width: 115 }}>
-                          {t("textbook.settings.tier")}
-                          <select
-                            value={settings.mineru_tier}
-                            onChange={(e) =>
-                              setSettings({ ...settings, mineru_tier: e.target.value })
-                            }
-                          >
-                            <option value="flash">flash</option>
-                            <option value="basic">basic</option>
-                            <option value="standard">standard</option>
-                            <option value="advanced">advanced</option>
-                          </select>
-                        </label>
-                      </div>
-                      <div className="row" style={{ marginBottom: 8 }}>
-                        <button type="button" onClick={handleCheckMineru}>
-                          {t("textbook.settings.checkMineru")}
-                        </button>
-                        <span className="muted">{mineruStatus}</span>
-                      </div>
-                    </>
-                  )}
-
-                  {settings.ocr_provider === "vlm_api" && (
-                    <div className="row">
-                      <label className="field" style={{ flex: 1 }}>
-                        {t("textbook.settings.vlmProfile")}
-                        <select
-                          value={settings.vlm_profile_id}
-                          onChange={(e) =>
-                            setSettings({ ...settings, vlm_profile_id: e.target.value })
-                          }
-                        >
-                          <option value="">{t("textbook.settings.selectProfile")}</option>
-                          {profiles.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({p.model}) {p.supports_vision ? "[Vision]" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="field" style={{ width: 100 }}>
-                        {t("textbook.settings.renderDpi")}
-                        <input
-                          type="number"
-                          min={100}
-                          max={300}
-                          value={settings.vlm_dpi}
-                          onChange={(e) =>
-                            setSettings({ ...settings, vlm_dpi: Number(e.target.value) })
-                          }
-                        />
-                      </label>
-                    </div>
-                  )}
+                  <div className="muted">{t("textbook.settings.ocrHint")}</div>
                 </div>
 
                 <div>

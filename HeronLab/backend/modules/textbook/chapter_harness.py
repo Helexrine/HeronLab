@@ -439,7 +439,7 @@ async def run_chapter_refinement(
             payload,
             doc_id=doc_id,
             subject=workspace["subject"],
-            syllabus_id=f"syl-{workspace['id']}",
+            syllabus_id=(workspace.get("meta") or {}).get("syllabus_id") or f"syl-{workspace['id']}",
             book_code=book_code,
             chapter_no=ch_no,
             preset_id=preset_id,

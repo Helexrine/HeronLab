@@ -1,0 +1,326 @@
+"""Tests: OCR profile pool, shared Syllabus Library (binding / legacy migration / cross-book coverage),
+OCR adapters (local CLI + custom HTTP), MinerU manager, and job progress fields."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import httpx
+import pytest
+
+from backend.core.db import HeronDB, reset_db_singleton
+from backend.core.jobs import JobRecord
+from backend.core.mineru_manager import MineruProcessManager
+from backend.core.ocr_providers import run_custom_http_ocr, run_local_cli_ocr, run_ocr_with_profile
+from backend.main import create_app
+from backend.modules.textbook.mapper import save_mapping
+from backend.modules.textbook.syllabus_library import (
+    bind_workspace,
+    compute_cross_book_coverage,
+    delete_library_syllabus,
+    load_library_syllabus,
+    migrate_legacy_workspace,
+    save_library_syllabus,
+)
+
+TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
+
+POINTS = [
+    {"code": "1", "title": "Algebra", "description": ""},
+    {"code": "1.1", "parent_code": "1", "title": "Proof", "description": "Proof by contradiction"},
+    {"code": "2.1", "title": "Sequences", "description": ""},
+    {"code": "3.1", "title": "Vectors", "description": ""},
+]
+
+
+def _fresh_db(name: str) -> HeronDB:
+    tmp = TMP_ROOT / name
+    if tmp.exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    db = HeronDB(db_path=tmp / "heron.db")
+    db.set_global_setting("data_root", str(tmp / "heron_data"))
+    reset_db_singleton(db)
+    return db
+
+
+def _make_ws(db: HeronDB, slug: str, title: str = "") -> dict:
+    ws_dir = db.get_data_root() / "workspaces" / "textbook" / slug
+    for sub in ("raw", "ocr", "parsed", "output"):
+        os.makedirs(ws_dir / sub, exist_ok=True)
+    return db.create_workspace("textbook", slug, title or slug, "AL-Mathematics", ws_dir, ws_dir / "output")
+
+
+@pytest.fixture(autouse=True)
+def _reset_singleton():
+    yield
+    reset_db_singleton(None)
+
+
+def test_ocr_profile_pool_crud_and_defaults() -> None:
+    db = _fresh_db("ocr_pool")
+    profiles = db.list_ocr_profiles()
+    assert len(profiles) == 1
+    seeded = profiles[0]
+    assert seeded["provider_type"] == "mineru_local" and seeded["is_default"] is True
+    assert seeded["config"]["port"] == 8765
+
+    created = db.create_ocr_profile(
+        {
+            "name": "My HTTP OCR",
+            "provider_type": "custom_http",
+            "config": {"endpoint_url": "http://x/ocr", "api_key": "sk-secret-123456789"},
+            "is_default": True,
+        }
+    )
+    assert db.get_default_ocr_profile()["id"] == created["id"]
+    assert db.get_ocr_profile(seeded["id"])["is_default"] is False
+
+    # Blank api_key on update keeps the stored secret
+    upd = db.update_ocr_profile(created["id"], {"config": {"endpoint_url": "http://y/ocr", "api_key": ""}})
+    assert upd["config"]["endpoint_url"] == "http://y/ocr"
+    assert upd["config"]["api_key"] == "sk-secret-123456789"
+    masked = [p for p in db.list_ocr_profiles(mask_keys=True) if p["id"] == created["id"]][0]
+    assert masked["config"]["api_key"] == "" and masked["api_key_masked"].startswith("sk-s")
+
+    # Deleting the default promotes another one
+    assert db.delete_ocr_profile(created["id"]) is True
+    assert db.get_default_ocr_profile()["id"] == seeded["id"]
+
+
+def test_legacy_mineru_settings_seed_default_profile() -> None:
+    tmp = TMP_ROOT / "ocr_legacy_seed"
+    if tmp.exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    # Pre-create legacy tool settings, then open DB afresh to trigger the seeding migration.
+    first = HeronDB(db_path=tmp / "heron.db")
+    with first.connect() as conn:
+        conn.execute("DELETE FROM ocr_profiles")
+    first.save_tool_settings("textbook", {"mineru_exe": "E:/m/mineru-kit.exe", "mineru_port": 9001, "mineru_tier": "basic"})
+    second = HeronDB(db_path=tmp / "heron.db")
+    cfg = second.get_default_ocr_profile()["config"]
+    assert cfg["exe"] == "E:/m/mineru-kit.exe" and cfg["port"] == 9001 and cfg["tier"] == "basic"
+
+
+def test_shared_syllabus_binding_and_cross_book_coverage() -> None:
+    db = _fresh_db("syllabus_lib")
+    syl = db.create_syllabus("Edexcel 9MA0", "AL-Mathematics")
+    save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "x.pdf", "done", db)
+    assert db.get_syllabus(syl["id"])["point_count"] == 4
+
+    ws1, ws2 = _make_ws(db, "pure-1"), _make_ws(db, "stats-1")
+    bind_workspace(ws1, syl["id"], db)
+    bind_workspace(ws2, syl["id"], db)
+
+    local = json.loads((Path(ws1["workspace_path"]) / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
+    assert local["syllabus_id"] == syl["id"]
+    assert local["points"][0]["id"] == f"sp-{ws1['id']}-1"  # workspace-scoped IDs stay compatible with mapper
+    assert {w["id"] for w in db.list_workspaces_by_syllabus(syl["id"])} == {ws1["id"], ws2["id"]}
+
+    # Book 1: coarse for 1.1 and 2.1 (ch 1, 2); Chapter 2 later refined with KP for 2.1
+    save_mapping(
+        Path(ws1["workspace_path"]),
+        {
+            "coarse_by_syllabus": {
+                "1.1": [{"chapter_no": "1", "section_label": "", "note": ""}],
+                "2.1": [{"chapter_no": "2", "section_label": "", "note": ""}],
+            },
+            "refined_by_chapter": {"2": {"alignments": [{"syllabus_code": "2.1", "kp_id": "k1"}], "beyond_syllabus": []}},
+        },
+    )
+    # Book 2: coarse for 1.1 only
+    save_mapping(
+        Path(ws2["workspace_path"]),
+        {"coarse_by_syllabus": {"1.1": [{"chapter_no": "4", "section_label": "", "note": ""}]}, "refined_by_chapter": {}},
+    )
+
+    cov = compute_cross_book_coverage(syl["id"], db)
+    by_code = {p["code"]: p for p in cov["points"]}
+    assert cov["total"] == 4 and cov["covered"] == 2 and cov["refined"] == 1 and cov["uncovered"] == 2
+    assert by_code["2.1"]["status"] == "refined" and by_code["2.1"]["covered_by"][0]["kp_count"] == 1
+    assert by_code["1.1"]["status"] == "coarse" and len(by_code["1.1"]["covered_by"]) == 2
+    assert by_code["3.1"]["status"] == "uncovered"
+
+    # Editing the library re-syncs every bound book
+    save_library_syllabus(syl["id"], "", "AL-Mathematics", POINTS + [{"code": "4.1", "title": "Calculus"}], None, "done", db)
+    for ws in (ws1, ws2):
+        pts = json.loads((Path(ws["workspace_path"]) / "parsed" / "syllabus.json").read_text(encoding="utf-8"))["points"]
+        assert len(pts) == 5
+
+    # Deleting the syllabus unbinds the books but keeps them intact
+    delete_library_syllabus(syl["id"], db)
+    assert db.get_syllabus(syl["id"]) is None
+    assert not (Path(ws1["workspace_path"]) / "parsed" / "syllabus.json").exists()
+    assert (db.get_workspace(ws1["id"])["meta"].get("syllabus_id") or "") == ""
+
+
+def test_legacy_workspace_syllabus_is_migrated_into_library() -> None:
+    db = _fresh_db("syllabus_legacy")
+    ws = _make_ws(db, "legacy-book")
+    (Path(ws["workspace_path"]) / "parsed" / "syllabus.json").write_text(
+        json.dumps({"syllabus_id": "syl-old", "syllabus_title": "Old Syl", "points": POINTS}), encoding="utf-8"
+    )
+    assert migrate_legacy_workspace(ws, db) is True
+    ws_after = db.get_workspace(ws["id"])
+    sid = ws_after["meta"]["syllabus_id"]
+    assert db.get_syllabus(sid)["title"] == "Old Syl"
+    assert len(load_library_syllabus(sid, db)["points"]) == 4
+    assert migrate_legacy_workspace(ws_after, db) is False  # idempotent
+
+
+def test_local_cli_ocr_adapter(tmp_path: Path) -> None:
+    script = tmp_path / "fake ocr.py"  # space in path exercises quoting
+    script.write_text(
+        "import sys, pathlib\n"
+        "src, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])\n"
+        "out.mkdir(parents=True, exist_ok=True)\n"
+        "(out / 'result.md').write_text('# Title\\n\\nHello ' + src.name, encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    src = tmp_path / "book.pdf"
+    src.write_bytes(b"%PDF-1.4")
+    profile = {
+        "provider_type": "local_cli",
+        "config": {"command": f'"{sys.executable}" {{input_script}} {{input}} {{output_dir}}'.replace(
+            "{input_script}", f'"{script}"'
+        )},
+    }
+    events: list[tuple] = []
+    md, meta = asyncio.run(
+        run_ocr_with_profile(profile, src, tmp_path / "out", 0, lambda m, p=None, s=None: events.append((m, p, s)))
+    )
+    assert "Hello book.pdf" in md and '<a id="p0001"></a>' in md
+    assert any(e[2] == "recognizing" for e in events)
+
+    bad = {"provider_type": "local_cli", "config": {"command": f'"{sys.executable}" -c "import sys; sys.exit(3)"'}}
+    with pytest.raises(RuntimeError, match="code 3"):
+        asyncio.run(run_local_cli_ocr(src, tmp_path / "out2", bad["config"]))
+
+
+def test_custom_http_ocr_adapter(tmp_path: Path) -> None:
+    received: dict = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", 0))
+            received["body_len"] = len(self.rfile.read(length))
+            received["auth"] = self.headers.get("Authorization")
+            payload = json.dumps({"pages": [{"markdown": "Page one"}, {"markdown": "Page two"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_a) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        src = tmp_path / "s.pdf"
+        src.write_bytes(b"%PDF-1.4 data")
+        cfg = {
+            "endpoint_url": f"http://127.0.0.1:{server.server_port}/ocr",
+            "api_key": "k-123",
+            "request_format": "multipart_pdf",
+        }
+        md, meta = asyncio.run(run_custom_http_ocr(src, tmp_path / "o", cfg, page_offset=0))
+        assert meta["page_count"] == 2 and "Page two" in md and '<a id="p0002"></a>' in md
+        assert received["auth"] == "Bearer k-123" and received["body_len"] > 10
+    finally:
+        server.shutdown()
+
+
+def test_mineru_manager_reuses_online_service_and_reports_missing_exe() -> None:
+    class Health(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            payload = b'{"status":"ok"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_a) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    mgr = MineruProcessManager()
+    try:
+        msgs: list[str] = []
+        mgr.ensure_running("does-not-matter.exe", "127.0.0.1", server.server_port, on_progress=lambda m, _f: msgs.append(m))
+        assert msgs and "online" in msgs[-1].lower()
+        assert mgr.status("127.0.0.1", server.server_port)["online"] is True
+    finally:
+        server.shutdown()
+
+    with pytest.raises(FileNotFoundError):
+        mgr.ensure_running("Z:/nope/mineru-kit.exe", "127.0.0.1", 59997, timeout_s=3)
+
+
+def test_job_record_exposes_stage_and_timestamps() -> None:
+    rec = JobRecord(id="j1", kind="k", workspace_id="w", title="t")
+    d = rec.to_dict()
+    assert {"stage", "started_at", "finished_at", "progress"} <= set(d)
+
+
+def test_http_api_ocr_pool_and_syllabus_library() -> None:
+    db = _fresh_db("api_lib")
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            r = await c.get("/api/global/ocr-profiles")
+            assert r.status_code == 200 and r.json()[0]["provider_type"] == "mineru_local"
+
+            r = await c.post(
+                "/api/global/ocr-profiles",
+                json={"name": "CLI", "provider_type": "local_cli", "config": {"command": "echo {input} {output_dir}"}},
+            )
+            assert r.status_code == 200
+            pid = r.json()["id"]
+            assert (await c.post("/api/global/ocr-profiles", json={"name": "bad", "provider_type": "nope"})).status_code == 400
+            assert (await c.post(f"/api/global/ocr-profiles/{pid}/test")).json()["ok"] in (True, False)
+            assert (await c.get(f"/api/global/ocr-profiles/{pid}/service")).status_code == 400  # not a MinerU profile
+
+            ws = (await c.post("/api/modules/textbook/workspaces", json={"title": "Pure 1", "subject": "AL-Mathematics"})).json()
+            syl = db.create_syllabus("Edexcel", "AL-Mathematics")
+            save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
+
+            r = await c.get("/api/modules/textbook/syllabi")
+            assert [s["id"] for s in r.json()] == [syl["id"]]
+
+            r = await c.post(f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind", json={"syllabus_id": syl["id"]})
+            assert r.json()["point_count"] == 4
+            detail = (await c.get(f"/api/modules/textbook/workspaces/{ws['id']}")).json()
+            assert detail["state"]["syllabus"]["syllabus_id"] == syl["id"]
+            assert len(detail["syllabus"]["points"]) == 4
+
+            r = await c.get(f"/api/modules/textbook/syllabi/{syl['id']}/coverage")
+            assert r.json()["total"] == 4 and r.json()["books"][0]["id"] == ws["id"]
+
+            r = await c.put(
+                f"/api/modules/textbook/syllabi/{syl['id']}",
+                json={"title": "Edexcel v2", "points": POINTS[:2]},
+            )
+            assert r.json()["title"] == "Edexcel v2" and len(r.json()["points"]) == 2
+
+            # Non-finished syllabi cannot be bound
+            pending = db.create_syllabus("Pending", "AL-Mathematics")
+            r = await c.post(f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind", json={"syllabus_id": pending["id"]})
+            assert r.status_code == 400
+
+            r = await c.post(f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind", json={"syllabus_id": ""})
+            assert r.json()["syllabus_id"] == ""
+            assert (await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")).json()["deleted"] is True
+            assert (await c.delete(f"/api/global/ocr-profiles/{pid}")).json()["deleted"] is True
+
+    asyncio.run(_run())

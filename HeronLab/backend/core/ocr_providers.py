@@ -4,17 +4,23 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import math
 import os
 import re
+import shlex
 import shutil
+import subprocess
 import time
+import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable
 
 from .llm_client import LLMClient
+from .mineru_manager import check_mineru_health, mineru_manager
 
 DONE_STATUSES = {"completed", "done", "succeeded"}
 BAD_STATUSES = {"failed", "error", "canceled", "cancelled"}
@@ -215,15 +221,11 @@ def render_middle_json_to_markdown(
     }
 
 
-def check_mineru_health(host: str, port: int, timeout_s: float = 3.0) -> dict[str, Any]:
-    base = f"http://{host}:{port}"
-    try:
-        req = urllib.request.Request(f"{base}/v1/health", method="GET")
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            payload = json.loads(resp.read().decode("utf-8") or "{}")
-        return {"online": True, "base_url": base, "detail": payload}
-    except Exception as exc:
-        return {"online": False, "base_url": base, "error": str(exc)}
+Report = Callable[..., None]  # report(message, progress=None, stage=None)
+
+
+def _noop_report(_m: str, progress: float | None = None, stage: str | None = None) -> None:
+    return None
 
 
 def _mineru_req(
@@ -254,25 +256,52 @@ def _mineru_req(
         return json.loads(payload.decode("utf-8")) if payload else {}
 
 
+def load_ocr_output_dir(out_dir: Path, page_offset: int = 0) -> tuple[str, dict[str, Any]]:
+    """Locate middle_json (preferred) or a Markdown file inside an OCR output directory."""
+    middle_candidates = list(out_dir.rglob("*middle*.json"))
+    if middle_candidates:
+        middle_data = json.loads(middle_candidates[0].read_text(encoding="utf-8"))
+        md_text, meta = render_middle_json_to_markdown(middle_data, page_offset=page_offset)
+        meta["middle_json_path"] = str(middle_candidates[0])
+        img_dirs = [p for p in out_dir.rglob("images") if p.is_dir()]
+        if img_dirs:
+            meta["images_dir"] = str(img_dirs[0])
+        return md_text, meta
+
+    md_candidates = list(out_dir.rglob("*.md"))
+    if md_candidates:
+        raw_md = md_candidates[0].read_text(encoding="utf-8")
+        meta: dict[str, Any] = {"page_count": 0, "source": "ocr_md"}
+        img_dirs = [p for p in out_dir.rglob("images") if p.is_dir()]
+        if img_dirs:
+            meta["images_dir"] = str(img_dirs[0])
+        return ensure_page_anchors(raw_md), meta
+
+    raise RuntimeError(f"OCR output in {out_dir} contained neither middle_json nor .md")
+
+
 async def run_mineru_local_ocr(
     pdf_path: Path,
     out_dir: Path,
+    exe: str = "",
     host: str = "127.0.0.1",
     port: int = 8765,
     tier: str = "standard",
     ocr_mode: str = "auto",
     page_range: str = "",
     page_offset: int = 0,
-    log: Callable[[str], None] = lambda _m: None,
+    report: Report = _noop_report,
 ) -> tuple[str, dict[str, Any]]:
-    """Call local mineru-kit api-server, extract zip, and render anchored Markdown."""
+    """Ensure the local mineru-kit api-server is running (auto-start), process the PDF, and render anchored Markdown."""
     base = f"http://{host}:{port}"
-    health = check_mineru_health(host, port)
-    if not health.get("online"):
-        raise RuntimeError(
-            f"Local MinerU service is unreachable at {base}. "
-            f"Please start mineru-kit api-server first (e.g. mineru-kit.exe api-server --host {host} --port {port} --tier {tier})."
-        )
+
+    def _ensure() -> None:
+        def _on(msg: str, frac: float) -> None:
+            report(f"[MinerU] {msg}", 0.02 + 0.18 * frac, "starting_service")
+
+        mineru_manager.ensure_running(exe, host, port, tier, on_progress=_on)
+
+    await asyncio.to_thread(_ensure)
 
     def _sync_call() -> Path:
         task = _mineru_req(
@@ -289,7 +318,7 @@ async def run_mineru_local_ocr(
         )
         task_id = task["task_id"]
         upload_url = task["files"][0]["upload"]["url"]
-        log(f"[MinerU] Created task {task_id} (tier={tier}, pages={page_range or 'all'})")
+        report(f"[MinerU] Created task {task_id} (tier={tier}, pages={page_range or 'all'})", 0.22, "uploading")
 
         _mineru_req(
             base,
@@ -298,10 +327,11 @@ async def run_mineru_local_ocr(
             data=pdf_path.read_bytes(),
             headers={"Content-Type": "application/octet-stream"},
         )
-        log(f"[MinerU] Uploaded {pdf_path.name} ({pdf_path.stat().st_size / 1e6:.2f} MB)")
+        report(f"[MinerU] Uploaded {pdf_path.name} ({pdf_path.stat().st_size / 1e6:.2f} MB)", 0.28, "recognizing")
 
         t0 = time.time()
         detail: dict[str, Any] = {}
+        last_bucket = -1
         while time.time() - t0 < 2400:
             detail = _mineru_req(base, "GET", f"/v1/tasks/{task_id}")
             files = detail.get("files") or []
@@ -311,40 +341,28 @@ async def run_mineru_local_ocr(
                 break
             if fst in BAD_STATUSES or st in BAD_STATUSES:
                 raise RuntimeError(f"MinerU task {task_id} failed: {json.dumps(detail)[:400]}")
+            elapsed = time.time() - t0
+            frac = 0.30 + 0.55 * (1 - math.exp(-elapsed / 150.0))
+            bucket = int(elapsed // 10)
+            if bucket != last_bucket:
+                last_bucket = bucket
+                report(f"[MinerU] Recognizing... {int(elapsed)}s elapsed (status: {fst or st or 'pending'})", frac, "recognizing")
             time.sleep(2.0)
 
         f0 = (detail.get("files") or [{}])[0]
         result_url = f0.get("result_url")
         if not result_url:
             raise RuntimeError(f"MinerU task {task_id} finished without result_url")
+        report("[MinerU] Downloading result package...", 0.88, "extracting")
         blob = _mineru_req(base, "GET", result_url, raw=True)
         os.makedirs(out_dir, exist_ok=True)
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
             zf.extractall(out_dir)
-        log(f"[MinerU] Extracted result to {out_dir}")
+        report(f"[MinerU] Extracted result to {out_dir}", 0.92, "extracting")
         return out_dir
 
     extracted_dir = await asyncio.to_thread(_sync_call)
-
-    # Locate middle_json.json (or middle.json)
-    middle_candidates = list(extracted_dir.rglob("*middle*.json"))
-    if middle_candidates:
-        middle_data = json.loads(middle_candidates[0].read_text(encoding="utf-8"))
-        md_text, meta = render_middle_json_to_markdown(middle_data, page_offset=page_offset)
-        meta["middle_json_path"] = str(middle_candidates[0])
-        # Copy images folder if present
-        img_dirs = [p for p in extracted_dir.rglob("images") if p.is_dir()]
-        if img_dirs:
-            meta["images_dir"] = str(img_dirs[0])
-        return md_text, meta
-
-    # Fallback: direct .md inside zip
-    md_candidates = list(extracted_dir.rglob("*.md"))
-    if md_candidates:
-        raw_md = md_candidates[0].read_text(encoding="utf-8")
-        return ensure_page_anchors(raw_md), {"page_count": 0, "source": "mineru_md"}
-
-    raise RuntimeError(f"MinerU output in {extracted_dir} contained neither middle_json nor .md")
+    return load_ocr_output_dir(extracted_dir, page_offset)
 
 
 async def run_vlm_ocr(
@@ -355,7 +373,7 @@ async def run_vlm_ocr(
     dpi: int = 180,
     page_offset: int = 0,
     max_pages: int | None = None,
-    log: Callable[[str], None] = lambda _m: None,
+    report: Report = _noop_report,
 ) -> tuple[str, dict[str, Any]]:
     """Render PDF pages with PyMuPDF and transcribe each page to Markdown + LaTeX via Vision LLM."""
     import pymupdf
@@ -363,7 +381,7 @@ async def run_vlm_ocr(
     os.makedirs(out_dir, exist_ok=True)
     doc = pymupdf.open(str(pdf_path))
     total = len(doc) if max_pages is None else min(len(doc), max_pages)
-    log(f"[VLM OCR] Rendering {total} pages at {dpi} DPI using profile {profile_id}")
+    report(f"[VLM OCR] Rendering {total} pages at {dpi} DPI", 0.05, "rendering")
 
     prompt = (
         "Transcribe this textbook/syllabus page accurately into clean Markdown with LaTeX math "
@@ -378,17 +396,30 @@ async def run_vlm_ocr(
         page_images.append((idx, pix.tobytes("png")))
     doc.close()
 
+    done_count = 0
+
     async def _ocr_one(idx: int, png_bytes: bytes) -> tuple[int, str]:
+        nonlocal done_count
         text = await llm_client.vision_ocr_page(profile_id, png_bytes, prompt)
-        log(f"[VLM OCR] Transcribed page {idx + 1}/{total}")
+        done_count += 1
+        report(
+            f"[VLM OCR] Transcribed page {done_count}/{total}",
+            0.10 + 0.80 * done_count / max(total, 1),
+            "recognizing",
+        )
         return idx, text.strip()
 
     results = await asyncio.gather(*(_ocr_one(idx, b) for idx, b in page_images))
     results.sort(key=lambda x: x[0])
+    return _assemble_pages([t for _, t in results], out_dir / "vlm_ocr.md", page_offset, "vlm_api")
 
+
+def _assemble_pages(
+    page_texts: list[str], md_path: Path, page_offset: int, source: str
+) -> tuple[str, dict[str, Any]]:
     chunks: list[str] = []
     page_meta: list[dict[str, Any]] = []
-    for idx, text in results:
+    for idx, text in enumerate(page_texts):
         pdf_page = idx + 1
         printed = pdf_page - page_offset
         tag_num = printed if printed > 0 else pdf_page
@@ -398,10 +429,285 @@ async def run_vlm_ocr(
             f"<!-- blk b{tag}-0 -->\n{text}"
         )
         page_meta.append({"pdf_page": pdf_page, "printed_page": printed, "anchor": f"p{tag}"})
-
     md_text = "\n\n".join(chunks) + "\n"
-    (out_dir / "vlm_ocr.md").write_text(md_text, encoding="utf-8")
-    return md_text, {"page_count": len(page_meta), "pages": page_meta, "source": "vlm_api"}
+    os.makedirs(md_path.parent, exist_ok=True)
+    md_path.write_text(md_text, encoding="utf-8")
+    return md_text, {"page_count": len(page_meta), "pages": page_meta, "source": source}
+
+
+def _multipart_body(fields: dict[str, str], file_field: str, file_name: str, file_bytes: bytes) -> tuple[bytes, str]:
+    boundary = f"----heron{uuid.uuid4().hex}"
+    parts: list[bytes] = []
+    for k, v in fields.items():
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8")
+        )
+    parts.append(
+        (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; filename="{file_name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode("utf-8")
+        + file_bytes
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def _extract_markdown_from_response(payload: Any) -> tuple[str, list[str]]:
+    """Return (markdown, per_page_texts) from a flexible OCR HTTP response."""
+    if isinstance(payload, str):
+        return payload, []
+    if isinstance(payload, list):
+        pages = [str(p.get("markdown") or p.get("text") or p) if isinstance(p, dict) else str(p) for p in payload]
+        return "", pages
+    if isinstance(payload, dict):
+        pages_raw = payload.get("pages")
+        if isinstance(pages_raw, list) and pages_raw:
+            return _extract_markdown_from_response(pages_raw)
+        for key in ("markdown", "md", "text", "content", "result", "data", "output"):
+            if key in payload and payload[key]:
+                return _extract_markdown_from_response(payload[key])
+    return "", []
+
+
+async def run_custom_http_ocr(
+    src_path: Path,
+    out_dir: Path,
+    config: dict[str, Any],
+    page_offset: int = 0,
+    report: Report = _noop_report,
+) -> tuple[str, dict[str, Any]]:
+    """Generic HTTP OCR adapter: multipart PDF upload, JSON base64, or OpenAI-style per-page images."""
+    import base64
+
+    endpoint = str(config.get("endpoint_url") or "").strip()
+    if not endpoint:
+        raise ValueError("Custom HTTP OCR profile has no endpoint_url.")
+    fmt = str(config.get("request_format") or "multipart_pdf")
+    api_key = str(config.get("api_key") or "").strip()
+    model = str(config.get("model") or "").strip()
+    timeout = int(config.get("timeout") or 600)
+    headers = {"User-Agent": "heron-ocr/1"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    os.makedirs(out_dir, exist_ok=True)
+
+    def _post(body: bytes, content_type: str) -> Any:
+        req = urllib.request.Request(
+            endpoint, data=body, headers={**headers, "Content-Type": content_type}, method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", errors="replace")
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
+
+    def _run() -> tuple[str, dict[str, Any]]:
+        if fmt == "openai_ocr":
+            import pymupdf
+
+            doc = pymupdf.open(str(src_path))
+            total = len(doc)
+            texts: list[str] = []
+            for idx in range(total):
+                png = doc[idx].get_pixmap(dpi=int(config.get("dpi") or 150)).tobytes("png")
+                b64 = base64.b64encode(png).decode("ascii")
+                body = json.dumps(
+                    {
+                        "model": model,
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "Transcribe this page to Markdown with LaTeX math."},
+                                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                                ],
+                            }
+                        ],
+                    }
+                ).encode("utf-8")
+                resp = _post(body, "application/json")
+                try:
+                    texts.append(str(resp["choices"][0]["message"]["content"]).strip())
+                except Exception:
+                    texts.append(_extract_markdown_from_response(resp)[0])
+                report(
+                    f"[HTTP OCR] Transcribed page {idx + 1}/{total}",
+                    0.10 + 0.80 * (idx + 1) / max(total, 1),
+                    "recognizing",
+                )
+            doc.close()
+            return _assemble_pages(texts, out_dir / "http_ocr.md", page_offset, "custom_http")
+
+        report(f"[HTTP OCR] Sending {src_path.name} to {endpoint}", 0.15, "uploading")
+        data = src_path.read_bytes()
+        if fmt == "json_base64":
+            body = json.dumps(
+                {"model": model, "file_name": src_path.name, "file_base64": base64.b64encode(data).decode("ascii")}
+            ).encode("utf-8")
+            resp = _post(body, "application/json")
+        else:
+            fields = {"model": model} if model else {}
+            body, ctype = _multipart_body(fields, "file", src_path.name, data)
+            resp = _post(body, ctype)
+        report("[HTTP OCR] Response received, assembling Markdown...", 0.85, "extracting")
+        md, pages = _extract_markdown_from_response(resp)
+        if pages:
+            return _assemble_pages(pages, out_dir / "http_ocr.md", page_offset, "custom_http")
+        if not md.strip():
+            raise RuntimeError("Custom HTTP OCR returned no recognizable Markdown/text content.")
+        md = ensure_page_anchors(md)
+        (out_dir / "http_ocr.md").write_text(md, encoding="utf-8")
+        return md, {"page_count": 0, "source": "custom_http"}
+
+    return await asyncio.to_thread(_run)
+
+
+def _fill_cli_template(template: str, mapping: dict[str, str]) -> str:
+    cmd = template
+    for key, value in mapping.items():
+        quoted = subprocess.list2cmdline([value])
+        for q in ('"', "'"):
+            cmd = cmd.replace(f"{q}{{{key}}}{q}", quoted)
+        cmd = cmd.replace(f"{{{key}}}", quoted)
+    return cmd
+
+
+async def run_local_cli_ocr(
+    src_path: Path,
+    out_dir: Path,
+    config: dict[str, Any],
+    page_offset: int = 0,
+    report: Report = _noop_report,
+) -> tuple[str, dict[str, Any]]:
+    """Run a user-defined CLI command template ({input}, {output_dir}) and import its middle_json/Markdown output."""
+    template = str(config.get("command") or "").strip()
+    if not template:
+        raise ValueError("Local CLI OCR profile has no command template.")
+    timeout = int(config.get("timeout") or 3600)
+    os.makedirs(out_dir, exist_ok=True)
+    cmd = _fill_cli_template(template, {"input": str(src_path), "output_dir": str(out_dir)})
+    report(f"[CLI OCR] Running: {cmd}", 0.10, "recognizing")
+
+    def _run() -> None:
+        proc = subprocess.run(
+            cmd,
+            shell=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+        )
+        if proc.returncode != 0:
+            tail = (proc.stderr or proc.stdout or "")[-400:]
+            raise RuntimeError(f"CLI OCR exited with code {proc.returncode}: {tail}")
+
+    await asyncio.to_thread(_run)
+    report("[CLI OCR] Command finished, importing output...", 0.90, "extracting")
+    return load_ocr_output_dir(out_dir, page_offset)
+
+
+async def run_ocr_with_profile(
+    profile: dict[str, Any],
+    src_path: Path,
+    out_dir: Path,
+    page_offset: int = 0,
+    report: Report = _noop_report,
+) -> tuple[str, dict[str, Any]]:
+    """Unified OCR entrypoint: import existing .md/.json directly, otherwise dispatch by provider_type."""
+    if src_path.suffix.lower() in (".md", ".txt", ".json"):
+        report(f"Importing existing source {src_path.name}...", 0.35, "importing")
+        return import_existing_source(src_path, out_dir, page_offset=page_offset)
+
+    ptype = profile.get("provider_type")
+    cfg = profile.get("config") or {}
+    if ptype == "mineru_local":
+        return await run_mineru_local_ocr(
+            pdf_path=src_path,
+            out_dir=out_dir,
+            exe=str(cfg.get("exe") or ""),
+            host=str(cfg.get("host") or "127.0.0.1"),
+            port=int(cfg.get("port") or 8765),
+            tier=str(cfg.get("tier") or "standard"),
+            ocr_mode=str(cfg.get("ocr_mode") or "auto"),
+            page_offset=page_offset,
+            report=report,
+        )
+    if ptype == "vlm_api":
+        llm_pid = str(cfg.get("llm_profile_id") or "").strip()
+        if not llm_pid:
+            raise ValueError("VLM OCR profile has no vision LLM profile bound.")
+        return await run_vlm_ocr(
+            pdf_path=src_path,
+            out_dir=out_dir,
+            llm_client=LLMClient(),
+            profile_id=llm_pid,
+            dpi=int(cfg.get("dpi") or 180),
+            page_offset=page_offset,
+            report=report,
+        )
+    if ptype == "custom_http":
+        return await run_custom_http_ocr(src_path, out_dir, cfg, page_offset, report)
+    if ptype == "local_cli":
+        return await run_local_cli_ocr(src_path, out_dir, cfg, page_offset, report)
+    raise ValueError(f"Unsupported OCR provider type: {ptype}")
+
+
+async def test_ocr_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    """Lightweight connectivity/config check per adapter type."""
+    ptype = profile.get("provider_type")
+    cfg = profile.get("config") or {}
+    try:
+        if ptype == "mineru_local":
+            health = await asyncio.to_thread(
+                check_mineru_health, str(cfg.get("host") or "127.0.0.1"), int(cfg.get("port") or 8765)
+            )
+            exe = str(cfg.get("exe") or "")
+            exe_ok = bool(exe) and Path(exe).exists()
+            return {
+                "ok": bool(health.get("online")) or exe_ok,
+                "online": bool(health.get("online")),
+                "exe_found": exe_ok,
+                "detail": (
+                    "Service online."
+                    if health.get("online")
+                    else ("Service offline, executable found (auto-start available)." if exe_ok else "Service offline and executable not found.")
+                ),
+            }
+        if ptype == "vlm_api":
+            pid = str(cfg.get("llm_profile_id") or "")
+            if not pid:
+                return {"ok": False, "detail": "No vision LLM profile bound."}
+            res = await LLMClient().test_profile(pid)
+            return {"ok": bool(res.get("ok")), "detail": res.get("reply") or res.get("error") or ""}
+        if ptype == "custom_http":
+            endpoint = str(cfg.get("endpoint_url") or "").strip()
+            if not endpoint.startswith(("http://", "https://")):
+                return {"ok": False, "detail": "endpoint_url must start with http(s)://"}
+
+            def _probe() -> str:
+                req = urllib.request.Request(endpoint, method="OPTIONS", headers={"User-Agent": "heron-ocr/1"})
+                try:
+                    with urllib.request.urlopen(req, timeout=6) as r:
+                        return f"HTTP {r.status}"
+                except urllib.error.HTTPError as exc:  # reachable server, even if method not allowed
+                    return f"HTTP {exc.code}"
+
+            return {"ok": True, "detail": await asyncio.to_thread(_probe)}
+        if ptype == "local_cli":
+            cmd = str(cfg.get("command") or "").strip()
+            if not cmd:
+                return {"ok": False, "detail": "Command template is empty."}
+            first = shlex.split(cmd, posix=False)[0].strip('"') if cmd else ""
+            found = bool(first) and (Path(first).exists() or shutil.which(first) is not None)
+            return {"ok": found, "detail": f"Executable '{first}' {'found' if found else 'not found'}."}
+        return {"ok": False, "detail": f"Unsupported provider type: {ptype}"}
+    except Exception as exc:
+        return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
 
 
 def import_existing_source(

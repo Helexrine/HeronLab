@@ -22,6 +22,9 @@ class JobRecord:
     status: str = "queued"  # queued | running | done | failed
     progress: float = 0.0
     message: str = ""
+    stage: str = ""
+    started_at: str = ""
+    finished_at: str = ""
     logs: list[str] = field(default_factory=list)
     result: dict[str, Any] | None = None
     error: str | None = None
@@ -37,6 +40,9 @@ class JobRecord:
             "status": self.status,
             "progress": round(self.progress, 3),
             "message": self.message,
+            "stage": self.stage,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
             "logs": self.logs[-100:],
             "result": self.result,
             "error": self.error,
@@ -63,7 +69,8 @@ class JobManager:
 
         async def _runner() -> None:
             rec.status = "running"
-            rec.updated_at = _now()
+            rec.started_at = _now()
+            rec.updated_at = rec.started_at
             rec.logs.append(f"[{_now()}] Started: {title}")
             try:
                 res = await coro_factory(rec)
@@ -79,14 +86,23 @@ class JobManager:
                 rec.logs.append(f"[{_now()}] ERROR: {rec.error}")
                 rec.logs.append(traceback.format_exc()[-800:])
             finally:
-                rec.updated_at = _now()
+                rec.finished_at = _now()
+                rec.updated_at = rec.finished_at
 
         self._tasks[job_id] = asyncio.create_task(_runner())
         return rec
 
-    def log(self, rec: JobRecord, text: str, progress: float | None = None) -> None:
+    def log(
+        self,
+        rec: JobRecord,
+        text: str,
+        progress: float | None = None,
+        stage: str | None = None,
+    ) -> None:
         rec.logs.append(f"[{_now()}] {text}")
         rec.message = text
+        if stage is not None:
+            rec.stage = stage
         if progress is not None:
             rec.progress = max(0.0, min(1.0, progress))
         rec.updated_at = _now()

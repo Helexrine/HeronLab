@@ -36,6 +36,27 @@ CREATE TABLE IF NOT EXISTS llm_profiles (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ocr_profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    provider_type TEXT NOT NULL,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    is_default INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS syllabi (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    source_file TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    point_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tool_settings (
     module_id TEXT PRIMARY KEY,
     settings_json TEXT NOT NULL,
@@ -140,6 +161,7 @@ class HeronDB:
                     "INSERT OR IGNORE INTO global_settings (key, value, updated_at) VALUES (?, ?, ?)",
                     (k, v, now),
                 )
+        self.ensure_default_ocr_profile()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -290,6 +312,174 @@ class HeronDB:
         with self.connect() as conn:
             cur = conn.execute("DELETE FROM llm_profiles WHERE id = ?", (profile_id,))
             return cur.rowcount > 0
+
+    # ---- OCR Profiles ----
+    @staticmethod
+    def _ocr_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        try:
+            item["config"] = json.loads(item.pop("config_json") or "{}")
+        except json.JSONDecodeError:
+            item["config"] = {}
+        item["is_default"] = bool(item["is_default"])
+        return item
+
+    def ensure_default_ocr_profile(self) -> None:
+        """Seed a default Local MinerU profile (migrating legacy textbook tool settings) when the pool is empty."""
+        with self.connect() as conn:
+            count = conn.execute("SELECT COUNT(*) FROM ocr_profiles").fetchone()[0]
+            if count:
+                return
+            legacy: dict[str, Any] = {}
+            row = conn.execute(
+                "SELECT settings_json FROM tool_settings WHERE module_id = 'textbook'"
+            ).fetchone()
+            if row:
+                try:
+                    legacy = json.loads(row["settings_json"]) or {}
+                except json.JSONDecodeError:
+                    legacy = {}
+            cfg = {
+                "exe": legacy.get("mineru_exe") or "D:/mineru/venv/Scripts/mineru-kit.exe",
+                "host": legacy.get("mineru_host") or "127.0.0.1",
+                "port": int(legacy.get("mineru_port") or 8765),
+                "tier": legacy.get("mineru_tier") or "standard",
+                "ocr_mode": legacy.get("mineru_ocr_mode") or "auto",
+            }
+            now = utc_now()
+            conn.execute(
+                "INSERT INTO ocr_profiles (id, name, provider_type, config_json, is_default, created_at, updated_at) "
+                "VALUES (?, ?, 'mineru_local', ?, 1, ?, ?)",
+                ("ocr-mineru-local", "Local MinerU", json.dumps(cfg, ensure_ascii=False), now, now),
+            )
+
+    def list_ocr_profiles(self, mask_keys: bool = False) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM ocr_profiles ORDER BY created_at ASC").fetchall()
+        items = [self._ocr_row(r) for r in rows]
+        if mask_keys:
+            for it in items:
+                key = str(it["config"].get("api_key") or "")
+                if key:
+                    it["config"] = {**it["config"], "api_key": ""}
+                    it["api_key_masked"] = key[:4] + "…" + key[-4:] if len(key) > 10 else "****"
+        return items
+
+    def get_ocr_profile(self, profile_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM ocr_profiles WHERE id = ?", (profile_id,)).fetchone()
+        return self._ocr_row(row) if row else None
+
+    def get_default_ocr_profile(self) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM ocr_profiles ORDER BY is_default DESC, created_at ASC LIMIT 1"
+            ).fetchone()
+        return self._ocr_row(row) if row else None
+
+    def create_ocr_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        pid = data.get("id") or f"ocr-{uuid.uuid4().hex[:8]}"
+        now = utc_now()
+        with self.connect() as conn:
+            if data.get("is_default"):
+                conn.execute("UPDATE ocr_profiles SET is_default = 0")
+            conn.execute(
+                "INSERT INTO ocr_profiles (id, name, provider_type, config_json, is_default, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    pid,
+                    str(data["name"]).strip(),
+                    str(data["provider_type"]).strip(),
+                    json.dumps(data.get("config") or {}, ensure_ascii=False),
+                    1 if data.get("is_default") else 0,
+                    now,
+                    now,
+                ),
+            )
+        return self.get_ocr_profile(pid) or {}
+
+    def update_ocr_profile(self, profile_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
+        existing = self.get_ocr_profile(profile_id)
+        if not existing:
+            return None
+        config = dict(existing["config"])
+        incoming = dict(data.get("config") or {})
+        if not incoming.get("api_key"):
+            incoming.pop("api_key", None)  # keep stored secret when left blank
+        config.update(incoming)
+        with self.connect() as conn:
+            if data.get("is_default"):
+                conn.execute("UPDATE ocr_profiles SET is_default = 0")
+            conn.execute(
+                "UPDATE ocr_profiles SET name=?, provider_type=?, config_json=?, is_default=?, updated_at=? WHERE id=?",
+                (
+                    str(data.get("name") or existing["name"]).strip(),
+                    str(data.get("provider_type") or existing["provider_type"]).strip(),
+                    json.dumps(config, ensure_ascii=False),
+                    1 if data.get("is_default", existing["is_default"]) else 0,
+                    utc_now(),
+                    profile_id,
+                ),
+            )
+        return self.get_ocr_profile(profile_id)
+
+    def delete_ocr_profile(self, profile_id: str) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM ocr_profiles WHERE id = ?", (profile_id,))
+            deleted = cur.rowcount > 0
+            has_default = conn.execute("SELECT COUNT(*) FROM ocr_profiles WHERE is_default = 1").fetchone()[0]
+            if deleted and not has_default:
+                conn.execute(
+                    "UPDATE ocr_profiles SET is_default = 1 WHERE id = (SELECT id FROM ocr_profiles ORDER BY created_at ASC LIMIT 1)"
+                )
+            return deleted
+
+    # ---- Syllabus Library ----
+    def create_syllabus(self, title: str, subject: str, source_file: str = "", status: str = "pending") -> dict[str, Any]:
+        sid = f"syl-{uuid.uuid4().hex[:8]}"
+        now = utc_now()
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO syllabi (id, title, subject, source_file, status, point_count, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+                (sid, title.strip(), subject.strip(), source_file, status, now, now),
+            )
+        return self.get_syllabus(sid) or {}
+
+    def get_syllabus(self, syllabus_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM syllabi WHERE id = ?", (syllabus_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_syllabi(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM syllabi ORDER BY updated_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def update_syllabus(self, syllabus_id: str, **fields: Any) -> dict[str, Any] | None:
+        allowed = {"title", "subject", "source_file", "status", "point_count"}
+        sets = {k: v for k, v in fields.items() if k in allowed and v is not None}
+        if not sets:
+            return self.get_syllabus(syllabus_id)
+        cols = ", ".join(f"{k}=?" for k in sets)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE syllabi SET {cols}, updated_at=? WHERE id=?",
+                (*sets.values(), utc_now(), syllabus_id),
+            )
+        return self.get_syllabus(syllabus_id)
+
+    def delete_syllabus(self, syllabus_id: str) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM syllabi WHERE id = ?", (syllabus_id,))
+            return cur.rowcount > 0
+
+    def list_workspaces_by_syllabus(self, syllabus_id: str) -> list[dict[str, Any]]:
+        return [
+            w
+            for w in self.list_workspaces(module_type="textbook")
+            if (w.get("meta") or {}).get("syllabus_id") == syllabus_id
+        ]
 
     # ---- Workspaces ----
     def create_workspace(

@@ -15,13 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
-from backend.core.llm_client import LLMClient
-from backend.core.ocr_providers import (
-    check_mineru_health,
-    import_existing_source,
-    run_mineru_local_ocr,
-    run_vlm_ocr,
-)
+from backend.core.ocr_providers import run_ocr_with_profile
 from backend.core.vault_publisher import build_obsidian_uri
 from backend.modules.textbook.book_ingestor import (
     extract_toc_from_pdf_bookmarks,
@@ -42,11 +36,17 @@ from backend.modules.textbook.settings import (
     save_textbook_settings,
 )
 from backend.modules.textbook.state import load_state, save_state
-from backend.modules.textbook.syllabus_parser import (
-    load_syllabus,
-    parse_syllabus_markdown,
-    save_syllabus_manual,
+from backend.modules.textbook.syllabus_library import (
+    bind_workspace,
+    compute_cross_book_coverage,
+    delete_library_syllabus,
+    load_library_syllabus,
+    migrate_all_legacy,
+    migrate_legacy_workspace,
+    save_library_syllabus,
+    syllabus_dir,
 )
+from backend.modules.textbook.syllabus_parser import extract_syllabus_points, load_syllabus
 
 router = APIRouter(prefix="/api/modules/textbook", tags=["textbook"])
 
@@ -72,12 +72,6 @@ def api_get_settings() -> dict[str, Any]:
 @router.put("/settings")
 def api_update_settings(payload: dict[str, Any]) -> dict[str, Any]:
     return save_textbook_settings(payload)
-
-
-@router.get("/mineru-health")
-def api_mineru_health() -> dict[str, Any]:
-    cfg = get_textbook_settings()
-    return check_mineru_health(str(cfg["mineru_host"]), int(cfg["mineru_port"]))
 
 
 @router.get("/presets")
@@ -139,6 +133,8 @@ def api_create_workspace(payload: WorkspaceCreate) -> dict[str, Any]:
 @router.get("/workspaces/{workspace_id}")
 def api_get_workspace_detail(workspace_id: str) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
+    if migrate_legacy_workspace(ws):
+        ws = _require_workspace(workspace_id)
     ws_dir = Path(ws["workspace_path"])
     state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
     syllabus = load_syllabus(ws_dir)
@@ -169,115 +165,246 @@ def api_delete_workspace(workspace_id: str) -> dict[str, bool]:
     return {"deleted": True}
 
 
-# ---- Step A: Syllabus Ingestion ----
+# ---- Step A: Syllabus Library & Binding ----
 class LocalImportPayload(BaseModel):
     file_path: str = Field(..., min_length=1)
     page_offset: int = 0
+    ocr_profile_id: str = ""
 
 
-async def _ocr_any_file(
+class SyllabusImportPayload(BaseModel):
+    file_path: str = Field(..., min_length=1)
+    title: str = ""
+    subject: str = ""
+    ocr_profile_id: str = ""
+    bind_workspace_id: str = ""
+
+
+class SyllabusBindPayload(BaseModel):
+    syllabus_id: str = ""
+
+
+class SyllabusLibraryUpdate(BaseModel):
+    title: str = ""
+    subject: str = ""
+    points: list[dict[str, Any]]
+
+
+def _reporter(job: JobRecord):
+    def _report(msg: str, progress: float | None = None, stage: str | None = None) -> None:
+        job_manager.log(job, msg, progress, stage)
+
+    return _report
+
+
+def _resolve_ocr_profile(ocr_profile_id: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    db = get_db()
+    explicit = (ocr_profile_id or "").strip()
+    if explicit:
+        prof = db.get_ocr_profile(explicit)
+        if not prof:
+            raise HTTPException(status_code=400, detail=f"OCR model '{explicit}' not found.")
+        return prof
+    for pid in (str(cfg.get("default_ocr_profile_id") or "").strip(),):
+        if pid:
+            prof = db.get_ocr_profile(pid)
+            if prof:
+                return prof
+    prof = db.get_default_ocr_profile()
+    if not prof:
+        raise HTTPException(
+            status_code=400, detail="No OCR model configured. Add one in Settings \u2192 OCR Models first."
+        )
+    return prof
+
+
+def _require_syllabus(syllabus_id: str) -> dict[str, Any]:
+    row = get_db().get_syllabus(syllabus_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Syllabus not found")
+    return row
+
+
+def _syllabus_summary(row: dict[str, Any]) -> dict[str, Any]:
+    books = get_db().list_workspaces_by_syllabus(row["id"])
+    return {**row, "books": [{"id": b["id"], "title": b["title"], "slug": b["slug"]} for b in books]}
+
+
+def _submit_syllabus_job(
+    row: dict[str, Any],
     src_path: Path,
-    ocr_dir: Path,
-    cfg: dict[str, Any],
-    page_offset: int,
-    job: JobRecord,
-) -> tuple[str, dict[str, Any]]:
-    ext = src_path.suffix.lower()
-    if ext in (".md", ".txt", ".json"):
-        job_manager.log(job, f"Importing existing source {src_path.name}...", 0.35)
-        return import_existing_source(src_path, ocr_dir, page_offset=page_offset)
-
-    provider = cfg.get("ocr_provider", "mineru_local")
-    if provider == "mineru_local":
-        return await run_mineru_local_ocr(
-            pdf_path=src_path,
-            out_dir=ocr_dir,
-            host=str(cfg["mineru_host"]),
-            port=int(cfg["mineru_port"]),
-            tier=str(cfg.get("mineru_tier", "standard")),
-            ocr_mode=str(cfg.get("mineru_ocr_mode", "auto")),
-            page_offset=page_offset,
-            log=lambda m: job_manager.log(job, m),
-        )
-    if provider == "vlm_api":
-        vlm_pid = str(cfg.get("vlm_profile_id") or "").strip()
-        if not vlm_pid:
-            raise ValueError("VLM OCR selected, but no Vision LLM profile is bound in Textbook Tool Settings.")
-        return await run_vlm_ocr(
-            pdf_path=src_path,
-            out_dir=ocr_dir,
-            llm_client=LLMClient(),
-            profile_id=vlm_pid,
-            dpi=int(cfg.get("vlm_dpi") or 180),
-            page_offset=page_offset,
-            log=lambda m: job_manager.log(job, m),
-        )
-    raise ValueError(
-        f"OCR provider is set to '{provider}', which requires importing an existing .md or middle_json.json file."
-    )
-
-
-@router.post("/workspaces/{workspace_id}/syllabus/upload")
-async def api_upload_syllabus(
-    workspace_id: str,
-    file: UploadFile = File(...),
+    ocr_profile: dict[str, Any],
+    bind_ws: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    ws = _require_workspace(workspace_id)
-    ws_dir = Path(ws["workspace_path"])
-    raw_dest = ws_dir / "raw" / f"syllabus_{Path(file.filename or 'syllabus.pdf').name}"
-    os.makedirs(raw_dest.parent, exist_ok=True)
-    with raw_dest.open("wb") as f:
-        shutil.copyfileobj(file.file, f)
-    return _submit_syllabus_job(ws, raw_dest)
-
-
-@router.post("/workspaces/{workspace_id}/syllabus/import-local")
-async def api_import_local_syllabus(
-    workspace_id: str,
-    payload: LocalImportPayload,
-) -> dict[str, Any]:
-    ws = _require_workspace(workspace_id)
-    src = Path(payload.file_path.strip())
-    if not src.exists():
-        raise HTTPException(status_code=400, detail=f"File not found: {src}")
-    return _submit_syllabus_job(ws, src)
-
-
-def _submit_syllabus_job(ws: dict[str, Any], src_path: Path) -> dict[str, Any]:
     cfg = get_textbook_settings()
     toc_pid = str(cfg.get("toc_profile_id") or "").strip()
     if not toc_pid:
+        get_db().delete_syllabus(row["id"])
         raise HTTPException(
             status_code=400,
             detail="Please bind a 'TOC & Syllabus Extraction' LLM profile in Textbook Tool Settings first.",
         )
+    sid = row["id"]
 
     async def _run(job: JobRecord) -> dict[str, Any]:
-        ws_dir = Path(ws["workspace_path"])
-        ocr_dir = ws_dir / "ocr" / "syllabus"
-        md_text, _meta = await _ocr_any_file(src_path, ocr_dir, cfg, page_offset=0, job=job)
-        (ws_dir / "parsed" / "syllabus_raw.md").write_text(md_text, encoding="utf-8")
+        report = _reporter(job)
+        db = get_db()
+        try:
+            sdir = syllabus_dir(sid, db)
+            report(f"Digitizing syllabus with {ocr_profile['name']}...", 0.01, "preparing")
+            md_text, _meta = await run_ocr_with_profile(ocr_profile, src_path, sdir / "ocr", 0, report)
+            (sdir / "raw.md").write_text(md_text, encoding="utf-8")
 
-        job_manager.log(job, "Extracting structured syllabus specification points via LLM...", 0.6)
-        result = await parse_syllabus_markdown(
-            workspace_id=ws["id"],
-            workspace_dir=ws_dir,
-            subject=ws["subject"],
-            syllabus_md=md_text,
-            profile_id=toc_pid,
+            report("Extracting structured syllabus points via LLM...", 0.93, "parsing_syllabus")
+            found_title, points = await extract_syllabus_points(md_text, row["subject"], toc_pid)
+            result = save_library_syllabus(
+                sid, row["title"] or found_title, row["subject"], points, str(src_path), "done", db
+            )
+            if bind_ws:
+                report("Binding syllabus to the textbook...", 0.98, "binding")
+                bind_workspace(bind_ws, sid, db)
+            return {"syllabus_id": sid, "point_count": len(result["points"]), "syllabus_title": result["syllabus_title"]}
+        except Exception:
+            get_db().update_syllabus(sid, status="failed")
+            raise
+
+    job = job_manager.submit(
+        "syllabus_ingest", bind_ws["id"] if bind_ws else "", f"Digitize Syllabus ({src_path.name})", _run
+    )
+    return {"syllabus": get_db().get_syllabus(sid), "job": job.to_dict()}
+
+
+def _start_syllabus_from_path(
+    src_path: Path,
+    title: str,
+    subject: str,
+    ocr_profile_id: str,
+    bind_workspace_id: str,
+    row: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    cfg = get_textbook_settings()
+    ocr_profile = _resolve_ocr_profile(ocr_profile_id, cfg)
+    bind_ws = _require_workspace(bind_workspace_id) if bind_workspace_id else None
+    final_subject = (subject or (bind_ws["subject"] if bind_ws else "")).strip()
+    if not final_subject:
+        raise HTTPException(status_code=400, detail="Subject is required.")
+    if row is None:
+        row = get_db().create_syllabus(
+            title=(title or src_path.stem).strip(), subject=final_subject, source_file=str(src_path)
         )
-        state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
-        state["syllabus"] = {
-            "status": "done",
-            "source_file": str(src_path),
-            "point_count": len(result["points"]),
-            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        }
-        save_state(ws_dir, state)
-        return {"point_count": len(result["points"]), "syllabus_title": result["syllabus_title"]}
+    return _submit_syllabus_job(row, src_path, ocr_profile, bind_ws)
 
-    job = job_manager.submit("syllabus_ingest", ws["id"], f"Ingest Syllabus ({src_path.name})", _run)
-    return job.to_dict()
+
+@router.get("/syllabi")
+def api_list_syllabi() -> list[dict[str, Any]]:
+    migrate_all_legacy()
+    return [_syllabus_summary(r) for r in get_db().list_syllabi()]
+
+
+@router.post("/syllabi/upload")
+async def api_upload_syllabus_to_library(
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    subject: str = Form(""),
+    ocr_profile_id: str = Form(""),
+    bind_workspace_id: str = Form(""),
+) -> dict[str, Any]:
+    cfg = get_textbook_settings()
+    _resolve_ocr_profile(ocr_profile_id, cfg)  # fail fast before touching disk
+    bind_ws = _require_workspace(bind_workspace_id) if bind_workspace_id else None
+    final_subject = (subject or (bind_ws["subject"] if bind_ws else "")).strip()
+    if not final_subject:
+        raise HTTPException(status_code=400, detail="Subject is required.")
+    fname = Path(file.filename or "syllabus.pdf").name
+    row = get_db().create_syllabus(title=(title or Path(fname).stem).strip(), subject=final_subject)
+    raw_dest = syllabus_dir(row["id"]) / "raw" / fname
+    os.makedirs(raw_dest.parent, exist_ok=True)
+    with raw_dest.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+    get_db().update_syllabus(row["id"], source_file=str(raw_dest))
+    return _start_syllabus_from_path(raw_dest, title, final_subject, ocr_profile_id, bind_workspace_id, row=row)
+
+
+@router.post("/syllabi/import-local")
+async def api_import_local_syllabus_to_library(payload: SyllabusImportPayload) -> dict[str, Any]:
+    src = Path(payload.file_path.strip().strip('"'))
+    if not src.exists():
+        raise HTTPException(status_code=400, detail=f"File not found: {src}")
+    return _start_syllabus_from_path(
+        src, payload.title, payload.subject, payload.ocr_profile_id, payload.bind_workspace_id
+    )
+
+
+@router.get("/syllabi/{syllabus_id}")
+def api_get_syllabus(syllabus_id: str) -> dict[str, Any]:
+    row = _require_syllabus(syllabus_id)
+    library = load_library_syllabus(syllabus_id) or {"points": []}
+    return {**_syllabus_summary(row), "points": library.get("points") or []}
+
+
+@router.put("/syllabi/{syllabus_id}")
+def api_update_syllabus(syllabus_id: str, payload: SyllabusLibraryUpdate) -> dict[str, Any]:
+    row = _require_syllabus(syllabus_id)
+    save_library_syllabus(
+        syllabus_id,
+        payload.title or row["title"],
+        payload.subject or row["subject"],
+        payload.points,
+        None,
+        "done",
+    )
+    return api_get_syllabus(syllabus_id)
+
+
+@router.delete("/syllabi/{syllabus_id}")
+def api_delete_syllabus(syllabus_id: str) -> dict[str, bool]:
+    _require_syllabus(syllabus_id)
+    delete_library_syllabus(syllabus_id)
+    return {"deleted": True}
+
+
+@router.get("/syllabi/{syllabus_id}/coverage")
+def api_syllabus_coverage(syllabus_id: str) -> dict[str, Any]:
+    _require_syllabus(syllabus_id)
+    return compute_cross_book_coverage(syllabus_id)
+
+
+@router.post("/workspaces/{workspace_id}/syllabus/bind")
+def api_bind_syllabus(workspace_id: str, payload: SyllabusBindPayload) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    if payload.syllabus_id:
+        row = _require_syllabus(payload.syllabus_id)
+        if row["status"] != "done":
+            raise HTTPException(status_code=400, detail="This syllabus has not finished digitization.")
+    return bind_workspace(ws, payload.syllabus_id)
+
+
+# Legacy per-workspace endpoints (compat): create a library syllabus bound to the workspace.
+@router.post("/workspaces/{workspace_id}/syllabus/upload")
+async def api_upload_syllabus(
+    workspace_id: str,
+    file: UploadFile = File(...),
+    ocr_profile_id: str = Form(""),
+) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    return await api_upload_syllabus_to_library(
+        file=file,
+        title=f"{ws['title']} Syllabus",
+        subject=ws["subject"],
+        ocr_profile_id=ocr_profile_id,
+        bind_workspace_id=ws["id"],
+    )
+
+
+@router.post("/workspaces/{workspace_id}/syllabus/import-local")
+async def api_import_local_syllabus(workspace_id: str, payload: LocalImportPayload) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    src = Path(payload.file_path.strip().strip('"'))
+    if not src.exists():
+        raise HTTPException(status_code=400, detail=f"File not found: {src}")
+    return _start_syllabus_from_path(
+        src, f"{ws['title']} Syllabus", ws["subject"], payload.ocr_profile_id, ws["id"]
+    )
 
 
 class SyllabusManualUpdate(BaseModel):
@@ -288,19 +415,24 @@ class SyllabusManualUpdate(BaseModel):
 @router.put("/workspaces/{workspace_id}/syllabus")
 def api_save_syllabus_manual(workspace_id: str, payload: SyllabusManualUpdate) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
-    ws_dir = Path(ws["workspace_path"])
-    result = save_syllabus_manual(
-        workspace_id=ws["id"],
-        workspace_dir=ws_dir,
-        subject=ws["subject"],
-        syllabus_title=payload.syllabus_title,
-        points=payload.points,
-    )
-    state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
-    state["syllabus"]["status"] = "done"
-    state["syllabus"]["point_count"] = len(result["points"])
-    save_state(ws_dir, state)
+    sid = (ws.get("meta") or {}).get("syllabus_id") or ""
+    if not sid:
+        sid = get_db().create_syllabus(
+            title=payload.syllabus_title or f"{ws['title']} Syllabus", subject=ws["subject"], status="done"
+        )["id"]
+    result = save_library_syllabus(sid, payload.syllabus_title, ws["subject"], payload.points, None, "done")
+    bind_workspace(ws, sid)
     return result
+
+
+async def _ocr_any_file(
+    src_path: Path,
+    ocr_dir: Path,
+    profile: dict[str, Any],
+    page_offset: int,
+    job: JobRecord,
+) -> tuple[str, dict[str, Any]]:
+    return await run_ocr_with_profile(profile, src_path, ocr_dir, page_offset, _reporter(job))
 
 
 # ---- Step B: Textbook Full-Book Digitization & TOC Slicing ----
@@ -309,14 +441,16 @@ async def api_upload_book(
     workspace_id: str,
     file: UploadFile = File(...),
     page_offset: int = Form(0),
+    ocr_profile_id: str = Form(""),
 ) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
+    profile = _resolve_ocr_profile(ocr_profile_id, get_textbook_settings())
     ws_dir = Path(ws["workspace_path"])
     raw_dest = ws_dir / "raw" / f"book_{Path(file.filename or 'textbook.pdf').name}"
     os.makedirs(raw_dest.parent, exist_ok=True)
     with raw_dest.open("wb") as f:
         shutil.copyfileobj(file.file, f)
-    return _submit_book_ingest_job(ws, raw_dest, page_offset)
+    return _submit_book_ingest_job(ws, raw_dest, page_offset, profile)
 
 
 @router.post("/workspaces/{workspace_id}/book/import-local")
@@ -325,19 +459,26 @@ async def api_import_local_book(
     payload: LocalImportPayload,
 ) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
-    src = Path(payload.file_path.strip())
+    src = Path(payload.file_path.strip().strip('"'))
     if not src.exists():
         raise HTTPException(status_code=400, detail=f"File not found: {src}")
-    return _submit_book_ingest_job(ws, src, payload.page_offset)
+    profile = _resolve_ocr_profile(payload.ocr_profile_id, get_textbook_settings())
+    return _submit_book_ingest_job(ws, src, payload.page_offset, profile)
 
 
-def _submit_book_ingest_job(ws: dict[str, Any], src_path: Path, page_offset: int) -> dict[str, Any]:
+def _submit_book_ingest_job(
+    ws: dict[str, Any],
+    src_path: Path,
+    page_offset: int,
+    profile: dict[str, Any],
+) -> dict[str, Any]:
     cfg = get_textbook_settings()
 
     async def _run(job: JobRecord) -> dict[str, Any]:
         ws_dir = Path(ws["workspace_path"])
         ocr_dir = ws_dir / "ocr"
-        md_text, meta = await _ocr_any_file(src_path, ocr_dir, cfg, page_offset=page_offset, job=job)
+        job_manager.log(job, f"Digitizing textbook with {profile['name']}...", 0.01, "preparing")
+        md_text, meta = await _ocr_any_file(src_path, ocr_dir, profile, page_offset=page_offset, job=job)
         (ws_dir / "parsed" / "book_full.md").write_text(md_text, encoding="utf-8")
 
         # Copy extracted images into ws_dir/ocr/images if located deeper
@@ -350,12 +491,12 @@ def _submit_book_ingest_job(ws: dict[str, Any], src_path: Path, page_offset: int
         # Extract initial TOC draft (PDF bookmarks first, else LLM)
         chapters: list[dict[str, Any]] = []
         if src_path.suffix.lower() == ".pdf":
-            job_manager.log(job, "Checking PDF outline bookmarks for Table of Contents...", 0.75)
+            job_manager.log(job, "Checking PDF outline bookmarks for Table of Contents...", 0.94, "toc")
             chapters = extract_toc_from_pdf_bookmarks(src_path, page_offset=page_offset)
 
         toc_pid = str(cfg.get("toc_profile_id") or "").strip()
         if not chapters and toc_pid:
-            job_manager.log(job, "Extracting Table of Contents via LLM...", 0.82)
+            job_manager.log(job, "Extracting Table of Contents via LLM...", 0.96, "toc")
             chapters = await extract_toc_with_llm(md_text, profile_id=toc_pid)
 
         if chapters:
@@ -370,7 +511,8 @@ def _submit_book_ingest_job(ws: dict[str, Any], src_path: Path, page_offset: int
         state["book"] = {
             "status": "ocr_done",
             "source_file": str(src_path),
-            "ocr_provider": cfg.get("ocr_provider", ""),
+            "ocr_provider": profile.get("provider_type", ""),
+            "ocr_profile_id": profile.get("id", ""),
             "page_count": meta.get("page_count", 0),
             "chapter_count": len(chapters),
             "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

@@ -30,6 +30,46 @@ Rules:
 - Output ONLY valid JSON, no markdown fences or commentary."""
 
 
+async def extract_syllabus_points(
+    syllabus_md: str,
+    subject: str,
+    profile_id: str,
+    llm_client: LLMClient | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Pure LLM extraction (no persistence): returns (syllabus_title, points[code,parent_code,title,description])."""
+    client = llm_client or LLMClient()
+    chunk_size = 45000
+    chunks = [syllabus_md[i : i + chunk_size] for i in range(0, len(syllabus_md), chunk_size)] or [""]
+    points: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    title = ""
+    for idx, chunk in enumerate(chunks, start=1):
+        data = await client.chat_json(
+            profile_id=profile_id,
+            system_prompt=SYLLABUS_SYSTEM_PROMPT,
+            user_prompt=f"Subject: {subject}\nChunk {idx}/{len(chunks)} of the syllabus Markdown:\n\n{chunk}",
+            temperature=0.1,
+        )
+        if not title and isinstance(data, dict) and data.get("syllabus_title"):
+            title = str(data["syllabus_title"]).strip()
+        for pt in (data.get("points") if isinstance(data, dict) else []) or []:
+            if not isinstance(pt, dict) or not pt.get("code") or not pt.get("title"):
+                continue
+            code = str(pt["code"]).strip()
+            if code in seen:
+                continue
+            seen.add(code)
+            points.append(
+                {
+                    "code": code,
+                    "parent_code": str(pt.get("parent_code") or "").strip(),
+                    "title": str(pt["title"]).strip(),
+                    "description": str(pt.get("description") or "").strip(),
+                }
+            )
+    return title, points
+
+
 async def parse_syllabus_markdown(
     workspace_id: str,
     workspace_dir: Path,

@@ -33,6 +33,8 @@ def default_state(workspace_id: str, slug: str, title: str, subject: str) -> dic
         "page_offset": 0,
         "syllabus": {
             "status": "pending",  # pending | done | failed
+            "syllabus_id": "",
+            "syllabus_title": "",
             "source_file": "",
             "point_count": 0,
             "updated_at": "",

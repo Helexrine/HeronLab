@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { api, ExtractionPreset, JobRecord } from "../../api";
+import { api, ExtractionPreset, OCRProfile, SyllabusSummary } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { clampSidebarWidth, WorkspaceSortMode } from "../../settings/appSettings";
+import { SyllabusLibraryModal } from "./SyllabusLibraryModal";
 import { TextbookSettingsPanel } from "./TextbookSettingsPanel";
 
 export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdateSettings }) => {
@@ -13,8 +15,19 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
   const [activeId, setActiveId] = useState<string>("");
   const [detail, setDetail] = useState<any | null>(null);
   const [presets, setPresets] = useState<ExtractionPreset[]>([]);
-  const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [msg, setMsg] = useState("");
+  const [libraryOpen, setLibraryOpen] = useState(false);
+
+  // Syllabus binding & OCR selection
+  const [syllabi, setSyllabi] = useState<SyllabusSummary[]>([]);
+  const [ocrProfiles, setOcrProfiles] = useState<OCRProfile[]>([]);
+  const [ocrProfileId, setOcrProfileId] = useState("");
+  const [bindChoice, setBindChoice] = useState("");
+  const [newSylOpen, setNewSylOpen] = useState(false);
+  const [newSylTitle, setNewSylTitle] = useState("");
+  const [sylFile, setSylFile] = useState<File | null>(null);
+  const [bookFile, setBookFile] = useState<File | null>(null);
+  const [fileKey, setFileKey] = useState(0);
 
   // Sidebar UI state
   const [sidebarWidth, setSidebarWidth] = useState<number>(settings.sidebarWidth);
@@ -66,10 +79,24 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
     };
   }, [sortMenuOpen]);
 
-  const loadList = async () => {
-    const [wsList, prs] = await Promise.all([api.listWorkspaces(), api.listPresets()]);
+  const loadList = async (resetOcrDefault = false) => {
+    const [wsList, prs, syls, ocrs, cfg] = await Promise.all([
+      api.listWorkspaces(),
+      api.listPresets(),
+      api.listSyllabi(),
+      api.listOCRProfiles(),
+      api.getTextbookSettings(),
+    ]);
     setWorkspaces(wsList);
     setPresets(prs);
+    setSyllabi(syls);
+    setOcrProfiles(ocrs);
+    const preferred =
+      ocrs.find((o) => o.id === cfg.default_ocr_profile_id)?.id ||
+      ocrs.find((o) => o.is_default)?.id ||
+      ocrs[0]?.id ||
+      "";
+    setOcrProfileId((prev) => (!resetOcrDefault && ocrs.some((o) => o.id === prev) ? prev : preferred));
     if (!activeId && wsList.length > 0) {
       setActiveId(wsList[0].id);
     }
@@ -77,12 +104,19 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
 
   const loadDetail = async (id: string) => {
     if (!id) return;
-    const [d, jb] = await Promise.all([api.getWorkspace(id), api.listJobs(id)]);
+    const d = await api.getWorkspace(id);
     setDetail(d);
-    setJobs(jb);
     setTocDraft(d.toc || []);
     setPageOffset(d.state?.page_offset || 0);
+    setBindChoice(d.state?.syllabus?.syllabus_id || "");
   };
+
+  const { jobs, reload: reloadJobs } = useJobs(activeId || undefined, {
+    onFinished: () => {
+      if (activeId) loadDetail(activeId);
+      api.listSyllabi().then(setSyllabi).catch(() => undefined);
+    },
+  });
 
   useEffect(() => {
     loadList();
@@ -91,15 +125,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
   useEffect(() => {
     if (activeId) loadDetail(activeId);
   }, [activeId]);
-
-  useEffect(() => {
-    const hasActive = jobs.some((j) => j.status === "running" || j.status === "queued");
-    if (!hasActive || !activeId) return;
-    const timer = setInterval(() => {
-      loadDetail(activeId);
-    }, 2500);
-    return () => clearInterval(timer);
-  }, [jobs, activeId]);
 
   const sortedWorkspaces = useMemo(() => {
     const list = [...workspaces];
@@ -148,47 +173,64 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
     }
   };
 
-  const handleUploadSyllabus = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeId) return;
+  const handleBindSyllabus = async (syllabusId: string) => {
+    if (!activeId) return;
     try {
-      await api.uploadSyllabus(activeId, file);
-      setMsg("Syllabus ingestion started.");
+      await api.bindSyllabus(activeId, syllabusId);
+      setMsg(syllabusId ? "Syllabus bound." : "Syllabus unbound.");
       await loadDetail(activeId);
+      setSyllabi(await api.listSyllabi());
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
-  const handleImportSyllabus = async () => {
-    if (!sylLocalPath.trim() || !activeId) return;
+  const handleStartSyllabus = async () => {
+    if (!activeId || !activeWorkspace) return;
+    if (!sylFile && !sylLocalPath.trim()) return;
     try {
-      await api.importLocalSyllabus(activeId, sylLocalPath);
-      setMsg("Local syllabus import started.");
-      await loadDetail(activeId);
+      const title = newSylTitle.trim();
+      if (sylFile) {
+        await api.createSyllabusFromFile(sylFile, {
+          title,
+          subject: activeWorkspace.subject,
+          ocrProfileId,
+          bindWorkspaceId: activeId,
+        });
+      } else {
+        await api.createSyllabusFromPath({
+          filePath: sylLocalPath.trim(),
+          title,
+          subject: activeWorkspace.subject,
+          ocrProfileId,
+          bindWorkspaceId: activeId,
+        });
+      }
+      setMsg("Syllabus digitization started.");
+      setSylFile(null);
+      setSylLocalPath("");
+      setNewSylTitle("");
+      setFileKey((k) => k + 1);
+      await reloadJobs();
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
-  const handleUploadBook = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeId) return;
+  const handleStartBook = async () => {
+    if (!activeId) return;
+    if (!bookFile && !bookLocalPath.trim()) return;
     try {
-      await api.uploadBook(activeId, file, pageOffset);
+      if (bookFile) {
+        await api.uploadBook(activeId, bookFile, pageOffset, ocrProfileId);
+      } else {
+        await api.importLocalBook(activeId, bookLocalPath.trim(), pageOffset, ocrProfileId);
+      }
       setMsg("Textbook digitization started.");
-      await loadDetail(activeId);
-    } catch (err: unknown) {
-      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  const handleImportBook = async () => {
-    if (!bookLocalPath.trim() || !activeId) return;
-    try {
-      await api.importLocalBook(activeId, bookLocalPath, pageOffset);
-      setMsg("Local textbook import started.");
-      await loadDetail(activeId);
+      setBookFile(null);
+      setBookLocalPath("");
+      setFileKey((k) => k + 1);
+      await reloadJobs();
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -200,6 +242,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
       await api.sliceToc(activeId, tocDraft, true);
       setMsg("Chapters sliced & Stage-1 mapping triggered.");
       await loadDetail(activeId);
+      await reloadJobs();
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -220,6 +263,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
       });
       setMsg(`Refining chapter(s): ${chosen.join(", ")}`);
       await loadDetail(activeId);
+      await reloadJobs();
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -398,39 +442,124 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
           <div className="panel muted">{t("textbook.selectPrompt")}</div>
         ) : (
           <>
-            {/* Stage 1: Digitization */}
+            {/* Stage 1: Bind Syllabus + Digitize Textbook */}
             <div className="grid-2">
               <div className="panel">
-                <h3>{t("textbook.stepA.title")}</h3>
-                <div className="muted" style={{ marginBottom: 10 }}>
-                  {t("common.status")}:{" "}
-                  <span className={`badge ${detail.state?.syllabus?.status}`}>
-                    {detail.state?.syllabus?.status}
-                  </span>{" "}
-                  · {t("textbook.stepA.points")}:{" "}
-                  <strong>{detail.syllabus?.points?.length || 0}</strong>
-                </div>
-                <label className="field">
-                  {t("textbook.stepA.upload")}
-                  <input type="file" accept=".pdf,.md,.txt,.json" onChange={handleUploadSyllabus} />
-                </label>
-                <div className="row" style={{ flexWrap: "nowrap" }}>
-                  <input
-                    type="text"
-                    placeholder={t("textbook.stepA.localPlaceholder")}
-                    value={sylLocalPath}
-                    onChange={(e) => setSylLocalPath(e.target.value)}
-                    style={{ flex: 1, minWidth: 0 }}
-                  />
-                  <button type="button" onClick={handleImportSyllabus}>
-                    {t("textbook.importLocal")}
+                <div className="panel-header-bar">
+                  <h3>{t("textbook.stepA.title")}</h3>
+                  <button type="button" onClick={() => setLibraryOpen(true)}>
+                    {t("textbook.stepA.library")}
                   </button>
                 </div>
+                <div className="muted" style={{ marginBottom: 10 }}>
+                  {t("textbook.stepA.bound")}:{" "}
+                  {detail.state?.syllabus?.syllabus_id ? (
+                    <strong>{detail.state.syllabus.syllabus_title || detail.state.syllabus.syllabus_id}</strong>
+                  ) : (
+                    <span className={`badge ${detail.state?.syllabus?.status}`}>{t("textbook.stepA.none")}</span>
+                  )}{" "}
+                  · {t("textbook.stepA.points")}: <strong>{detail.syllabus?.points?.length || 0}</strong>
+                  {detail.state?.syllabus?.syllabus_id && (
+                    <>
+                      {" "}
+                      · {t("textbook.stepA.sharedBy")}:{" "}
+                      <strong>
+                        {syllabi.find((s) => s.id === detail.state.syllabus.syllabus_id)?.books.length || 1}
+                      </strong>
+                    </>
+                  )}
+                </div>
+
+                <div className="row" style={{ flexWrap: "nowrap", alignItems: "flex-end" }}>
+                  <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
+                    {t("textbook.stepA.select")}
+                    <select value={bindChoice} onChange={(e) => setBindChoice(e.target.value)}>
+                      <option value="">{t("textbook.stepA.selectPlaceholder")}</option>
+                      {syllabi
+                        .filter((s) => s.status === "done")
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.title} ({s.point_count})
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!bindChoice || bindChoice === detail.state?.syllabus?.syllabus_id}
+                    onClick={() => handleBindSyllabus(bindChoice)}
+                  >
+                    {t("textbook.stepA.bindBtn")}
+                  </button>
+                  {detail.state?.syllabus?.syllabus_id && (
+                    <button type="button" onClick={() => handleBindSyllabus("")}>
+                      {t("textbook.stepA.unbindBtn")}
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="collapse-toggle"
+                  aria-expanded={newSylOpen}
+                  onClick={() => setNewSylOpen((v) => !v)}
+                >
+                  {newSylOpen ? "\u25BE" : "\u25B8"} {t("textbook.stepA.newToggle")}
+                </button>
+                {newSylOpen && (
+                  <div className="collapse-body">
+                    <div className="row" style={{ flexWrap: "nowrap" }}>
+                      <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
+                        {t("textbook.stepA.newTitle")}
+                        <input type="text" value={newSylTitle} onChange={(e) => setNewSylTitle(e.target.value)} />
+                      </label>
+                      <label className="field" style={{ width: 190, marginBottom: 0, flexShrink: 0 }}>
+                        {t("textbook.stepB.ocrModel")}
+                        <select value={ocrProfileId} onChange={(e) => setOcrProfileId(e.target.value)}>
+                          {ocrProfiles.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <label className="field" style={{ marginTop: 8 }}>
+                      {t("textbook.stepA.upload")}
+                      <input
+                        key={`syl-${fileKey}`}
+                        type="file"
+                        accept=".pdf,.md,.txt,.json"
+                        onChange={(e) => setSylFile(e.target.files?.[0] || null)}
+                      />
+                    </label>
+                    <div className="row" style={{ flexWrap: "nowrap" }}>
+                      <input
+                        type="text"
+                        placeholder={t("textbook.stepA.localPlaceholder")}
+                        value={sylLocalPath}
+                        onChange={(e) => setSylLocalPath(e.target.value)}
+                        style={{ flex: 1, minWidth: 0 }}
+                      />
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={(!sylFile && !sylLocalPath.trim()) || !ocrProfileId}
+                        onClick={handleStartSyllabus}
+                      >
+                        {t("textbook.stepA.startBtn")}
+                      </button>
+                    </div>
+                    {ocrProfiles.length === 0 && <div className="muted">{t("textbook.stepB.noOcr")}</div>}
+                  </div>
+                )}
+
+                <InlineJobProgress jobs={jobs} kinds={["syllabus_ingest"]} />
+
                 {detail.syllabus?.points?.length > 0 && (
                   <div className="mono-box" style={{ marginTop: 10, maxHeight: 160 }}>
-                    {detail.syllabus.points
-                      .map((p: any) => `[${p.code}] ${p.title}`)
-                      .join("\n")}
+                    {detail.syllabus.points.map((p: any) => `[${p.code}] ${p.title}`).join("\n")}
                   </div>
                 )}
               </div>
@@ -439,26 +568,35 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
                 <h3>{t("textbook.stepB.title")}</h3>
                 <div className="muted" style={{ marginBottom: 10 }}>
                   {t("common.status")}:{" "}
-                  <span className={`badge ${detail.state?.book?.status}`}>
-                    {detail.state?.book?.status}
-                  </span>{" "}
-                  · {t("textbook.stepB.pages")}: <strong>{detail.state?.book?.page_count || 0}</strong> ·{" "}
+                  <span className={`badge ${detail.state?.book?.status}`}>{detail.state?.book?.status}</span> ·{" "}
+                  {t("textbook.stepB.pages")}: <strong>{detail.state?.book?.page_count || 0}</strong> ·{" "}
                   {t("textbook.stepB.chapters")}: <strong>{tocDraft.length}</strong>
                 </div>
                 <div className="row" style={{ marginBottom: 8, flexWrap: "nowrap" }}>
                   <label className="field" style={{ width: 145, marginBottom: 0, flexShrink: 0 }}>
                     {t("textbook.stepB.pageOffset")}
-                    <input
-                      type="number"
-                      value={pageOffset}
-                      onChange={(e) => setPageOffset(Number(e.target.value))}
-                    />
+                    <input type="number" value={pageOffset} onChange={(e) => setPageOffset(Number(e.target.value))} />
                   </label>
                   <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                    {t("textbook.stepB.upload")}
-                    <input type="file" accept=".pdf,.md,.json" onChange={handleUploadBook} />
+                    {t("textbook.stepB.ocrModel")}
+                    <select value={ocrProfileId} onChange={(e) => setOcrProfileId(e.target.value)}>
+                      {ocrProfiles.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.name}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                 </div>
+                <label className="field">
+                  {t("textbook.stepB.upload")}
+                  <input
+                    key={`book-${fileKey}`}
+                    type="file"
+                    accept=".pdf,.md,.json"
+                    onChange={(e) => setBookFile(e.target.files?.[0] || null)}
+                  />
+                </label>
                 <div className="row" style={{ flexWrap: "nowrap" }}>
                   <input
                     type="text"
@@ -467,10 +605,17 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
                     onChange={(e) => setBookLocalPath(e.target.value)}
                     style={{ flex: 1, minWidth: 0 }}
                   />
-                  <button type="button" onClick={handleImportBook}>
-                    {t("textbook.importLocal")}
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={(!bookFile && !bookLocalPath.trim()) || !ocrProfileId}
+                    onClick={handleStartBook}
+                  >
+                    {t("textbook.stepB.startBtn")}
                   </button>
                 </div>
+                {ocrProfiles.length === 0 && <div className="muted">{t("textbook.stepB.noOcr")}</div>}
+                <InlineJobProgress jobs={jobs} kinds={["book_ingest"]} />
               </div>
             </div>
 
@@ -580,6 +725,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
                   )}
                 </tbody>
               </table>
+              <InlineJobProgress jobs={jobs} kinds={["coarse_mapping"]} />
             </div>
 
             {/* Step C: Chapter Refinement */}
@@ -614,6 +760,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
                   {t("textbook.stepC.refineBtn")}
                 </button>
               </div>
+
+              <InlineJobProgress jobs={jobs} kinds={["chapter_refine"]} />
 
               <table>
                 <thead>
@@ -692,6 +840,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
                       await api.rebuildMapping(activeId);
                       setMsg("Triggered mapping rebuild.");
                       await loadDetail(activeId);
+                      await reloadJobs();
                     }}
                   >
                     {t("textbook.stepD.rebuild")}
@@ -714,32 +863,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
               <div className="mono-box">
                 {detail.outline_md || t("textbook.stepD.empty")}
               </div>
-            </div>
-
-            {/* Background Jobs */}
-            <div className="panel">
-              <div className="panel-header-bar">
-                <h3>{t("textbook.jobs.title")}</h3>
-                <button type="button" onClick={() => loadDetail(activeId)}>
-                  {t("common.refresh")}
-                </button>
-              </div>
-              {jobs.length === 0 ? (
-                <div className="muted">{t("textbook.jobs.empty")}</div>
-              ) : (
-                jobs.slice(0, 5).map((j) => (
-                  <div key={j.id} style={{ marginBottom: 10 }}>
-                    <div className="row">
-                      <span className={`badge ${j.status}`}>{j.status}</span>
-                      <strong>{j.title}</strong>
-                      <span className="muted">{j.message}</span>
-                    </div>
-                    <div className="mono-box" style={{ maxHeight: 120, marginTop: 4 }}>
-                      {j.logs.join("\n")}
-                    </div>
-                  </div>
-                ))
-              )}
+              <InlineJobProgress jobs={jobs} kinds={["mapping_rebuild"]} />
             </div>
           </>
         )}
@@ -748,7 +872,16 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
       <TextbookSettingsPanel
         open={showSettings}
         onClose={() => setShowSettings(false)}
-        onUpdated={() => loadList()}
+        onUpdated={() => loadList(true)}
+      />
+
+      <SyllabusLibraryModal
+        open={libraryOpen}
+        onClose={() => setLibraryOpen(false)}
+        onChanged={() => {
+          loadList();
+          if (activeId) loadDetail(activeId);
+        }}
       />
 
       <ConfirmModal

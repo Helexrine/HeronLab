@@ -21,6 +21,7 @@ DEFAULT_TEXTBOOK_SETTINGS: dict[str, Any] = {
     "mineru_ocr_mode": "auto",  # auto | ocr | txt
     "vlm_profile_id": "",
     "vlm_dpi": 180,
+    "default_ocr_profile_id": "",
     "toc_profile_id": "",
     "chapter_profile_id": "",
     "chapter_concurrency": 3,

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { SettingsModal } from "./components/SettingsModal";
+import { TopbarTaskPill } from "./components/TaskProgressCenter";
 import { I18nProvider, useI18n } from "./i18n";
 import { HERON_TABS } from "./moduleRegistry";
 import {
@@ -52,6 +53,7 @@ const AppContent: React.FC<{
             </nav>
           </div>
           <div className="topbar-actions">
+            <TopbarTaskPill />
             <button
               type="button"
               className="settings-trigger-btn"
