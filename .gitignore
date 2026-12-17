@@ -18,6 +18,10 @@ HeronLab/src-tauri/target/
 HeronLab/src-tauri/binaries/*.exe
 
 # Local Data & Test Artifacts
+heron_data/
 HeronLab/heron_data/
 HeronLab/tests/.test_tmp/
 .tmp/
+
+# TypeScript incremental build info
+*.tsbuildinfo

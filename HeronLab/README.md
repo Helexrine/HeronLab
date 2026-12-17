@@ -10,7 +10,7 @@ HeronLab is a local-first desktop learning toolbox built with **Tauri v2 (Rust +
 ## Desktop Run & Build (Windows)
 
 ### Run Packaged Desktop App
-- Installer: `HeronLab/src-tauri/target/release/bundle/nsis/HeronLab_0.1.0_x64-setup.exe`
+- Installer: `HeronLab/src-tauri/target/release/bundle/nsis/HeronLab_0.6.7_x64-setup.exe`
 - Portable binary: `HeronLab/src-tauri/target/release/heronlab.exe` (keep `heron-backend.exe` alongside it)
 
 ### Development Mode
