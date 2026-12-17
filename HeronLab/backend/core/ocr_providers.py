@@ -105,18 +105,51 @@ def _render_spans(spans: Any) -> str:
 
 
 def _extract_block_text(block: dict[str, Any]) -> str:
-    # Support both MinerU v2+ `lines/spans` and `content` block layouts
+    # Support MinerU v2+ `lines/spans`, `content`, and nested `blocks` layouts
     if "lines" in block and isinstance(block["lines"], list):
         line_texts = []
         for ln in block["lines"]:
             if isinstance(ln, dict):
                 line_texts.append(_render_spans(ln.get("spans") or []))
-        return "\n".join(t for t in line_texts if t.strip()).strip()
+        joined = "\n".join(t for t in line_texts if t.strip()).strip()
+        if joined:
+            return joined
     content = block.get("content")
-    if isinstance(content, str):
+    if isinstance(content, str) and content.strip():
         return content.strip()
     if isinstance(content, list):
-        return _render_spans(content).strip()
+        rendered = _render_spans(content).strip()
+        if rendered:
+            return rendered
+    if isinstance(block.get("blocks"), list):
+        sub_texts = [_extract_block_text(sub) for sub in block["blocks"] if isinstance(sub, dict)]
+        joined = "\n".join(t for t in sub_texts if t.strip()).strip()
+        if joined:
+            return joined
+    return ""
+
+
+def _extract_table_html(block: dict[str, Any]) -> str:
+    if isinstance(block.get("html"), str) and "<table" in block["html"].lower():
+        return block["html"]
+    content = block.get("content")
+    if isinstance(content, str) and "<table" in content.lower():
+        return content
+    for ln in block.get("lines") or []:
+        if not isinstance(ln, dict):
+            continue
+        for sp in ln.get("spans") or []:
+            if not isinstance(sp, dict):
+                continue
+            for key in ("html", "content"):
+                val = sp.get(key)
+                if isinstance(val, str) and "<table" in val.lower():
+                    return val
+    for sub in block.get("blocks") or []:
+        if isinstance(sub, dict):
+            found = _extract_table_html(sub)
+            if found:
+                return found
     return ""
 
 
@@ -135,6 +168,22 @@ def _collect_image_paths(block: dict[str, Any]) -> list[str]:
     return paths
 
 
+def _resolve_middle_pages(middle_data: dict[str, Any] | list[Any]) -> list[Any]:
+    if isinstance(middle_data, list):
+        return middle_data
+    if isinstance(middle_data, dict):
+        if isinstance(middle_data.get("pdf_info"), list):
+            return middle_data["pdf_info"]
+        if isinstance(middle_data.get("pages"), list):
+            return middle_data["pages"]
+        ext = middle_data.get("extensions")
+        if isinstance(ext, dict):
+            dv = ext.get("docvortex_layout")
+            if isinstance(dv, dict) and isinstance(dv.get("pages"), list):
+                return dv["pages"]
+    return []
+
+
 def render_middle_json_to_markdown(
     middle_data: dict[str, Any] | list[Any],
     page_offset: int = 0,
@@ -142,13 +191,7 @@ def render_middle_json_to_markdown(
 ) -> tuple[str, dict[str, Any]]:
     """Render MinerU middle_json into page-anchored & block-anchored Markdown."""
     skip = skip_types or {"header", "footer", "page_number", "page_footnote"}
-    pages = (
-        middle_data.get("pdf_info")
-        if isinstance(middle_data, dict) and isinstance(middle_data.get("pdf_info"), list)
-        else middle_data
-        if isinstance(middle_data, list)
-        else []
-    )
+    pages = _resolve_middle_pages(middle_data)
 
     chunks: list[str] = []
     page_meta: list[dict[str, Any]] = []
@@ -181,13 +224,19 @@ def render_middle_json_to_markdown(
             image_files.extend(imgs)
 
             rendered = ""
-            if btype == "title":
+            if btype == "doc_title":
+                rendered = f"{prefix}# {text}" if text else ""
+            elif btype == "paragraph_title":
+                lvl = blk.get("level")
+                hashes = "#" * min(6, max(2, int(lvl) + 1)) if isinstance(lvl, int) and lvl >= 1 else "##"
+                rendered = f"{prefix}{hashes} {text}" if text else ""
+            elif btype == "title":
                 rendered = f"{prefix}## {text}" if text else ""
             elif btype in ("interline_equation", "equation", "equation_block"):
                 clean_eq = text.strip().strip("$").strip()
                 rendered = f"{prefix}$$\n{clean_eq}\n$$" if clean_eq else ""
             elif btype == "table":
-                html_raw = str(blk.get("html") or text)
+                html_raw = _extract_table_html(blk) or text
                 gfm = html_table_to_gfm(html_raw)
                 rendered = f"{prefix}{gfm or text}" if (gfm or text) else ""
             elif btype in ("image", "figure"):
@@ -256,28 +305,69 @@ def _mineru_req(
         return json.loads(payload.decode("utf-8")) if payload else {}
 
 
+def _render_structured_content_fallback(sc_path: Path, page_offset: int = 0) -> tuple[str, dict[str, Any]] | None:
+    try:
+        data = json.loads(sc_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if isinstance(data, dict) and (_resolve_middle_pages(data)):
+        md_text, meta = render_middle_json_to_markdown(data, page_offset=page_offset)
+        if md_text.strip() and meta.get("page_count", 0) > 0:
+            meta["source"] = "structured_content"
+            return md_text, meta
+    items = data if isinstance(data, list) else (data.get("content") if isinstance(data, dict) else None)
+    if isinstance(items, list) and items:
+        parts: list[str] = []
+        for it in items:
+            if isinstance(it, dict):
+                txt = _extract_block_text(it) or str(it.get("text") or it.get("html") or "").strip()
+                if "<table" in txt.lower():
+                    txt = html_table_to_gfm(txt) or txt
+                if txt:
+                    parts.append(txt)
+            elif isinstance(it, str) and it.strip():
+                parts.append(it.strip())
+        joined = "\n\n".join(parts).strip()
+        if joined:
+            return ensure_page_anchors(joined) + "\n", {"page_count": 1, "source": "structured_content"}
+    return None
+
+
 def load_ocr_output_dir(out_dir: Path, page_offset: int = 0) -> tuple[str, dict[str, Any]]:
-    """Locate middle_json (preferred) or a Markdown file inside an OCR output directory."""
+    """Locate middle_json (preferred), structured_content.json, or a Markdown file inside an OCR output directory."""
+    img_dirs = [p for p in out_dir.rglob("images") if p.is_dir()]
     middle_candidates = list(out_dir.rglob("*middle*.json"))
     if middle_candidates:
         middle_data = json.loads(middle_candidates[0].read_text(encoding="utf-8"))
         md_text, meta = render_middle_json_to_markdown(middle_data, page_offset=page_offset)
-        meta["middle_json_path"] = str(middle_candidates[0])
-        img_dirs = [p for p in out_dir.rglob("images") if p.is_dir()]
-        if img_dirs:
-            meta["images_dir"] = str(img_dirs[0])
-        return md_text, meta
+        if md_text.strip() and meta.get("page_count", 0) > 0:
+            meta["middle_json_path"] = str(middle_candidates[0])
+            if img_dirs:
+                meta["images_dir"] = str(img_dirs[0])
+            return md_text, meta
 
-    md_candidates = list(out_dir.rglob("*.md"))
-    if md_candidates:
-        raw_md = md_candidates[0].read_text(encoding="utf-8")
-        meta: dict[str, Any] = {"page_count": 0, "source": "ocr_md"}
-        img_dirs = [p for p in out_dir.rglob("images") if p.is_dir()]
-        if img_dirs:
-            meta["images_dir"] = str(img_dirs[0])
-        return ensure_page_anchors(raw_md), meta
+    sc_candidates = list(out_dir.rglob("*structured_content*.json"))
+    if sc_candidates:
+        rendered = _render_structured_content_fallback(sc_candidates[0], page_offset=page_offset)
+        if rendered:
+            md_text, meta = rendered
+            if img_dirs:
+                meta["images_dir"] = str(img_dirs[0])
+            return md_text, meta
 
-    raise RuntimeError(f"OCR output in {out_dir} contained neither middle_json nor .md")
+    md_candidates = sorted(
+        out_dir.rglob("*.md"),
+        key=lambda p: (0 if p.name.lower() == "markdown.md" else 1, len(p.parts)),
+    )
+    for md_path in md_candidates:
+        raw_md = md_path.read_text(encoding="utf-8")
+        if raw_md.strip():
+            meta = {"page_count": 0, "source": "ocr_md", "md_path": str(md_path)}
+            if img_dirs:
+                meta["images_dir"] = str(img_dirs[0])
+            return ensure_page_anchors(raw_md), meta
+
+    raise RuntimeError(f"OCR output in {out_dir} contained no renderable middle_json, structured_content, or .md")
 
 
 async def run_mineru_local_ocr(

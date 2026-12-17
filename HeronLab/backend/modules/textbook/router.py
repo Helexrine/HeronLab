@@ -45,6 +45,7 @@ from backend.modules.textbook.syllabus_library import (
     load_syllabus_markdown,
     migrate_all_legacy,
     migrate_legacy_workspace,
+    recover_raw_md_from_ocr,
     save_library_syllabus,
     syllabus_dir,
 )
@@ -432,9 +433,11 @@ def api_slice_syllabus(syllabus_id: str, payload: SyllabusSlicePayload) -> dict[
     _require_syllabus(syllabus_id)
     sdir = syllabus_dir(syllabus_id)
     raw_path = sdir / "raw.md"
-    if not raw_path.exists():
-        raise HTTPException(status_code=400, detail="raw.md not found. Digitize the syllabus first.")
-    raw_md = raw_path.read_text(encoding="utf-8")
+    raw_md = raw_path.read_text(encoding="utf-8") if raw_path.exists() else ""
+    if not raw_md.strip():
+        raw_md = recover_raw_md_from_ocr(sdir)
+    if not raw_md.strip():
+        raise HTTPException(status_code=400, detail="raw.md not found or empty. Digitize the syllabus first.")
     sliced = slice_syllabus_sections(sdir, raw_md, payload.sections)
     get_db().update_syllabus(syllabus_id, status="sliced")
     return {"sections": sliced, "exam_section_count": sum(1 for s in sliced if s.get("is_exam_content"))}
@@ -444,8 +447,12 @@ def api_slice_syllabus(syllabus_id: str, payload: SyllabusSlicePayload) -> dict[
 async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload) -> dict[str, Any]:
     row = _require_syllabus(syllabus_id)
     sdir = syllabus_dir(syllabus_id)
-    if not (sdir / "raw.md").exists():
-        raise HTTPException(status_code=400, detail="raw.md not found. Digitize the syllabus first.")
+    raw_path = sdir / "raw.md"
+    raw_text = raw_path.read_text(encoding="utf-8") if raw_path.exists() else ""
+    if not raw_text.strip():
+        raw_text = recover_raw_md_from_ocr(sdir)
+    if not raw_text.strip():
+        raise HTTPException(status_code=400, detail="raw.md not found or empty. Digitize the syllabus first.")
     cfg = get_textbook_settings()
     llm_pid = (payload.llm_profile_id or str(cfg.get("toc_profile_id") or "")).strip()
     if not llm_pid:

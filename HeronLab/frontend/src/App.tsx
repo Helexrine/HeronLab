@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { api, ReasoningTrace } from "./api";
+import { ReasoningPanel } from "./components/ReasoningPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopbarTaskPill } from "./components/TaskProgressCenter";
 import { I18nProvider, useI18n } from "./i18n";
@@ -48,6 +50,36 @@ const AppContent: React.FC<{
   const [activeTab, setActiveTab] = useState<string>("textbook");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [railHover, setRailHover] = useState(false);
+  const [reasoningTraces, setReasoningTraces] = useState<ReasoningTrace[]>([]);
+
+  const hasActiveThinking = reasoningTraces.some(
+    (tr) => tr.status === "thinking" || tr.status === "answering"
+  );
+
+  const fetchReasoning = useCallback(async () => {
+    try {
+      const data = await api.listReasoning(30);
+      setReasoningTraces(data);
+    } catch {
+      // ignore transient polling errors
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchReasoning();
+    const intervalMs = settings.reasoningPanelOpen || hasActiveThinking ? 1000 : 3000;
+    const timer = window.setInterval(fetchReasoning, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [fetchReasoning, settings.reasoningPanelOpen, hasActiveThinking]);
+
+  const handleClearReasoning = useCallback(async () => {
+    try {
+      await api.clearReasoning();
+      setReasoningTraces([]);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const current = HERON_TABS.find((tab) => tab.id === activeTab) || HERON_TABS[0];
   const ActiveComponent = current.component;
@@ -102,6 +134,19 @@ const AppContent: React.FC<{
 
           <div className="topbar-actions">
             <TopbarTaskPill />
+            <button
+              type="button"
+              className={`reasoning-toggle-btn ${settings.reasoningPanelOpen ? "is-open" : ""} ${
+                hasActiveThinking ? "is-thinking" : ""
+              }`}
+              onClick={() =>
+                onUpdateSettings({ reasoningPanelOpen: !settings.reasoningPanelOpen })
+              }
+              title={t("reasoning.title")}
+            >
+              {hasActiveThinking && <span className="reasoning-pulse-dot" aria-hidden="true" />}
+              <span>{t("reasoning.toggle")}</span>
+            </button>
             <button
               type="button"
               className="settings-trigger-btn"
@@ -189,6 +234,15 @@ const AppContent: React.FC<{
             onNavigateTab={setActiveTab}
           />
         </main>
+
+        <ReasoningPanel
+          open={settings.reasoningPanelOpen}
+          width={settings.reasoningPanelWidth}
+          traces={reasoningTraces}
+          onWidthChange={(w) => onUpdateSettings({ reasoningPanelWidth: w })}
+          onClear={handleClearReasoning}
+          onClose={() => onUpdateSettings({ reasoningPanelOpen: false })}
+        />
       </div>
 
       <SettingsModal

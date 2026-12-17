@@ -320,6 +320,22 @@ const zh = {
   "textbook.settings.extraInstructions": "补充指令（英文）",
   "textbook.settings.savePreset": "保存当前预设",
   "textbook.settings.saved": "教材工具设置已保存。",
+
+  // Reasoning Panel
+  "reasoning.toggle": "思维链",
+  "reasoning.title": "模型思维链",
+  "reasoning.autoScroll": "自动滚动",
+  "reasoning.copy": "复制",
+  "reasoning.copied": "已复制",
+  "reasoning.clear": "清空",
+  "reasoning.empty": "暂无思维链记录。",
+  "reasoning.waiting": "模型正在思考...",
+  "reasoning.noReasoning": "本次调用未返回思维链内容。",
+  "reasoning.status.thinking": "思考中",
+  "reasoning.status.answering": "输出中",
+  "reasoning.status.done": "已完成",
+  "reasoning.status.failed": "失败",
+  "reasoning.outputPreview": "输出预览",
 } as const;
 
 export type TranslationKey = keyof typeof zh;
@@ -643,6 +659,22 @@ const en: Record<TranslationKey, string> = {
   "textbook.settings.extraInstructions": "Extra Instructions (English)",
   "textbook.settings.savePreset": "Save Preset",
   "textbook.settings.saved": "Textbook tool settings saved.",
+
+  // Reasoning Panel
+  "reasoning.toggle": "Reasoning",
+  "reasoning.title": "Model Reasoning",
+  "reasoning.autoScroll": "Auto-scroll",
+  "reasoning.copy": "Copy",
+  "reasoning.copied": "Copied",
+  "reasoning.clear": "Clear",
+  "reasoning.empty": "No reasoning traces yet.",
+  "reasoning.waiting": "Model is thinking...",
+  "reasoning.noReasoning": "No reasoning content returned for this call.",
+  "reasoning.status.thinking": "Thinking",
+  "reasoning.status.answering": "Answering",
+  "reasoning.status.done": "Done",
+  "reasoning.status.failed": "Failed",
+  "reasoning.outputPreview": "Output Preview",
 };
 
 const DICTS: Record<AppLanguage, Record<TranslationKey, string>> = { zh, en };

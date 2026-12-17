@@ -3,16 +3,108 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import deque
+from datetime import datetime, timezone
 import json
 import re
+import threading
 import time
 from typing import Any
+import uuid
 
 from openai import AsyncOpenAI
 
 from .db import HeronDB, get_db
 
 _semaphores: dict[str, asyncio.Semaphore] = {}
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class ReasoningTracker:
+    """Thread-safe in-memory ring buffer of recent LLM reasoning / CoT traces."""
+
+    def __init__(self, max_items: int = 30) -> None:
+        self._max_items = max_items
+        self._lock = threading.Lock()
+        self._traces: deque[dict[str, Any]] = deque(maxlen=max_items)
+        self._by_id: dict[str, dict[str, Any]] = {}
+
+    def start(self, model: str, profile_name: str = "", label: str = "") -> str:
+        trace_id = f"rt-{uuid.uuid4().hex[:8]}"
+        now = _utc_now()
+        entry: dict[str, Any] = {
+            "id": trace_id,
+            "model": model,
+            "profile_name": profile_name or model,
+            "label": (label or "").strip()[:80],
+            "status": "thinking",
+            "reasoning": "",
+            "content_preview": "",
+            "started_at": now,
+            "updated_at": now,
+            "finished_at": None,
+            "error": "",
+        }
+        with self._lock:
+            if len(self._traces) == self._max_items:
+                evicted = self._traces.popleft()
+                self._by_id.pop(evicted["id"], None)
+            self._traces.append(entry)
+            self._by_id[trace_id] = entry
+        return trace_id
+
+    def append_reasoning(self, trace_id: str, delta: str) -> None:
+        if not delta:
+            return
+        with self._lock:
+            entry = self._by_id.get(trace_id)
+            if not entry:
+                return
+            entry["reasoning"] += delta
+            if entry["status"] not in ("done", "failed"):
+                entry["status"] = "thinking"
+            entry["updated_at"] = _utc_now()
+
+    def append_content(self, trace_id: str, delta: str) -> None:
+        if not delta:
+            return
+        with self._lock:
+            entry = self._by_id.get(trace_id)
+            if not entry:
+                return
+            if len(entry["content_preview"]) < 400:
+                entry["content_preview"] = (entry["content_preview"] + delta)[:400]
+            if entry["status"] == "thinking":
+                entry["status"] = "answering"
+            entry["updated_at"] = _utc_now()
+
+    def finish(self, trace_id: str, error: str = "") -> None:
+        with self._lock:
+            entry = self._by_id.get(trace_id)
+            if not entry:
+                return
+            now = _utc_now()
+            entry["status"] = "failed" if error else "done"
+            entry["error"] = error[:400] if error else ""
+            entry["updated_at"] = now
+            entry["finished_at"] = now
+
+    def list_traces(self, limit: int = 30) -> list[dict[str, Any]]:
+        with self._lock:
+            items = list(self._traces)
+        items.reverse()
+        return [dict(item) for item in items[: max(1, limit)]]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._traces.clear()
+            self._by_id.clear()
+
+
+reasoning_tracker = ReasoningTracker(max_items=30)
 
 
 def _get_semaphore(profile_id: str, limit: int) -> asyncio.Semaphore:
@@ -70,6 +162,8 @@ class LLMClient:
         max_tokens: int | None = None,
         json_mode: bool = False,
         timeout_s: float = 240.0,
+        label: str = "",
+        stream: bool = True,
     ) -> str:
         profile = self._require_profile(profile_id)
         sem = _get_semaphore(profile["id"], int(profile.get("max_concurrency") or 4))
@@ -93,18 +187,117 @@ class LLMClient:
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
-        async with sem:
-            try:
-                resp = await client.chat.completions.create(**kwargs)
-            except Exception as exc:
-                # Some OpenAI-compatible proxies reject response_format; fallback gracefully
-                if json_mode and "response_format" in str(exc).lower():
-                    kwargs.pop("response_format", None)
-                    resp = await client.chat.completions.create(**kwargs)
-                else:
+        first_line = (user_prompt or "").strip().splitlines()[0][:60] if (user_prompt or "").strip() else ""
+        trace_id = reasoning_tracker.start(
+            model=profile["model"],
+            profile_name=str(profile.get("name") or profile["model"]),
+            label=label or first_line,
+        )
+
+        def _extract_reasoning(obj: Any) -> str:
+            r = getattr(obj, "reasoning_content", None)
+            if isinstance(r, str) and r:
+                return r
+            extra = getattr(obj, "model_extra", None)
+            if isinstance(extra, dict):
+                er = extra.get("reasoning_content")
+                if isinstance(er, str) and er:
+                    return er
+            return ""
+
+        async def _invoke(use_stream: bool) -> Any:
+            call_kwargs = dict(kwargs)
+            if use_stream:
+                call_kwargs["stream"] = True
+            for _ in range(3):
+                try:
+                    return await client.chat.completions.create(**call_kwargs)
+                except Exception as exc:
+                    msg = str(exc).lower()
+                    if "response_format" in msg and "response_format" in call_kwargs:
+                        call_kwargs.pop("response_format", None)
+                        continue
+                    if "temperature" in msg and "temperature" in call_kwargs:
+                        call_kwargs.pop("temperature", None)
+                        continue
                     raise
-        content = resp.choices[0].message.content or ""
-        return content
+            return await client.chat.completions.create(**call_kwargs)
+
+        try:
+            async with sem:
+                resp = None
+                if stream:
+                    try:
+                        resp = await _invoke(True)
+                    except Exception as exc:
+                        if "stream" in str(exc).lower():
+                            resp = await _invoke(False)
+                        else:
+                            raise
+                else:
+                    resp = await _invoke(False)
+
+                if hasattr(resp, "__aiter__"):
+                    content_parts: list[str] = []
+                    in_think = False
+                    async for chunk in resp:
+                        choices = getattr(chunk, "choices", None) or []
+                        if not choices:
+                            continue
+                        delta = getattr(choices[0], "delta", None)
+                        if delta is None:
+                            continue
+                        r_delta = _extract_reasoning(delta)
+                        if r_delta:
+                            reasoning_tracker.append_reasoning(trace_id, r_delta)
+                        c_delta = getattr(delta, "content", None) or ""
+                        if not c_delta:
+                            continue
+                        # Parse inline <think>...</think> tags if emitted inside content
+                        buf = c_delta
+                        while buf:
+                            if in_think:
+                                end_idx = buf.find("</think>")
+                                if end_idx == -1:
+                                    reasoning_tracker.append_reasoning(trace_id, buf)
+                                    buf = ""
+                                else:
+                                    reasoning_tracker.append_reasoning(trace_id, buf[:end_idx])
+                                    in_think = False
+                                    buf = buf[end_idx + len("</think>") :]
+                            else:
+                                start_idx = buf.find("<think>")
+                                if start_idx == -1:
+                                    content_parts.append(buf)
+                                    reasoning_tracker.append_content(trace_id, buf)
+                                    buf = ""
+                                else:
+                                    before = buf[:start_idx]
+                                    if before:
+                                        content_parts.append(before)
+                                        reasoning_tracker.append_content(trace_id, before)
+                                    in_think = True
+                                    buf = buf[start_idx + len("<think>") :]
+                    content = "".join(content_parts)
+                else:
+                    msg = resp.choices[0].message
+                    r_text = _extract_reasoning(msg)
+                    content = msg.content or ""
+                    if not r_text and "<think>" in content and "</think>" in content:
+                        think_match = re.search(r"<think>([\s\S]*?)</think>", content)
+                        if think_match:
+                            r_text = think_match.group(1).strip()
+                            content = (content[: think_match.start()] + content[think_match.end() :]).strip()
+                    if r_text:
+                        reasoning_tracker.append_reasoning(trace_id, r_text)
+                    if content:
+                        reasoning_tracker.append_content(trace_id, content)
+
+            reasoning_tracker.finish(trace_id)
+            return content
+        except Exception as exc:
+            reasoning_tracker.finish(trace_id, error=str(exc))
+            raise
 
     async def chat_json(
         self,

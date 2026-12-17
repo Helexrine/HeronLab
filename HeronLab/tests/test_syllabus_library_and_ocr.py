@@ -383,3 +383,134 @@ def test_three_step_syllabus_pipeline_slice_clean_and_readable_md(tmp_path: Path
 
     with pytest.raises(RuntimeError, match="0 examinable syllabus points"):
         asyncio.run(clean_and_extract_syllabus(sdir, "AL-Mathematics", "Edexcel 9MA0", "fake-llm", llm_client=EmptyLLM()))
+
+
+def test_mineru_4x_middle_json_and_fallback_and_recovery() -> None:
+    from backend.core.ocr_providers import load_ocr_output_dir, render_middle_json_to_markdown
+    from backend.modules.textbook.syllabus_library import load_syllabus_artifacts, load_syllabus_markdown, syllabus_dir
+
+    # 1. MinerU 4.1.7 middle_json.json (pages + doc_title/paragraph_title/table/equation)
+    middle_4x = {
+        "schema": "docvortex",
+        "schema_version": "4.1.7",
+        "pages": [
+            {
+                "page_idx": 0,
+                "blocks": [
+                    {"type": "header", "content": "Confidential"},
+                    {"type": "doc_title", "content": "Cambridge International AS & A Level"},
+                    {"type": "paragraph_title", "level": 1, "content": "1 Pure Mathematics"},
+                    {"type": "text", "content": "Understand quadratics and functions."},
+                    {"type": "equation", "content": "$$ax^2 + bx + c = 0$$"},
+                    {
+                        "type": "table",
+                        "html": "<table><tr><th>Code</th><th>Topic</th></tr><tr><td>1.1</td><td>Quadratics</td></tr></table>",
+                    },
+                ],
+            }
+        ],
+    }
+    md, meta = render_middle_json_to_markdown(middle_4x)
+    assert meta["page_count"] == 1
+    assert '<a id="p0001"></a>' in md
+    assert "# Cambridge International AS & A Level" in md
+    assert "## 1 Pure Mathematics" in md
+    assert "ax^2 + bx + c = 0" in md
+    assert "| Code | Topic |" in md
+    assert "Confidential" not in md
+
+    # 2. load_ocr_output_dir fallback to markdown.md when middle_json is empty
+    tmp = TMP_ROOT / "mineru_fallback"
+    if tmp.exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    (tmp / "middle_json.json").write_text(json.dumps({"pages": []}), encoding="utf-8")
+    (tmp / "markdown.md").write_text("# Fallback Syllabus\n\nContent from markdown.md", encoding="utf-8")
+    fb_md, fb_meta = load_ocr_output_dir(tmp)
+    assert fb_meta["source"] == "ocr_md"
+    assert '<a id="p0001"></a>' in fb_md
+    assert "Fallback Syllabus" in fb_md
+
+    # 3. Auto-recovery of empty raw.md from sdir/ocr/
+    db = _fresh_db("syl_recovery")
+    syl = db.create_syllabus("Recovered Syllabus", "AL-Mathematics", status="ocr_done")
+    sdir = syllabus_dir(syl["id"], db)
+    (sdir / "raw.md").write_text("\n", encoding="utf-8")
+    ocr_dir = sdir / "ocr"
+    os.makedirs(ocr_dir, exist_ok=True)
+    (ocr_dir / "middle_json.json").write_text(json.dumps(middle_4x), encoding="utf-8")
+
+    artifacts = load_syllabus_artifacts(syl["id"], db)
+    assert artifacts["has_raw_md"] is True
+    recovered = load_syllabus_markdown(syl["id"], "raw", db)
+    assert "Cambridge International AS & A Level" in recovered
+    assert (sdir / "raw.md").read_text(encoding="utf-8").strip() != ""
+
+
+def test_reasoning_tracker_streaming_and_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from backend.core import llm_client as llm_mod
+    from backend.core.llm_client import LLMClient, reasoning_tracker
+
+    db = _fresh_db("reasoning_api")
+    profile = db.create_llm_profile(
+        {
+            "name": "DeepSeek Reasoner",
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "sk-test-1234",
+            "model": "deepseek-reasoner",
+            "max_concurrency": 2,
+        }
+    )
+    reasoning_tracker.clear()
+
+    # Streaming chunks with delta.reasoning_content
+    async def _fake_stream_create(**_kwargs):
+        async def _gen():
+            yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(reasoning_content="Step 1: ", content=None))])
+            yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(reasoning_content="check.", content=None))])
+            yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(reasoning_content=None, content="Final answer"))])
+        return _gen()
+
+    class FakeStreamClient:
+        def __init__(self, **_kwargs):
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=_fake_stream_create))
+
+    monkeypatch.setattr(llm_mod, "AsyncOpenAI", FakeStreamClient)
+    client = LLMClient(db=db)
+    out = asyncio.run(client.chat_text(profile["id"], "sys", "Solve 1+1", label="Test Stream"))
+    assert out == "Final answer"
+
+    # Non-streaming fallback with message.reasoning_content
+    async def _fake_nonstream_create(**kwargs):
+        if kwargs.get("stream"):
+            raise RuntimeError("stream not supported")
+        msg = SimpleNamespace(reasoning_content="Non-stream thought", content="OK")
+        return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+    class FakeNonStreamClient:
+        def __init__(self, **_kwargs):
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=_fake_nonstream_create))
+
+    monkeypatch.setattr(llm_mod, "AsyncOpenAI", FakeNonStreamClient)
+    out2 = asyncio.run(client.chat_text(profile["id"], "sys", "Ping", label="Test NonStream"))
+    assert out2 == "OK"
+
+    app = create_app()
+
+    async def _check_api():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as ac:
+            r = await ac.get("/api/jobs/reasoning")
+            assert r.status_code == 200
+            items = r.json()
+            assert len(items) == 2
+            assert items[0]["reasoning"] == "Non-stream thought"
+            assert items[0]["status"] == "done"
+            assert items[1]["reasoning"] == "Step 1: check."
+
+            r_del = await ac.delete("/api/jobs/reasoning")
+            assert r_del.status_code == 200 and r_del.json()["cleared"] is True
+            r_after = await ac.get("/api/jobs/reasoning")
+            assert r_after.json() == []
+
+    asyncio.run(_check_api())

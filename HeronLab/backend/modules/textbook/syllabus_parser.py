@@ -355,11 +355,15 @@ async def clean_and_extract_syllabus(
                         chunks.append((f"{sec.get('title', 'Section')}{suffix}", part))
 
     if not chunks:
+        from backend.modules.textbook.syllabus_library import recover_raw_md_from_ocr
+
         raw_path = sdir / "raw.md"
-        if not raw_path.exists():
-            raise FileNotFoundError("raw.md not found. Please digitize the syllabus in Step 1 first.")
-        raw_md = raw_path.read_text(encoding="utf-8").strip()
+        raw_md = raw_path.read_text(encoding="utf-8").strip() if raw_path.exists() else ""
         if not raw_md:
+            raw_md = recover_raw_md_from_ocr(sdir).strip()
+        if not raw_md:
+            if not raw_path.exists():
+                raise FileNotFoundError("raw.md not found. Please digitize the syllabus in Step 1 first.")
             raise ValueError("raw.md is empty.")
         for i in range(0, len(raw_md), 40000):
             chunks.append((f"Part {i // 40000 + 1}", raw_md[i : i + 40000]))

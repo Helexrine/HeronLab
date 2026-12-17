@@ -25,6 +25,8 @@ export interface AppSettings {
   workspaceSortMode: WorkspaceSortMode;
   navLayout: NavLayout;
   leftNavPinned: boolean;
+  reasoningPanelOpen: boolean;
+  reasoningPanelWidth: number;
 }
 
 export interface FontPresetOption {
@@ -89,6 +91,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   workspaceSortMode: "default",
   navLayout: "left",
   leftNavPinned: false,
+  reasoningPanelOpen: false,
+  reasoningPanelWidth: 340,
 };
 
 const SETTINGS_STORAGE_KEY = "heron.appSettings.v1";
@@ -97,6 +101,11 @@ const LEGACY_THEME_KEY = "heron.theme";
 export function clampSidebarWidth(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_APP_SETTINGS.sidebarWidth;
   return Math.max(240, Math.min(460, Math.round(value)));
+}
+
+export function clampReasoningPanelWidth(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_APP_SETTINGS.reasoningPanelWidth;
+  return Math.max(260, Math.min(560, Math.round(value)));
 }
 
 function normalizeFontRole(raw: unknown, fallback: FontRoleConfig): FontRoleConfig {
@@ -136,6 +145,8 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
       ? obj.navLayout
       : DEFAULT_APP_SETTINGS.navLayout;
   const leftNavPinned = typeof obj.leftNavPinned === "boolean" ? obj.leftNavPinned : DEFAULT_APP_SETTINGS.leftNavPinned;
+  const reasoningPanelOpen =
+    typeof obj.reasoningPanelOpen === "boolean" ? obj.reasoningPanelOpen : DEFAULT_APP_SETTINGS.reasoningPanelOpen;
 
   return {
     theme,
@@ -145,6 +156,8 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     workspaceSortMode,
     navLayout,
     leftNavPinned,
+    reasoningPanelOpen,
+    reasoningPanelWidth: clampReasoningPanelWidth(Number(obj.reasoningPanelWidth)),
   };
 }
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.core.db import HeronDB, get_db
+from backend.core.ocr_providers import load_ocr_output_dir
 from backend.modules.textbook.mapper import load_mapping
 from backend.modules.textbook.state import load_state, save_state
 
@@ -31,9 +32,34 @@ def load_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict[s
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def recover_raw_md_from_ocr(sdir: Path) -> str:
+    """Re-render raw.md from sdir/ocr when raw.md is missing or whitespace-only."""
+    ocr_dir = sdir / "ocr"
+    if not ocr_dir.is_dir():
+        return ""
+    try:
+        md_text, _meta = load_ocr_output_dir(ocr_dir)
+    except Exception:
+        return ""
+    if not md_text or not md_text.strip():
+        return ""
+    (sdir / "raw.md").write_text(md_text, encoding="utf-8")
+    return md_text
+
+
+def _ensure_raw_md(sdir: Path) -> str:
+    raw_path = sdir / "raw.md"
+    if raw_path.exists():
+        text = raw_path.read_text(encoding="utf-8")
+        if text.strip():
+            return text
+    return recover_raw_md_from_ocr(sdir)
+
+
 def load_syllabus_artifacts(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
     """Return status flags and TOC structure for a syllabus directory."""
     sdir = syllabus_dir(syllabus_id, db)
+    raw_text = _ensure_raw_md(sdir)
     toc_path = sdir / "toc.json"
     sections: list[dict[str, Any]] = []
     if toc_path.exists():
@@ -42,7 +68,7 @@ def load_syllabus_artifacts(syllabus_id: str, db: HeronDB | None = None) -> dict
         except json.JSONDecodeError:
             sections = []
     return {
-        "has_raw_md": (sdir / "raw.md").exists(),
+        "has_raw_md": bool(raw_text.strip()),
         "has_toc_md": (sdir / "toc_raw.md").exists(),
         "has_points_md": (sdir / "Syllabus_Points.md").exists(),
         "toc": sections,
@@ -52,9 +78,10 @@ def load_syllabus_artifacts(syllabus_id: str, db: HeronDB | None = None) -> dict
 def load_syllabus_markdown(syllabus_id: str, kind: str = "points", db: HeronDB | None = None) -> str:
     """Read Syllabus_Points.md (kind='points'), raw.md ('raw'), or toc_raw.md ('toc')."""
     sdir = syllabus_dir(syllabus_id, db)
+    if kind == "raw":
+        return _ensure_raw_md(sdir)
     mapping = {
         "points": sdir / "Syllabus_Points.md",
-        "raw": sdir / "raw.md",
         "toc": sdir / "toc_raw.md",
     }
     target = mapping.get(kind)

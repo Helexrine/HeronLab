@@ -127,6 +127,20 @@ export interface ExtractionPreset {
   extra_instructions: string;
 }
 
+export interface ReasoningTrace {
+  id: string;
+  model: string;
+  profile_name: string;
+  label: string;
+  status: "thinking" | "answering" | "done" | "failed";
+  reasoning: string;
+  content_preview: string;
+  started_at: string;
+  updated_at: string;
+  finished_at: string | null;
+  error?: string;
+}
+
 export interface JobRecord {
   id: string;
   kind: string;
@@ -405,4 +419,8 @@ export const api = {
     }),
   publishToObsidian: (id: string) =>
     req<any>(`/api/modules/textbook/workspaces/${id}/publish`, { method: "POST" }),
+
+  // Reasoning Traces
+  listReasoning: (limit = 30) => req<ReasoningTrace[]>(`/api/jobs/reasoning?limit=${limit}`),
+  clearReasoning: () => req<{ cleared: boolean }>("/api/jobs/reasoning", { method: "DELETE" }),
 };
