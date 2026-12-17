@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ExtractionPreset, FolderItem, OCRProfile, SyllabusSummary } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { CustomSelect } from "../../components/CustomSelect";
+import { FilePickerInput } from "../../components/FilePickerInput";
 import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
 import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
 import { MarkdownReader } from "../../components/MarkdownReader";
@@ -337,30 +339,36 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               )}
             </div>
 
-            <div className="row" style={{ flexWrap: "nowrap", alignItems: "flex-end" }}>
+            <div className="row form-row-aligned">
               <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                {t("textbook.stepA.select")}
-                <select value={bindChoice} onChange={(e) => setBindChoice(e.target.value)}>
-                  <option value="">{t("textbook.stepA.selectPlaceholder")}</option>
-                  {syllabi
-                    .filter((s) => s.status === "done")
-                    .map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.title} ({s.point_count})
-                      </option>
-                    ))}
-                </select>
+                <span className="field-label" title={t("textbook.stepA.select")}>
+                  {t("textbook.stepA.select")}
+                </span>
+                <CustomSelect
+                  value={bindChoice}
+                  placeholder={t("textbook.stepA.selectPlaceholder")}
+                  options={[
+                    { value: "", label: t("textbook.stepA.selectPlaceholder") },
+                    ...syllabi
+                      .filter((s) => s.status === "done")
+                      .map((s) => ({
+                        value: s.id,
+                        label: `${s.title} (${s.point_count})`,
+                      })),
+                  ]}
+                  onChange={(val) => setBindChoice(val)}
+                />
               </label>
               <button
                 type="button"
-                className="primary"
+                className="primary form-row-btn"
                 disabled={!bindChoice || bindChoice === detail.state?.syllabus?.syllabus_id}
                 onClick={() => handleBindSyllabus(bindChoice)}
               >
                 {t("textbook.stepA.bindBtn")}
               </button>
               {detail.state?.syllabus?.syllabus_id && (
-                <button type="button" onClick={() => handleBindSyllabus("")}>
+                <button type="button" className="form-row-btn" onClick={() => handleBindSyllabus("")}>
                   {t("textbook.stepA.unbindBtn")}
                 </button>
               )}
@@ -385,32 +393,34 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               {t("textbook.stepB.pages")}: <strong>{detail.state?.book?.page_count || 0}</strong> ·{" "}
               {t("textbook.stepB.chapters")}: <strong>{tocDraft.length}</strong>
             </div>
-            <div className="row" style={{ marginBottom: 8, flexWrap: "nowrap" }}>
-              <label className="field" style={{ width: 145, marginBottom: 0, flexShrink: 0 }}>
-                {t("textbook.stepB.pageOffset")}
+            <div className="row form-row-aligned" style={{ marginBottom: 8 }}>
+              <label className="field" style={{ width: 175, marginBottom: 0, flexShrink: 0 }}>
+                <span className="field-label" title={t("textbook.stepB.pageOffset")}>
+                  {t("textbook.stepB.pageOffset")}
+                </span>
                 <input type="number" value={pageOffset} onChange={(e) => setPageOffset(Number(e.target.value))} />
               </label>
               <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                {t("textbook.stepB.ocrModel")}
-                <select value={ocrProfileId} onChange={(e) => setOcrProfileId(e.target.value)}>
-                  {ocrProfiles.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name}
-                    </option>
-                  ))}
-                </select>
+                <span className="field-label" title={t("textbook.stepB.ocrModel")}>
+                  {t("textbook.stepB.ocrModel")}
+                </span>
+                <CustomSelect
+                  value={ocrProfileId}
+                  options={ocrProfiles.map((o) => ({ value: o.id, label: o.name }))}
+                  onChange={(val) => setOcrProfileId(val)}
+                />
               </label>
             </div>
             <label className="field">
-              {t("textbook.stepB.upload")}
-              <input
+              <span className="field-label">{t("textbook.stepB.upload")}</span>
+              <FilePickerInput
                 key={`book-${fileKey}`}
-                type="file"
+                file={bookFile}
                 accept=".pdf,.md,.json"
-                onChange={(e) => setBookFile(e.target.files?.[0] || null)}
+                onChange={(f) => setBookFile(f)}
               />
             </label>
-            <div className="row" style={{ flexWrap: "nowrap" }}>
+            <div className="row form-row-aligned">
               <input
                 type="text"
                 placeholder={t("textbook.stepB.localPlaceholder")}
@@ -420,7 +430,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               />
               <button
                 type="button"
-                className="primary"
+                className="primary form-row-btn"
                 disabled={(!bookFile && !bookLocalPath.trim()) || !ocrProfileId}
                 onClick={handleStartBook}
               >
@@ -549,19 +559,21 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         render: () => (
           <div className="panel">
             <h3>{t("textbook.stepC.title")}</h3>
-            <div className="row" style={{ marginBottom: 12, flexWrap: "nowrap" }}>
+            <div className="row form-row-aligned" style={{ marginBottom: 12 }}>
               <label className="field" style={{ width: 260, marginBottom: 0, flexShrink: 0 }}>
-                {t("textbook.stepC.preset")}
-                <select value={selectedPreset} onChange={(e) => setSelectedPreset(e.target.value)}>
-                  {presets.map((pr) => (
-                    <option key={pr.id} value={pr.id}>
-                      {pr.name}
-                    </option>
-                  ))}
-                </select>
+                <span className="field-label" title={t("textbook.stepC.preset")}>
+                  {t("textbook.stepC.preset")}
+                </span>
+                <CustomSelect
+                  value={selectedPreset}
+                  options={presets.map((pr) => ({ value: pr.id, label: pr.name }))}
+                  onChange={(val) => setSelectedPreset(val)}
+                />
               </label>
               <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                {t("textbook.stepC.feedback")}
+                <span className="field-label" title={t("textbook.stepC.feedback")}>
+                  {t("textbook.stepC.feedback")}
+                </span>
                 <input
                   type="text"
                   placeholder={t("textbook.stepC.feedbackPlaceholder")}
@@ -571,8 +583,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               </label>
               <button
                 type="button"
-                className="primary"
-                style={{ marginTop: 18 }}
+                className="primary form-row-btn"
                 onClick={handleRefineSelected}
               >
                 {t("textbook.stepC.refineBtn")}

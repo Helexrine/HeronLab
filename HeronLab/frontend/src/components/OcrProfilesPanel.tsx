@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api, LLMProfile, OCRProfile, OCRProviderType, OCRServiceStatus } from "../api";
 import { useI18n } from "../i18n";
 import { ConfirmModal } from "./ConfirmModal";
+import { CustomSelect } from "./CustomSelect";
 
 const TYPES: OCRProviderType[] = ["mineru_local", "vlm_api", "custom_http", "local_cli"];
 
@@ -143,17 +144,15 @@ export const OcrProfilesPanel: React.FC<{ onStatus: (msg: string) => void }> = (
           </label>
           <label className="field">
             {t("settings.ocr.type")}
-            <select
+            <CustomSelect
               value={draft.provider_type}
               disabled={editing}
-              onChange={(e) => changeType(e.target.value as OCRProviderType)}
-            >
-              {TYPES.map((ty) => (
-                <option key={ty} value={ty}>
-                  {t(`settings.ocr.type.${ty}`)}
-                </option>
-              ))}
-            </select>
+              options={TYPES.map((ty) => ({
+                value: ty,
+                label: t(`settings.ocr.type.${ty}`),
+              }))}
+              onChange={(val) => changeType(val as OCRProviderType)}
+            />
           </label>
         </div>
 
@@ -174,23 +173,25 @@ export const OcrProfilesPanel: React.FC<{ onStatus: (msg: string) => void }> = (
               </label>
               <label className="field" style={{ width: 120 }}>
                 {t("settings.ocr.tier")}
-                <select value={cfg.tier ?? "standard"} onChange={(e) => setCfg("tier", e.target.value)}>
-                  {["flash", "basic", "standard", "advanced"].map((x) => (
-                    <option key={x} value={x}>
-                      {x}
-                    </option>
-                  ))}
-                </select>
+                <CustomSelect
+                  value={cfg.tier ?? "standard"}
+                  options={["flash", "basic", "standard", "advanced"].map((x) => ({
+                    value: x,
+                    label: x,
+                  }))}
+                  onChange={(val) => setCfg("tier", val)}
+                />
               </label>
               <label className="field" style={{ width: 110 }}>
                 {t("settings.ocr.ocrMode")}
-                <select value={cfg.ocr_mode ?? "auto"} onChange={(e) => setCfg("ocr_mode", e.target.value)}>
-                  {["auto", "ocr", "txt"].map((x) => (
-                    <option key={x} value={x}>
-                      {x}
-                    </option>
-                  ))}
-                </select>
+                <CustomSelect
+                  value={cfg.ocr_mode ?? "auto"}
+                  options={["auto", "ocr", "txt"].map((x) => ({
+                    value: x,
+                    label: x,
+                  }))}
+                  onChange={(val) => setCfg("ocr_mode", val)}
+                />
               </label>
             </div>
           </>
@@ -200,14 +201,18 @@ export const OcrProfilesPanel: React.FC<{ onStatus: (msg: string) => void }> = (
           <div className="row">
             <label className="field" style={{ flex: 1 }}>
               {t("settings.ocr.llmProfile")}
-              <select value={cfg.llm_profile_id ?? ""} onChange={(e) => setCfg("llm_profile_id", e.target.value)}>
-                <option value="">{t("settings.ocr.selectLlm")}</option>
-                {llmProfiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.model}) {p.supports_vision ? "[Vision]" : ""}
-                  </option>
-                ))}
-              </select>
+              <CustomSelect
+                value={cfg.llm_profile_id ?? ""}
+                placeholder={t("settings.ocr.selectLlm")}
+                options={[
+                  { value: "", label: t("settings.ocr.selectLlm") },
+                  ...llmProfiles.map((p) => ({
+                    value: p.id,
+                    label: `${p.name} (${p.model}) ${p.supports_vision ? "[Vision]" : ""}`.trim(),
+                  })),
+                ]}
+                onChange={(val) => setCfg("llm_profile_id", val)}
+              />
             </label>
             <label className="field" style={{ width: 110 }}>
               {t("settings.ocr.dpi")}
@@ -240,11 +245,15 @@ export const OcrProfilesPanel: React.FC<{ onStatus: (msg: string) => void }> = (
             <div className="row">
               <label className="field" style={{ flex: 1 }}>
                 {t("settings.ocr.requestFormat")}
-                <select value={cfg.request_format ?? "multipart_pdf"} onChange={(e) => setCfg("request_format", e.target.value)}>
-                  <option value="multipart_pdf">multipart_pdf</option>
-                  <option value="json_base64">json_base64</option>
-                  <option value="openai_ocr">openai_ocr</option>
-                </select>
+                <CustomSelect
+                  value={cfg.request_format ?? "multipart_pdf"}
+                  options={[
+                    { value: "multipart_pdf", label: "multipart_pdf" },
+                    { value: "json_base64", label: "json_base64" },
+                    { value: "openai_ocr", label: "openai_ocr" },
+                  ]}
+                  onChange={(val) => setCfg("request_format", val)}
+                />
               </label>
               <label className="field" style={{ width: 130 }}>
                 {t("settings.ocr.timeout")}

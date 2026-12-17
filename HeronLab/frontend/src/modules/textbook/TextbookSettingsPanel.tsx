@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, ExtractionPreset, LLMProfile, OCRProfile, TextbookToolSettings } from "../../api";
 import { useI18n } from "../../i18n";
+import { CustomSelect } from "../../components/CustomSelect";
 
 interface Props {
   open: boolean;
@@ -101,19 +102,20 @@ export const TextbookSettingsPanel: React.FC<Props> = ({ open, onClose, onUpdate
                   <h3>{t("textbook.settings.ocrTitle")}</h3>
                   <label className="field">
                     {t("textbook.settings.defaultOcr")}
-                    <select
+                    <CustomSelect
                       value={settings.default_ocr_profile_id}
-                      onChange={(e) =>
-                        setSettings({ ...settings, default_ocr_profile_id: e.target.value })
+                      placeholder={t("textbook.settings.selectProfile")}
+                      options={[
+                        { value: "", label: t("textbook.settings.selectProfile") },
+                        ...ocrProfiles.map((p) => ({
+                          value: p.id,
+                          label: `${p.name} · ${t(`settings.ocr.type.${p.provider_type}`)}`,
+                        })),
+                      ]}
+                      onChange={(val) =>
+                        setSettings({ ...settings, default_ocr_profile_id: val })
                       }
-                    >
-                      <option value="">{t("textbook.settings.selectProfile")}</option>
-                      {ocrProfiles.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} · {t(`settings.ocr.type.${p.provider_type}`)}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </label>
                   <div className="muted">{t("textbook.settings.ocrHint")}</div>
                 </div>
@@ -122,55 +124,58 @@ export const TextbookSettingsPanel: React.FC<Props> = ({ open, onClose, onUpdate
                   <h3>{t("textbook.settings.routingTitle")}</h3>
                   <label className="field">
                     {t("textbook.settings.tocModel")}
-                    <select
+                    <CustomSelect
                       value={settings.toc_profile_id}
-                      onChange={(e) =>
-                        setSettings({ ...settings, toc_profile_id: e.target.value })
+                      placeholder={t("textbook.settings.selectProfile")}
+                      options={[
+                        { value: "", label: t("textbook.settings.selectProfile") },
+                        ...profiles.map((p) => ({
+                          value: p.id,
+                          label: `${p.name} (${p.model})`,
+                        })),
+                      ]}
+                      onChange={(val) =>
+                        setSettings({ ...settings, toc_profile_id: val })
                       }
-                    >
-                      <option value="">{t("textbook.settings.selectProfile")}</option>
-                      {profiles.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.model})
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </label>
                   <label className="field">
                     {t("textbook.settings.chapterModel")}
-                    <select
+                    <CustomSelect
                       value={settings.chapter_profile_id}
-                      onChange={(e) =>
-                        setSettings({ ...settings, chapter_profile_id: e.target.value })
+                      placeholder={t("textbook.settings.selectProfile")}
+                      options={[
+                        { value: "", label: t("textbook.settings.selectProfile") },
+                        ...profiles.map((p) => ({
+                          value: p.id,
+                          label: `${p.name} (${p.model})`,
+                        })),
+                      ]}
+                      onChange={(val) =>
+                        setSettings({ ...settings, chapter_profile_id: val })
                       }
-                    >
-                      <option value="">{t("textbook.settings.selectProfile")}</option>
-                      {profiles.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.model})
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </label>
-                  <div className="row">
-                    <label className="field" style={{ flex: 1 }}>
-                      {t("textbook.settings.mappingModel")}
-                      <select
+                  <div className="row form-row-aligned">
+                    <label className="field" style={{ flex: 1, marginBottom: 0 }}>
+                      <span className="field-label">{t("textbook.settings.mappingModel")}</span>
+                      <CustomSelect
                         value={settings.mapping_profile_id}
-                        onChange={(e) =>
-                          setSettings({ ...settings, mapping_profile_id: e.target.value })
+                        placeholder={t("textbook.settings.selectProfile")}
+                        options={[
+                          { value: "", label: t("textbook.settings.selectProfile") },
+                          ...profiles.map((p) => ({
+                            value: p.id,
+                            label: `${p.name} (${p.model})`,
+                          })),
+                        ]}
+                        onChange={(val) =>
+                          setSettings({ ...settings, mapping_profile_id: val })
                         }
-                      >
-                        <option value="">{t("textbook.settings.selectProfile")}</option>
-                        {profiles.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} ({p.model})
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </label>
-                    <label className="field" style={{ width: 120 }}>
-                      {t("textbook.settings.concurrency")}
+                    <label className="field" style={{ width: 120, marginBottom: 0 }}>
+                      <span className="field-label">{t("textbook.settings.concurrency")}</span>
                       <input
                         type="number"
                         min={1}

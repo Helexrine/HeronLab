@@ -11,6 +11,8 @@ import {
   SyllabusSummary,
 } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { CustomSelect } from "../../components/CustomSelect";
+import { FilePickerInput } from "../../components/FilePickerInput";
 import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
 import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
 import { MarkdownReader } from "../../components/MarkdownReader";
@@ -343,32 +345,34 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         render: () => (
           <div className="panel">
             <h3>{t("syllabus.step1.title")}</h3>
-            <div className="row" style={{ marginBottom: 8, flexWrap: "nowrap" }}>
-              <label className="field" style={{ width: 135, marginBottom: 0, flexShrink: 0 }}>
-                {t("textbook.stepB.pageOffset")}
+            <div className="row form-row-aligned" style={{ marginBottom: 8 }}>
+              <label className="field" style={{ width: 175, marginBottom: 0, flexShrink: 0 }}>
+                <span className="field-label" title={t("textbook.stepB.pageOffset")}>
+                  {t("textbook.stepB.pageOffset")}
+                </span>
                 <input type="number" value={pageOffset} onChange={(e) => setPageOffset(Number(e.target.value))} />
               </label>
               <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                {t("textbook.stepB.ocrModel")}
-                <select value={ocrProfileId} onChange={(e) => setOcrProfileId(e.target.value)}>
-                  {ocrProfiles.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name}
-                    </option>
-                  ))}
-                </select>
+                <span className="field-label" title={t("textbook.stepB.ocrModel")}>
+                  {t("textbook.stepB.ocrModel")}
+                </span>
+                <CustomSelect
+                  value={ocrProfileId}
+                  options={ocrProfiles.map((o) => ({ value: o.id, label: o.name }))}
+                  onChange={(val) => setOcrProfileId(val)}
+                />
               </label>
             </div>
             <label className="field">
-              {t("textbook.stepA.upload")}
-              <input
+              <span className="field-label">{t("textbook.stepA.upload")}</span>
+              <FilePickerInput
                 key={`s1-${fileKey}`}
-                type="file"
+                file={file}
                 accept=".pdf,.md,.txt,.json"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                onChange={(f) => setFile(f)}
               />
             </label>
-            <div className="row" style={{ flexWrap: "nowrap" }}>
+            <div className="row form-row-aligned">
               <input
                 type="text"
                 placeholder={t("textbook.stepA.localPlaceholder")}
@@ -378,7 +382,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
               />
               <button
                 type="button"
-                className="primary"
+                className="primary form-row-btn"
                 disabled={(!file && !localPath.trim()) || !ocrProfileId}
                 onClick={handleDigitize}
               >
@@ -398,21 +402,27 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
               {t("common.status")}: <span className={`badge ${detail.status}`}>{detail.status}</span> ·{" "}
               {t("textbook.stepA.points")}: <strong>{detail.point_count}</strong>
             </div>
-            <div className="row" style={{ flexWrap: "nowrap", alignItems: "flex-end" }}>
+            <div className="row form-row-aligned">
               <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                {t("syllabus.step3.llmModel")}
-                <select value={llmProfileId} onChange={(e) => setLlmProfileId(e.target.value)}>
-                  <option value="">{t("textbook.settings.selectProfile")}</option>
-                  {llmProfiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.model})
-                    </option>
-                  ))}
-                </select>
+                <span className="field-label" title={t("syllabus.step3.llmModel")}>
+                  {t("syllabus.step3.llmModel")}
+                </span>
+                <CustomSelect
+                  value={llmProfileId}
+                  placeholder={t("textbook.settings.selectProfile")}
+                  options={[
+                    { value: "", label: t("textbook.settings.selectProfile") },
+                    ...llmProfiles.map((p) => ({
+                      value: p.id,
+                      label: `${p.name} (${p.model})`,
+                    })),
+                  ]}
+                  onChange={(val) => setLlmProfileId(val)}
+                />
               </label>
               <button
                 type="button"
-                className="primary"
+                className="primary form-row-btn"
                 disabled={!detail.has_raw_md || !llmProfileId}
                 onClick={handleExtract}
               >

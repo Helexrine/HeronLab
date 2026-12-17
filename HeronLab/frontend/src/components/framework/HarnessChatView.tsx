@@ -12,6 +12,7 @@ import {
   type ReasoningTrace,
 } from "../../api";
 import { useI18n } from "../../i18n";
+import { CustomSelect } from "../CustomSelect";
 
 interface HarnessChatViewProps {
   moduleType: string;
@@ -515,37 +516,40 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     <div className="harness-chat-view">
       <div className="harness-topbar">
         <div className="harness-controls-row">
-          <label className="harness-control-group">
+          <div className="harness-control-group">
             <span className="harness-control-label">{t("agent.modelLabel")}</span>
-            <select
+            <CustomSelect
+              compact
               className="harness-select"
               value={effectiveModelId}
               disabled={llmProfiles.length === 0 || isStreaming}
-              onChange={(e) => onSelectModelId(e.target.value)}
-            >
-              {llmProfiles.length === 0 ? (
-                <option value="">{t("agent.noModel")}</option>
-              ) : (
-                llmProfiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.model})
-                  </option>
-                ))
-              )}
-            </select>
-          </label>
+              placeholder={t("agent.noModel")}
+              ariaLabel={t("agent.modelLabel")}
+              options={
+                llmProfiles.length === 0
+                  ? [{ value: "", label: t("agent.noModel"), disabled: true }]
+                  : llmProfiles.map((p) => ({
+                      value: p.id,
+                      label: `${p.name} (${p.model})`,
+                    }))
+              }
+              onChange={(val) => onSelectModelId(val)}
+            />
+          </div>
 
-          <select
+          <CustomSelect
+            compact
             className="harness-select harness-select--policy"
             value={commandPolicy}
             disabled={isStreaming}
-            onChange={(e) => onChangeCommandPolicy(e.target.value as AgentCommandPolicy)}
-            aria-label={t("agent.cmdPolicy.ask")}
-          >
-            <option value="ask">{t("agent.cmdPolicy.ask")}</option>
-            <option value="auto">{t("agent.cmdPolicy.auto")}</option>
-            <option value="disabled">{t("agent.cmdPolicy.disabled")}</option>
-          </select>
+            ariaLabel={t("agent.cmdPolicy.ask")}
+            options={[
+              { value: "ask", label: t("agent.cmdPolicy.ask") },
+              { value: "auto", label: t("agent.cmdPolicy.auto") },
+              { value: "disabled", label: t("agent.cmdPolicy.disabled") },
+            ]}
+            onChange={(val) => onChangeCommandPolicy(val as AgentCommandPolicy)}
+          />
         </div>
 
         {presets.length > 0 && !liveTrace && (

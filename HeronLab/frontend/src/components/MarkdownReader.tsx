@@ -122,6 +122,15 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
           <div className="md-mode-group" role="tablist">
             <button
               type="button"
+              className="md-mode-btn md-collapse-btn"
+              aria-expanded={!collapsed}
+              title={collapsed ? t("md.expand") : t("md.collapse")}
+              onClick={() => setCollapsed((prev) => !prev)}
+            >
+              {collapsed ? "▸" : "▾"}
+            </button>
+            <button
+              type="button"
               role="tab"
               aria-selected={mode === "rendered"}
               className={`md-mode-btn ${mode === "rendered" ? "active" : ""}`}
@@ -139,15 +148,6 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
               {t("md.source")}
             </button>
           </div>
-          <button
-            type="button"
-            className="md-collapse-btn"
-            aria-expanded={!collapsed}
-            title={collapsed ? t("md.expand") : t("md.collapse")}
-            onClick={() => setCollapsed((prev) => !prev)}
-          >
-            {collapsed ? "▸" : "▾"}
-          </button>
           <button type="button" onClick={handleCopy}>
             {copied ? t("md.copied") : t("md.copy")}
           </button>

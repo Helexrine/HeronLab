@@ -147,6 +147,7 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
         role="tablist"
         aria-label="Primary"
         onMouseDown={handleTrackMouseDown}
+        onMouseLeave={() => setHoveredTabId(null)}
       >
         {tabs.map((tab) => {
           const isActive = tab.id === activeTab;
@@ -167,9 +168,6 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
                 showLabel ? "is-label-visible" : "is-collapsed"
               }`}
               onMouseEnter={() => setHoveredTabId(tab.id)}
-              onMouseLeave={() =>
-                setHoveredTabId((prev) => (prev === tab.id ? null : prev))
-              }
               onClick={(e) => {
                 if (suppressClickRef.current) {
                   e.preventDefault();

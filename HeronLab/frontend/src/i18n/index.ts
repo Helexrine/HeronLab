@@ -36,6 +36,8 @@ const zh = {
   "common.stop": "停止",
   "common.online": "运行中",
   "common.offline": "未运行",
+  "common.chooseFile": "选择文件",
+  "common.noFileChosen": "未选择文件",
 
   // Settings Modal
   "settings.title": "设置",
@@ -446,6 +448,8 @@ const en: Record<TranslationKey, string> = {
   "common.stop": "Stop",
   "common.online": "Running",
   "common.offline": "Stopped",
+  "common.chooseFile": "Choose File",
+  "common.noFileChosen": "No file chosen",
 
   // Settings Modal
   "settings.title": "Settings",
