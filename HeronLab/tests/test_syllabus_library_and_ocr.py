@@ -324,3 +324,62 @@ def test_http_api_ocr_pool_and_syllabus_library() -> None:
             assert (await c.delete(f"/api/global/ocr-profiles/{pid}")).json()["deleted"] is True
 
     asyncio.run(_run())
+
+
+def test_three_step_syllabus_pipeline_slice_clean_and_readable_md(tmp_path: Path) -> None:
+    from backend.modules.textbook.syllabus_library import load_syllabus_artifacts, load_syllabus_markdown, syllabus_dir
+    from backend.modules.textbook.syllabus_parser import clean_and_extract_syllabus, slice_syllabus_sections
+
+    db = _fresh_db("syllabus_3step")
+    syl = db.create_syllabus("Edexcel 9MA0", "AL-Mathematics")
+    sdir = syllabus_dir(syl["id"], db)
+
+    raw_md = (
+        '<a id="p0001"></a>\n# Administration & Rules\nExam entry policies and copyright.\n\n'
+        '<a id="p0002"></a>\n# Pure Mathematics Content\n1.1 Proof by contradiction.\n\n'
+        '<a id="p0003"></a>\n1.2 Algebraic fractions and partial fractions.\n\n'
+        '<a id="p0004"></a>\n# Appendix\nGrade boundaries.\n'
+    )
+    (sdir / "raw.md").write_text(raw_md, encoding="utf-8")
+
+    sections = [
+        {"section_no": "1", "title": "Administration", "start_page": 1, "end_page": 1, "is_exam_content": False},
+        {"section_no": "2", "title": "Pure Mathematics", "start_page": 2, "end_page": 3, "is_exam_content": True},
+        {"section_no": "3", "title": "Appendix", "start_page": 4, "end_page": 4, "is_exam_content": False},
+    ]
+    sliced = slice_syllabus_sections(sdir, raw_md, sections)
+    assert sliced[0]["section_md_rel"] == ""
+    assert sliced[1]["section_md_rel"] == "sections/sec02.md"
+    sec_text = (sdir / "sections/sec02.md").read_text(encoding="utf-8")
+    assert "Proof by contradiction" in sec_text and "Grade boundaries" not in sec_text
+
+    class FakeLLM:
+        async def chat_json(self, **_kwargs):
+            return {
+                "syllabus_title": "Edexcel 9MA0",
+                "section_heading": "Pure Mathematics",
+                "cleaned_markdown": "### 1.1 Proof\n- Understand proof by contradiction ($\\sqrt{2} \\notin \\mathbb{Q}$).",
+                "points": [
+                    {"code": "1.1", "parent_code": "1", "title": "Proof", "description": "Proof by contradiction"},
+                    {"code": "1.2", "parent_code": "1", "title": "Algebraic fractions", "description": "Partial fractions"},
+                ],
+            }
+
+    title, pts, readable = asyncio.run(
+        clean_and_extract_syllabus(sdir, "AL-Mathematics", "Edexcel 9MA0", "fake-llm", llm_client=FakeLLM())
+    )
+    assert title == "Edexcel 9MA0" and len(pts) == 2
+    assert "### 1.1 Proof" in readable and (sdir / "Syllabus_Points.md").exists()
+
+    artifacts = load_syllabus_artifacts(syl["id"], db)
+    assert artifacts["has_raw_md"] and artifacts["has_toc_md"] and artifacts["has_points_md"]
+    assert "### 1.1 Proof" in load_syllabus_markdown(syl["id"], "points", db)
+    assert "| # | Exam Content |" in load_syllabus_markdown(syl["id"], "toc", db)
+
+    # Empty LLM output must raise rather than silently succeeding
+    class EmptyLLM:
+        async def chat_json(self, **_kwargs):
+            return {"points": []}
+
+    with pytest.raises(RuntimeError, match="0 examinable syllabus points"):
+        asyncio.run(clean_and_extract_syllabus(sdir, "AL-Mathematics", "Edexcel 9MA0", "fake-llm", llm_client=EmptyLLM()))

@@ -5,6 +5,11 @@ const zh = {
   // Brand & Topbar
   "brand.subtitle": "学习工作台",
   "nav.settings": "设置",
+  "nav.expandRail": "锁定展开",
+  "nav.collapseRail": "收起侧栏",
+  "nav.switchToTop": "切换为上标签页",
+  "nav.switchToLeft": "切换为左标签页",
+  "tab.syllabus": "考纲拆解",
   "tab.textbook": "教材解构",
 
   // Common
@@ -41,6 +46,9 @@ const zh = {
   "settings.language.title": "界面语言",
   "settings.language.zh": "中文（简体）",
   "settings.language.en": "English",
+  "settings.nav.title": "标签页导航布局",
+  "settings.nav.left": "左标签页（折叠图标栏）",
+  "settings.nav.top": "上标签页（顶部标签条）",
 
   // Theme Tab
   "settings.theme.modeTitle": "昼夜模式",
@@ -152,6 +160,7 @@ const zh = {
   "textbook.stepA.title": "步骤 A · 绑定考纲",
   "textbook.stepA.points": "已提取考点",
   "textbook.stepA.library": "考纲库",
+  "textbook.stepA.goSyllabus": "前往考纲拆解",
   "textbook.stepA.bound": "当前考纲",
   "textbook.stepA.none": "未绑定",
   "textbook.stepA.select": "选择已有考纲",
@@ -255,6 +264,39 @@ const zh = {
   "job.stage.binding": "绑定考纲",
   "job.stage.toc": "提取目录",
 
+  // Syllabus Deconstruction Tool
+  "syllabus.newBtn": "新建考纲",
+  "syllabus.titlePlaceholder": "考纲名称（如 Edexcel 9MA0 数学）",
+  "syllabus.emptyList": "暂无考纲，点击右上角 + 新建。",
+  "syllabus.selectPrompt": "请在左侧选择或新建一个考纲项目。",
+  "syllabus.step1.title": "步骤 1 · 考纲数字化与目录提取",
+  "syllabus.step1.started": "已启动考纲数字化与目录提取。",
+  "syllabus.step2.title": "步骤 2 · 目录定位与考点区块切分",
+  "syllabus.step2.addRow": "+ 新增区块",
+  "syllabus.step2.sliceBtn": "确认并切分考点区块",
+  "syllabus.step2.sliced": "已切分考点区块",
+  "syllabus.step2.col.include": "考点",
+  "syllabus.step2.col.no": "序号",
+  "syllabus.step2.col.title": "目录标题",
+  "syllabus.step2.empty": "请先在步骤 1 完成考纲数字化，或手动添加区块。",
+  "syllabus.step3.title": "步骤 3 · 考点清洗与提取",
+  "syllabus.step3.llmModel": "考点分析 LLM 模型",
+  "syllabus.step3.extractBtn": "开始提取与清洗考点",
+  "syllabus.step3.started": "已启动考点清洗与提取任务。",
+  "syllabus.resultTab.reader": "文档阅读",
+  "syllabus.resultTab.points": "考点编辑",
+  "syllabus.resultTab.coverage": "跨书覆盖",
+  "syllabus.mdKind.points": "清洗后考点 (Syllabus_Points.md)",
+  "syllabus.mdKind.toc": "目录结构 (toc_raw.md)",
+  "syllabus.mdKind.raw": "原始全文 (raw.md)",
+  "syllabus.mdEmpty": "（当前文档尚未生成。）",
+
+  // Markdown Reader
+  "md.preview": "阅读",
+  "md.source": "源码",
+  "md.copy": "复制",
+  "md.copied": "已复制",
+
   // Textbook Settings Modal
   "textbook.settings.title": "教材工具设置",
   "textbook.settings.ocrTitle": "1. 默认 OCR 模型",
@@ -286,6 +328,11 @@ const en: Record<TranslationKey, string> = {
   // Brand & Topbar
   "brand.subtitle": "Learning Toolbox",
   "nav.settings": "Settings",
+  "nav.expandRail": "Pin Expanded",
+  "nav.collapseRail": "Collapse Rail",
+  "nav.switchToTop": "Switch to Top Tabs",
+  "nav.switchToLeft": "Switch to Left Tabs",
+  "tab.syllabus": "Syllabus Deconstruction",
   "tab.textbook": "Textbook Deconstruction",
 
   // Common
@@ -322,6 +369,9 @@ const en: Record<TranslationKey, string> = {
   "settings.language.title": "Language",
   "settings.language.zh": "中文（简体）",
   "settings.language.en": "English",
+  "settings.nav.title": "Tab Navigation Layout",
+  "settings.nav.left": "Left Rail Tabs (Icon Collapsed)",
+  "settings.nav.top": "Top Tabs Bar",
 
   // Theme Tab
   "settings.theme.modeTitle": "Day / Night Mode",
@@ -433,6 +483,7 @@ const en: Record<TranslationKey, string> = {
   "textbook.stepA.title": "Step A · Bind Syllabus",
   "textbook.stepA.points": "Extracted Points",
   "textbook.stepA.library": "Syllabus Library",
+  "textbook.stepA.goSyllabus": "Open Syllabus Tool",
   "textbook.stepA.bound": "Bound Syllabus",
   "textbook.stepA.none": "Not bound",
   "textbook.stepA.select": "Choose existing syllabus",
@@ -535,6 +586,39 @@ const en: Record<TranslationKey, string> = {
   "job.stage.parsing_syllabus": "Parsing syllabus points",
   "job.stage.binding": "Binding syllabus",
   "job.stage.toc": "Extracting TOC",
+
+  // Syllabus Deconstruction Tool
+  "syllabus.newBtn": "New Syllabus",
+  "syllabus.titlePlaceholder": "Syllabus Title (e.g. Edexcel 9MA0 Maths)",
+  "syllabus.emptyList": "No syllabi yet. Click + to create one.",
+  "syllabus.selectPrompt": "Select or create a syllabus on the left.",
+  "syllabus.step1.title": "Step 1 · Syllabus Digitization & TOC",
+  "syllabus.step1.started": "Syllabus digitization & TOC extraction started.",
+  "syllabus.step2.title": "Step 2 · Locate & Slice Exam-Content Sections",
+  "syllabus.step2.addRow": "+ Add Section",
+  "syllabus.step2.sliceBtn": "Confirm & Slice Exam Sections",
+  "syllabus.step2.sliced": "Sliced exam sections",
+  "syllabus.step2.col.include": "Exam",
+  "syllabus.step2.col.no": "#",
+  "syllabus.step2.col.title": "Section Title",
+  "syllabus.step2.empty": "Digitize the syllabus in Step 1 first, or add sections manually.",
+  "syllabus.step3.title": "Step 3 · Clean & Extract Specification Points",
+  "syllabus.step3.llmModel": "Analysis LLM Model",
+  "syllabus.step3.extractBtn": "Extract & Clean Points",
+  "syllabus.step3.started": "Syllabus point extraction & cleaning started.",
+  "syllabus.resultTab.reader": "Reader",
+  "syllabus.resultTab.points": "Edit Points",
+  "syllabus.resultTab.coverage": "Cross-book Coverage",
+  "syllabus.mdKind.points": "Cleaned Points (Syllabus_Points.md)",
+  "syllabus.mdKind.toc": "Table of Contents (toc_raw.md)",
+  "syllabus.mdKind.raw": "Full Raw OCR (raw.md)",
+  "syllabus.mdEmpty": "(Document not generated yet.)",
+
+  // Markdown Reader
+  "md.preview": "Read",
+  "md.source": "Source",
+  "md.copy": "Copy",
+  "md.copied": "Copied",
 
   // Textbook Settings Modal
   "textbook.settings.title": "Textbook Tool Settings",

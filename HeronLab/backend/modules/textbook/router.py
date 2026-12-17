@@ -41,12 +41,20 @@ from backend.modules.textbook.syllabus_library import (
     compute_cross_book_coverage,
     delete_library_syllabus,
     load_library_syllabus,
+    load_syllabus_artifacts,
+    load_syllabus_markdown,
     migrate_all_legacy,
     migrate_legacy_workspace,
     save_library_syllabus,
     syllabus_dir,
 )
-from backend.modules.textbook.syllabus_parser import extract_syllabus_points, load_syllabus
+from backend.modules.textbook.syllabus_parser import (
+    clean_and_extract_syllabus,
+    extract_syllabus_points,
+    extract_syllabus_toc,
+    load_syllabus,
+    slice_syllabus_sections,
+)
 
 router = APIRouter(prefix="/api/modules/textbook", tags=["textbook"])
 
@@ -335,11 +343,153 @@ async def api_import_local_syllabus_to_library(payload: SyllabusImportPayload) -
     )
 
 
+class SyllabusCreatePayload(BaseModel):
+    title: str = Field(..., min_length=1)
+    subject: str = Field(..., min_length=1)
+
+
+class SyllabusSlicePayload(BaseModel):
+    sections: list[dict[str, Any]]
+
+
+class SyllabusExtractPayload(BaseModel):
+    llm_profile_id: str = ""
+
+
+@router.post("/syllabi")
+def api_create_syllabus(payload: SyllabusCreatePayload) -> dict[str, Any]:
+    row = get_db().create_syllabus(title=payload.title.strip(), subject=payload.subject.strip(), status="pending")
+    return {**_syllabus_summary(row), "points": [], **load_syllabus_artifacts(row["id"])}
+
+
+def _submit_syllabus_digitize_job(
+    row: dict[str, Any],
+    src_path: Path,
+    ocr_profile: dict[str, Any],
+    page_offset: int,
+) -> dict[str, Any]:
+    sid = row["id"]
+    cfg = get_textbook_settings()
+    toc_pid = str(cfg.get("toc_profile_id") or "").strip()
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        report = _reporter(job)
+        db = get_db()
+        try:
+            sdir = syllabus_dir(sid, db)
+            report(f"Digitizing syllabus with {ocr_profile['name']}...", 0.02, "preparing")
+            md_text, meta = await run_ocr_with_profile(ocr_profile, src_path, sdir / "ocr", page_offset, report)
+            (sdir / "raw.md").write_text(md_text, encoding="utf-8")
+
+            report("Extracting syllabus TOC & identifying exam-content sections...", 0.92, "toc")
+            sections, toc_md = await extract_syllabus_toc(
+                src_path=src_path, raw_md=md_text, profile_id=toc_pid, page_offset=page_offset
+            )
+            (sdir / "toc.json").write_text(json.dumps({"sections": sections}, ensure_ascii=False, indent=2), encoding="utf-8")
+            (sdir / "toc_raw.md").write_text(toc_md, encoding="utf-8")
+
+            db.update_syllabus(sid, source_file=str(src_path), status="ocr_done")
+            return {"syllabus_id": sid, "page_count": meta.get("page_count", 0), "toc_sections": len(sections)}
+        except Exception:
+            get_db().update_syllabus(sid, status="failed")
+            raise
+
+    job = job_manager.submit("syllabus_digitize", sid, f"Digitize Syllabus ({src_path.name})", _run)
+    return {"syllabus": get_db().get_syllabus(sid), "job": job.to_dict()}
+
+
+@router.post("/syllabi/{syllabus_id}/digitize-upload")
+async def api_digitize_syllabus_upload(
+    syllabus_id: str,
+    file: UploadFile = File(...),
+    page_offset: int = Form(0),
+    ocr_profile_id: str = Form(""),
+) -> dict[str, Any]:
+    row = _require_syllabus(syllabus_id)
+    ocr_profile = _resolve_ocr_profile(ocr_profile_id, get_textbook_settings())
+    fname = Path(file.filename or "syllabus.pdf").name
+    raw_dest = syllabus_dir(syllabus_id) / "raw" / fname
+    os.makedirs(raw_dest.parent, exist_ok=True)
+    with raw_dest.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+    get_db().update_syllabus(syllabus_id, source_file=str(raw_dest))
+    return _submit_syllabus_digitize_job(row, raw_dest, ocr_profile, page_offset)
+
+
+@router.post("/syllabi/{syllabus_id}/digitize-local")
+async def api_digitize_syllabus_local(syllabus_id: str, payload: LocalImportPayload) -> dict[str, Any]:
+    row = _require_syllabus(syllabus_id)
+    src = Path(payload.file_path.strip().strip('"'))
+    if not src.exists():
+        raise HTTPException(status_code=400, detail=f"File not found: {src}")
+    ocr_profile = _resolve_ocr_profile(payload.ocr_profile_id, get_textbook_settings())
+    get_db().update_syllabus(syllabus_id, source_file=str(src))
+    return _submit_syllabus_digitize_job(row, src, ocr_profile, payload.page_offset)
+
+
+@router.post("/syllabi/{syllabus_id}/slice")
+def api_slice_syllabus(syllabus_id: str, payload: SyllabusSlicePayload) -> dict[str, Any]:
+    _require_syllabus(syllabus_id)
+    sdir = syllabus_dir(syllabus_id)
+    raw_path = sdir / "raw.md"
+    if not raw_path.exists():
+        raise HTTPException(status_code=400, detail="raw.md not found. Digitize the syllabus first.")
+    raw_md = raw_path.read_text(encoding="utf-8")
+    sliced = slice_syllabus_sections(sdir, raw_md, payload.sections)
+    get_db().update_syllabus(syllabus_id, status="sliced")
+    return {"sections": sliced, "exam_section_count": sum(1 for s in sliced if s.get("is_exam_content"))}
+
+
+@router.post("/syllabi/{syllabus_id}/extract")
+async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload) -> dict[str, Any]:
+    row = _require_syllabus(syllabus_id)
+    sdir = syllabus_dir(syllabus_id)
+    if not (sdir / "raw.md").exists():
+        raise HTTPException(status_code=400, detail="raw.md not found. Digitize the syllabus first.")
+    cfg = get_textbook_settings()
+    llm_pid = (payload.llm_profile_id or str(cfg.get("toc_profile_id") or "")).strip()
+    if not llm_pid:
+        raise HTTPException(
+            status_code=400,
+            detail="Please select an LLM profile or bind a 'TOC & Syllabus Extraction' model in Textbook Tool Settings.",
+        )
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        report = _reporter(job)
+        db = get_db()
+        try:
+            final_title, points, _readable = await clean_and_extract_syllabus(
+                sdir=sdir,
+                subject=row["subject"],
+                syllabus_title=row["title"],
+                profile_id=llm_pid,
+                report=report,
+            )
+            report("Saving structured points & syncing bound books...", 0.95, "binding")
+            result = save_library_syllabus(
+                syllabus_id, row["title"] or final_title, row["subject"], points, None, "done", db
+            )
+            return {"syllabus_id": syllabus_id, "point_count": len(result["points"]), "syllabus_title": result["syllabus_title"]}
+        except Exception:
+            get_db().update_syllabus(syllabus_id, status="failed")
+            raise
+
+    job = job_manager.submit("syllabus_extract", syllabus_id, f"Extract & Clean Syllabus ({row['title']})", _run)
+    return job.to_dict()
+
+
+@router.get("/syllabi/{syllabus_id}/markdown")
+def api_get_syllabus_markdown(syllabus_id: str, kind: str = "points") -> dict[str, Any]:
+    _require_syllabus(syllabus_id)
+    md = load_syllabus_markdown(syllabus_id, kind=kind)
+    return {"kind": kind, "exists": bool(md), "markdown": md}
+
+
 @router.get("/syllabi/{syllabus_id}")
 def api_get_syllabus(syllabus_id: str) -> dict[str, Any]:
     row = _require_syllabus(syllabus_id)
     library = load_library_syllabus(syllabus_id) or {"points": []}
-    return {**_syllabus_summary(row), "points": library.get("points") or []}
+    return {**_syllabus_summary(row), "points": library.get("points") or [], **load_syllabus_artifacts(syllabus_id)}
 
 
 @router.put("/syllabi/{syllabus_id}")

@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api, ExtractionPreset, OCRProfile, SyllabusSummary } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { clampSidebarWidth, WorkspaceSortMode } from "../../settings/appSettings";
-import { SyllabusLibraryModal } from "./SyllabusLibraryModal";
 import { TextbookSettingsPanel } from "./TextbookSettingsPanel";
 
-export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdateSettings }) => {
+export const TextbookToolPage: React.FC<HeronModuleProps> = ({
+  settings,
+  onUpdateSettings,
+  onNavigateTab,
+}) => {
   const { t } = useI18n();
   const [showSettings, setShowSettings] = useState(false);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
@@ -16,16 +20,12 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
   const [detail, setDetail] = useState<any | null>(null);
   const [presets, setPresets] = useState<ExtractionPreset[]>([]);
   const [msg, setMsg] = useState("");
-  const [libraryOpen, setLibraryOpen] = useState(false);
 
   // Syllabus binding & OCR selection
   const [syllabi, setSyllabi] = useState<SyllabusSummary[]>([]);
   const [ocrProfiles, setOcrProfiles] = useState<OCRProfile[]>([]);
   const [ocrProfileId, setOcrProfileId] = useState("");
   const [bindChoice, setBindChoice] = useState("");
-  const [newSylOpen, setNewSylOpen] = useState(false);
-  const [newSylTitle, setNewSylTitle] = useState("");
-  const [sylFile, setSylFile] = useState<File | null>(null);
   const [bookFile, setBookFile] = useState<File | null>(null);
   const [fileKey, setFileKey] = useState(0);
 
@@ -41,7 +41,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
   const [newSubject, setNewSubject] = useState("AL-Mathematics");
 
   // Ingestion inputs
-  const [sylLocalPath, setSylLocalPath] = useState("");
   const [bookLocalPath, setBookLocalPath] = useState("");
   const [pageOffset, setPageOffset] = useState(0);
 
@@ -180,38 +179,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
       setMsg(syllabusId ? "Syllabus bound." : "Syllabus unbound.");
       await loadDetail(activeId);
       setSyllabi(await api.listSyllabi());
-    } catch (err: unknown) {
-      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  const handleStartSyllabus = async () => {
-    if (!activeId || !activeWorkspace) return;
-    if (!sylFile && !sylLocalPath.trim()) return;
-    try {
-      const title = newSylTitle.trim();
-      if (sylFile) {
-        await api.createSyllabusFromFile(sylFile, {
-          title,
-          subject: activeWorkspace.subject,
-          ocrProfileId,
-          bindWorkspaceId: activeId,
-        });
-      } else {
-        await api.createSyllabusFromPath({
-          filePath: sylLocalPath.trim(),
-          title,
-          subject: activeWorkspace.subject,
-          ocrProfileId,
-          bindWorkspaceId: activeId,
-        });
-      }
-      setMsg("Syllabus digitization started.");
-      setSylFile(null);
-      setSylLocalPath("");
-      setNewSylTitle("");
-      setFileKey((k) => k + 1);
-      await reloadJobs();
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -447,8 +414,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
               <div className="panel">
                 <div className="panel-header-bar">
                   <h3>{t("textbook.stepA.title")}</h3>
-                  <button type="button" onClick={() => setLibraryOpen(true)}>
-                    {t("textbook.stepA.library")}
+                  <button type="button" onClick={() => onNavigateTab?.("syllabus")}>
+                    {t("textbook.stepA.goSyllabus")}
                   </button>
                 </div>
                 <div className="muted" style={{ marginBottom: 10 }}>
@@ -499,66 +466,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className="collapse-toggle"
-                  aria-expanded={newSylOpen}
-                  onClick={() => setNewSylOpen((v) => !v)}
-                >
-                  {newSylOpen ? "\u25BE" : "\u25B8"} {t("textbook.stepA.newToggle")}
-                </button>
-                {newSylOpen && (
-                  <div className="collapse-body">
-                    <div className="row" style={{ flexWrap: "nowrap" }}>
-                      <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                        {t("textbook.stepA.newTitle")}
-                        <input type="text" value={newSylTitle} onChange={(e) => setNewSylTitle(e.target.value)} />
-                      </label>
-                      <label className="field" style={{ width: 190, marginBottom: 0, flexShrink: 0 }}>
-                        {t("textbook.stepB.ocrModel")}
-                        <select value={ocrProfileId} onChange={(e) => setOcrProfileId(e.target.value)}>
-                          {ocrProfiles.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {o.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                    <label className="field" style={{ marginTop: 8 }}>
-                      {t("textbook.stepA.upload")}
-                      <input
-                        key={`syl-${fileKey}`}
-                        type="file"
-                        accept=".pdf,.md,.txt,.json"
-                        onChange={(e) => setSylFile(e.target.files?.[0] || null)}
-                      />
-                    </label>
-                    <div className="row" style={{ flexWrap: "nowrap" }}>
-                      <input
-                        type="text"
-                        placeholder={t("textbook.stepA.localPlaceholder")}
-                        value={sylLocalPath}
-                        onChange={(e) => setSylLocalPath(e.target.value)}
-                        style={{ flex: 1, minWidth: 0 }}
-                      />
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={(!sylFile && !sylLocalPath.trim()) || !ocrProfileId}
-                        onClick={handleStartSyllabus}
-                      >
-                        {t("textbook.stepA.startBtn")}
-                      </button>
-                    </div>
-                    {ocrProfiles.length === 0 && <div className="muted">{t("textbook.stepB.noOcr")}</div>}
-                  </div>
-                )}
-
-                <InlineJobProgress jobs={jobs} kinds={["syllabus_ingest"]} />
-
                 {detail.syllabus?.points?.length > 0 && (
-                  <div className="mono-box" style={{ marginTop: 10, maxHeight: 160 }}>
+                  <div className="mono-box" style={{ marginTop: 10, maxHeight: 200 }}>
                     {detail.syllabus.points.map((p: any) => `[${p.code}] ${p.title}`).join("\n")}
                   </div>
                 )}
@@ -816,15 +725,12 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
 
               {previewMd && (
                 <div style={{ marginTop: 12 }}>
-                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                    <strong>{previewTitle}</strong>
-                    {previewObsUri && (
-                      <a href={previewObsUri} target="_blank" rel="noreferrer">
-                        {t("textbook.stepC.openObsidian")}
-                      </a>
-                    )}
-                  </div>
-                  <div className="mono-box">{previewMd}</div>
+                  <MarkdownReader
+                    markdown={previewMd}
+                    title={previewTitle}
+                    obsidianUri={previewObsUri || undefined}
+                    obsidianLabel={t("textbook.stepC.openObsidian")}
+                  />
                 </div>
               )}
             </div>
@@ -860,9 +766,12 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
                 {t("textbook.stepD.beyond")}:{" "}
                 <strong>{detail.state?.mapping?.beyond_syllabus_kps || 0}</strong>
               </div>
-              <div className="mono-box">
-                {detail.outline_md || t("textbook.stepD.empty")}
-              </div>
+              <MarkdownReader
+                markdown={detail.outline_md || ""}
+                emptyText={t("textbook.stepD.empty")}
+                obsidianUri={detail.obsidian_map_uri || undefined}
+                obsidianLabel={t("textbook.openMapObsidian")}
+              />
               <InlineJobProgress jobs={jobs} kinds={["mapping_rebuild"]} />
             </div>
           </>
@@ -873,15 +782,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({ settings, onUpdat
         open={showSettings}
         onClose={() => setShowSettings(false)}
         onUpdated={() => loadList(true)}
-      />
-
-      <SyllabusLibraryModal
-        open={libraryOpen}
-        onClose={() => setLibraryOpen(false)}
-        onChanged={() => {
-          loadList();
-          if (activeId) loadDetail(activeId);
-        }}
       />
 
       <ConfirmModal

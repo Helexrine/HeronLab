@@ -2,6 +2,7 @@ export type ThemePreference = "system" | "day" | "night";
 export type ResolvedTheme = "day" | "night";
 export type AppLanguage = "zh" | "en";
 export type WorkspaceSortMode = "default" | "time" | "name";
+export type NavLayout = "left" | "top";
 export type FontRole = "heading" | "ui" | "badge" | "mono";
 
 export interface FontRoleConfig {
@@ -22,6 +23,8 @@ export interface AppSettings {
   fonts: FontSettings;
   sidebarWidth: number;
   workspaceSortMode: WorkspaceSortMode;
+  navLayout: NavLayout;
+  leftNavPinned: boolean;
 }
 
 export interface FontPresetOption {
@@ -84,6 +87,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   },
   sidebarWidth: 300,
   workspaceSortMode: "default",
+  navLayout: "left",
+  leftNavPinned: false,
 };
 
 const SETTINGS_STORAGE_KEY = "heron.appSettings.v1";
@@ -126,12 +131,20 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     mono: normalizeFontRole((rawFonts as Partial<FontSettings>).mono, DEFAULT_FONT_SETTINGS.mono),
   };
 
+  const navLayout: NavLayout =
+    obj.navLayout === "top" || obj.navLayout === "left"
+      ? obj.navLayout
+      : DEFAULT_APP_SETTINGS.navLayout;
+  const leftNavPinned = typeof obj.leftNavPinned === "boolean" ? obj.leftNavPinned : DEFAULT_APP_SETTINGS.leftNavPinned;
+
   return {
     theme,
     language,
     fonts,
     sidebarWidth: clampSidebarWidth(Number(obj.sidebarWidth)),
     workspaceSortMode,
+    navLayout,
+    leftNavPinned,
   };
 }
 

@@ -7,6 +7,7 @@ import {
   DEFAULT_FONT_SETTINGS,
   EN_FONT_PRESETS,
   FontRole,
+  NavLayout,
   ResolvedTheme,
   ThemePreference,
   ZH_FONT_PRESETS,
@@ -223,6 +224,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => onUpdateSettings({ language: langCode })}
                   >
                     {t(`settings.language.${langCode}`)}
+                  </button>
+                ))}
+              </div>
+
+              <hr className="panel-divider" />
+
+              <h3 style={{ marginTop: 0 }}>{t("settings.nav.title")}</h3>
+              <div className="theme-switcher">
+                {(["left", "top"] as NavLayout[]).map((layout) => (
+                  <button
+                    key={layout}
+                    type="button"
+                    className={`theme-option ${settings.navLayout === layout ? "active" : ""}`}
+                    onClick={() => onUpdateSettings({ navLayout: layout })}
+                  >
+                    {t(`settings.nav.${layout}`)}
                   </button>
                 ))}
               </div>

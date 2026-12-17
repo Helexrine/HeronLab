@@ -31,6 +31,38 @@ def load_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict[s
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def load_syllabus_artifacts(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
+    """Return status flags and TOC structure for a syllabus directory."""
+    sdir = syllabus_dir(syllabus_id, db)
+    toc_path = sdir / "toc.json"
+    sections: list[dict[str, Any]] = []
+    if toc_path.exists():
+        try:
+            sections = json.loads(toc_path.read_text(encoding="utf-8")).get("sections") or []
+        except json.JSONDecodeError:
+            sections = []
+    return {
+        "has_raw_md": (sdir / "raw.md").exists(),
+        "has_toc_md": (sdir / "toc_raw.md").exists(),
+        "has_points_md": (sdir / "Syllabus_Points.md").exists(),
+        "toc": sections,
+    }
+
+
+def load_syllabus_markdown(syllabus_id: str, kind: str = "points", db: HeronDB | None = None) -> str:
+    """Read Syllabus_Points.md (kind='points'), raw.md ('raw'), or toc_raw.md ('toc')."""
+    sdir = syllabus_dir(syllabus_id, db)
+    mapping = {
+        "points": sdir / "Syllabus_Points.md",
+        "raw": sdir / "raw.md",
+        "toc": sdir / "toc_raw.md",
+    }
+    target = mapping.get(kind)
+    if not target or not target.exists():
+        return ""
+    return target.read_text(encoding="utf-8")
+
+
 def _normalize_points(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
