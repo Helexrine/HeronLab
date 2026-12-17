@@ -32,7 +32,14 @@ class ReasoningTracker:
         self._traces: deque[dict[str, Any]] = deque(maxlen=max_items)
         self._by_id: dict[str, dict[str, Any]] = {}
 
-    def start(self, model: str, profile_name: str = "", label: str = "") -> str:
+    def start(
+        self,
+        model: str,
+        profile_name: str = "",
+        label: str = "",
+        module_type: str = "",
+        workspace_id: str = "",
+    ) -> str:
         trace_id = f"rt-{uuid.uuid4().hex[:8]}"
         now = _utc_now()
         entry: dict[str, Any] = {
@@ -40,6 +47,8 @@ class ReasoningTracker:
             "model": model,
             "profile_name": profile_name or model,
             "label": (label or "").strip()[:80],
+            "module_type": (module_type or "").strip(),
+            "workspace_id": (workspace_id or "").strip(),
             "status": "thinking",
             "reasoning": "",
             "content_preview": "",
@@ -81,7 +90,8 @@ class ReasoningTracker:
                 entry["status"] = "answering"
             entry["updated_at"] = _utc_now()
 
-    def finish(self, trace_id: str, error: str = "") -> None:
+    def finish(self, trace_id: str, error: str = "", db: HeronDB | None = None) -> None:
+        snapshot: dict[str, Any] | None = None
         with self._lock:
             entry = self._by_id.get(trace_id)
             if not entry:
@@ -91,6 +101,29 @@ class ReasoningTracker:
             entry["error"] = error[:400] if error else ""
             entry["updated_at"] = now
             entry["finished_at"] = now
+            if entry.get("workspace_id"):
+                snapshot = dict(entry)
+        if snapshot:
+            try:
+                database = db or get_db()
+                title = snapshot.get("label") or f"Pipeline Trace ({snapshot.get('model', '')})"
+                sess = database.create_chat_session(
+                    module_type=snapshot.get("module_type") or "textbook",
+                    workspace_id=snapshot["workspace_id"],
+                    title=title,
+                    kind="pipeline_trace",
+                )
+                if sess.get("id"):
+                    database.add_chat_message(
+                        sess["id"],
+                        role="assistant",
+                        content=snapshot.get("content_preview") or "",
+                        reasoning=snapshot.get("reasoning") or "",
+                        status="error" if error else "done",
+                        error=snapshot.get("error") or "",
+                    )
+            except Exception:
+                pass
 
     def list_traces(self, limit: int = 30) -> list[dict[str, Any]]:
         with self._lock:
@@ -164,6 +197,8 @@ class LLMClient:
         timeout_s: float = 240.0,
         label: str = "",
         stream: bool = True,
+        module_type: str = "",
+        workspace_id: str = "",
     ) -> str:
         profile = self._require_profile(profile_id)
         sem = _get_semaphore(profile["id"], int(profile.get("max_concurrency") or 4))
@@ -192,6 +227,8 @@ class LLMClient:
             model=profile["model"],
             profile_name=str(profile.get("name") or profile["model"]),
             label=label or first_line,
+            module_type=module_type,
+            workspace_id=workspace_id,
         )
 
         def _extract_reasoning(obj: Any) -> str:
@@ -293,10 +330,10 @@ class LLMClient:
                     if content:
                         reasoning_tracker.append_content(trace_id, content)
 
-            reasoning_tracker.finish(trace_id)
+            reasoning_tracker.finish(trace_id, db=self.db)
             return content
         except Exception as exc:
-            reasoning_tracker.finish(trace_id, error=str(exc))
+            reasoning_tracker.finish(trace_id, error=str(exc), db=self.db)
             raise
 
     async def chat_json(
@@ -306,6 +343,9 @@ class LLMClient:
         user_prompt: str,
         temperature: float = 0.15,
         max_tokens: int | None = None,
+        label: str = "",
+        module_type: str = "",
+        workspace_id: str = "",
     ) -> Any:
         raw = await self.chat_text(
             profile_id=profile_id,
@@ -314,6 +354,9 @@ class LLMClient:
             temperature=temperature,
             max_tokens=max_tokens,
             json_mode=True,
+            label=label,
+            module_type=module_type,
+            workspace_id=workspace_id,
         )
         return extract_json_payload(raw)
 

@@ -389,6 +389,9 @@ async def clean_and_extract_syllabus(
                 f"{chunk_text}"
             ),
             temperature=0.1,
+            label=f"Extract Syllabus ({idx}/{total})",
+            module_type="syllabus",
+            workspace_id=sdir.name,
         )
         if not isinstance(data, dict):
             continue
@@ -517,6 +520,9 @@ async def parse_syllabus_markdown(
             system_prompt=SYLLABUS_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             temperature=0.1,
+            label=f"Parse Syllabus ({idx}/{len(chunks)})",
+            module_type="textbook",
+            workspace_id=workspace_id,
         )
         if not syllabus_title and isinstance(data, dict) and data.get("syllabus_title"):
             syllabus_title = str(data["syllabus_title"]).strip()

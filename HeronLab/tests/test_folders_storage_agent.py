@@ -1,0 +1,399 @@
+"""Tests for Virtual Folders, Safe Storage Migration, Workspace Agent Tools/Harness, and Pipeline Traces."""
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from backend.core.agent_harness import build_llm_messages, run_agent_turn_stream
+from backend.core.agent_tools import execute_tool, resolve_safe_path
+from backend.core.config import is_disk_root, read_pointer_data_root
+from backend.core.db import HeronDB, reset_db_singleton
+from backend.core.llm_client import ReasoningTracker
+from backend.main import create_app
+
+
+def _fresh_dir(name: str) -> Path:
+    root = Path(__file__).resolve().parent / ".test_tmp" / name
+    if root.exists():
+        shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root, exist_ok=True)
+    return root
+
+
+def _make_client(tmp: Path) -> tuple[TestClient, HeronDB]:
+    data_root = tmp / "heron_data"
+    pointer_dir = tmp / "pointer"
+    os.makedirs(data_root, exist_ok=True)
+    os.makedirs(pointer_dir, exist_ok=True)
+    os.environ["HERON_DATA_ROOT"] = str(data_root)
+    os.environ["HERON_POINTER_DIR"] = str(pointer_dir)
+    db = HeronDB(db_path=data_root / "heron.db")
+    reset_db_singleton(db)
+    app = create_app()
+    return TestClient(app), db
+
+
+def test_folder_crud_reorder_and_delete() -> None:
+    tmp = _fresh_dir("folders_crud")
+    try:
+        client, db = _make_client(tmp)
+
+        # Create two textbook workspaces and one folder
+        ws1 = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Pure Math 1", "subject": "Math"},
+        ).json()
+        ws2 = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Physics 1", "subject": "Physics"},
+        ).json()
+
+        f1 = client.post(
+            "/api/folders", json={"module_type": "textbook", "name": "A-Level"}
+        ).json()
+        assert f1["name"] == "A-Level"
+        assert f1["collapsed"] is False
+
+        # Collapse & rename folder
+        f1_upd = client.put(
+            f"/api/folders/{f1['id']}", json={"name": "CIE A-Level", "collapsed": True}
+        ).json()
+        assert f1_upd["name"] == "CIE A-Level"
+        assert f1_upd["collapsed"] is True
+
+        # Move ws1 into folder and reorder
+        res_reorder = client.post(
+            "/api/folders/reorder",
+            json={
+                "module_type": "textbook",
+                "folder_orders": [{"id": f1["id"], "sort_order": 0}],
+                "item_orders": [
+                    {"id": ws1["id"], "folder_id": f1["id"], "sort_order": 0},
+                    {"id": ws2["id"], "folder_id": "", "sort_order": 1},
+                ],
+            },
+        )
+        assert res_reorder.status_code == 200
+        assert db.get_workspace(ws1["id"])["folder_id"] == f1["id"]
+
+        # Delete folder -> ws1 returns to root (folder_id == '')
+        res_del = client.delete(f"/api/folders/{f1['id']}")
+        assert res_del.status_code == 200
+        assert res_del.json() == {"deleted": True}
+        assert db.get_workspace(ws1["id"])["folder_id"] == ""
+    finally:
+        reset_db_singleton(None)
+
+
+def test_disk_root_guard_and_storage_migration() -> None:
+    tmp = _fresh_dir("storage_migration")
+    try:
+        assert is_disk_root(Path("C:\\")) is True
+        assert is_disk_root(Path("D:/")) is True
+        assert is_disk_root(Path("/")) is True
+        assert is_disk_root(Path(r"\\server\share\\")) is True
+        assert is_disk_root(tmp / "valid_sub") is False
+
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Chemistry", "subject": "Chem"},
+        ).json()
+        old_ws_path = Path(ws["workspace_path"])
+        (old_ws_path / "note.md").write_text("hello chem", encoding="utf-8")
+
+        # Reject disk root via API
+        bad_res = client.post(
+            "/api/global/storage/migrate-data-root",
+            json={"target_path": "C:\\"},
+        )
+        assert bad_res.status_code == 400
+
+        # Reject subdirectory of current data_root
+        sub_res = client.post(
+            "/api/global/storage/migrate-data-root",
+            json={"target_path": str(db.get_data_root() / "nested")},
+        )
+        assert sub_res.status_code == 400
+
+        # Valid migration
+        new_root = tmp / "migrated_data"
+        ok_res = client.post(
+            "/api/global/storage/migrate-data-root",
+            json={"target_path": str(new_root)},
+        )
+        assert ok_res.status_code == 200
+        body = ok_res.json()
+        assert body["migrated"] is True
+        assert Path(body["new_path"]) == new_root.resolve()
+        assert (new_root / "heron.db").is_file()
+        assert read_pointer_data_root() == new_root.resolve()
+
+        migrated_ws = db.get_workspace(ws["id"])
+        assert migrated_ws is not None
+        assert Path(migrated_ws["workspace_path"]).is_relative_to(new_root.resolve())
+        assert (Path(migrated_ws["workspace_path"]) / "note.md").read_text(encoding="utf-8") == "hello chem"
+
+        # Obsidian vault migration
+        old_vault = tmp / "old_vault"
+        os.makedirs(old_vault, exist_ok=True)
+        (old_vault / "inbox_note.md").write_text("vault content", encoding="utf-8")
+        db.set_global_setting("obsidian_vault_path", str(old_vault))
+
+        new_vault = tmp / "new_vault"
+        vault_res = client.post(
+            "/api/global/storage/migrate-obsidian",
+            json={"target_path": str(new_vault)},
+        )
+        assert vault_res.status_code == 200
+        assert (new_vault / "inbox_note.md").read_text(encoding="utf-8") == "vault content"
+        assert (new_vault / "99_Inbox").is_dir()
+        assert db.get_global_settings()["obsidian_vault_path"] == str(new_vault.resolve())
+    finally:
+        reset_db_singleton(None)
+
+
+def test_agents_md_sessions_and_tree() -> None:
+    tmp = _fresh_dir("agent_sessions_tree")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Biology", "subject": "Bio"},
+        ).json()
+        fld = client.post(
+            "/api/folders", json={"module_type": "textbook", "name": "Science"}
+        ).json()
+        client.post(
+            "/api/folders/reorder",
+            json={
+                "module_type": "textbook",
+                "folder_orders": [{"id": fld["id"], "sort_order": 0}],
+                "item_orders": [{"id": ws["id"], "folder_id": fld["id"], "sort_order": 0}],
+            },
+        )
+
+        # Agents.md get/save
+        g0 = client.get(f"/api/agent/agents-md?module_type=textbook&workspace_id={ws['id']}").json()
+        assert g0["exists"] is False
+        p1 = client.put(
+            "/api/agent/agents-md",
+            json={"module_type": "textbook", "workspace_id": ws["id"], "content": "Always cite page numbers."},
+        ).json()
+        assert p1["exists"] is True
+        assert "Always cite page numbers." in p1["content"]
+
+        # Session CRUD & Archive
+        ses = client.post(
+            "/api/agent/sessions",
+            json={"module_type": "textbook", "workspace_id": ws["id"], "title": "Draft 1"},
+        ).json()
+        assert ses["archived"] is False
+
+        tree_active = client.get("/api/agent/tree?include_archived=false").json()
+        tb_mod = next(m for m in tree_active if m["module_type"] == "textbook")
+        assert tb_mod["folders"][0]["workspaces"][0]["has_agents_md"] is True
+        assert len(tb_mod["folders"][0]["workspaces"][0]["sessions"]) == 1
+
+        # Archive
+        upd = client.patch(f"/api/agent/sessions/{ses['id']}", json={"archived": True}).json()
+        assert upd["archived"] is True
+
+        tree_no_arch = client.get("/api/agent/tree?include_archived=false").json()
+        tb_mod2 = next(m for m in tree_no_arch if m["module_type"] == "textbook")
+        assert len(tb_mod2["folders"][0]["workspaces"][0]["sessions"]) == 0
+
+        tree_with_arch = client.get("/api/agent/tree?include_archived=true").json()
+        tb_mod3 = next(m for m in tree_with_arch if m["module_type"] == "textbook")
+        assert len(tb_mod3["folders"][0]["workspaces"][0]["sessions"]) == 1
+
+        # Presets
+        presets = client.get("/api/agent/presets?module_type=textbook").json()
+        assert len(presets) >= 2
+    finally:
+        reset_db_singleton(None)
+
+
+def test_build_llm_messages_strips_reasoning_and_blocks_traversal() -> None:
+    tmp = _fresh_dir("agent_context_sandbox")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Further Math", "subject": "Math"},
+        ).json()
+        ws_root = Path(ws["workspace_path"])
+        (ws_root / "Agents.md").write_text("Custom workspace rule.", encoding="utf-8")
+
+        # Traversal must be blocked
+        for bad in ("../secret.txt", "..\\..\\etc\\passwd", str(tmp / "outside.txt")):
+            try:
+                resolve_safe_path(ws_root, bad)
+                raise AssertionError(f"Expected ValueError for {bad}")
+            except ValueError:
+                pass
+
+        # Write & read inside workspace works
+        res_w = execute_tool(
+            "write_file",
+            {"path": "parsed/notes.md", "content": "Line 1\nLine 2"},
+            db=db,
+            module_type="textbook",
+            workspace_id=ws["id"],
+            ws_root=ws_root,
+        )
+        assert "Wrote" in res_w
+        res_r = execute_tool(
+            "read_file",
+            {"path": "parsed/notes.md"},
+            db=db,
+            module_type="textbook",
+            workspace_id=ws["id"],
+            ws_root=ws_root,
+        )
+        assert "Line 1" in res_r
+
+        # Create session with historical reasoning and verify build_llm_messages strips it
+        ses = db.create_chat_session("textbook", ws["id"], title="Context Check")
+        db.add_chat_message(ses["id"], role="user", content="Hi")
+        db.add_chat_message(
+            ses["id"],
+            role="assistant",
+            content="Hello!",
+            reasoning="SECRET_HISTORICAL_COT_MUST_NOT_LEAK",
+            tool_calls=[{"id": "tc-1", "name": "list_files", "arguments": {"path": "."}}],
+        )
+        db.add_chat_message(
+            ses["id"],
+            role="tool",
+            content="parsed/notes.md",
+            tool_call_id="tc-1",
+            tool_name="list_files",
+        )
+        msgs = build_llm_messages(
+            db.list_chat_messages(ses["id"]),
+            ws_root=ws_root,
+            module_type="textbook",
+            workspace_id=ws["id"],
+            preset_goal_id="tb-summary-md",
+        )
+        serialized = str(msgs)
+        assert "SECRET_HISTORICAL_COT_MUST_NOT_LEAK" not in serialized
+        assert "Custom workspace rule." in msgs[0]["content"]
+        assert "parsed/summary.md" in msgs[0]["content"]
+        assert "reasoning" not in msgs[2]
+        assert "reasoning_content" not in msgs[2]
+    finally:
+        reset_db_singleton(None)
+
+
+def test_pipeline_trace_persistence_and_readonly() -> None:
+    tmp = _fresh_dir("pipeline_trace")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Economics", "subject": "Econ"},
+        ).json()
+
+        tracker = ReasoningTracker()
+        tid = tracker.start(
+            model="deepseek-reasoner",
+            profile_name="DeepSeek",
+            label="Refine Ch.1",
+            module_type="textbook",
+            workspace_id=ws["id"],
+        )
+        tracker.append_reasoning(tid, "Thinking about elasticity...")
+        tracker.append_content(tid, '{"knowledge_points": []}')
+        tracker.finish(tid, db=db)
+
+        sessions = db.list_chat_sessions("textbook", ws["id"])
+        assert len(sessions) == 1
+        assert sessions[0]["kind"] == "pipeline_trace"
+        msgs = db.list_chat_messages(sessions[0]["id"])
+        assert len(msgs) == 1
+        assert "Thinking about elasticity..." in msgs[0]["reasoning"]
+
+        # Streaming on pipeline_trace session must be rejected
+        resp = client.post(
+            f"/api/agent/sessions/{sessions[0]['id']}/stream",
+            json={"message": "hello", "model_profile_id": "x", "command_policy": "disabled"},
+        )
+        assert resp.status_code == 400
+    finally:
+        reset_db_singleton(None)
+
+
+def test_mocked_agent_harness_turn_omits_reasoning() -> None:
+    import asyncio
+
+    tmp = _fresh_dir("mocked_harness")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "History", "subject": "Hist"},
+        ).json()
+        prof = db.create_llm_profile(
+            {
+                "name": "Mock",
+                "base_url": "https://example.com/v1",
+                "api_key": "sk-mock123456",
+                "model": "mock-reasoner",
+            }
+        )
+        ses = db.create_chat_session("textbook", ws["id"], title="New Chat", model_profile_id=prof["id"])
+        db.add_chat_message(ses["id"], role="user", content="Prev question")
+        db.add_chat_message(
+            ses["id"],
+            role="assistant",
+            content="Prev answer",
+            reasoning="OLD_COT_SHOULD_NOT_BE_SENT",
+        )
+
+        captured_messages: list[list[dict]] = []
+
+        async def fake_create(**kwargs):
+            captured_messages.append(kwargs["messages"])
+
+            async def _gen():
+                yield SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(
+                                reasoning_content="New CoT",
+                                content="Final answer",
+                                tool_calls=None,
+                            )
+                        )
+                    ]
+                )
+
+            return _gen()
+
+        async def _run():
+            events = []
+            with patch("backend.core.agent_harness.AsyncOpenAI") as mock_oai:
+                mock_oai.return_value.chat.completions.create = fake_create
+                async for ev in run_agent_turn_stream(
+                    db=db,
+                    session_id=ses["id"],
+                    user_message="Next question",
+                    model_profile_id=prof["id"],
+                    command_policy="disabled",
+                ):
+                    events.append(ev)
+            return events
+
+        events = asyncio.run(_run())
+        assert any(e["type"] == "done" for e in events)
+        assert len(captured_messages) == 1
+        assert "OLD_COT_SHOULD_NOT_BE_SENT" not in str(captured_messages[0])
+    finally:
+        reset_db_singleton(None)

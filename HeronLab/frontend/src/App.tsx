@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, ReasoningTrace } from "./api";
-import { ReasoningPanel } from "./components/ReasoningPanel";
+import { api, LLMProfile, ReasoningTrace } from "./api";
+import { AgentDockPanel } from "./components/framework/AgentDockPanel";
+import { DirectorySidebar } from "./components/framework/DirectorySidebar";
+import { LeftModuleRail } from "./components/framework/LeftModuleRail";
+import { TopModuleBar } from "./components/framework/TopModuleBar";
+import type {
+  ActiveWorkspaceRef,
+  DirectorySidebarRegistration,
+} from "./components/framework/types";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopbarTaskPill } from "./components/TaskProgressCenter";
 import { I18nProvider, useI18n } from "./i18n";
@@ -25,6 +32,14 @@ const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
       </svg>
     );
   }
+  if (icon === "sessions") {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+        <path d="M4 4h16v12H8l-4 4V4z" />
+        <path d="M8 9h8M8 12h5" />
+      </svg>
+    );
+  }
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
       <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5z" />
@@ -34,12 +49,7 @@ const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
   );
 };
 
-const LayoutSwitchIcon: React.FC<{ toTop: boolean }> = ({ toTop }) => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-    <rect x="3" y="4" width="18" height="16" />
-    {toTop ? <line x1="3" y1="9" x2="21" y2="9" /> : <line x1="9" y1="4" x2="9" y2="20" />}
-  </svg>
-);
+const renderTabIcon = (icon: HeronTabIcon) => <TabIconSvg icon={icon} />;
 
 const AppContent: React.FC<{
   settings: AppSettings;
@@ -49,12 +59,28 @@ const AppContent: React.FC<{
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<string>("textbook");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [railHover, setRailHover] = useState(false);
   const [reasoningTraces, setReasoningTraces] = useState<ReasoningTrace[]>([]);
+  const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
+  const [directoryReg, setDirectoryReg] = useState<DirectorySidebarRegistration | null>(null);
+  const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspaceRef | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
   const hasActiveThinking = reasoningTraces.some(
     (tr) => tr.status === "thinking" || tr.status === "answering"
   );
+
+  const refreshLlmProfiles = useCallback(async () => {
+    try {
+      const list = await api.listLLMProfiles();
+      setLlmProfiles(list);
+    } catch {
+      // ignore transient errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLlmProfiles();
+  }, [refreshLlmProfiles]);
 
   const fetchReasoning = useCallback(async () => {
     try {
@@ -67,31 +93,31 @@ const AppContent: React.FC<{
 
   useEffect(() => {
     fetchReasoning();
-    const intervalMs = settings.reasoningPanelOpen || hasActiveThinking ? 1000 : 3000;
+    const intervalMs = settings.agentDockOpen || hasActiveThinking ? 1000 : 3000;
     const timer = window.setInterval(fetchReasoning, intervalMs);
     return () => window.clearInterval(timer);
-  }, [fetchReasoning, settings.reasoningPanelOpen, hasActiveThinking]);
+  }, [fetchReasoning, settings.agentDockOpen, hasActiveThinking]);
 
-  const handleClearReasoning = useCallback(async () => {
-    try {
-      await api.clearReasoning();
-      setReasoningTraces([]);
-    } catch {
-      // ignore
+  useEffect(() => {
+    if (activeTab === "sessions") {
+      setDirectoryReg(null);
+      setActiveWorkspace(null);
     }
-  }, []);
+  }, [activeTab]);
 
   const current = HERON_TABS.find((tab) => tab.id === activeTab) || HERON_TABS[0];
   const ActiveComponent = current.component;
   const isLeftNav = settings.navLayout === "left";
-  const railExpanded = settings.leftNavPinned || railHover;
 
   const toggleNavLayout = () =>
     onUpdateSettings({ navLayout: isLeftNav ? "top" : "left" });
 
   return (
-    <div className="app-shell">
-      <header className={`topbar ${!isLeftNav ? "topbar--with-tabs" : ""}`}>
+    <div
+      className={`app-shell ${isLeftNav ? "app-shell--left-nav" : "app-shell--top-nav"}`}
+      style={{ "--chrome-top": isLeftNav ? "62px" : "106px" } as React.CSSProperties}
+    >
+      <header className="topbar">
         <div className="topbar-inner">
           <div className="topbar-left">
             <div className="brand">
@@ -103,50 +129,10 @@ const AppContent: React.FC<{
                 <div className="brand-sub">{t("brand.subtitle")}</div>
               </div>
             </div>
-
-            {!isLeftNav && (
-              <nav className="top-tabs-bar" role="tablist" aria-label="Primary">
-                {HERON_TABS.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab.id === activeTab}
-                    className={`top-tab-item ${tab.id === activeTab ? "active" : ""}`}
-                    onClick={() => setActiveTab(tab.id)}
-                  >
-                    <TabIconSvg icon={tab.icon} />
-                    <span>{t(tab.labelKey)}</span>
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="nav-layout-toggle-btn"
-                  title={t("nav.switchToLeft")}
-                  aria-label={t("nav.switchToLeft")}
-                  onClick={toggleNavLayout}
-                >
-                  <LayoutSwitchIcon toTop={false} />
-                </button>
-              </nav>
-            )}
           </div>
 
           <div className="topbar-actions">
             <TopbarTaskPill />
-            <button
-              type="button"
-              className={`reasoning-toggle-btn ${settings.reasoningPanelOpen ? "is-open" : ""} ${
-                hasActiveThinking ? "is-thinking" : ""
-              }`}
-              onClick={() =>
-                onUpdateSettings({ reasoningPanelOpen: !settings.reasoningPanelOpen })
-              }
-              title={t("reasoning.title")}
-            >
-              {hasActiveThinking && <span className="reasoning-pulse-dot" aria-hidden="true" />}
-              <span>{t("reasoning.toggle")}</span>
-            </button>
             <button
               type="button"
               className="settings-trigger-btn"
@@ -159,90 +145,81 @@ const AppContent: React.FC<{
         </div>
       </header>
 
-      <div className={`app-body ${isLeftNav ? "app-body--left-nav" : ""}`}>
+      {!isLeftNav && (
+        <TopModuleBar
+          tabs={HERON_TABS}
+          activeTab={activeTab}
+          expandedAll={settings.topBarExpandedAll}
+          onToggleExpandedAll={() =>
+            onUpdateSettings({ topBarExpandedAll: !settings.topBarExpandedAll })
+          }
+          onSelectTab={setActiveTab}
+          onSwitchToLeft={toggleNavLayout}
+          renderIcon={renderTabIcon}
+        />
+      )}
+
+      <div className={`app-body ${isLeftNav ? "app-body--left-nav" : "app-body--top-nav"}`}>
         {isLeftNav && (
-          <aside className={`left-rail-shell ${settings.leftNavPinned ? "is-pinned" : ""}`}>
-            <nav
-              className={`left-rail ${railExpanded ? "is-expanded" : ""} ${
-                settings.leftNavPinned ? "is-pinned" : "is-overlay"
-              }`}
-              role="tablist"
-              aria-orientation="vertical"
-              aria-label="Primary"
-              onMouseEnter={() => setRailHover(true)}
-              onMouseLeave={() => setRailHover(false)}
-            >
-              <button
-                type="button"
-                className="left-rail-pin-btn"
-                title={settings.leftNavPinned ? t("nav.collapseRail") : t("nav.expandRail")}
-                aria-label={settings.leftNavPinned ? t("nav.collapseRail") : t("nav.expandRail")}
-                aria-expanded={settings.leftNavPinned}
-                onClick={() => onUpdateSettings({ leftNavPinned: !settings.leftNavPinned })}
-              >
-                <span className="left-rail-triangle" aria-hidden="true">
-                  {settings.leftNavPinned ? "\u25C2" : "\u25B8"}
-                </span>
-                {railExpanded && (
-                  <span className="left-rail-label">
-                    {settings.leftNavPinned ? t("nav.collapseRail") : t("nav.expandRail")}
-                  </span>
-                )}
-              </button>
-
-              <div className="left-rail-tabs">
-                {HERON_TABS.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab.id === activeTab}
-                    title={t(tab.labelKey)}
-                    className={`left-rail-tab ${tab.id === activeTab ? "active" : ""}`}
-                    onClick={() => setActiveTab(tab.id)}
-                  >
-                    <span className="left-rail-icon">
-                      <TabIconSvg icon={tab.icon} />
-                    </span>
-                    {railExpanded && <span className="left-rail-label">{t(tab.labelKey)}</span>}
-                  </button>
-                ))}
-              </div>
-
-              <div className="left-rail-footer">
-                <button
-                  type="button"
-                  className="left-rail-tab left-rail-switch"
-                  title={t("nav.switchToTop")}
-                  aria-label={t("nav.switchToTop")}
-                  onClick={toggleNavLayout}
-                >
-                  <span className="left-rail-icon">
-                    <LayoutSwitchIcon toTop />
-                  </span>
-                  {railExpanded && <span className="left-rail-label">{t("nav.switchToTop")}</span>}
-                </button>
-              </div>
-            </nav>
-          </aside>
+          <LeftModuleRail
+            tabs={HERON_TABS}
+            activeTab={activeTab}
+            pinned={settings.leftNavPinned}
+            onSelectTab={setActiveTab}
+            onTogglePin={() =>
+              onUpdateSettings({ leftNavPinned: !settings.leftNavPinned })
+            }
+            onSwitchToTop={toggleNavLayout}
+            renderIcon={renderTabIcon}
+          />
         )}
 
-        <main className={`container ${isLeftNav ? "container--with-rail" : ""}`}>
+        {activeTab !== "sessions" && (
+          <DirectorySidebar
+            config={directoryReg}
+            collapsed={settings.directorySidebarCollapsed}
+            width={settings.sidebarWidth}
+            onToggleCollapsed={() =>
+              onUpdateSettings({
+                directorySidebarCollapsed: !settings.directorySidebarCollapsed,
+              })
+            }
+            onWidthChange={(w) => onUpdateSettings({ sidebarWidth: w })}
+          />
+        )}
+
+        <main className="container container--workspace">
           <ActiveComponent
             settings={settings}
             onUpdateSettings={onUpdateSettings}
             onNavigateTab={setActiveTab}
+            registerDirectory={setDirectoryReg}
+            onActiveWorkspaceChange={setActiveWorkspace}
+            reloadToken={reloadToken}
           />
         </main>
 
-        <ReasoningPanel
-          open={settings.reasoningPanelOpen}
-          width={settings.reasoningPanelWidth}
-          traces={reasoningTraces}
-          onWidthChange={(w) => onUpdateSettings({ reasoningPanelWidth: w })}
-          onClear={handleClearReasoning}
-          onClose={() => onUpdateSettings({ reasoningPanelOpen: false })}
-        />
+        {activeTab !== "sessions" && (
+          <AgentDockPanel
+            open={settings.agentDockOpen}
+            width={settings.agentDockWidth}
+            activeWorkspace={activeWorkspace}
+            liveTraces={reasoningTraces}
+            llmProfiles={llmProfiles}
+            defaultModelId={settings.agentDefaultModelId}
+            commandPolicy={settings.agentCommandPolicy}
+            onToggleOpen={() =>
+              onUpdateSettings({ agentDockOpen: !settings.agentDockOpen })
+            }
+            onWidthChange={(w) => onUpdateSettings({ agentDockWidth: w })}
+            onChangeDefaultModel={(id) =>
+              onUpdateSettings({ agentDefaultModelId: id })
+            }
+            onChangeCommandPolicy={(p) =>
+              onUpdateSettings({ agentCommandPolicy: p })
+            }
+          />
+        )}
       </div>
 
       <SettingsModal
@@ -250,7 +227,14 @@ const AppContent: React.FC<{
         settings={settings}
         resolvedTheme={resolvedTheme}
         onUpdateSettings={onUpdateSettings}
-        onClose={() => setSettingsOpen(false)}
+        onStorageMigrated={() => {
+          setReloadToken((n) => n + 1);
+          void refreshLlmProfiles();
+        }}
+        onClose={() => {
+          setSettingsOpen(false);
+          void refreshLlmProfiles();
+        }}
       />
     </div>
   );

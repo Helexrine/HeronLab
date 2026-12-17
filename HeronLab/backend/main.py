@@ -13,6 +13,8 @@ from backend.core.db import get_db
 from backend.core.mineru_manager import mineru_manager
 from backend.modules.textbook.router import router as textbook_router
 from backend.modules.textbook.settings import ensure_builtin_presets
+from backend.routers.agent_chat import router as agent_chat_router
+from backend.routers.folders import router as folders_router
 from backend.routers.global_settings import router as global_router
 from backend.routers.jobs import router as jobs_router
 
@@ -50,6 +52,8 @@ def create_app() -> FastAPI:
 
     app.include_router(global_router)
     app.include_router(jobs_router)
+    app.include_router(folders_router)
+    app.include_router(agent_chat_router)
     app.include_router(textbook_router)
 
     @app.get("/api/health")

@@ -44,6 +44,68 @@ fn list_system_fonts() -> Vec<String> {
     Vec::new()
 }
 
+#[tauri::command]
+fn pick_folder(initial_dir: Option<String>) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let ps_script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+$dlg.AutoUpgradeEnabled = $true
+$dlg.UseDescriptionForTitle = $true
+$init = $env:HERON_PICK_INITIAL_DIR
+if ($init -and (Test-Path -LiteralPath $init -PathType Container)) {
+    $dlg.SelectedPath = $init
+}
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
+    [Console]::Out.Write($dlg.SelectedPath)
+}
+"#;
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-Sta", "-NoProfile", "-NonInteractive", "-Command", ps_script])
+            .creation_flags(CREATE_NO_WINDOW);
+        if let Some(dir) = initial_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.env("HERON_PICK_INITIAL_DIR", dir);
+        }
+        if let Ok(output) = cmd.output() {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !text.is_empty() {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = initial_dir;
+    }
+    None
+}
+
+fn resolve_data_root(pointer_dir: &std::path::Path) -> std::path::PathBuf {
+    let pointer_file = pointer_dir.join("data_root_pointer.json");
+    if let Ok(content) = std::fs::read_to_string(&pointer_file) {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
+            if let Some(raw_path) = json
+                .get("data_root")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let candidate = std::path::PathBuf::from(raw_path);
+                if candidate.is_dir() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    pointer_dir.join("heron_data")
+}
+
 fn find_free_port() -> u16 {
     if let Ok(listener) = TcpListener::bind("127.0.0.1:0") {
         if let Ok(addr) = listener.local_addr() {
@@ -97,11 +159,12 @@ pub fn run() {
                 8787
             } else {
                 let p = find_free_port();
-                let data_root = app
+                let pointer_dir = app
                     .path()
                     .app_local_data_dir()
-                    .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default())
-                    .join("heron_data");
+                    .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
+                let _ = std::fs::create_dir_all(&pointer_dir);
+                let data_root = resolve_data_root(&pointer_dir);
                 let _ = std::fs::create_dir_all(&data_root);
 
                 let sidecar = app
@@ -109,7 +172,8 @@ pub fn run() {
                     .sidecar("heron-backend")
                     .expect("failed to resolve heron-backend sidecar")
                     .args(["--host", "127.0.0.1", "--port", &p.to_string()])
-                    .env("HERON_DATA_ROOT", data_root.to_string_lossy().to_string());
+                    .env("HERON_DATA_ROOT", data_root.to_string_lossy().to_string())
+                    .env("HERON_POINTER_DIR", pointer_dir.to_string_lossy().to_string());
 
                 let (_rx, child) = sidecar
                     .spawn()
@@ -129,7 +193,7 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_backend_url, list_system_fonts])
+        .invoke_handler(tauri::generate_handler![get_backend_url, list_system_fonts, pick_folder])
         .build(tauri::generate_context!())
         .expect("error while building HeronLab Tauri application");
 

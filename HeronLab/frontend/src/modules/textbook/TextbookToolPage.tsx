@@ -1,25 +1,38 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { api, ExtractionPreset, OCRProfile, SyllabusSummary } from "../../api";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { api, ExtractionPreset, FolderItem, OCRProfile, SyllabusSummary } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
+import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
 import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
-import { clampSidebarWidth, WorkspaceSortMode } from "../../settings/appSettings";
 import { TextbookSettingsPanel } from "./TextbookSettingsPanel";
+
+const TEXTBOOK_DEFAULT_ROWS: SnapRow[] = [
+  { type: "split", left: "stepA", right: "stepB" },
+  { type: "full", id: "stepB2" },
+  { type: "full", id: "stepC" },
+  { type: "full", id: "stepD" },
+];
 
 export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
   onNavigateTab,
+  registerDirectory,
+  onActiveWorkspaceChange,
+  reloadToken,
 }) => {
   const { t } = useI18n();
   const [showSettings, setShowSettings] = useState(false);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
+  const [folders, setFolders] = useState<FolderItem[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [detail, setDetail] = useState<any | null>(null);
   const [presets, setPresets] = useState<ExtractionPreset[]>([]);
   const [msg, setMsg] = useState("");
+  const [resetSignal, setResetSignal] = useState(0);
 
   // Syllabus binding & OCR selection
   const [syllabi, setSyllabi] = useState<SyllabusSummary[]>([]);
@@ -29,12 +42,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [bookFile, setBookFile] = useState<File | null>(null);
   const [fileKey, setFileKey] = useState(0);
 
-  // Sidebar UI state
-  const [sidebarWidth, setSidebarWidth] = useState<number>(settings.sidebarWidth);
-  const [draggingSplit, setDraggingSplit] = useState(false);
-  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  // Directory create form state
   const [createOpen, setCreateOpen] = useState(false);
-  const sortRef = useRef<HTMLDivElement>(null);
 
   // Create workspace form
   const [newTitle, setNewTitle] = useState("");
@@ -56,37 +65,17 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [previewMd, setPreviewMd] = useState("");
   const [previewObsUri, setPreviewObsUri] = useState("");
 
-  useEffect(() => {
-    setSidebarWidth(settings.sidebarWidth);
-  }, [settings.sidebarWidth]);
-
-  useEffect(() => {
-    if (!sortMenuOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (sortRef.current && !sortRef.current.contains(e.target as Node)) {
-        setSortMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSortMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [sortMenuOpen]);
-
-  const loadList = async (resetOcrDefault = false) => {
-    const [wsList, prs, syls, ocrs, cfg] = await Promise.all([
+  const loadList = useCallback(async (resetOcrDefault = false) => {
+    const [wsList, folderList, prs, syls, ocrs, cfg] = await Promise.all([
       api.listWorkspaces(),
+      api.listFolders("textbook"),
       api.listPresets(),
       api.listSyllabi(),
       api.listOCRProfiles(),
       api.getTextbookSettings(),
     ]);
     setWorkspaces(wsList);
+    setFolders(folderList);
     setPresets(prs);
     setSyllabi(syls);
     setOcrProfiles(ocrs);
@@ -96,10 +85,11 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       ocrs[0]?.id ||
       "";
     setOcrProfileId((prev) => (!resetOcrDefault && ocrs.some((o) => o.id === prev) ? prev : preferred));
-    if (!activeId && wsList.length > 0) {
-      setActiveId(wsList[0].id);
-    }
-  };
+    setActiveId((prev) => {
+      if (prev && wsList.some((w: any) => w.id === prev)) return prev;
+      return wsList[0]?.id || "";
+    });
+  }, []);
 
   const loadDetail = async (id: string) => {
     if (!id) return;
@@ -118,44 +108,12 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   });
 
   useEffect(() => {
-    loadList();
-  }, []);
+    void loadList();
+  }, [loadList, reloadToken]);
 
   useEffect(() => {
     if (activeId) loadDetail(activeId);
   }, [activeId]);
-
-  const sortedWorkspaces = useMemo(() => {
-    const list = [...workspaces];
-    if (settings.workspaceSortMode === "name") {
-      list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
-    } else if (settings.workspaceSortMode === "time") {
-      list.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
-    }
-    return list;
-  }, [workspaces, settings.workspaceSortMode]);
-
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = sidebarWidth;
-    setDraggingSplit(true);
-
-    const onMove = (ev: MouseEvent) => {
-      const nextW = clampSidebarWidth(startW + (ev.clientX - startX));
-      setSidebarWidth(nextW);
-    };
-    const onUp = (ev: MouseEvent) => {
-      const finalW = clampSidebarWidth(startW + (ev.clientX - startX));
-      setSidebarWidth(finalW);
-      setDraggingSplit(false);
-      onUpdateSettings({ sidebarWidth: finalW });
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -255,528 +213,567 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     await loadDetail(activeId);
   };
 
-  const sortLabel = (mode: WorkspaceSortMode) => t(`textbook.sort.${mode}`);
-
   const activeWorkspace = workspaces.find((w) => w.id === activeId);
 
-  return (
-    <div className="workbench-split">
-      {/* Left Sidebar: Workspace List Panel */}
-      <aside className="workbench-sidebar" style={{ width: sidebarWidth }}>
-        <div className="panel">
-          <div className="panel-header-bar">
-            <h3>{t("textbook.workspaces")}</h3>
-            <div className="action-bar-nowrap">
-              <div className="sort-split" ref={sortRef}>
-                <span className="sort-chip">{sortLabel(settings.workspaceSortMode)}</span>
-                <button
-                  type="button"
-                  className="sort-trigger-btn"
-                  aria-label="Sort"
-                  aria-expanded={sortMenuOpen}
-                  onClick={() => setSortMenuOpen((o) => !o)}
-                >
-                  ⇅
-                </button>
-                {sortMenuOpen && (
-                  <div className="sort-menu" role="menu">
-                    {(["default", "time", "name"] as WorkspaceSortMode[]).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        role="menuitem"
-                        className={`sort-menu-item ${
-                          settings.workspaceSortMode === mode ? "active" : ""
-                        }`}
-                        onClick={() => {
-                          onUpdateSettings({ workspaceSortMode: mode });
-                          setSortMenuOpen(false);
-                        }}
-                      >
-                        {sortLabel(mode)}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                className="icon-btn-utility"
-                title={t("textbook.newWorkspace")}
-                onClick={() => setCreateOpen((o) => !o)}
-              >
-                +
-              </button>
-            </div>
+  useEffect(() => {
+    onActiveWorkspaceChange?.(
+      activeWorkspace
+        ? {
+            moduleType: "textbook",
+            workspaceId: activeWorkspace.id,
+            workspaceTitle: activeWorkspace.title,
+            folderId: activeWorkspace.folder_id || "",
+          }
+        : null
+    );
+  }, [activeWorkspace, onActiveWorkspaceChange]);
+
+  useEffect(() => {
+    return () => {
+      onActiveWorkspaceChange?.(null);
+    };
+  }, [onActiveWorkspaceChange]);
+
+  useEffect(() => {
+    if (!registerDirectory) return;
+    registerDirectory({
+      moduleType: "textbook",
+      title: t("textbook.workspaces"),
+      items: workspaces.map((w) => ({
+        id: w.id,
+        title: w.title,
+        subtitle: w.slug,
+        badgeText: w.subject,
+        folderId: w.folder_id || "",
+        sortOrder: w.sort_order ?? 0,
+        tooltip: w.workspace_path || w.slug,
+        updatedAt: w.updated_at,
+      })),
+      folders,
+      activeId,
+      emptyText: t("textbook.emptyWorkspaces"),
+      sortMode: settings.workspaceSortMode,
+      onSortModeChange: (mode) => onUpdateSettings({ workspaceSortMode: mode }),
+      onSelect: setActiveId,
+      onCreateItemClick: () => setCreateOpen((o) => !o),
+      createItemTitle: t("textbook.newWorkspace"),
+      createFormNode: createOpen ? (
+        <form className="ws-create-box" onSubmit={handleCreateWorkspace}>
+          <input
+            type="text"
+            placeholder={t("textbook.subjectPlaceholder")}
+            value={newSubject}
+            onChange={(e) => setNewSubject(e.target.value)}
+            required
+          />
+          <input
+            type="text"
+            placeholder={t("textbook.titlePlaceholder")}
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            required
+          />
+          <div className="row" style={{ justifyContent: "flex-end" }}>
+            <button type="button" onClick={() => setCreateOpen(false)}>
+              {t("common.cancel")}
+            </button>
+            <button type="submit" className="primary">
+              {t("textbook.createBtn")}
+            </button>
           </div>
+        </form>
+      ) : null,
+      onFoldersChanged: () => loadList(),
+    });
+  }, [
+    registerDirectory,
+    workspaces,
+    folders,
+    activeId,
+    settings.workspaceSortMode,
+    createOpen,
+    newSubject,
+    newTitle,
+    t,
+    onUpdateSettings,
+    loadList,
+  ]);
 
-          {createOpen && (
-            <form className="ws-create-box" onSubmit={handleCreateWorkspace}>
-              <input
-                type="text"
-                placeholder={t("textbook.subjectPlaceholder")}
-                value={newSubject}
-                onChange={(e) => setNewSubject(e.target.value)}
-                required
-              />
-              <input
-                type="text"
-                placeholder={t("textbook.titlePlaceholder")}
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                required
-              />
-              <div className="row" style={{ justifyContent: "flex-end" }}>
-                <button type="button" onClick={() => setCreateOpen(false)}>
-                  {t("common.cancel")}
-                </button>
-                <button type="submit" className="primary">
-                  {t("textbook.createBtn")}
-                </button>
-              </div>
-            </form>
-          )}
+  useEffect(() => {
+    return () => {
+      registerDirectory?.(null);
+    };
+  }, [registerDirectory]);
 
-          {sortedWorkspaces.length === 0 ? (
-            <div className="muted">{t("textbook.emptyWorkspaces")}</div>
-          ) : (
-            <div className="ws-list">
-              {sortedWorkspaces.map((w) => (
-                <button
-                  key={w.id}
-                  type="button"
-                  className={`ws-card ${w.id === activeId ? "active" : ""}`}
-                  onClick={() => setActiveId(w.id)}
-                >
-                  <div className="ws-card-top">
-                    <span className="ws-card-title" title={w.title}>
-                      {w.title}
-                    </span>
-                    <span className="badge">{w.subject}</span>
-                  </div>
-                  <div className="ws-card-path" title={w.workspace_path || w.slug}>
-                    {w.slug}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </aside>
-
-      {/* Vertical Split Resizer */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        className={`split-resizer ${draggingSplit ? "is-dragging" : ""}`}
-        onMouseDown={startResize}
-      />
-
-      {/* Right Main Workbench */}
-      <section className="workbench-main">
-        <div className="panel">
-          <div className="panel-header-bar" style={{ marginBottom: msg ? 8 : 0, paddingBottom: msg ? 10 : 0, borderBottom: msg ? undefined : "none" }}>
-            <div style={{ minWidth: 0 }}>
-              <h2 style={{ border: "none", padding: 0, margin: 0 }}>
-                {activeWorkspace ? activeWorkspace.title : t("tab.textbook")}
-              </h2>
-              {activeWorkspace && (
-                <div className="path-ellipsis" title={activeWorkspace.workspace_path || activeWorkspace.slug}>
-                  [{activeWorkspace.subject}] {activeWorkspace.workspace_path || activeWorkspace.slug}
-                </div>
-              )}
-            </div>
-            <div className="action-bar-nowrap">
-              <button type="button" onClick={() => setShowSettings(true)}>
-                {t("textbook.toolSettings")}
+  const snapBlocks: SnapBlockDef[] = useMemo(() => {
+    if (!detail) return [];
+    return [
+      {
+        id: "stepA",
+        render: () => (
+          <div className="panel">
+            <div className="panel-header-bar">
+              <h3>{t("textbook.stepA.title")}</h3>
+              <button type="button" onClick={() => onNavigateTab?.("syllabus")}>
+                {t("textbook.stepA.goSyllabus")}
               </button>
-              {activeId && (
+            </div>
+            <div className="muted" style={{ marginBottom: 10 }}>
+              {t("textbook.stepA.bound")}:{" "}
+              {detail.state?.syllabus?.syllabus_id ? (
+                <strong>{detail.state.syllabus.syllabus_title || detail.state.syllabus.syllabus_id}</strong>
+              ) : (
+                <span className={`badge ${detail.state?.syllabus?.status}`}>{t("textbook.stepA.none")}</span>
+              )}{" "}
+              · {t("textbook.stepA.points")}: <strong>{detail.syllabus?.points?.length || 0}</strong>
+              {detail.state?.syllabus?.syllabus_id && (
                 <>
-                  <button type="button" onClick={() => loadDetail(activeId)}>
-                    {t("common.refresh")}
-                  </button>
-                  <button type="button" className="primary" onClick={handlePublish}>
-                    {t("textbook.syncObsidian")}
-                  </button>
+                  {" "}
+                  · {t("textbook.stepA.sharedBy")}:{" "}
+                  <strong>
+                    {syllabi.find((s) => s.id === detail.state.syllabus.syllabus_id)?.books.length || 1}
+                  </strong>
                 </>
               )}
             </div>
-          </div>
-          {msg && <div className="status-inline">{msg}</div>}
-        </div>
 
-        {!detail ? (
-          <div className="panel muted">{t("textbook.selectPrompt")}</div>
-        ) : (
-          <>
-            {/* Stage 1: Bind Syllabus + Digitize Textbook */}
-            <div className="grid-2">
-              <div className="panel">
-                <div className="panel-header-bar">
-                  <h3>{t("textbook.stepA.title")}</h3>
-                  <button type="button" onClick={() => onNavigateTab?.("syllabus")}>
-                    {t("textbook.stepA.goSyllabus")}
-                  </button>
-                </div>
-                <div className="muted" style={{ marginBottom: 10 }}>
-                  {t("textbook.stepA.bound")}:{" "}
-                  {detail.state?.syllabus?.syllabus_id ? (
-                    <strong>{detail.state.syllabus.syllabus_title || detail.state.syllabus.syllabus_id}</strong>
-                  ) : (
-                    <span className={`badge ${detail.state?.syllabus?.status}`}>{t("textbook.stepA.none")}</span>
-                  )}{" "}
-                  · {t("textbook.stepA.points")}: <strong>{detail.syllabus?.points?.length || 0}</strong>
-                  {detail.state?.syllabus?.syllabus_id && (
-                    <>
-                      {" "}
-                      · {t("textbook.stepA.sharedBy")}:{" "}
-                      <strong>
-                        {syllabi.find((s) => s.id === detail.state.syllabus.syllabus_id)?.books.length || 1}
-                      </strong>
-                    </>
-                  )}
-                </div>
-
-                <div className="row" style={{ flexWrap: "nowrap", alignItems: "flex-end" }}>
-                  <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                    {t("textbook.stepA.select")}
-                    <select value={bindChoice} onChange={(e) => setBindChoice(e.target.value)}>
-                      <option value="">{t("textbook.stepA.selectPlaceholder")}</option>
-                      {syllabi
-                        .filter((s) => s.status === "done")
-                        .map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.title} ({s.point_count})
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={!bindChoice || bindChoice === detail.state?.syllabus?.syllabus_id}
-                    onClick={() => handleBindSyllabus(bindChoice)}
-                  >
-                    {t("textbook.stepA.bindBtn")}
-                  </button>
-                  {detail.state?.syllabus?.syllabus_id && (
-                    <button type="button" onClick={() => handleBindSyllabus("")}>
-                      {t("textbook.stepA.unbindBtn")}
-                    </button>
-                  )}
-                </div>
-
-                {detail.syllabus?.points?.length > 0 && (
-                  <div className="mono-box" style={{ marginTop: 10, maxHeight: 200 }}>
-                    {detail.syllabus.points.map((p: any) => `[${p.code}] ${p.title}`).join("\n")}
-                  </div>
-                )}
-              </div>
-
-              <div className="panel">
-                <h3>{t("textbook.stepB.title")}</h3>
-                <div className="muted" style={{ marginBottom: 10 }}>
-                  {t("common.status")}:{" "}
-                  <span className={`badge ${detail.state?.book?.status}`}>{detail.state?.book?.status}</span> ·{" "}
-                  {t("textbook.stepB.pages")}: <strong>{detail.state?.book?.page_count || 0}</strong> ·{" "}
-                  {t("textbook.stepB.chapters")}: <strong>{tocDraft.length}</strong>
-                </div>
-                <div className="row" style={{ marginBottom: 8, flexWrap: "nowrap" }}>
-                  <label className="field" style={{ width: 145, marginBottom: 0, flexShrink: 0 }}>
-                    {t("textbook.stepB.pageOffset")}
-                    <input type="number" value={pageOffset} onChange={(e) => setPageOffset(Number(e.target.value))} />
-                  </label>
-                  <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                    {t("textbook.stepB.ocrModel")}
-                    <select value={ocrProfileId} onChange={(e) => setOcrProfileId(e.target.value)}>
-                      {ocrProfiles.map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <label className="field">
-                  {t("textbook.stepB.upload")}
-                  <input
-                    key={`book-${fileKey}`}
-                    type="file"
-                    accept=".pdf,.md,.json"
-                    onChange={(e) => setBookFile(e.target.files?.[0] || null)}
-                  />
-                </label>
-                <div className="row" style={{ flexWrap: "nowrap" }}>
-                  <input
-                    type="text"
-                    placeholder={t("textbook.stepB.localPlaceholder")}
-                    value={bookLocalPath}
-                    onChange={(e) => setBookLocalPath(e.target.value)}
-                    style={{ flex: 1, minWidth: 0 }}
-                  />
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={(!bookFile && !bookLocalPath.trim()) || !ocrProfileId}
-                    onClick={handleStartBook}
-                  >
-                    {t("textbook.stepB.startBtn")}
-                  </button>
-                </div>
-                {ocrProfiles.length === 0 && <div className="muted">{t("textbook.stepB.noOcr")}</div>}
-                <InlineJobProgress jobs={jobs} kinds={["book_ingest"]} />
-              </div>
-            </div>
-
-            {/* Step B2: TOC Slicing */}
-            <div className="panel">
-              <div className="panel-header-bar">
-                <h3>{t("textbook.stepB2.title")}</h3>
-                <div className="action-bar-nowrap">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setTocDraft([
-                        ...tocDraft,
-                        {
-                          chapter_no: String(tocDraft.length + 1),
-                          title: `Chapter ${tocDraft.length + 1}`,
-                          start_page: 1,
-                          end_page: 20,
-                          sections: [],
-                        },
-                      ])
-                    }
-                  >
-                    {t("textbook.stepB2.addRow")}
-                  </button>
-                  <button type="button" className="primary" onClick={handleSliceToc}>
-                    {t("textbook.stepB2.confirmSlice")}
-                  </button>
-                </div>
-              </div>
-
-              <table>
-                <thead>
-                  <tr>
-                    <th style={{ width: 70 }}>{t("textbook.stepB2.col.ch")}</th>
-                    <th>{t("textbook.stepB2.col.title")}</th>
-                    <th style={{ width: 95 }}>{t("textbook.stepB2.col.start")}</th>
-                    <th style={{ width: 95 }}>{t("textbook.stepB2.col.end")}</th>
-                    <th style={{ width: 90 }}>{t("common.actions")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tocDraft.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="muted">
-                        {t("textbook.stepB2.empty")}
-                      </td>
-                    </tr>
-                  ) : (
-                    tocDraft.map((ch, idx) => (
-                      <tr key={idx}>
-                        <td>
-                          <input
-                            type="text"
-                            value={ch.chapter_no}
-                            onChange={(e) => {
-                              const copy = [...tocDraft];
-                              copy[idx] = { ...ch, chapter_no: e.target.value };
-                              setTocDraft(copy);
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            value={ch.title}
-                            onChange={(e) => {
-                              const copy = [...tocDraft];
-                              copy[idx] = { ...ch, title: e.target.value };
-                              setTocDraft(copy);
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            value={ch.start_page}
-                            onChange={(e) => {
-                              const copy = [...tocDraft];
-                              copy[idx] = { ...ch, start_page: Number(e.target.value) };
-                              setTocDraft(copy);
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            value={ch.end_page}
-                            onChange={(e) => {
-                              const copy = [...tocDraft];
-                              copy[idx] = { ...ch, end_page: Number(e.target.value) };
-                              setTocDraft(copy);
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="danger"
-                            onClick={() => setPendingRemoveTocIdx(idx)}
-                          >
-                            {t("common.remove")}
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-              <InlineJobProgress jobs={jobs} kinds={["coarse_mapping"]} />
-            </div>
-
-            {/* Step C: Chapter Refinement */}
-            <div className="panel">
-              <h3>{t("textbook.stepC.title")}</h3>
-              <div className="row" style={{ marginBottom: 12, flexWrap: "nowrap" }}>
-                <label className="field" style={{ width: 260, marginBottom: 0, flexShrink: 0 }}>
-                  {t("textbook.stepC.preset")}
-                  <select value={selectedPreset} onChange={(e) => setSelectedPreset(e.target.value)}>
-                    {presets.map((pr) => (
-                      <option key={pr.id} value={pr.id}>
-                        {pr.name}
+            <div className="row" style={{ flexWrap: "nowrap", alignItems: "flex-end" }}>
+              <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
+                {t("textbook.stepA.select")}
+                <select value={bindChoice} onChange={(e) => setBindChoice(e.target.value)}>
+                  <option value="">{t("textbook.stepA.selectPlaceholder")}</option>
+                  {syllabi
+                    .filter((s) => s.status === "done")
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title} ({s.point_count})
                       </option>
                     ))}
-                  </select>
-                </label>
-                <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                  {t("textbook.stepC.feedback")}
-                  <input
-                    type="text"
-                    placeholder={t("textbook.stepC.feedbackPlaceholder")}
-                    value={customFeedback}
-                    onChange={(e) => setCustomFeedback(e.target.value)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="primary"
-                  style={{ marginTop: 18 }}
-                  onClick={handleRefineSelected}
-                >
-                  {t("textbook.stepC.refineBtn")}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="primary"
+                disabled={!bindChoice || bindChoice === detail.state?.syllabus?.syllabus_id}
+                onClick={() => handleBindSyllabus(bindChoice)}
+              >
+                {t("textbook.stepA.bindBtn")}
+              </button>
+              {detail.state?.syllabus?.syllabus_id && (
+                <button type="button" onClick={() => handleBindSyllabus("")}>
+                  {t("textbook.stepA.unbindBtn")}
                 </button>
-              </div>
-
-              <InlineJobProgress jobs={jobs} kinds={["chapter_refine"]} />
-
-              <table>
-                <thead>
-                  <tr>
-                    <th style={{ width: 46 }}>{t("textbook.stepC.col.pick")}</th>
-                    <th style={{ width: 55 }}>{t("textbook.stepC.col.ch")}</th>
-                    <th>{t("textbook.stepC.col.title")}</th>
-                    <th style={{ width: 95 }}>{t("textbook.stepC.col.pages")}</th>
-                    <th style={{ width: 90 }}>{t("textbook.stepC.col.status")}</th>
-                    <th style={{ width: 85 }}>{t("textbook.stepC.col.ver")}</th>
-                    <th style={{ width: 150 }}>{t("textbook.stepC.col.preset")}</th>
-                    <th style={{ width: 100 }}>{t("textbook.stepC.col.preview")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(detail.toc || []).map((ch: any) => {
-                    const cno = String(ch.chapter_no);
-                    const st = detail.state?.chapters?.[cno] || { status: "pending" };
-                    return (
-                      <tr key={cno}>
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={!!selectedChapters[cno]}
-                            onChange={(e) =>
-                              setSelectedChapters({ ...selectedChapters, [cno]: e.target.checked })
-                            }
-                          />
-                        </td>
-                        <td>{cno}</td>
-                        <td>{ch.title}</td>
-                        <td>
-                          {ch.start_page}–{ch.end_page}
-                        </td>
-                        <td>
-                          <span className={`badge ${st.status}`}>{st.status}</span>
-                        </td>
-                        <td>
-                          v{st.version || 0} / {st.kp_count || 0}
-                        </td>
-                        <td className="muted">{st.preset_id || "-"}</td>
-                        <td>
-                          <button type="button" onClick={() => handlePreviewChapter(cno)}>
-                            {t("textbook.stepC.viewMd")}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-
-              {previewMd && (
-                <div style={{ marginTop: 12 }}>
-                  <MarkdownReader
-                    markdown={previewMd}
-                    title={previewTitle}
-                    obsidianUri={previewObsUri || undefined}
-                    obsidianLabel={t("textbook.stepC.openObsidian")}
-                  />
-                </div>
               )}
             </div>
 
-            {/* Step D: Progressive Mapping */}
-            <div className="panel">
-              <div className="panel-header-bar">
-                <h3>{t("textbook.stepD.title")}</h3>
-                <div className="action-bar-nowrap">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await api.rebuildMapping(activeId);
-                      setMsg("Triggered mapping rebuild.");
-                      await loadDetail(activeId);
-                      await reloadJobs();
-                    }}
-                  >
-                    {t("textbook.stepD.rebuild")}
-                  </button>
-                  {detail.obsidian_map_uri && (
-                    <a href={detail.obsidian_map_uri} target="_blank" rel="noreferrer">
-                      {t("textbook.openMapObsidian")}
-                    </a>
-                  )}
-                </div>
+            {detail.syllabus?.points?.length > 0 && (
+              <div className="mono-box" style={{ marginTop: 10, maxHeight: 200 }}>
+                {detail.syllabus.points.map((p: any) => `[${p.code}] ${p.title}`).join("\n")}
               </div>
-              <div className="muted" style={{ marginBottom: 8 }}>
-                {t("textbook.stepD.covered")}:{" "}
-                <strong>{detail.state?.mapping?.covered_points || 0}</strong> ·{" "}
-                {t("textbook.stepD.uncovered")}:{" "}
-                <strong>{detail.state?.mapping?.uncovered_points || 0}</strong> ·{" "}
-                {t("textbook.stepD.beyond")}:{" "}
-                <strong>{detail.state?.mapping?.beyond_syllabus_kps || 0}</strong>
-              </div>
-              <MarkdownReader
-                markdown={detail.outline_md || ""}
-                emptyText={t("textbook.stepD.empty")}
-                obsidianUri={detail.obsidian_map_uri || undefined}
-                obsidianLabel={t("textbook.openMapObsidian")}
-              />
-              <InlineJobProgress jobs={jobs} kinds={["mapping_rebuild"]} />
+            )}
+          </div>
+        ),
+      },
+      {
+        id: "stepB",
+        render: () => (
+          <div className="panel">
+            <h3>{t("textbook.stepB.title")}</h3>
+            <div className="muted" style={{ marginBottom: 10 }}>
+              {t("common.status")}:{" "}
+              <span className={`badge ${detail.state?.book?.status}`}>{detail.state?.book?.status}</span> ·{" "}
+              {t("textbook.stepB.pages")}: <strong>{detail.state?.book?.page_count || 0}</strong> ·{" "}
+              {t("textbook.stepB.chapters")}: <strong>{tocDraft.length}</strong>
             </div>
-          </>
-        )}
-      </section>
+            <div className="row" style={{ marginBottom: 8, flexWrap: "nowrap" }}>
+              <label className="field" style={{ width: 145, marginBottom: 0, flexShrink: 0 }}>
+                {t("textbook.stepB.pageOffset")}
+                <input type="number" value={pageOffset} onChange={(e) => setPageOffset(Number(e.target.value))} />
+              </label>
+              <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
+                {t("textbook.stepB.ocrModel")}
+                <select value={ocrProfileId} onChange={(e) => setOcrProfileId(e.target.value)}>
+                  {ocrProfiles.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="field">
+              {t("textbook.stepB.upload")}
+              <input
+                key={`book-${fileKey}`}
+                type="file"
+                accept=".pdf,.md,.json"
+                onChange={(e) => setBookFile(e.target.files?.[0] || null)}
+              />
+            </label>
+            <div className="row" style={{ flexWrap: "nowrap" }}>
+              <input
+                type="text"
+                placeholder={t("textbook.stepB.localPlaceholder")}
+                value={bookLocalPath}
+                onChange={(e) => setBookLocalPath(e.target.value)}
+                style={{ flex: 1, minWidth: 0 }}
+              />
+              <button
+                type="button"
+                className="primary"
+                disabled={(!bookFile && !bookLocalPath.trim()) || !ocrProfileId}
+                onClick={handleStartBook}
+              >
+                {t("textbook.stepB.startBtn")}
+              </button>
+            </div>
+            {ocrProfiles.length === 0 && <div className="muted">{t("textbook.stepB.noOcr")}</div>}
+            <InlineJobProgress jobs={jobs} kinds={["book_ingest"]} />
+          </div>
+        ),
+      },
+      {
+        id: "stepB2",
+        render: () => (
+          <div className="panel">
+            <div className="panel-header-bar">
+              <h3>{t("textbook.stepB2.title")}</h3>
+              <div className="action-bar-nowrap">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTocDraft([
+                      ...tocDraft,
+                      {
+                        chapter_no: String(tocDraft.length + 1),
+                        title: `Chapter ${tocDraft.length + 1}`,
+                        start_page: 1,
+                        end_page: 20,
+                        sections: [],
+                      },
+                    ])
+                  }
+                >
+                  {t("textbook.stepB2.addRow")}
+                </button>
+                <button type="button" className="primary" onClick={handleSliceToc}>
+                  {t("textbook.stepB2.confirmSlice")}
+                </button>
+              </div>
+            </div>
+
+            <table>
+              <thead>
+                <tr>
+                  <th style={{ width: 70 }}>{t("textbook.stepB2.col.ch")}</th>
+                  <th>{t("textbook.stepB2.col.title")}</th>
+                  <th style={{ width: 95 }}>{t("textbook.stepB2.col.start")}</th>
+                  <th style={{ width: 95 }}>{t("textbook.stepB2.col.end")}</th>
+                  <th style={{ width: 90 }}>{t("common.actions")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tocDraft.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="muted">
+                      {t("textbook.stepB2.empty")}
+                    </td>
+                  </tr>
+                ) : (
+                  tocDraft.map((ch, idx) => (
+                    <tr key={idx}>
+                      <td>
+                        <input
+                          type="text"
+                          value={ch.chapter_no}
+                          onChange={(e) => {
+                            const copy = [...tocDraft];
+                            copy[idx] = { ...ch, chapter_no: e.target.value };
+                            setTocDraft(copy);
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          value={ch.title}
+                          onChange={(e) => {
+                            const copy = [...tocDraft];
+                            copy[idx] = { ...ch, title: e.target.value };
+                            setTocDraft(copy);
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          value={ch.start_page}
+                          onChange={(e) => {
+                            const copy = [...tocDraft];
+                            copy[idx] = { ...ch, start_page: Number(e.target.value) };
+                            setTocDraft(copy);
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          value={ch.end_page}
+                          onChange={(e) => {
+                            const copy = [...tocDraft];
+                            copy[idx] = { ...ch, end_page: Number(e.target.value) };
+                            setTocDraft(copy);
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="danger"
+                          onClick={() => setPendingRemoveTocIdx(idx)}
+                        >
+                          {t("common.remove")}
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+            <InlineJobProgress jobs={jobs} kinds={["coarse_mapping"]} />
+          </div>
+        ),
+      },
+      {
+        id: "stepC",
+        render: () => (
+          <div className="panel">
+            <h3>{t("textbook.stepC.title")}</h3>
+            <div className="row" style={{ marginBottom: 12, flexWrap: "nowrap" }}>
+              <label className="field" style={{ width: 260, marginBottom: 0, flexShrink: 0 }}>
+                {t("textbook.stepC.preset")}
+                <select value={selectedPreset} onChange={(e) => setSelectedPreset(e.target.value)}>
+                  {presets.map((pr) => (
+                    <option key={pr.id} value={pr.id}>
+                      {pr.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
+                {t("textbook.stepC.feedback")}
+                <input
+                  type="text"
+                  placeholder={t("textbook.stepC.feedbackPlaceholder")}
+                  value={customFeedback}
+                  onChange={(e) => setCustomFeedback(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="primary"
+                style={{ marginTop: 18 }}
+                onClick={handleRefineSelected}
+              >
+                {t("textbook.stepC.refineBtn")}
+              </button>
+            </div>
+
+            <InlineJobProgress jobs={jobs} kinds={["chapter_refine"]} />
+
+            <table>
+              <thead>
+                <tr>
+                  <th style={{ width: 46 }}>{t("textbook.stepC.col.pick")}</th>
+                  <th style={{ width: 55 }}>{t("textbook.stepC.col.ch")}</th>
+                  <th>{t("textbook.stepC.col.title")}</th>
+                  <th style={{ width: 95 }}>{t("textbook.stepC.col.pages")}</th>
+                  <th style={{ width: 90 }}>{t("textbook.stepC.col.status")}</th>
+                  <th style={{ width: 85 }}>{t("textbook.stepC.col.ver")}</th>
+                  <th style={{ width: 150 }}>{t("textbook.stepC.col.preset")}</th>
+                  <th style={{ width: 100 }}>{t("textbook.stepC.col.preview")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(detail.toc || []).map((ch: any) => {
+                  const cno = String(ch.chapter_no);
+                  const st = detail.state?.chapters?.[cno] || { status: "pending" };
+                  return (
+                    <tr key={cno}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={!!selectedChapters[cno]}
+                          onChange={(e) =>
+                            setSelectedChapters({ ...selectedChapters, [cno]: e.target.checked })
+                          }
+                        />
+                      </td>
+                      <td>{cno}</td>
+                      <td>{ch.title}</td>
+                      <td>
+                        {ch.start_page}–{ch.end_page}
+                      </td>
+                      <td>
+                        <span className={`badge ${st.status}`}>{st.status}</span>
+                      </td>
+                      <td>
+                        v{st.version || 0} / {st.kp_count || 0}
+                      </td>
+                      <td className="muted">{st.preset_id || "-"}</td>
+                      <td>
+                        <button type="button" onClick={() => handlePreviewChapter(cno)}>
+                          {t("textbook.stepC.viewMd")}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            {previewMd && (
+              <div style={{ marginTop: 12 }}>
+                <MarkdownReader
+                  markdown={previewMd}
+                  title={previewTitle}
+                  obsidianUri={previewObsUri || undefined}
+                  obsidianLabel={t("textbook.stepC.openObsidian")}
+                />
+              </div>
+            )}
+          </div>
+        ),
+      },
+      {
+        id: "stepD",
+        render: () => (
+          <div className="panel">
+            <div className="panel-header-bar">
+              <h3>{t("textbook.stepD.title")}</h3>
+              <div className="action-bar-nowrap">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.rebuildMapping(activeId);
+                    setMsg("Triggered mapping rebuild.");
+                    await loadDetail(activeId);
+                    await reloadJobs();
+                  }}
+                >
+                  {t("textbook.stepD.rebuild")}
+                </button>
+                {detail.obsidian_map_uri && (
+                  <a href={detail.obsidian_map_uri} target="_blank" rel="noreferrer">
+                    {t("textbook.openMapObsidian")}
+                  </a>
+                )}
+              </div>
+            </div>
+            <div className="muted" style={{ marginBottom: 8 }}>
+              {t("textbook.stepD.covered")}:{" "}
+              <strong>{detail.state?.mapping?.covered_points || 0}</strong> ·{" "}
+              {t("textbook.stepD.uncovered")}:{" "}
+              <strong>{detail.state?.mapping?.uncovered_points || 0}</strong> ·{" "}
+              {t("textbook.stepD.beyond")}:{" "}
+              <strong>{detail.state?.mapping?.beyond_syllabus_kps || 0}</strong>
+            </div>
+            <MarkdownReader
+              markdown={detail.outline_md || ""}
+              emptyText={t("textbook.stepD.empty")}
+              obsidianUri={detail.obsidian_map_uri || undefined}
+              obsidianLabel={t("textbook.openMapObsidian")}
+            />
+            <InlineJobProgress jobs={jobs} kinds={["mapping_rebuild"]} />
+          </div>
+        ),
+      },
+    ];
+  }, [
+    detail,
+    syllabi,
+    bindChoice,
+    tocDraft,
+    pageOffset,
+    ocrProfileId,
+    ocrProfiles,
+    fileKey,
+    bookFile,
+    bookLocalPath,
+    jobs,
+    selectedPreset,
+    presets,
+    customFeedback,
+    selectedChapters,
+    previewMd,
+    previewTitle,
+    previewObsUri,
+    activeId,
+    t,
+    onNavigateTab,
+  ]);
+
+  return (
+    <div className="workbench-main">
+      <div className="panel">
+        <div
+          className="panel-header-bar"
+          style={{
+            marginBottom: msg ? 8 : 0,
+            paddingBottom: msg ? 10 : 0,
+            borderBottom: msg ? undefined : "none",
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <h2 style={{ border: "none", padding: 0, margin: 0 }}>
+              {activeWorkspace ? activeWorkspace.title : t("tab.textbook")}
+            </h2>
+            {activeWorkspace && (
+              <div className="path-ellipsis" title={activeWorkspace.workspace_path || activeWorkspace.slug}>
+                [{activeWorkspace.subject}] {activeWorkspace.workspace_path || activeWorkspace.slug}
+              </div>
+            )}
+          </div>
+          <div className="action-bar-nowrap">
+            <button type="button" onClick={() => setShowSettings(true)}>
+              {t("textbook.toolSettings")}
+            </button>
+            {detail && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetSnapBoardLayout("textbook");
+                  setResetSignal((n) => n + 1);
+                }}
+              >
+                {t("layout.reset")}
+              </button>
+            )}
+            {activeId && (
+              <>
+                <button type="button" onClick={() => loadDetail(activeId)}>
+                  {t("common.refresh")}
+                </button>
+                <button type="button" className="primary" onClick={handlePublish}>
+                  {t("textbook.syncObsidian")}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        {msg && <div className="status-inline">{msg}</div>}
+      </div>
+
+      {!detail ? (
+        <div className="panel muted">{t("textbook.selectPrompt")}</div>
+      ) : (
+        <SnapBoard
+          boardId="textbook"
+          blocks={snapBlocks}
+          defaultRows={TEXTBOOK_DEFAULT_ROWS}
+          resetSignal={resetSignal}
+        />
+      )}
 
       <TextbookSettingsPanel
         open={showSettings}

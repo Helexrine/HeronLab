@@ -1,0 +1,450 @@
+"""Workspace-scoped multi-turn Agent Harness with streaming SSE, tool execution, and command approval."""
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from openai import AsyncOpenAI
+
+from .agent_tools import (
+    execute_tool,
+    get_openai_tools,
+    read_agents_md,
+    resolve_workspace_root,
+)
+from .db import HeronDB
+
+MAX_AGENT_STEPS = 12
+MAX_HISTORY_TOOL_CHARS = 4000
+APPROVAL_TIMEOUT_SECONDS = 180.0
+
+PRESET_GOALS: list[dict[str, Any]] = [
+    {
+        "id": "tb-summary-md",
+        "module_type": "textbook",
+        "label_zh": "生成/精炼教材总结文档",
+        "label_en": "Generate/Refine Summary MD",
+        "prompt": "Inspect the textbook workspace files and write or refine `parsed/summary.md` with a clear structured summary of chapters and key concepts.",
+        "target_hint": "parsed/summary.md",
+    },
+    {
+        "id": "tb-coverage-gaps",
+        "module_type": "textbook",
+        "label_zh": "检查考纲覆盖缺口",
+        "label_en": "Check Coverage Gaps MD",
+        "prompt": "Inspect syllabus mapping and chapter files in this workspace, then write `parsed/coverage_gaps.md` listing uncovered or weakly covered syllabus points.",
+        "target_hint": "parsed/coverage_gaps.md",
+    },
+    {
+        "id": "syl-summary-md",
+        "module_type": "syllabus",
+        "label_zh": "生成/精炼考纲总结文档",
+        "label_en": "Generate/Refine Syllabus Summary MD",
+        "prompt": "Inspect the syllabus files in this workspace and write or refine `summary.md` with a concise structured overview of exam sections and key points.",
+        "target_hint": "summary.md",
+    },
+    {
+        "id": "syl-audit-points",
+        "module_type": "syllabus",
+        "label_zh": "核对考纲提取完整性",
+        "label_en": "Audit Extracted Points MD",
+        "prompt": "Compare `raw.md` and extracted syllabus files in this workspace, then write `audit_report.md` noting any missing or ambiguous points.",
+        "target_hint": "audit_report.md",
+    },
+]
+
+# approval_id -> (session_id, asyncio.Future[bool])
+_pending_approvals: dict[str, tuple[str, asyncio.Future[bool]]] = {}
+
+
+def list_preset_goals(module_type: str) -> list[dict[str, Any]]:
+    return [dict(g) for g in PRESET_GOALS if g["module_type"] == module_type]
+
+
+def get_preset_goal(preset_goal_id: str | None) -> dict[str, Any] | None:
+    if not preset_goal_id:
+        return None
+    for g in PRESET_GOALS:
+        if g["id"] == preset_goal_id:
+            return dict(g)
+    return None
+
+
+def resolve_command_approval(session_id: str, approval_id: str, approved: bool) -> bool:
+    entry = _pending_approvals.get(approval_id)
+    if not entry:
+        return False
+    owner_session_id, fut = entry
+    if owner_session_id != session_id:
+        return False
+    if not fut.done():
+        fut.set_result(bool(approved))
+    return True
+
+
+def _truncate_tool_content(text: str, limit: int = MAX_HISTORY_TOOL_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n... [truncated {len(text) - limit} chars]"
+
+
+def build_llm_messages(
+    history_messages: list[dict[str, Any]],
+    *,
+    ws_root: Path,
+    module_type: str,
+    workspace_id: str,
+    preset_goal_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build outbound OpenAI messages strictly WITHOUT historical reasoning/CoT."""
+    sys_parts = [
+        f"You are Heron Workspace Agent operating strictly inside the '{module_type}' workspace '{workspace_id}' (root: {ws_root}).",
+        "Use the provided workspace tools to inspect, search, edit, or create files. Never attempt to access paths outside the workspace.",
+    ]
+
+    has_agents, agents_content = read_agents_md(ws_root)
+    if has_agents and agents_content.strip():
+        sys_parts.append(f"## Workspace Agents.md Instructions\n{agents_content.strip()}")
+
+    preset = get_preset_goal(preset_goal_id)
+    if preset:
+        hint = preset.get("target_hint") or "target artifact"
+        sys_parts.append(
+            f"## Preset Goal Directive ({preset['id']})\n"
+            f"Goal: {preset['prompt']}\n"
+            f"STRICT COMPLETION RULE: Finish writing/updating `{hint}` and stop immediately without filler prose."
+        )
+
+    messages: list[dict[str, Any]] = [{"role": "system", "content": "\n\n".join(sys_parts)}]
+
+    for msg in history_messages:
+        role = msg.get("role", "")
+        if role == "user":
+            messages.append({"role": "user", "content": str(msg.get("content") or "")})
+        elif role == "assistant":
+            # CRITICAL: NEVER include `reasoning` or `reasoning_content` in outbound messages!
+            entry: dict[str, Any] = {
+                "role": "assistant",
+                "content": str(msg.get("content") or ""),
+            }
+            raw_tcs = msg.get("tool_calls") or []
+            if raw_tcs:
+                oai_tcs = []
+                for tc in raw_tcs:
+                    args_obj = tc.get("arguments")
+                    args_str = (
+                        args_obj
+                        if isinstance(args_obj, str)
+                        else json.dumps(args_obj or {}, ensure_ascii=False)
+                    )
+                    oai_tcs.append(
+                        {
+                            "id": str(tc.get("id") or ""),
+                            "type": "function",
+                            "function": {
+                                "name": str(tc.get("name") or ""),
+                                "arguments": args_str,
+                            },
+                        }
+                    )
+                entry["tool_calls"] = oai_tcs
+            messages.append(entry)
+        elif role == "tool":
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": str(msg.get("tool_call_id") or ""),
+                    "content": _truncate_tool_content(str(msg.get("content") or "")),
+                }
+            )
+    return messages
+
+
+def _extract_reasoning_delta(delta: Any) -> str:
+    r = getattr(delta, "reasoning_content", None)
+    if isinstance(r, str) and r:
+        return r
+    extra = getattr(delta, "model_extra", None)
+    if isinstance(extra, dict):
+        er = extra.get("reasoning_content")
+        if isinstance(er, str) and er:
+            return er
+    return ""
+
+
+async def run_agent_turn_stream(
+    db: HeronDB,
+    session_id: str,
+    user_message: str,
+    model_profile_id: str,
+    command_policy: str = "ask",
+    preset_goal_id: str | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Run a streaming multi-step tool-calling agent turn and persist messages to SQLite."""
+    session = db.get_chat_session(session_id)
+    if not session:
+        yield {"type": "error", "error": "Chat session not found."}
+        return
+    if session.get("kind") == "pipeline_trace":
+        yield {"type": "error", "error": "Pipeline trace sessions are read-only."}
+        return
+
+    profile_id = model_profile_id or session.get("model_profile_id") or ""
+    profile = db.get_llm_profile(profile_id)
+    if not profile:
+        yield {
+            "type": "error",
+            "error": f"LLM profile '{profile_id}' not found. Select a valid model profile.",
+        }
+        return
+
+    try:
+        ws_root = resolve_workspace_root(db, session["module_type"], session["workspace_id"])
+    except Exception as exc:
+        yield {"type": "error", "error": str(exc)}
+        return
+
+    # Persist user message
+    db.add_chat_message(session_id, role="user", content=user_message)
+
+    # Auto-title new chat sessions
+    if session.get("title", "").strip() in ("", "New Chat"):
+        auto_title = user_message.strip().splitlines()[0][:42] if user_message.strip() else "New Chat"
+        db.update_chat_session(session_id, title=auto_title, model_profile_id=profile["id"])
+    elif session.get("model_profile_id") != profile["id"]:
+        db.update_chat_session(session_id, model_profile_id=profile["id"])
+
+    client = AsyncOpenAI(
+        api_key=profile["api_key"],
+        base_url=profile["base_url"],
+        timeout=240.0,
+    )
+    tools = get_openai_tools(include_run_command=(command_policy != "disabled"))
+
+    for _step in range(MAX_AGENT_STEPS):
+        history = db.list_chat_messages(session_id)
+        outbound_messages = build_llm_messages(
+            history,
+            ws_root=ws_root,
+            module_type=session["module_type"],
+            workspace_id=session["workspace_id"],
+            preset_goal_id=preset_goal_id,
+        )
+
+        asst_msg = db.add_chat_message(session_id, role="assistant", status="streaming")
+        msg_id = asst_msg["id"]
+        yield {"type": "message_start", "message_id": msg_id}
+
+        content_acc = ""
+        reasoning_acc = ""
+        tc_builders: dict[int, dict[str, Any]] = {}
+        in_think = False
+
+        try:
+            stream_resp = await client.chat.completions.create(
+                model=profile["model"],
+                messages=outbound_messages,
+                tools=tools,
+                stream=True,
+            )
+            async for chunk in stream_resp:
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                delta = getattr(choices[0], "delta", None)
+                if delta is None:
+                    continue
+
+                r_delta = _extract_reasoning_delta(delta)
+                if r_delta:
+                    reasoning_acc += r_delta
+                    yield {"type": "reasoning_delta", "message_id": msg_id, "delta": r_delta}
+
+                c_delta = getattr(delta, "content", None) or ""
+                if c_delta:
+                    buf = c_delta
+                    while buf:
+                        if in_think:
+                            end_idx = buf.find("</think>")
+                            if end_idx == -1:
+                                reasoning_acc += buf
+                                yield {"type": "reasoning_delta", "message_id": msg_id, "delta": buf}
+                                buf = ""
+                            else:
+                                part = buf[:end_idx]
+                                if part:
+                                    reasoning_acc += part
+                                    yield {"type": "reasoning_delta", "message_id": msg_id, "delta": part}
+                                in_think = False
+                                buf = buf[end_idx + len("</think>") :]
+                        else:
+                            start_idx = buf.find("<think>")
+                            if start_idx == -1:
+                                content_acc += buf
+                                yield {"type": "content_delta", "message_id": msg_id, "delta": buf}
+                                buf = ""
+                            else:
+                                before = buf[:start_idx]
+                                if before:
+                                    content_acc += before
+                                    yield {"type": "content_delta", "message_id": msg_id, "delta": before}
+                                in_think = True
+                                buf = buf[start_idx + len("<think>") :]
+
+                delta_tcs = getattr(delta, "tool_calls", None) or []
+                for dtc in delta_tcs:
+                    idx = int(getattr(dtc, "index", 0) or 0)
+                    builder = tc_builders.setdefault(
+                        idx,
+                        {"id": "", "name": "", "arguments_raw": ""},
+                    )
+                    if getattr(dtc, "id", None):
+                        builder["id"] = dtc.id
+                    fn = getattr(dtc, "function", None)
+                    if fn:
+                        if getattr(fn, "name", None):
+                            builder["name"] += fn.name
+                        if getattr(fn, "arguments", None):
+                            builder["arguments_raw"] += fn.arguments
+        except Exception as exc:
+            err_str = f"{type(exc).__name__}: {exc}"
+            db.update_chat_message(
+                msg_id,
+                content=content_acc,
+                reasoning=reasoning_acc,
+                status="error",
+                error=err_str,
+            )
+            yield {"type": "error", "message_id": msg_id, "error": err_str}
+            return
+
+        parsed_tool_calls: list[dict[str, Any]] = []
+        for idx in sorted(tc_builders.keys()):
+            b = tc_builders[idx]
+            tc_id = b["id"] or f"tc-{uuid.uuid4().hex[:8]}"
+            try:
+                args_obj = json.loads(b["arguments_raw"] or "{}")
+                if not isinstance(args_obj, dict):
+                    args_obj = {"value": args_obj}
+            except json.JSONDecodeError:
+                args_obj = {"_raw": b["arguments_raw"]}
+            parsed_tool_calls.append(
+                {
+                    "id": tc_id,
+                    "name": b["name"],
+                    "arguments": args_obj,
+                    "status": "pending",
+                }
+            )
+
+        db.update_chat_message(
+            msg_id,
+            content=content_acc,
+            reasoning=reasoning_acc,
+            tool_calls=parsed_tool_calls,
+            status="done",
+        )
+
+        if not parsed_tool_calls:
+            break
+
+        for tc in parsed_tool_calls:
+            tc["status"] = "running"
+            yield {"type": "tool_call", "message_id": msg_id, "tool_call": dict(tc)}
+
+            output = ""
+            tc_status = "done"
+
+            if tc["name"] == "run_command":
+                cmd_str = str(tc["arguments"].get("command") or "")
+                if command_policy == "disabled":
+                    output = "Command execution is disabled by policy."
+                    tc_status = "denied"
+                elif command_policy == "ask":
+                    approval_id = f"apr-{uuid.uuid4().hex[:8]}"
+                    loop = asyncio.get_running_loop()
+                    fut: asyncio.Future[bool] = loop.create_future()
+                    _pending_approvals[approval_id] = (session_id, fut)
+                    tc["status"] = "awaiting_approval"
+                    yield {
+                        "type": "command_approval_required",
+                        "message_id": msg_id,
+                        "approval_id": approval_id,
+                        "command": cmd_str,
+                        "cwd": str(ws_root),
+                        "tool_call": dict(tc),
+                    }
+                    try:
+                        approved = await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT_SECONDS)
+                    except asyncio.TimeoutError:
+                        approved = False
+                        output = f"Command approval timed out after {int(APPROVAL_TIMEOUT_SECONDS)}s."
+                        tc_status = "denied"
+                    finally:
+                        _pending_approvals.pop(approval_id, None)
+
+                    if approved:
+                        try:
+                            output = await asyncio.to_thread(
+                                execute_tool,
+                                tc["name"],
+                                tc["arguments"],
+                                db=db,
+                                module_type=session["module_type"],
+                                workspace_id=session["workspace_id"],
+                                ws_root=ws_root,
+                            )
+                        except Exception as exc:
+                            output = f"Tool error ({type(exc).__name__}): {exc}"
+                            tc_status = "error"
+                    elif not output:
+                        output = "Command execution denied by user."
+                        tc_status = "denied"
+                else:
+                    # command_policy == "auto"
+                    try:
+                        output = await asyncio.to_thread(
+                            execute_tool,
+                            tc["name"],
+                            tc["arguments"],
+                            db=db,
+                            module_type=session["module_type"],
+                            workspace_id=session["workspace_id"],
+                            ws_root=ws_root,
+                        )
+                    except Exception as exc:
+                        output = f"Tool error ({type(exc).__name__}): {exc}"
+                        tc_status = "error"
+            else:
+                try:
+                    output = await asyncio.to_thread(
+                        execute_tool,
+                        tc["name"],
+                        tc["arguments"],
+                        db=db,
+                        module_type=session["module_type"],
+                        workspace_id=session["workspace_id"],
+                        ws_root=ws_root,
+                    )
+                except Exception as exc:
+                    output = f"Tool error ({type(exc).__name__}): {exc}"
+                    tc_status = "error"
+
+            tc["status"] = tc_status
+            tc["output"] = output
+            db.update_chat_message(msg_id, tool_calls=parsed_tool_calls)
+            db.add_chat_message(
+                session_id,
+                role="tool",
+                content=output,
+                tool_call_id=tc["id"],
+                tool_name=tc["name"],
+                status=tc_status,
+            )
+            yield {"type": "tool_result", "message_id": msg_id, "tool_call": dict(tc)}
+
+    final_session = db.get_chat_session(session_id)
+    yield {"type": "done", "session": final_session}

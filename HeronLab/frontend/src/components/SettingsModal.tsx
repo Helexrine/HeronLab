@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, LLMProfile, StorageSettings } from "../api";
+import { hostBridge } from "../api/hostBridge";
 import { useI18n } from "../i18n";
 import {
   AppLanguage,
@@ -16,27 +17,41 @@ import { ConfirmModal } from "./ConfirmModal";
 import { FontPicker } from "./FontPicker";
 import { OcrProfilesPanel } from "./OcrProfilesPanel";
 
-type SettingsTab = "general" | "theme" | "storage" | "llm" | "ocr";
+type SettingsTab = "general" | "theme" | "models";
+type ModelsSubTab = "llm" | "ocr";
+type StorageTarget = "data_root" | "obsidian_vault";
 
 interface SettingsModalProps {
   open: boolean;
   settings: AppSettings;
   resolvedTheme: ResolvedTheme;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onStorageMigrated?: () => void;
   onClose: () => void;
 }
 
 const FONT_ROLES: FontRole[] = ["heading", "ui", "badge", "mono"];
+
+function isDiskRootPath(p: string): boolean {
+  const trimmed = p.trim();
+  return (
+    /^[a-zA-Z]:[\\/]*$/.test(trimmed) ||
+    /^\/+$/.test(trimmed) ||
+    /^\\\\[^\\]+\\[^\\]+[\\/]*$/.test(trimmed)
+  );
+}
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   settings,
   resolvedTheme,
   onUpdateSettings,
+  onStorageMigrated,
   onClose,
 }) => {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+  const [modelsSubTab, setModelsSubTab] = useState<ModelsSubTab>("llm");
 
   // Storage & LLM state
   const [storage, setStorage] = useState<StorageSettings>({
@@ -46,7 +61,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   });
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
   const [statusMsg, setStatusMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
   const [testResults, setTestResults] = useState<Record<string, string>>({});
+
+  // Storage migration flow state
+  const [migrating, setMigrating] = useState(false);
+  const [step1Target, setStep1Target] = useState<StorageTarget | null>(null);
+  const [step2Target, setStep2Target] = useState<{ target: StorageTarget; path: string } | null>(
+    null
+  );
+  const [diskRootError, setDiskRootError] = useState(false);
 
   // New LLM form
   const [name, setName] = useState("");
@@ -74,34 +98,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (open) {
       setStatusMsg("");
+      setErrorMsg("");
       loadBackendSettings();
     }
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
+    const anySubModalOpen =
+      confirmResetFonts ||
+      pendingDeleteProfile !== null ||
+      step1Target !== null ||
+      step2Target !== null ||
+      diskRootError;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !confirmResetFonts && !pendingDeleteProfile) {
+      if (e.key === "Escape" && !anySubModalOpen) {
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, confirmResetFonts, pendingDeleteProfile, onClose]);
+  }, [open, confirmResetFonts, pendingDeleteProfile, step1Target, step2Target, diskRootError, onClose]);
 
   if (!open) return null;
 
-  const handleSaveStorage = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleConfirmStep1 = async () => {
+    const target = step1Target;
+    setStep1Target(null);
+    if (!target) return;
+    const currentPath =
+      target === "data_root" ? storage.data_root : storage.obsidian_vault_path;
     try {
-      const updated = await api.updateStorage({
-        data_root: storage.data_root,
-        obsidian_vault_path: storage.obsidian_vault_path,
-      });
-      setStorage(updated);
-      setStatusMsg(t("settings.storage.saved"));
+      const picked = await hostBridge.pickFolder(currentPath || undefined);
+      if (!picked || !picked.trim()) return;
+      const normalized = picked.trim();
+      if (isDiskRootPath(normalized)) {
+        setDiskRootError(true);
+        return;
+      }
+      setStep2Target({ target, path: normalized });
     } catch (err: unknown) {
-      setStatusMsg(err instanceof Error ? err.message : String(err));
+      setStatusMsg("");
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleConfirmStep2 = async () => {
+    if (!step2Target) return;
+    const { target, path } = step2Target;
+    setStep2Target(null);
+    setErrorMsg("");
+    setStatusMsg(t("settings.storage.migrating"));
+    setMigrating(true);
+    try {
+      const res =
+        target === "data_root"
+          ? await api.migrateDataRoot(path)
+          : await api.migrateObsidianVault(path);
+      setStorage(res.storage);
+      setStatusMsg(
+        res.warnings && res.warnings.length > 0
+          ? `${t("settings.storage.migrated")} (${res.warnings.join("; ")})`
+          : t("settings.storage.migrated")
+      );
+      onStorageMigrated?.();
+    } catch (err: unknown) {
+      setStatusMsg("");
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMigrating(false);
     }
   };
 
@@ -192,7 +257,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="modal-tabs" role="tablist">
-          {(["general", "theme", "storage", "llm", "ocr"] as SettingsTab[]).map((tabId) => (
+          {(["general", "theme", "models"] as SettingsTab[]).map((tabId) => (
             <button
               key={tabId}
               type="button"
@@ -202,6 +267,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={() => {
                 setActiveTab(tabId);
                 setStatusMsg("");
+                setErrorMsg("");
               }}
             >
               {t(`settings.tab.${tabId}`)}
@@ -211,6 +277,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <div className="modal-body">
           {statusMsg && <div className="status-inline status-inline--success">{statusMsg}</div>}
+          {errorMsg && (
+            <div
+              className="status-inline"
+              style={{
+                background: "var(--color-danger-bg)",
+                color: "var(--color-danger-text)",
+                borderColor: "var(--color-danger-text)",
+              }}
+            >
+              {errorMsg}
+            </div>
+          )}
 
           {activeTab === "general" && (
             <div>
@@ -243,6 +321,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 ))}
               </div>
+
+              <hr className="panel-divider" />
+
+              <h3 style={{ marginTop: 0 }}>{t("settings.storage.title")}</h3>
+              <label className="field">
+                {t("settings.storage.dataRoot")}
+                <div className="row" style={{ alignItems: "center" }}>
+                  <input
+                    type="text"
+                    readOnly
+                    value={storage.data_root}
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    type="button"
+                    className="danger-solid"
+                    disabled={migrating}
+                    onClick={() => setStep1Target("data_root")}
+                  >
+                    {t("settings.storage.changePathBtn")}
+                  </button>
+                </div>
+              </label>
+
+              <label className="field" style={{ marginBottom: 0 }}>
+                {t("settings.storage.vaultPath")}
+                <div className="row" style={{ alignItems: "center" }}>
+                  <input
+                    type="text"
+                    readOnly
+                    placeholder={t("settings.storage.vaultPlaceholder")}
+                    value={storage.obsidian_vault_path}
+                    style={{ flex: 1 }}
+                  />
+                  <span className="badge">
+                    {storage.obsidian_vault_path
+                      ? storage.obsidian_vault_exists
+                        ? t("settings.storage.vaultReady")
+                        : t("settings.storage.vaultCreate")
+                      : t("settings.storage.vaultUnset")}
+                  </span>
+                  <button
+                    type="button"
+                    className="danger-solid"
+                    disabled={migrating}
+                    onClick={() => setStep1Target("obsidian_vault")}
+                  >
+                    {t("settings.storage.changePathBtn")}
+                  </button>
+                </div>
+              </label>
             </div>
           )}
 
@@ -333,46 +462,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {activeTab === "storage" && (
+          {activeTab === "models" && (
             <div>
-              <h3 style={{ marginTop: 0 }}>{t("settings.storage.title")}</h3>
-              <form onSubmit={handleSaveStorage}>
-                <label className="field">
-                  {t("settings.storage.dataRoot")}
-                  <input
-                    type="text"
-                    value={storage.data_root}
-                    onChange={(e) => setStorage({ ...storage, data_root: e.target.value })}
-                  />
-                </label>
-                <label className="field">
-                  {t("settings.storage.vaultPath")}
-                  <input
-                    type="text"
-                    placeholder={t("settings.storage.vaultPlaceholder")}
-                    value={storage.obsidian_vault_path}
-                    onChange={(e) => setStorage({ ...storage, obsidian_vault_path: e.target.value })}
-                  />
-                </label>
-                <div className="row">
-                  <button type="submit" className="primary">
-                    {t("settings.storage.saveBtn")}
+              <div className="theme-switcher" role="tablist" style={{ marginBottom: 14 }}>
+                {(["llm", "ocr"] as ModelsSubTab[]).map((sub) => (
+                  <button
+                    key={sub}
+                    type="button"
+                    role="tab"
+                    aria-selected={modelsSubTab === sub}
+                    className={`theme-option ${modelsSubTab === sub ? "active" : ""}`}
+                    onClick={() => {
+                      setModelsSubTab(sub);
+                      setStatusMsg("");
+                      setErrorMsg("");
+                    }}
+                  >
+                    {t(`settings.tab.${sub}`)}
                   </button>
-                  <span className="badge">
-                    {storage.obsidian_vault_path
-                      ? storage.obsidian_vault_exists
-                        ? t("settings.storage.vaultReady")
-                        : t("settings.storage.vaultCreate")
-                      : t("settings.storage.vaultUnset")}
-                  </span>
-                </div>
-              </form>
-            </div>
-          )}
+                ))}
+              </div>
 
-          {activeTab === "llm" && (
-            <div>
-              <h3 style={{ marginTop: 0 }}>{t("settings.llm.title")}</h3>
+              {modelsSubTab === "llm" && (
+                <div>
+                  <h3 style={{ marginTop: 0 }}>{t("settings.llm.title")}</h3>
               <form onSubmit={handleCreateProfile} style={{ marginBottom: 14 }}>
                 <div className="grid-2">
                   <label className="field">
@@ -494,10 +607,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </tbody>
               </table>
+                </div>
+              )}
+
+              {modelsSubTab === "ocr" && <OcrProfilesPanel onStatus={setStatusMsg} />}
             </div>
           )}
-
-          {activeTab === "ocr" && <OcrProfilesPanel onStatus={setStatusMsg} />}
         </div>
       </div>
 
@@ -529,6 +644,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         danger
         onConfirm={handleConfirmDeleteProfile}
         onCancel={() => setPendingDeleteProfile(null)}
+      />
+
+      <ConfirmModal
+        open={step1Target !== null}
+        title={t("settings.storage.step1Title")}
+        message={t("settings.storage.step1Msg")}
+        confirmLabel={t("settings.storage.step1Confirm")}
+        cancelLabel={t("common.cancel")}
+        danger
+        onConfirm={handleConfirmStep1}
+        onCancel={() => setStep1Target(null)}
+      />
+
+      <ConfirmModal
+        open={step2Target !== null}
+        title={t("settings.storage.step2Title")}
+        message={t("settings.storage.step2Msg")}
+        detail={step2Target?.path}
+        confirmLabel={t("common.yes")}
+        cancelLabel={t("common.no")}
+        danger
+        onConfirm={handleConfirmStep2}
+        onCancel={() => setStep2Target(null)}
+      />
+
+      <ConfirmModal
+        open={diskRootError}
+        title={t("settings.storage.diskRootErrTitle")}
+        message={t("settings.storage.diskRootErrMsg")}
+        confirmLabel={t("common.confirm")}
+        cancelLabel={t("common.close")}
+        danger
+        onConfirm={() => setDiskRootError(false)}
+        onCancel={() => setDiskRootError(false)}
       />
     </div>
   );

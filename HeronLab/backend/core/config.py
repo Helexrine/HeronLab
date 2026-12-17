@@ -1,6 +1,7 @@
 """Core path resolution and directory initialization for Heron."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -21,10 +22,59 @@ HERON_ROOT = (
 DEFAULT_DATA_ROOT = _resolve_default_data_root()
 
 
+def get_pointer_file_path() -> Path:
+    """Resolve path to data_root_pointer.json (overridable via HERON_POINTER_DIR)."""
+    pointer_dir = os.environ.get("HERON_POINTER_DIR", "").strip()
+    if pointer_dir:
+        return Path(pointer_dir) / "data_root_pointer.json"
+    return _resolve_default_data_root().parent / "data_root_pointer.json"
+
+
+def read_pointer_data_root() -> Path | None:
+    """Read persisted data_root from pointer file if present and valid."""
+    p = get_pointer_file_path()
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        raw = str(data.get("data_root") or "").strip()
+        return Path(raw) if raw else None
+    except Exception:
+        return None
+
+
+def write_pointer_data_root(root: Path) -> None:
+    """Persist active data_root to pointer file for next startup."""
+    p = get_pointer_file_path()
+    os.makedirs(p.parent, exist_ok=True)
+    p.write_text(
+        json.dumps({"data_root": str(root)}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def is_disk_root(path: Path) -> bool:
+    """Return True if path is a filesystem root (e.g. C:\\, D:/, /, or \\\\server\\share\\)."""
+    try:
+        resolved = path.resolve(strict=False)
+    except Exception:
+        resolved = Path(os.path.abspath(str(path)))
+    if resolved.parent == resolved or len(resolved.parts) <= 1:
+        return True
+    # Also check raw anchor match (e.g., UNC root without trailing slash)
+    if str(resolved) == resolved.anchor:
+        return True
+    return False
+
+
 def get_bootstrap_data_root() -> Path:
-    """Resolve initial data root from env or default workspace location."""
+    """Resolve initial data root from env, pointer file, or default workspace location."""
     env_root = os.environ.get("HERON_DATA_ROOT", "").strip()
-    root = Path(env_root) if env_root else _resolve_default_data_root()
+    if env_root:
+        root = Path(env_root)
+    else:
+        pointer_root = read_pointer_data_root()
+        root = pointer_root if pointer_root is not None else _resolve_default_data_root()
     ensure_data_root_layout(root)
     return root
 

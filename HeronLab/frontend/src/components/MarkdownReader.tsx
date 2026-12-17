@@ -11,6 +11,7 @@ interface MarkdownReaderProps {
   obsidianUri?: string;
   obsidianLabel?: string;
   maxHeight?: number;
+  defaultCollapsed?: boolean;
 }
 
 function stripFrontmatter(md: string): string {
@@ -86,10 +87,12 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
   obsidianUri,
   obsidianLabel,
   maxHeight = 460,
+  defaultCollapsed = false,
 }) => {
   const { t } = useI18n();
   const [mode, setMode] = useState<"rendered" | "raw">("rendered");
   const [copied, setCopied] = useState(false);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
 
   const renderedHtml = useMemo(
     () => (markdown && mode === "rendered" ? renderMarkdownWithKatex(markdown) : ""),
@@ -136,6 +139,15 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
               {t("md.source")}
             </button>
           </div>
+          <button
+            type="button"
+            className="md-collapse-btn"
+            aria-expanded={!collapsed}
+            title={collapsed ? t("md.expand") : t("md.collapse")}
+            onClick={() => setCollapsed((prev) => !prev)}
+          >
+            {collapsed ? "▸" : "▾"}
+          </button>
           <button type="button" onClick={handleCopy}>
             {copied ? t("md.copied") : t("md.copy")}
           </button>
@@ -147,17 +159,18 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
         </div>
       </div>
 
-      {mode === "raw" ? (
-        <div className="mono-box md-reader-body" style={{ maxHeight }}>
-          {markdown}
-        </div>
-      ) : (
-        <div
-          className="md-prose md-reader-body"
-          style={{ maxHeight }}
-          dangerouslySetInnerHTML={{ __html: renderedHtml }}
-        />
-      )}
+      {!collapsed &&
+        (mode === "raw" ? (
+          <div className="mono-box md-reader-body" style={{ maxHeight }}>
+            {markdown}
+          </div>
+        ) : (
+          <div
+            className="md-prose md-reader-body"
+            style={{ maxHeight }}
+            dangerouslySetInnerHTML={{ __html: renderedHtml }}
+          />
+        ))}
     </div>
   );
 };

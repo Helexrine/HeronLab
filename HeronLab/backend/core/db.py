@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS syllabi (
     source_file TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
     point_count INTEGER NOT NULL DEFAULT 0,
+    folder_id TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -73,6 +75,8 @@ CREATE TABLE IF NOT EXISTS workspaces (
     output_path TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'created',
     meta_json TEXT NOT NULL DEFAULT '{}',
+    folder_id TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -136,6 +140,42 @@ CREATE TABLE IF NOT EXISTS vault_documents (
     linked_syllabus_ids_json TEXT NOT NULL DEFAULT '[]',
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY,
+    module_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    collapsed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id TEXT PRIMARY KEY,
+    module_type TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    model_profile_id TEXT NOT NULL DEFAULT '',
+    archived INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'chat',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    reasoning TEXT NOT NULL DEFAULT '',
+    tool_calls_json TEXT NOT NULL DEFAULT '[]',
+    tool_call_id TEXT NOT NULL DEFAULT '',
+    tool_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'done',
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -151,6 +191,13 @@ class HeronDB:
     def _init_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            # Idempotent column migrations for existing databases
+            for tbl in ("workspaces", "syllabi"):
+                cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                if "folder_id" not in cols:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN folder_id TEXT NOT NULL DEFAULT ''")
+                if "sort_order" not in cols:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
             now = utc_now()
             defaults = {
                 "data_root": str(self._data_root),
@@ -162,6 +209,13 @@ class HeronDB:
                     (k, v, now),
                 )
         self.ensure_default_ocr_profile()
+
+    def rebind_data_root(self, new_root: Path) -> None:
+        """Switch active data_root and db_path after storage migration."""
+        self._data_root = new_root
+        self.db_path = new_root / "heron.db"
+        ensure_data_root_layout(new_root)
+        self._init_schema()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -453,7 +507,9 @@ class HeronDB:
 
     def list_syllabi(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            rows = conn.execute("SELECT * FROM syllabi ORDER BY updated_at DESC").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM syllabi ORDER BY sort_order ASC, updated_at DESC"
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def update_syllabus(self, syllabus_id: str, **fields: Any) -> dict[str, Any] | None:
@@ -519,12 +575,12 @@ class HeronDB:
         with self.connect() as conn:
             if module_type:
                 rows = conn.execute(
-                    "SELECT * FROM workspaces WHERE module_type = ? ORDER BY updated_at DESC",
+                    "SELECT * FROM workspaces WHERE module_type = ? ORDER BY sort_order ASC, updated_at DESC",
                     (module_type,),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM workspaces ORDER BY updated_at DESC"
+                    "SELECT * FROM workspaces ORDER BY sort_order ASC, updated_at DESC"
                 ).fetchall()
         out = []
         for r in rows:
@@ -674,6 +730,308 @@ class HeronDB:
                     utc_now(),
                 ),
             )
+
+    # ---- Virtual Folders ----
+    @staticmethod
+    def _folder_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["collapsed"] = bool(item.get("collapsed", 0))
+        return item
+
+    def list_folders(self, module_type: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM folders WHERE module_type = ? ORDER BY sort_order ASC, created_at ASC",
+                (module_type,),
+            ).fetchall()
+        return [self._folder_row(r) for r in rows]
+
+    def get_folder(self, folder_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM folders WHERE id = ?", (folder_id,)).fetchone()
+        return self._folder_row(row) if row else None
+
+    def create_folder(self, module_type: str, name: str) -> dict[str, Any]:
+        fid = f"fld-{uuid.uuid4().hex[:8]}"
+        now = utc_now()
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(sort_order), -1) AS max_ord FROM folders WHERE module_type = ?",
+                (module_type,),
+            ).fetchone()
+            next_ord = int(row["max_ord"]) + 1 if row else 0
+            conn.execute(
+                """
+                INSERT INTO folders (id, module_type, name, sort_order, collapsed, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 0, ?, ?)
+                """,
+                (fid, module_type, name.strip(), next_ord, now, now),
+            )
+        return self.get_folder(fid) or {}
+
+    def update_folder(
+        self, folder_id: str, name: str | None = None, collapsed: bool | None = None
+    ) -> dict[str, Any] | None:
+        existing = self.get_folder(folder_id)
+        if not existing:
+            return None
+        new_name = name.strip() if name is not None else existing["name"]
+        new_collapsed = (
+            (1 if collapsed else 0)
+            if collapsed is not None
+            else (1 if existing["collapsed"] else 0)
+        )
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE folders SET name=?, collapsed=?, updated_at=? WHERE id=?",
+                (new_name, new_collapsed, utc_now(), folder_id),
+            )
+        return self.get_folder(folder_id)
+
+    def delete_folder(self, folder_id: str) -> bool:
+        with self.connect() as conn:
+            conn.execute("UPDATE workspaces SET folder_id = '' WHERE folder_id = ?", (folder_id,))
+            conn.execute("UPDATE syllabi SET folder_id = '' WHERE folder_id = ?", (folder_id,))
+            cur = conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
+            return cur.rowcount > 0
+
+    def reorder_folders_and_items(
+        self,
+        module_type: str,
+        folder_orders: list[dict[str, Any]],
+        item_orders: list[dict[str, Any]],
+    ) -> None:
+        now = utc_now()
+        with self.connect() as conn:
+            for fo in folder_orders:
+                conn.execute(
+                    "UPDATE folders SET sort_order=?, updated_at=? WHERE id=? AND module_type=?",
+                    (int(fo.get("sort_order", 0)), now, str(fo["id"]), module_type),
+                )
+            table = "syllabi" if module_type == "syllabus" else "workspaces"
+            for io in item_orders:
+                conn.execute(
+                    f"UPDATE {table} SET folder_id=?, sort_order=?, updated_at=? WHERE id=?",
+                    (
+                        str(io.get("folder_id", "") or ""),
+                        int(io.get("sort_order", 0)),
+                        now,
+                        str(io["id"]),
+                    ),
+                )
+
+    # ---- Chat Sessions & Messages ----
+    @staticmethod
+    def _session_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["archived"] = bool(item.get("archived", 0))
+        return item
+
+    @staticmethod
+    def _message_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        raw_tc = item.pop("tool_calls_json", "[]")
+        try:
+            item["tool_calls"] = json.loads(raw_tc or "[]")
+        except json.JSONDecodeError:
+            item["tool_calls"] = []
+        return item
+
+    def list_chat_sessions(
+        self, module_type: str, workspace_id: str, include_archived: bool = False
+    ) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            if include_archived:
+                rows = conn.execute(
+                    "SELECT * FROM chat_sessions WHERE module_type = ? AND workspace_id = ? ORDER BY updated_at DESC",
+                    (module_type, workspace_id),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM chat_sessions WHERE module_type = ? AND workspace_id = ? AND archived = 0 ORDER BY updated_at DESC",
+                    (module_type, workspace_id),
+                ).fetchall()
+        return [self._session_row(r) for r in rows]
+
+    def list_all_chat_sessions(
+        self, module_type: str | None = None, include_archived: bool = False
+    ) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            clauses: list[str] = []
+            params: list[Any] = []
+            if module_type:
+                clauses.append("module_type = ?")
+                params.append(module_type)
+            if not include_archived:
+                clauses.append("archived = 0")
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            rows = conn.execute(
+                f"SELECT * FROM chat_sessions {where} ORDER BY updated_at DESC",
+                tuple(params),
+            ).fetchall()
+        return [self._session_row(r) for r in rows]
+
+    def get_chat_session(self, session_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM chat_sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+        return self._session_row(row) if row else None
+
+    def create_chat_session(
+        self,
+        module_type: str,
+        workspace_id: str,
+        title: str = "New Chat",
+        model_profile_id: str = "",
+        kind: str = "chat",
+    ) -> dict[str, Any]:
+        sid = f"ses-{uuid.uuid4().hex[:8]}"
+        now = utc_now()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO chat_sessions (id, module_type, workspace_id, title, model_profile_id, archived, kind, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+                """,
+                (
+                    sid,
+                    module_type,
+                    workspace_id,
+                    (title or "New Chat").strip(),
+                    model_profile_id or "",
+                    kind or "chat",
+                    now,
+                    now,
+                ),
+            )
+        return self.get_chat_session(sid) or {}
+
+    def update_chat_session(
+        self,
+        session_id: str,
+        title: str | None = None,
+        archived: bool | None = None,
+        model_profile_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        existing = self.get_chat_session(session_id)
+        if not existing:
+            return None
+        new_title = title.strip() if title is not None else existing["title"]
+        new_archived = (
+            (1 if archived else 0)
+            if archived is not None
+            else (1 if existing["archived"] else 0)
+        )
+        new_profile = (
+            model_profile_id if model_profile_id is not None else existing["model_profile_id"]
+        )
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE chat_sessions SET title=?, archived=?, model_profile_id=?, updated_at=? WHERE id=?",
+                (new_title, new_archived, new_profile, utc_now(), session_id),
+            )
+        return self.get_chat_session(session_id)
+
+    def delete_chat_session(self, session_id: str) -> bool:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
+            cur = conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
+            return cur.rowcount > 0
+
+    def list_chat_messages(self, session_id: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM chat_messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC",
+                (session_id,),
+            ).fetchall()
+        return [self._message_row(r) for r in rows]
+
+    def get_chat_message(self, message_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM chat_messages WHERE id = ?", (message_id,)
+            ).fetchone()
+        return self._message_row(row) if row else None
+
+    def add_chat_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str = "",
+        reasoning: str = "",
+        tool_calls: list[dict[str, Any]] | None = None,
+        tool_call_id: str = "",
+        tool_name: str = "",
+        status: str = "done",
+        error: str = "",
+    ) -> dict[str, Any]:
+        mid = f"msg-{uuid.uuid4().hex[:10]}"
+        now = utc_now()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO chat_messages (id, session_id, role, content, reasoning, tool_calls_json, tool_call_id, tool_name, status, error, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    mid,
+                    session_id,
+                    role,
+                    content,
+                    reasoning,
+                    json.dumps(tool_calls or [], ensure_ascii=False),
+                    tool_call_id,
+                    tool_name,
+                    status,
+                    error,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE chat_sessions SET updated_at = ? WHERE id = ?",
+                (now, session_id),
+            )
+        return self.get_chat_message(mid) or {}
+
+    def update_chat_message(
+        self,
+        message_id: str,
+        content: str | None = None,
+        reasoning: str | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        status: str | None = None,
+        error: str | None = None,
+    ) -> dict[str, Any] | None:
+        existing = self.get_chat_message(message_id)
+        if not existing:
+            return None
+        new_content = content if content is not None else existing["content"]
+        new_reasoning = reasoning if reasoning is not None else existing["reasoning"]
+        new_tc = tool_calls if tool_calls is not None else existing["tool_calls"]
+        new_status = status if status is not None else existing["status"]
+        new_error = error if error is not None else existing["error"]
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE chat_messages
+                SET content=?, reasoning=?, tool_calls_json=?, status=?, error=?
+                WHERE id=?
+                """,
+                (
+                    new_content,
+                    new_reasoning,
+                    json.dumps(new_tc, ensure_ascii=False),
+                    new_status,
+                    new_error,
+                    message_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE chat_sessions SET updated_at = ? WHERE id = ?",
+                (utc_now(), existing["session_id"]),
+            )
+        return self.get_chat_message(message_id)
 
 
 _db_singleton: HeronDB | None = None

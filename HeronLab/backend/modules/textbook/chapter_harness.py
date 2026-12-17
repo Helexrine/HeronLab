@@ -400,6 +400,9 @@ async def run_chapter_refinement(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.15,
+            label=f"Refine Ch.{ch_no}",
+            module_type="textbook",
+            workspace_id=workspace["id"],
         )
         block_errors, warnings = validate_chapter_payload(payload, chapter_md, preset)
 
@@ -416,6 +419,9 @@ async def run_chapter_refinement(
                 system_prompt=system_prompt,
                 user_prompt=repair_prompt,
                 temperature=0.1,
+                label=f"Repair Ch.{ch_no}",
+                module_type="textbook",
+                workspace_id=workspace["id"],
             )
             block_errors, warnings = validate_chapter_payload(payload, chapter_md, preset)
             if block_errors:

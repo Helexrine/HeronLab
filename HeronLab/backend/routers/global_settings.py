@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,7 @@ from backend.core.db import get_db
 from backend.core.llm_client import LLMClient
 from backend.core.mineru_manager import mineru_manager
 from backend.core.ocr_providers import test_ocr_profile
+from backend.core.storage_migrator import migrate_data_root, migrate_obsidian_vault
 
 router = APIRouter(prefix="/api/global", tags=["global"])
 
@@ -37,6 +40,14 @@ class OCRProfileUpdate(BaseModel):
 class StorageSettingsPayload(BaseModel):
     data_root: str = Field(..., min_length=1)
     obsidian_vault_path: str = ""
+
+
+class StorageMigratePayload(BaseModel):
+    target_path: str = Field(..., min_length=1)
+
+
+class PickFolderPayload(BaseModel):
+    initial_dir: str = ""
 
 
 class LLMProfileCreate(BaseModel):
@@ -83,6 +94,51 @@ def update_storage_settings(payload: StorageSettingsPayload) -> dict[str, Any]:
     db.set_global_setting("obsidian_vault_path", vault_str)
 
     return get_storage_settings()
+
+
+@router.post("/storage/migrate-data-root")
+def api_migrate_data_root(payload: StorageMigratePayload) -> dict[str, Any]:
+    db = get_db()
+    try:
+        return migrate_data_root(db, Path(payload.target_path.strip()))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/storage/migrate-obsidian")
+def api_migrate_obsidian(payload: StorageMigratePayload) -> dict[str, Any]:
+    db = get_db()
+    try:
+        return migrate_obsidian_vault(db, Path(payload.target_path.strip()))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _pick_folder_windows(initial_dir: str) -> str | None:
+    if sys.platform != "win32":
+        return None
+    escaped = (initial_dir or "").replace("'", "''")
+    ps_script = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+        "$dlg.ShowNewFolderButton = $true; "
+        + (f"if (Test-Path '{escaped}') {{ $dlg.SelectedPath = '{escaped}' }}; " if escaped else "")
+        + "if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }"
+    )
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    picked = (proc.stdout or "").strip()
+    return picked if picked else None
+
+
+@router.post("/pick-folder")
+async def pick_folder_fallback(payload: PickFolderPayload) -> dict[str, str | None]:
+    picked = await asyncio.to_thread(_pick_folder_windows, payload.initial_dir.strip())
+    return {"path": picked}
 
 
 @router.get("/llm-profiles")

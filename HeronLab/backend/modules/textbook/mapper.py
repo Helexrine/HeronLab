@@ -297,6 +297,9 @@ async def generate_coarse_mapping(
         system_prompt=COARSE_MAPPING_PROMPT,
         user_prompt=user_prompt,
         temperature=0.1,
+        label="Coarse Mapping",
+        module_type="textbook",
+        workspace_id=workspace["id"],
     )
 
     mapping = load_mapping(ws_dir)
@@ -381,6 +384,9 @@ async def update_mapping_for_chapter(
         system_prompt=CHAPTER_KP_MAPPING_PROMPT,
         user_prompt=user_prompt,
         temperature=0.1,
+        label=f"Map Ch.{chapter_no}",
+        module_type="textbook",
+        workspace_id=workspace["id"],
     )
 
     alignments = []
