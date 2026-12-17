@@ -69,6 +69,8 @@ export interface SyllabusSummary {
   status: "pending" | "ocr_done" | "sliced" | "done" | "failed";
   point_count: number;
   books: SyllabusBookRef[];
+  folder_id?: string;
+  sort_order?: number;
   updated_at: string;
 }
 
@@ -132,6 +134,8 @@ export interface ReasoningTrace {
   model: string;
   profile_name: string;
   label: string;
+  module_type?: string;
+  workspace_id?: string;
   status: "thinking" | "answering" | "done" | "failed";
   reasoning: string;
   content_preview: string;
@@ -139,6 +143,126 @@ export interface ReasoningTrace {
   updated_at: string;
   finished_at: string | null;
   error?: string;
+}
+
+export interface StorageMigrationResult {
+  migrated: boolean;
+  old_path: string;
+  new_path: string;
+  warnings: string[];
+  storage: StorageSettings;
+}
+
+export interface FolderItem {
+  id: string;
+  module_type: string;
+  name: string;
+  sort_order: number;
+  collapsed: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FolderReorderPayload {
+  module_type: string;
+  folder_orders: Array<{ id: string; sort_order: number }>;
+  item_orders: Array<{ id: string; folder_id: string; sort_order: number }>;
+}
+
+export type AgentCommandPolicy = "ask" | "auto" | "disabled";
+
+export interface ChatSession {
+  id: string;
+  module_type: string;
+  workspace_id: string;
+  title: string;
+  model_profile_id: string;
+  archived: boolean;
+  kind: "chat" | "pipeline_trace";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  status?: "pending" | "running" | "done" | "error" | "denied" | "awaiting_approval";
+  output?: string;
+  summary?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  session_id: string;
+  role: "user" | "assistant" | "tool" | "system_event";
+  content: string;
+  reasoning: string;
+  tool_calls: ChatToolCall[];
+  tool_call_id?: string;
+  tool_name?: string;
+  status: string;
+  error?: string;
+  created_at: string;
+}
+
+export interface AgentStreamEvent {
+  type:
+    | "message_start"
+    | "reasoning_delta"
+    | "content_delta"
+    | "tool_call"
+    | "tool_result"
+    | "command_approval_required"
+    | "done"
+    | "error";
+  message_id?: string;
+  delta?: string;
+  tool_call?: ChatToolCall;
+  approval_id?: string;
+  command?: string;
+  cwd?: string;
+  error?: string;
+  session?: ChatSession;
+}
+
+export interface AgentPresetGoal {
+  id: string;
+  module_type: string;
+  label_zh: string;
+  label_en: string;
+  prompt: string;
+  target_hint?: string;
+}
+
+export interface SessionTreeWorkspace {
+  id: string;
+  title: string;
+  subject: string;
+  folder_id: string;
+  has_agents_md: boolean;
+  sessions: ChatSession[];
+}
+
+export interface SessionTreeFolder {
+  id: string;
+  name: string;
+  sort_order: number;
+  workspaces: SessionTreeWorkspace[];
+}
+
+export interface SessionTreeModule {
+  module_type: string;
+  folders: SessionTreeFolder[];
+  ungrouped_workspaces: SessionTreeWorkspace[];
+}
+
+export interface AgentsMdPayload {
+  module_type: string;
+  workspace_id: string;
+  exists: boolean;
+  path: string;
+  content: string;
 }
 
 export interface JobRecord {
@@ -185,6 +309,24 @@ export const api = {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+    }),
+  migrateDataRoot: (targetPath: string) =>
+    req<StorageMigrationResult>("/api/global/storage/migrate-data-root", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target_path: targetPath }),
+    }),
+  migrateObsidianVault: (targetPath: string) =>
+    req<StorageMigrationResult>("/api/global/storage/migrate-obsidian", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target_path: targetPath }),
+    }),
+  pickFolderFallback: (initialDir?: string) =>
+    req<{ path: string | null }>("/api/global/pick-folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ initial_dir: initialDir || "" }),
     }),
   listLLMProfiles: () => req<LLMProfile[]>("/api/global/llm-profiles"),
   createLLMProfile: (body: Record<string, unknown>) =>
@@ -423,4 +565,137 @@ export const api = {
   // Reasoning Traces
   listReasoning: (limit = 30) => req<ReasoningTrace[]>(`/api/jobs/reasoning?limit=${limit}`),
   clearReasoning: () => req<{ cleared: boolean }>("/api/jobs/reasoning", { method: "DELETE" }),
+
+  // Virtual Folders (Framework Directory Sidebar)
+  listFolders: (moduleType: string) =>
+    req<FolderItem[]>(`/api/folders?module_type=${encodeURIComponent(moduleType)}`),
+  createFolder: (body: { module_type: string; name: string }) =>
+    req<FolderItem>("/api/folders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  updateFolder: (id: string, body: { name?: string; collapsed?: boolean }) =>
+    req<FolderItem>(`/api/folders/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteFolder: (id: string) =>
+    req<{ deleted: boolean }>(`/api/folders/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  reorderFolders: (payload: FolderReorderPayload) =>
+    req<{ ok: boolean }>("/api/folders/reorder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  // Framework Agent Chat, Sessions & Agents.md
+  getAgentTree: (includeArchived = false) =>
+    req<SessionTreeModule[]>(`/api/agent/tree?include_archived=${includeArchived ? "true" : "false"}`),
+  listAgentSessions: (moduleType: string, workspaceId: string, includeArchived = false) =>
+    req<ChatSession[]>(
+      `/api/agent/sessions?module_type=${encodeURIComponent(moduleType)}&workspace_id=${encodeURIComponent(
+        workspaceId
+      )}&include_archived=${includeArchived ? "true" : "false"}`
+    ),
+  createAgentSession: (body: {
+    module_type: string;
+    workspace_id: string;
+    title?: string;
+    model_profile_id?: string;
+  }) =>
+    req<ChatSession>("/api/agent/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  updateAgentSession: (
+    id: string,
+    body: { title?: string; archived?: boolean; model_profile_id?: string }
+  ) =>
+    req<ChatSession>(`/api/agent/sessions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteAgentSession: (id: string) =>
+    req<{ deleted: boolean }>(`/api/agent/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  listAgentMessages: (sessionId: string) =>
+    req<ChatMessage[]>(`/api/agent/sessions/${encodeURIComponent(sessionId)}/messages`),
+  approveAgentCommand: (sessionId: string, approvalId: string, approved: boolean) =>
+    req<{ ok: boolean }>(`/api/agent/sessions/${encodeURIComponent(sessionId)}/approve-command`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approval_id: approvalId, approved }),
+    }),
+  listAgentPresets: (moduleType: string) =>
+    req<AgentPresetGoal[]>(`/api/agent/presets?module_type=${encodeURIComponent(moduleType)}`),
+  getAgentsMd: (moduleType: string, workspaceId: string) =>
+    req<AgentsMdPayload>(
+      `/api/agent/agents-md?module_type=${encodeURIComponent(moduleType)}&workspace_id=${encodeURIComponent(
+        workspaceId
+      )}`
+    ),
+  saveAgentsMd: (body: { module_type: string; workspace_id: string; content: string }) =>
+    req<AgentsMdPayload>("/api/agent/agents-md", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  async streamAgentChat(
+    sessionId: string,
+    body: {
+      message: string;
+      model_profile_id: string;
+      command_policy: AgentCommandPolicy;
+      preset_goal_id?: string;
+    },
+    onEvent: (ev: AgentStreamEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const base = await hostBridge.getBackendUrl();
+    const res = await fetch(`${base}/api/agent/sessions/${encodeURIComponent(sessionId)}/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const err = await res.json();
+        msg = err.detail || JSON.stringify(err);
+      } catch {
+        msg = await res.text();
+      }
+      throw new Error(msg);
+    }
+    if (!res.body) return;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let sepIdx = buf.indexOf("\n\n");
+      while (sepIdx !== -1) {
+        const block = buf.slice(0, sepIdx).trim();
+        buf = buf.slice(sepIdx + 2);
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith("data:")) {
+            const raw = line.slice(5).trim();
+            if (!raw) continue;
+            try {
+              onEvent(JSON.parse(raw) as AgentStreamEvent);
+            } catch {
+              // ignore malformed SSE line
+            }
+          }
+        }
+        sepIdx = buf.indexOf("\n\n");
+      }
+    }
+  },
 };

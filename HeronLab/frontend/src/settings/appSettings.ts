@@ -4,6 +4,7 @@ export type AppLanguage = "zh" | "en";
 export type WorkspaceSortMode = "default" | "time" | "name";
 export type NavLayout = "left" | "top";
 export type FontRole = "heading" | "ui" | "badge" | "mono";
+export type AgentCommandPolicySetting = "ask" | "auto" | "disabled";
 
 export interface FontRoleConfig {
   en: string;
@@ -25,8 +26,14 @@ export interface AppSettings {
   workspaceSortMode: WorkspaceSortMode;
   navLayout: NavLayout;
   leftNavPinned: boolean;
+  topBarExpandedAll: boolean;
+  directorySidebarCollapsed: boolean;
   reasoningPanelOpen: boolean;
   reasoningPanelWidth: number;
+  agentDockOpen: boolean;
+  agentDockWidth: number;
+  agentDefaultModelId: string;
+  agentCommandPolicy: AgentCommandPolicySetting;
 }
 
 export interface FontPresetOption {
@@ -91,8 +98,14 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   workspaceSortMode: "default",
   navLayout: "left",
   leftNavPinned: false,
+  topBarExpandedAll: false,
+  directorySidebarCollapsed: false,
   reasoningPanelOpen: false,
   reasoningPanelWidth: 340,
+  agentDockOpen: false,
+  agentDockWidth: 420,
+  agentDefaultModelId: "",
+  agentCommandPolicy: "ask",
 };
 
 const SETTINGS_STORAGE_KEY = "heron.appSettings.v1";
@@ -106,6 +119,11 @@ export function clampSidebarWidth(value: number): number {
 export function clampReasoningPanelWidth(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_APP_SETTINGS.reasoningPanelWidth;
   return Math.max(260, Math.min(560, Math.round(value)));
+}
+
+export function clampAgentDockWidth(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_APP_SETTINGS.agentDockWidth;
+  return Math.max(320, Math.min(680, Math.round(value)));
 }
 
 function normalizeFontRole(raw: unknown, fallback: FontRoleConfig): FontRoleConfig {
@@ -145,8 +163,24 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
       ? obj.navLayout
       : DEFAULT_APP_SETTINGS.navLayout;
   const leftNavPinned = typeof obj.leftNavPinned === "boolean" ? obj.leftNavPinned : DEFAULT_APP_SETTINGS.leftNavPinned;
+  const topBarExpandedAll =
+    typeof obj.topBarExpandedAll === "boolean" ? obj.topBarExpandedAll : DEFAULT_APP_SETTINGS.topBarExpandedAll;
+  const directorySidebarCollapsed =
+    typeof obj.directorySidebarCollapsed === "boolean"
+      ? obj.directorySidebarCollapsed
+      : DEFAULT_APP_SETTINGS.directorySidebarCollapsed;
   const reasoningPanelOpen =
     typeof obj.reasoningPanelOpen === "boolean" ? obj.reasoningPanelOpen : DEFAULT_APP_SETTINGS.reasoningPanelOpen;
+  const agentDockOpen =
+    typeof obj.agentDockOpen === "boolean" ? obj.agentDockOpen : DEFAULT_APP_SETTINGS.agentDockOpen;
+  const agentDefaultModelId =
+    typeof obj.agentDefaultModelId === "string" ? obj.agentDefaultModelId : DEFAULT_APP_SETTINGS.agentDefaultModelId;
+  const agentCommandPolicy: AgentCommandPolicySetting =
+    obj.agentCommandPolicy === "ask" ||
+    obj.agentCommandPolicy === "auto" ||
+    obj.agentCommandPolicy === "disabled"
+      ? obj.agentCommandPolicy
+      : DEFAULT_APP_SETTINGS.agentCommandPolicy;
 
   return {
     theme,
@@ -156,8 +190,14 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     workspaceSortMode,
     navLayout,
     leftNavPinned,
+    topBarExpandedAll,
+    directorySidebarCollapsed,
     reasoningPanelOpen,
     reasoningPanelWidth: clampReasoningPanelWidth(Number(obj.reasoningPanelWidth)),
+    agentDockOpen,
+    agentDockWidth: clampAgentDockWidth(Number(obj.agentDockWidth)),
+    agentDefaultModelId,
+    agentCommandPolicy,
   };
 }
 

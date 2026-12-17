@@ -3,6 +3,7 @@
 export interface DesktopHostApi {
   getBackendUrl(): Promise<string>;
   listSystemFonts(): Promise<string[]>;
+  pickFolder(initialDir?: string): Promise<string | null>;
 }
 
 interface TauriInternals {
@@ -79,5 +80,25 @@ export const hostBridge: DesktopHostApi = {
     }
 
     return [];
+  },
+
+  async pickFolder(initialDir?: string): Promise<string | null> {
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      const picked = await invoke<string | null>("pick_folder", {
+        initialDir: initialDir || null,
+      });
+      return picked && typeof picked === "string" && picked.trim() ? picked.trim() : null;
+    }
+
+    const base = await this.getBackendUrl();
+    const res = await fetch(`${base}/api/global/pick-folder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ initial_dir: initialDir || "" }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { path?: string | null };
+    return data.path && data.path.trim() ? data.path.trim() : null;
   },
 };
