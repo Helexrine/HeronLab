@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type AgentCommandPolicy,
@@ -16,6 +16,7 @@ import { HarnessChatView } from "../../components/framework/HarnessChatView";
 import { SessionCardStrip } from "../../components/framework/SessionCardStrip";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
+import { clampSidebarWidth } from "../../settings/appSettings";
 
 const AGENTS_MD_TEMPLATE = `# Workspace Agent Instructions
 
@@ -26,6 +27,37 @@ const AGENTS_MD_TEMPLATE = `# Workspace Agent Instructions
 - Prefer concise, structured explanations with step-by-step derivations.
 - Cite chapter or syllabus point codes when referencing workspace files.
 `;
+
+const SESSIONS_SIDEBAR_STORAGE_KEY = "heron.sessionsSidebar.v1";
+const SESSIONS_SIDEBAR_COLLAPSED_WIDTH = 48;
+const SESSIONS_SIDEBAR_DEFAULT_WIDTH = 300;
+
+interface SessionsSidebarPrefs {
+  width: number;
+  collapsed: boolean;
+}
+
+function loadSessionsSidebarPrefs(): SessionsSidebarPrefs {
+  try {
+    const raw = window.localStorage.getItem(SESSIONS_SIDEBAR_STORAGE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        const record = parsed as Record<string, unknown>;
+        const width =
+          typeof record.width === "number"
+            ? clampSidebarWidth(record.width)
+            : SESSIONS_SIDEBAR_DEFAULT_WIDTH;
+        const collapsed =
+          typeof record.collapsed === "boolean" ? record.collapsed : false;
+        return { width, collapsed };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { width: SESSIONS_SIDEBAR_DEFAULT_WIDTH, collapsed: false };
+}
 
 interface SelectedWorkspaceTarget {
   kind: "workspace";
@@ -73,6 +105,13 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   const [savingAgentsMd, setSavingAgentsMd] = useState<boolean>(false);
   const [agentsMdSavedNotice, setAgentsMdSavedNotice] = useState<boolean>(false);
 
+  const [sidebarPrefs, setSidebarPrefs] = useState<SessionsSidebarPrefs>(
+    loadSessionsSidebarPrefs
+  );
+  const [resizingSidebar, setResizingSidebar] = useState<boolean>(false);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const sidebarResizeCleanupRef = useRef<(() => void) | null>(null);
+
   const loadTree = useCallback(async () => {
     setLoadingTree(true);
     try {
@@ -94,6 +133,23 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
       .listLLMProfiles()
       .then(setLlmProfiles)
       .catch(() => setLlmProfiles([]));
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        SESSIONS_SIDEBAR_STORAGE_KEY,
+        JSON.stringify(sidebarPrefs)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarPrefs]);
+
+  useEffect(() => {
+    return () => {
+      sidebarResizeCleanupRef.current?.();
+    };
   }, []);
 
   const loadWorkspaceSessions = useCallback(
@@ -146,6 +202,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   );
 
   const selectedWorkspace = selectedTarget?.kind === "workspace" ? selectedTarget : null;
+  const sidebarCollapsed = sidebarPrefs.collapsed;
 
   const getModuleLabel = (moduleType: string) => {
     if (moduleType === "textbook") return t("tab.textbook");
@@ -226,6 +283,44 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     } finally {
       setSavingAgentsMd(false);
     }
+  };
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarPrefs((prev) => ({ ...prev, collapsed: !prev.collapsed }));
+  };
+
+  const startSidebarResize = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    sidebarResizeCleanupRef.current?.();
+    const startX = e.clientX;
+    const startWidth =
+      sidebarRef.current?.getBoundingClientRect().width ?? sidebarPrefs.width;
+    setResizingSidebar(true);
+
+    function onMouseMove(ev: MouseEvent) {
+      const nextWidth = clampSidebarWidth(startWidth + (ev.clientX - startX));
+      setSidebarPrefs((prev) =>
+        prev.width === nextWidth ? prev : { ...prev, width: nextWidth }
+      );
+    }
+
+    function removeListeners() {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", stopResize);
+      window.removeEventListener("blur", stopResize);
+    }
+
+    function stopResize() {
+      removeListeners();
+      sidebarResizeCleanupRef.current = null;
+      setResizingSidebar(false);
+    }
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", stopResize);
+    window.addEventListener("blur", stopResize);
+    sidebarResizeCleanupRef.current = removeListeners;
   };
 
   const renderAgentsMdEditor = (emptyKey: TranslationKey) => (
@@ -390,10 +485,54 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   };
 
   return (
-    <div className="sessions-page-split">
-      <aside className="sessions-tree-pane">
+    <div
+      className={`sessions-page-split ${sidebarCollapsed ? "is-sidebar-collapsed" : ""} ${
+        resizingSidebar ? "is-resizing-sidebar" : ""
+      }`}
+      style={
+        {
+          "--sessions-sidebar-width": `${
+            sidebarCollapsed ? SESSIONS_SIDEBAR_COLLAPSED_WIDTH : sidebarPrefs.width
+          }px`,
+        } as React.CSSProperties
+      }
+    >
+      <aside
+        ref={sidebarRef}
+        className={`sessions-tree-pane ${sidebarCollapsed ? "is-collapsed" : ""}`}
+        aria-label={t("sessions.title")}
+      >
+        {sidebarCollapsed && (
+          <button
+            type="button"
+            className="dir-collapse-btn sessions-sidebar-toggle"
+            title={t("dir.expand")}
+            aria-label={t("dir.expand")}
+            aria-expanded={false}
+            onClick={toggleSidebarCollapsed}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <polygon points="7,4 18,12 7,20" />
+            </svg>
+          </button>
+        )}
+
         <div className="sessions-tree-header">
-          <h2 className="sessions-tree-title">{t("sessions.title")}</h2>
+          <div className="sessions-tree-header-left">
+            <button
+              type="button"
+              className="dir-collapse-btn sessions-sidebar-toggle"
+              title={t("dir.collapse")}
+              aria-label={t("dir.collapse")}
+              aria-expanded={true}
+              onClick={toggleSidebarCollapsed}
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <polygon points="17,4 6,12 17,20" />
+              </svg>
+            </button>
+            <h2 className="sessions-tree-title">{t("sessions.title")}</h2>
+          </div>
           <div className="sessions-tree-actions">
             <button type="button" onClick={() => void loadTree()} disabled={loadingTree}>
               {t("common.refresh")}
@@ -525,6 +664,17 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
           )}
         </div>
       </aside>
+
+      {!sidebarCollapsed && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          className={`split-resizer sessions-sidebar-resizer ${
+            resizingSidebar ? "is-dragging" : ""
+          }`}
+          onMouseDown={startSidebarResize}
+        />
+      )}
 
       <section className="sessions-detail-pane">
         {!selectedTarget ? (

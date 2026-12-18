@@ -136,6 +136,7 @@ const AppContent: React.FC<{
   const workspaceClasses = [
     "container",
     "container--workspace",
+    activeTab === "sessions" ? "container--sessions" : "",
     workspaceSize !== "wide" ? "workspace--narrow" : "",
     workspaceSize === "compact" || workspaceSize === "tiny" ? "workspace--compact" : "",
     workspaceSize === "tiny" ? "workspace--tiny" : "",

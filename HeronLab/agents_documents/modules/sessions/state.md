@@ -1,6 +1,6 @@
 # Sessions 模块 — 当前状态（State）
 
-- **当前状态（一句话客观描述）**：已实现跨模块/文件夹/工作区的三级会话树浏览、归档筛选、会话全生命周期管理、内嵌流式 Harness 对话，以及工作区级与虚拟文件夹级 `Agents.md` 在线创建与编辑。
+- **当前状态（一句话客观描述）**：已实现跨模块/文件夹/工作区的三级会话树浏览、归档筛选、会话全生命周期管理、内嵌流式 Harness 对话，以及工作区级与虚拟文件夹级 `Agents.md` 在线创建与编辑；左侧会话树已改为贴边全高、可折叠、可调宽的工作区侧栏（实验性）。
 - **最后核对日期**：2026-12-18
 
 ## 已落地能力清单
@@ -12,6 +12,7 @@
 - [x] 工作区 `Agents.md` 在线检测、模板初始化、编辑保存与预览
 - [x] 文件夹级 `Agents.md`：文件夹行可选中并显示 `has_agents_md` 徽标，右侧复用同一编辑器完成新建/模板/保存/预览，保存后刷新树徽标
 - [x] 文件夹级 `Agents.md` 存储（`data_root/folders/<module_type>/<folder_id>/Agents.md`）、`/api/agent/folder-agents-md` 路由与 Harness 注入（工作区 `Agents.md` 优先）
+- [x] 会话树左侧栏（实验性）：贴边全高、右侧分隔线、折叠至 48px、拖拽调宽，宽度与折叠状态持久化到 `localStorage` 的 `heron.sessionsSidebar.v1`
 
 ## 已知坑点与边界限制（Gotchas）
 
@@ -21,10 +22,11 @@
 4. **文件夹目标与工作区目标分流**：选中文件夹时不加载会话列表、不渲染 chat，只展示 `Agents.md` 编辑器；`selectedTarget` 是 `workspace | folder` 联合类型，分支判断需同时覆盖两者，不要假设一定存在 `workspace`。
 5. **文件夹行样式与事件边界**：行与选中态依赖 `styles.css` 中的 `.sessions-tree-folder-row` / `.sessions-tree-folder-row.is-selected`，caret 是嵌套按钮并用 `stopPropagation` 隔离；重构树行时保留这两个类名与事件边界。
 6. **文件夹 `Agents.md` 注入顺序**：文件夹级指令先于工作区级注入，工作区 `Agents.md` 后注入并可补充/覆盖；未分组工作区不注入文件夹级指令。
+7. **全高侧栏依赖壳层修饰类与窄宽回退**：`App.tsx` 在 sessions 标签给 `<main>` 附加 `container--sessions`（清空内边距并禁用外层滚动），本页以 `--sessions-sidebar-width` 驱动树栏宽度；`workspace--narrow` 下展开态回退为上下布局（折叠态仍为 48px 贴边轨道）并隐藏调宽手柄。调整壳层容器、工作区断点类或 `App.tsx` 的 sessions 条件时需同步核对本页。
 
 ## Pending
 
-1. **会话文件树改为工作区左栏形态（实验性）**：按教材解构工作区左栏的形态与交互改造会话管理文件树（贴边、可折叠、可调宽、表头与滚动行为一致），保留模块→文件夹→工作区→会话层级、归档筛选与 `Agents.md` 入口。**实施前置：先提交当前工作树（排除无关改动）作为回滚点**；完成后按效果保留或整项回退，不强制复用 `DirectorySidebar`。
+（当前无待办）
 
 ## 下一步待办（Next Up）
 
