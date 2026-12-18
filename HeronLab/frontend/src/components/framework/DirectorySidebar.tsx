@@ -504,7 +504,9 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
           aria-expanded={false}
           onClick={onToggleCollapsed}
         >
-          <span aria-hidden="true">{"\u25B8"}</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <polygon points="7,4 18,12 7,20" />
+          </svg>
         </button>
 
         <div className="dir-collapsed-list">
@@ -584,9 +586,13 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
                   onToggleCollapsed();
                 }}
               >
-                <span aria-hidden="true">
-                  {hoverExpanded ? "\u25B8" : "\u25C2"}
-                </span>
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                  {hoverExpanded ? (
+                    <polygon points="7,4 18,12 7,20" />
+                  ) : (
+                    <polygon points="17,4 6,12 17,20" />
+                  )}
+                </svg>
               </button>
               <h3 className="dir-title">{config.title}</h3>
             </div>
@@ -740,9 +746,13 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
                               aria-expanded={!folder.collapsed}
                               onClick={() => handleToggleFolderCollapse(folder)}
                             >
-                              <span aria-hidden="true">
-                                {folder.collapsed ? "\u25B8" : "\u25BE"}
-                              </span>
+                              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+                                {folder.collapsed ? (
+                                  <polygon points="7,4 18,12 7,20" />
+                                ) : (
+                                  <polygon points="4,7 20,7 12,18" />
+                                )}
+                              </svg>
                             </button>
 
                             {isRenaming ? (

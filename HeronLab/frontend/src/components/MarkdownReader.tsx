@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { marked } from "marked";
@@ -10,6 +10,8 @@ interface MarkdownReaderProps {
   emptyText?: string;
   obsidianUri?: string;
   obsidianLabel?: string;
+  filePath?: string;
+  onRevealInFolder?: () => void;
   maxHeight?: number;
   defaultCollapsed?: boolean;
 }
@@ -86,25 +88,40 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
   emptyText,
   obsidianUri,
   obsidianLabel,
+  filePath,
+  onRevealInFolder,
   maxHeight = 460,
   defaultCollapsed = false,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [mode, setMode] = useState<"rendered" | "raw">("rendered");
-  const [copied, setCopied] = useState(false);
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    return () => window.removeEventListener("mousedown", onMouseDown);
+  }, [menuOpen]);
 
   const renderedHtml = useMemo(
     () => (markdown && mode === "rendered" ? renderMarkdownWithKatex(markdown) : ""),
     [markdown, mode]
   );
 
-  const handleCopy = async () => {
-    if (!markdown) return;
+  const handleCopyPath = async () => {
+    if (!filePath) return;
     try {
-      await navigator.clipboard.writeText(markdown);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(filePath);
+      setCopiedPath(true);
+      setTimeout(() => setCopiedPath(false), 1400);
     } catch {
       /* clipboard may be unavailable */
     }
@@ -117,18 +134,96 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
   return (
     <div className="md-reader">
       <div className="md-reader-toolbar">
-        <div className="md-reader-title">{title || ""}</div>
+        <div className="md-reader-left">
+          <button
+            type="button"
+            className="md-collapse-caret-btn"
+            aria-expanded={!collapsed}
+            title={collapsed ? t("md.expand") : t("md.collapse")}
+            onClick={() => setCollapsed((prev) => !prev)}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              {collapsed ? (
+                <polygon points="17,4 6,12 17,20" />
+              ) : (
+                <polygon points="4,7 20,7 12,18" />
+              )}
+            </svg>
+          </button>
+          {title && <div className="md-reader-title" title={title}>{title}</div>}
+        </div>
+
         <div className="action-bar-nowrap">
           <div className="md-mode-group" role="tablist">
-            <button
-              type="button"
-              className="md-mode-btn md-collapse-btn"
-              aria-expanded={!collapsed}
-              title={collapsed ? t("md.expand") : t("md.collapse")}
-              onClick={() => setCollapsed((prev) => !prev)}
-            >
-              {collapsed ? "▸" : "▾"}
-            </button>
+            <div className="md-menu-anchor" ref={menuRef}>
+              <button
+                type="button"
+                className="md-mode-btn md-menu-trigger"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                title={lang === "zh" ? "文档操作" : "Document actions"}
+                onClick={() => setMenuOpen((prev) => !prev)}
+              >
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+                  <polygon points="4,7 20,7 12,18" />
+                </svg>
+              </button>
+              {menuOpen && (
+                <div className="md-action-menu" role="menu">
+                  {obsidianUri && (
+                    <a
+                      href={obsidianUri}
+                      target="_blank"
+                      rel="noreferrer"
+                      role="menuitem"
+                      className="md-action-menu-item"
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      {obsidianLabel || t("textbook.stepC.openObsidian")}
+                    </a>
+                  )}
+                  {onRevealInFolder && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="md-action-menu-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onRevealInFolder();
+                      }}
+                    >
+                      {lang === "zh" ? "在文件夹中显示" : "Reveal in folder"}
+                    </button>
+                  )}
+                  {filePath && (
+                    <>
+                      <div className="md-action-menu-path" title={filePath}>
+                        {filePath}
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="md-action-menu-item"
+                        onClick={() => void handleCopyPath()}
+                      >
+                        {copiedPath
+                          ? lang === "zh"
+                            ? "已复制路径"
+                            : "Path copied"
+                          : lang === "zh"
+                          ? "复制文件路径"
+                          : "Copy file path"}
+                      </button>
+                    </>
+                  )}
+                  {!obsidianUri && !onRevealInFolder && !filePath && (
+                    <div className="md-action-menu-empty muted">
+                      {lang === "zh" ? "暂无关联文件操作" : "No file actions"}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
             <button
               type="button"
               role="tab"
@@ -148,14 +243,6 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
               {t("md.source")}
             </button>
           </div>
-          <button type="button" onClick={handleCopy}>
-            {copied ? t("md.copied") : t("md.copy")}
-          </button>
-          {obsidianUri && (
-            <a href={obsidianUri} target="_blank" rel="noreferrer" className="md-obsidian-link">
-              {obsidianLabel || t("textbook.stepC.openObsidian")}
-            </a>
-          )}
         </div>
       </div>
 

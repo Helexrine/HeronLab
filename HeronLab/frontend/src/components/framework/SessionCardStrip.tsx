@@ -31,10 +31,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
 
   const latestLiveTrace = React.useMemo(() => {
     if (!liveTraces.length) return null;
-    return (
-      liveTraces.find((tr) => tr.status === "thinking" || tr.status === "answering") ||
-      liveTraces[0]
-    );
+    return liveTraces.find((tr) => tr.status === "thinking" || tr.status === "answering") || null;
   }, [liveTraces]);
 
   const startRename = (e: React.MouseEvent, session: ChatSession) => {

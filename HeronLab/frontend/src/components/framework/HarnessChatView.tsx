@@ -4,7 +4,6 @@ import { marked } from "marked";
 import {
   api,
   type AgentCommandPolicy,
-  type AgentPresetGoal,
   type ChatMessage,
   type ChatSession,
   type ChatToolCall,
@@ -12,7 +11,6 @@ import {
   type ReasoningTrace,
 } from "../../api";
 import { useI18n } from "../../i18n";
-import { CustomSelect } from "../CustomSelect";
 
 interface HarnessChatViewProps {
   moduleType: string;
@@ -198,6 +196,30 @@ const MarkdownContent: React.FC<{ content: string; className?: string }> = ({
   );
 };
 
+const PolicyIcon: React.FC<{ policy: AgentCommandPolicy }> = ({ policy }) => {
+  if (policy === "auto") {
+    return (
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+        <path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8l1-5.5z" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (policy === "disabled") {
+    return (
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.5" />
+        <line x1="4.2" y1="4.2" x2="11.8" y2="11.8" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <path d="M8 1.8l5 2v4c0 3.2-2.1 5.3-5 6.4-2.9-1.1-5-3.2-5-6.4v-4l5-2z" strokeLinejoin="round" />
+      <path d="M8 5.2v3.3M8 10.6v.2" strokeLinecap="round" />
+    </svg>
+  );
+};
+
 export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   moduleType,
   workspaceId,
@@ -213,33 +235,56 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
 }) => {
   const { t, lang } = useI18n();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [presets, setPresets] = useState<AgentPresetGoal[]>([]);
   const [inputText, setInputText] = useState<string>("");
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [loadingMessages, setLoadingMessages] = useState<boolean>(false);
   const [approvalMap, setApprovalMap] = useState<Record<string, string>>({});
+  const [composerHeight, setComposerHeight] = useState<number>(84);
+  const [modelMenuOpen, setModelMenuOpen] = useState<boolean>(false);
+  const [policyMenuOpen, setPolicyMenuOpen] = useState<boolean>(false);
+  const [tokenMenuOpen, setTokenMenuOpen] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
   const skipNextLoadSessionIdRef = useRef<string>("");
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const modelMenuRef = useRef<HTMLDivElement | null>(null);
+  const policyMenuRef = useRef<HTMLDivElement | null>(null);
+  const tokenMenuRef = useRef<HTMLDivElement | null>(null);
+  const composerDragRef = useRef<{ startY: number; startH: number } | null>(null);
 
   useEffect(() => {
-    if (!moduleType) {
-      setPresets([]);
-      return;
-    }
-    let cancelled = false;
-    api
-      .listAgentPresets(moduleType)
-      .then((list) => {
-        if (!cancelled) setPresets(list);
-      })
-      .catch(() => {
-        if (!cancelled) setPresets([]);
-      });
-    return () => {
-      cancelled = true;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (modelMenuOpen && modelMenuRef.current && !modelMenuRef.current.contains(target)) {
+        setModelMenuOpen(false);
+      }
+      if (policyMenuOpen && policyMenuRef.current && !policyMenuRef.current.contains(target)) {
+        setPolicyMenuOpen(false);
+      }
+      if (tokenMenuOpen && tokenMenuRef.current && !tokenMenuRef.current.contains(target)) {
+        setTokenMenuOpen(false);
+      }
     };
-  }, [moduleType]);
+    window.addEventListener("mousedown", onMouseDown);
+    return () => window.removeEventListener("mousedown", onMouseDown);
+  }, [modelMenuOpen, policyMenuOpen, tokenMenuOpen]);
+
+  useEffect(() => {
+    const onMouseMove = (ev: MouseEvent) => {
+      const st = composerDragRef.current;
+      if (!st) return;
+      const next = Math.max(54, Math.min(260, st.startH + (st.startY - ev.clientY)));
+      setComposerHeight(next);
+    };
+    const onMouseUp = () => {
+      composerDragRef.current = null;
+    };
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
 
   useEffect(() => {
     if (liveTrace || !session?.id) {
@@ -290,6 +335,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
 
   const effectiveModelId =
     selectedModelId || session?.model_profile_id || llmProfiles[0]?.id || "";
+  const effectiveProfile = llmProfiles.find((p) => p.id === effectiveModelId) || null;
 
   const handleStop = () => {
     abortRef.current?.abort();
@@ -514,62 +560,6 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
 
   return (
     <div className="harness-chat-view">
-      <div className="harness-topbar">
-        <div className="harness-controls-row">
-          <div className="harness-control-group">
-            <span className="harness-control-label">{t("agent.modelLabel")}</span>
-            <CustomSelect
-              compact
-              className="harness-select"
-              value={effectiveModelId}
-              disabled={llmProfiles.length === 0 || isStreaming}
-              placeholder={t("agent.noModel")}
-              ariaLabel={t("agent.modelLabel")}
-              options={
-                llmProfiles.length === 0
-                  ? [{ value: "", label: t("agent.noModel"), disabled: true }]
-                  : llmProfiles.map((p) => ({
-                      value: p.id,
-                      label: `${p.name} (${p.model})`,
-                    }))
-              }
-              onChange={(val) => onSelectModelId(val)}
-            />
-          </div>
-
-          <CustomSelect
-            compact
-            className="harness-select harness-select--policy"
-            value={commandPolicy}
-            disabled={isStreaming}
-            ariaLabel={t("agent.cmdPolicy.ask")}
-            options={[
-              { value: "ask", label: t("agent.cmdPolicy.ask") },
-              { value: "auto", label: t("agent.cmdPolicy.auto") },
-              { value: "disabled", label: t("agent.cmdPolicy.disabled") },
-            ]}
-            onChange={(val) => onChangeCommandPolicy(val as AgentCommandPolicy)}
-          />
-        </div>
-
-        {presets.length > 0 && !liveTrace && (
-          <div className="harness-presets-row" aria-label={t("agent.presets")}>
-            {presets.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className="harness-preset-chip"
-                disabled={isStreaming || !workspaceId || llmProfiles.length === 0}
-                onClick={() => void sendMessage(preset.prompt, preset.id)}
-                title={preset.prompt}
-              >
-                {lang === "zh" ? preset.label_zh : preset.label_en}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
       <div className="harness-messages">
         {liveTrace ? (
           <div className="harness-live-trace">
@@ -650,35 +640,161 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
       </div>
 
       {!liveTrace && (
-        <div className="harness-composer">
-          <textarea
-            className="harness-input"
-            rows={2}
-            value={inputText}
-            disabled={!workspaceId || llmProfiles.length === 0}
-            placeholder={t("agent.inputPlaceholder")}
-            onChange={(e) => setInputText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void sendMessage(inputText);
-              }
+        <div className="harness-composer-shell">
+          <div
+            className="harness-composer-resizer"
+            role="separator"
+            aria-orientation="horizontal"
+            title={lang === "zh" ? "拖动调整输入框高度" : "Drag to resize input"}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              composerDragRef.current = { startY: e.clientY, startH: composerHeight };
             }}
           />
-          {isStreaming ? (
-            <button type="button" className="harness-stop-btn danger" onClick={handleStop}>
-              {t("agent.stop")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="harness-send-btn primary"
-              disabled={!inputText.trim() || !workspaceId || llmProfiles.length === 0}
-              onClick={() => void sendMessage(inputText)}
-            >
-              {t("agent.send")}
-            </button>
-          )}
+
+          <div className="harness-composer-toolbar">
+            <div className="harness-popover-anchor" ref={modelMenuRef}>
+              <button
+                type="button"
+                className="harness-compact-trigger"
+                disabled={llmProfiles.length === 0 || isStreaming}
+                aria-expanded={modelMenuOpen}
+                onClick={() => setModelMenuOpen((v) => !v)}
+                title={effectiveProfile ? `${effectiveProfile.name} (${effectiveProfile.model})` : t("agent.noModel")}
+              >
+                <span className="harness-trigger-text">
+                  {effectiveProfile?.name || t("agent.noModel")}
+                </span>
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true">
+                  <polygon points="4,7 20,7 12,18" />
+                </svg>
+              </button>
+              {modelMenuOpen && (
+                <div className="harness-popover-menu" role="menu">
+                  {llmProfiles.length === 0 ? (
+                    <div className="harness-popover-empty muted">{t("agent.noModel")}</div>
+                  ) : (
+                    llmProfiles.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="menuitem"
+                        className={`harness-model-option ${p.id === effectiveModelId ? "is-selected" : ""}`}
+                        onClick={() => {
+                          onSelectModelId(p.id);
+                          setModelMenuOpen(false);
+                        }}
+                      >
+                        <span className="harness-model-option-name">{p.name}</span>
+                        <span className="harness-model-option-id">{p.model}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="harness-popover-anchor" ref={policyMenuRef}>
+              <button
+                type="button"
+                className="harness-compact-trigger harness-compact-trigger--icon"
+                disabled={isStreaming}
+                aria-expanded={policyMenuOpen}
+                title={t(`agent.cmdPolicy.${commandPolicy}` as const)}
+                aria-label={t(`agent.cmdPolicy.${commandPolicy}` as const)}
+                onClick={() => setPolicyMenuOpen((v) => !v)}
+              >
+                <PolicyIcon policy={commandPolicy} />
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true">
+                  <polygon points="4,7 20,7 12,18" />
+                </svg>
+              </button>
+              {policyMenuOpen && (
+                <div className="harness-popover-menu harness-popover-menu--narrow" role="menu">
+                  {(["ask", "auto", "disabled"] as AgentCommandPolicy[]).map((pol) => (
+                    <button
+                      key={pol}
+                      type="button"
+                      role="menuitem"
+                      className={`harness-policy-option ${pol === commandPolicy ? "is-selected" : ""}`}
+                      onClick={() => {
+                        onChangeCommandPolicy(pol);
+                        setPolicyMenuOpen(false);
+                      }}
+                    >
+                      <PolicyIcon policy={pol} />
+                      <span>{t(`agent.cmdPolicy.${pol}` as const)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="harness-popover-anchor harness-token-anchor" ref={tokenMenuRef}>
+              <button
+                type="button"
+                className="harness-compact-trigger harness-compact-trigger--token"
+                aria-expanded={tokenMenuOpen}
+                title={lang === "zh" ? "本轮 Token 用量（预留）" : "Turn token usage (reserved)"}
+                onClick={() => setTokenMenuOpen((v) => !v)}
+              >
+                <span>--</span>
+                <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor" aria-hidden="true">
+                  <polygon points="4,7 20,7 12,18" />
+                </svg>
+              </button>
+              {tokenMenuOpen && (
+                <div className="harness-popover-menu harness-popover-menu--right harness-token-popover" role="dialog">
+                  <div className="harness-token-row">
+                    <span>{lang === "zh" ? "缓存命中" : "Cache Hit"}</span>
+                    <span>--</span>
+                  </div>
+                  <div className="harness-token-row">
+                    <span>{lang === "zh" ? "缓存未命中写入" : "Cache Miss / Write"}</span>
+                    <span>--</span>
+                  </div>
+                  <div className="harness-token-row">
+                    <span>{lang === "zh" ? "输出 Token" : "Output Tokens"}</span>
+                    <span>--</span>
+                  </div>
+                  <div className="harness-token-row">
+                    <span>{lang === "zh" ? "缓存命中率" : "Cache Hit Rate"}</span>
+                    <span>--</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="harness-composer" style={{ height: `${composerHeight}px` }}>
+            <textarea
+              className="harness-input"
+              value={inputText}
+              disabled={!workspaceId || llmProfiles.length === 0}
+              placeholder={t("agent.inputPlaceholder")}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendMessage(inputText);
+                }
+              }}
+            />
+            {isStreaming ? (
+              <button type="button" className="harness-stop-btn danger" onClick={handleStop}>
+                {t("agent.stop")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="harness-send-btn primary"
+                disabled={!inputText.trim() || !workspaceId || llmProfiles.length === 0}
+                onClick={() => void sendMessage(inputText)}
+              >
+                {t("agent.send")}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

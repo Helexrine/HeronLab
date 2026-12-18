@@ -109,10 +109,15 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
   const activeLiveTrace = useMemo(() => {
     if (selectedId !== "__live__" || workspaceTraces.length === 0) return null;
     return (
-      workspaceTraces.find((tr) => tr.status === "thinking" || tr.status === "answering") ||
-      workspaceTraces[0]
+      workspaceTraces.find((tr) => tr.status === "thinking" || tr.status === "answering") || null
     );
   }, [selectedId, workspaceTraces]);
+
+  useEffect(() => {
+    if (selectedId === "__live__" && !hasActiveThinking) {
+      setSelectedId(sessions[0]?.id || "");
+    }
+  }, [selectedId, hasActiveThinking, sessions]);
 
   const selectedSession = useMemo(() => {
     if (selectedId === "__live__") return null;
@@ -155,7 +160,11 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
         title={t("agent.openPanel")}
         aria-label={t("agent.openPanel")}
       >
-        <span className="agent-dock-handle-caret">◂</span>
+        <span className="agent-dock-handle-caret" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <polygon points="17,4 6,12 17,20" />
+          </svg>
+        </span>
         {hasActiveThinking && <span className="agent-dock-live-dot" />}
       </button>
     );
@@ -190,7 +199,9 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
             title={t("agent.closePanel")}
             aria-label={t("agent.closePanel")}
           >
-            ▸
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <polygon points="7,4 18,12 7,20" />
+            </svg>
           </button>
           <div className="agent-dock-title-group">
             <span className="agent-dock-title">{t("agent.title")}</span>

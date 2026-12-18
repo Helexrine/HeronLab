@@ -67,6 +67,39 @@ const AppContent: React.FC<{
 }> = ({ settings, resolvedTheme, onUpdateSettings }) => {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<string>("textbook");
+  const [tabOrder, setTabOrder] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem("heron.moduleTabOrder");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((x) => typeof x === "string");
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return HERON_TABS.map((t) => t.id);
+  });
+  const orderedTabs = React.useMemo(() => {
+    const byId = new Map(HERON_TABS.map((tab) => [tab.id, tab]));
+    const list: typeof HERON_TABS = [];
+    for (const id of tabOrder) {
+      const item = byId.get(id);
+      if (item) {
+        list.push(item);
+        byId.delete(id);
+      }
+    }
+    for (const rest of byId.values()) list.push(rest);
+    return list;
+  }, [tabOrder]);
+  const handleReorderTabs = useCallback((nextIds: string[]) => {
+    setTabOrder(nextIds);
+    try {
+      window.localStorage.setItem("heron.moduleTabOrder", JSON.stringify(nextIds));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reasoningTraces, setReasoningTraces] = useState<ReasoningTrace[]>([]);
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
@@ -150,7 +183,7 @@ const AppContent: React.FC<{
     }
   }, [activeTab]);
 
-  const current = HERON_TABS.find((tab) => tab.id === activeTab) || HERON_TABS[0];
+  const current = orderedTabs.find((tab) => tab.id === activeTab) || orderedTabs[0];
   const ActiveComponent = current.component;
   const isLeftNav = settings.navLayout === "left";
 
@@ -192,7 +225,7 @@ const AppContent: React.FC<{
 
       {!isLeftNav && (
         <TopModuleBar
-          tabs={HERON_TABS}
+          tabs={orderedTabs}
           activeTab={activeTab}
           expandedAll={settings.topBarExpandedAll}
           onToggleExpandedAll={() =>
@@ -207,7 +240,7 @@ const AppContent: React.FC<{
       <div className={`app-body ${isLeftNav ? "app-body--left-nav" : "app-body--top-nav"}`}>
         {isLeftNav && (
           <LeftModuleRail
-            tabs={HERON_TABS}
+            tabs={orderedTabs}
             activeTab={activeTab}
             pinned={settings.leftNavPinned}
             onSelectTab={setActiveTab}
@@ -215,6 +248,7 @@ const AppContent: React.FC<{
               onUpdateSettings({ leftNavPinned: !settings.leftNavPinned })
             }
             onSwitchToTop={toggleNavLayout}
+            onReorderTabs={handleReorderTabs}
             renderIcon={renderTabIcon}
           />
         )}
