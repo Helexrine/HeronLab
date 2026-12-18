@@ -560,9 +560,11 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-  getChapterMarkdown: (id: string, chapterNo: string) =>
-    req<{ exists: boolean; markdown: string; obsidian_uri: string; info?: any }>(
-      `/api/modules/textbook/workspaces/${id}/chapters/${chapterNo}/markdown`
+  getChapterMarkdown: (id: string, chapterNo: string, version?: number) =>
+    req<{ exists: boolean; markdown: string; obsidian_uri: string; file_path?: string; info?: any }>(
+      `/api/modules/textbook/workspaces/${id}/chapters/${chapterNo}/markdown${
+        version !== undefined ? `?version=${version}` : ""
+      }`
     ),
   rebuildMapping: (id: string) =>
     req<JobRecord>(`/api/modules/textbook/workspaces/${id}/mapping/rebuild`, {

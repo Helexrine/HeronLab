@@ -4077,12 +4077,25 @@ tbody tr:hover {
 }
 
 .sessions-tree-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
   border: none;
   background: transparent;
   color: inherit;
   padding: 0;
   box-shadow: none;
-  font-size: 11px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.sessions-tree-caret:hover {
+  background: transparent;
+  color: var(--color-accent);
+  transform: none;
+  box-shadow: none;
 }
 
 .sessions-tree-ws-title {
@@ -4143,7 +4156,8 @@ tbody tr:hover {
   color: var(--text-primary);
   border: var(--border-width-strong) solid var(--color-border);
   box-shadow: var(--shadow-md);
-  min-height: calc(100vh - var(--chrome-top, 62px) - 64px);
+  height: calc(100vh - var(--chrome-top, 62px) - 64px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -4215,6 +4229,189 @@ tbody tr:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* Collapsible single-row SessionCardStrip */
+.session-card-strip-wrap {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  border-bottom: 2px solid var(--color-border);
+  background: var(--bg-surface-alt);
+}
+
+.session-card-strip-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 10px 4px;
+}
+
+.session-card-strip--single-row {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border-bottom: none;
+  background: transparent;
+}
+
+.session-card-strip--single-row .session-card {
+  flex: 0 0 156px;
+}
+
+.session-card--new-pinned {
+  flex: 0 0 42px;
+  min-width: 42px;
+}
+
+.session-strip-expand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-top: 1px solid var(--color-row-divider);
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.session-strip-expand-bar:hover {
+  background: var(--bg-surface-alt);
+  color: var(--color-accent);
+  transform: none;
+  box-shadow: none;
+}
+
+/* Textbook binding badges & alignment */
+.badge.tb-badge-bound {
+  background: rgba(34, 139, 78, 0.14);
+  color: #1f7a44;
+  border-color: #1f7a44;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge.tb-badge-unbound {
+  background: rgba(196, 48, 43, 0.14);
+  color: #b42318;
+  border-color: #b42318;
+  white-space: nowrap;
+}
+
+.tb-bind-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tb-bind-btn {
+  height: 36px;
+  padding: 0 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Collapsible panel headings */
+.panel-collapse-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+
+.panel-collapse-heading h3 {
+  margin: 0;
+}
+
+.panel-collapse-heading:hover {
+  color: var(--color-accent);
+  background: transparent;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Chapter refinement hyperlink & version modal */
+.tb-chapter-link {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--color-accent);
+  text-decoration: underline;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tb-chapter-link:hover {
+  color: var(--text-primary);
+  background: transparent;
+  transform: none;
+  box-shadow: none;
+}
+
+.tb-version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 4px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.tb-version-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--bg-surface-alt);
+  border: 1.5px solid var(--color-border);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.tb-version-item:hover {
+  border-color: var(--color-accent);
+  background: var(--bg-select-selected);
+  transform: none;
+  box-shadow: none;
+}
+
+.tb-version-item-top,
+.tb-version-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.tb-version-item-meta {
+  font-size: 11.5px;
+  font-family: var(--font-mono);
 }
 
 .sessions-agents-tab {

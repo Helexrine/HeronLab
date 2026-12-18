@@ -65,7 +65,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [tocDraft, setTocDraft] = useState<SyllabusSection[]>([]);
 
   // Result tabs & Markdown reader
-  const [resultTab, setResultTab] = useState<ResultTab>("reader");
+  const [resultTab, setResultTab] = useState<ResultTab>("coverage");
   const [mdKind, setMdKind] = useState<MdKind>("points");
   const [mdContent, setMdContent] = useState("");
   const [editTitle, setEditTitle] = useState("");
@@ -157,9 +157,9 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim() || !newSubject.trim()) return;
+    if (!newTitle.trim()) return;
     try {
-      const created = await api.createSyllabus({ title: newTitle.trim(), subject: newSubject.trim() });
+      const created = await api.createSyllabus({ title: newTitle.trim(), subject: newSubject.trim() || "General" });
       setNewTitle("");
       setCreateOpen(false);
       await loadList(created.id);
@@ -278,7 +278,6 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       items: list.map((s) => ({
         id: s.id,
         title: s.title,
-        subtitle: `${s.subject} · ${s.status} · ${s.books.length} ${t("textbook.library.books")}`,
         badgeText: String(s.point_count),
         badgeClass: `badge ${s.status}`,
         folderId: s.folder_id || "",
@@ -295,16 +294,10 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         <form className="ws-create-box" onSubmit={handleCreate}>
           <input
             type="text"
-            placeholder={t("textbook.subjectPlaceholder")}
-            value={newSubject}
-            onChange={(e) => setNewSubject(e.target.value)}
-            required
-          />
-          <input
-            type="text"
             placeholder={t("syllabus.titlePlaceholder")}
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
+            autoFocus
             required
           />
           <div className="row" style={{ justifyContent: "flex-end" }}>
@@ -546,7 +539,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         render: () => (
           <div className="panel">
             <div className="modal-tabs" role="tablist" style={{ marginBottom: 12 }}>
-              {(["reader", "points", "coverage"] as ResultTab[]).map((tabId) => (
+              {(["coverage", "reader", "points"] as ResultTab[]).map((tabId) => (
                 <button
                   key={tabId}
                   type="button"
@@ -752,7 +745,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
             </h2>
             {detail && (
               <div className="path-ellipsis">
-                [{detail.subject}] · {detail.status} · {detail.point_count} {t("textbook.stepA.points")}
+                {detail.status} · {detail.point_count} {t("textbook.stepA.points")}
               </div>
             )}
           </div>

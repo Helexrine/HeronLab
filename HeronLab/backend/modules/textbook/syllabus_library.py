@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,11 +19,38 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _safe_folder_name(title: str, fallback: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", (title or "").strip())
+    cleaned = cleaned.strip(" .")
+    return cleaned or fallback
+
+
 def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
     database = db or get_db()
-    path = database.get_data_root() / "syllabi" / syllabus_id
-    os.makedirs(path, exist_ok=True)
-    return path
+    root = database.get_data_root() / "syllabi"
+    os.makedirs(root, exist_ok=True)
+    # 1. Existing directory by id (legacy compatibility)
+    legacy = root / syllabus_id
+    if legacy.exists():
+        return legacy
+    # 2. Directory named after the syllabus title
+    row = database.get_syllabus(syllabus_id)
+    if row and row.get("title"):
+        safe_name = _safe_folder_name(str(row["title"]), syllabus_id)
+        named = root / safe_name
+        if named.exists():
+            meta_path = named / "syllabus.json"
+            if meta_path.exists():
+                try:
+                    owner = json.loads(meta_path.read_text(encoding="utf-8")).get("syllabus_id")
+                    if owner and owner != syllabus_id:
+                        named = root / f"{safe_name}_{syllabus_id[-6:]}"
+                except Exception:
+                    pass
+        os.makedirs(named, exist_ok=True)
+        return named
+    os.makedirs(legacy, exist_ok=True)
+    return legacy
 
 
 def load_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any] | None:
@@ -141,6 +169,19 @@ def save_library_syllabus(
         status=status,
         point_count=len(normalized),
     )
+    # Rename legacy ID-named directory to human-readable title when safe
+    root = database.get_data_root() / "syllabi"
+    cur_dir = syllabus_dir(syllabus_id, database)
+    target_name = _safe_folder_name(final_title, syllabus_id)
+    target_dir = root / target_name
+    if cur_dir.name == syllabus_id and target_dir != cur_dir and not target_dir.exists():
+        try:
+            cur_dir.rename(target_dir)
+            if source_file and str(cur_dir) in source_file:
+                updated_src = source_file.replace(str(cur_dir), str(target_dir), 1)
+                database.update_syllabus(syllabus_id, source_file=updated_src)
+        except OSError:
+            pass
     for ws in database.list_workspaces_by_syllabus(syllabus_id):
         materialize_to_workspace(ws, result, database)
     return result

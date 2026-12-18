@@ -99,7 +99,7 @@ def api_save_preset(payload: dict[str, Any]) -> dict[str, Any]:
 # ---- Workspaces (Projects) ----
 class WorkspaceCreate(BaseModel):
     title: str = Field(..., min_length=1)
-    subject: str = Field(..., min_length=1)
+    subject: str = "General"
     slug: str = ""
 
 
@@ -129,7 +129,7 @@ def api_create_workspace(payload: WorkspaceCreate) -> dict[str, Any]:
         module_type="textbook",
         slug=slug,
         title=payload.title.strip(),
-        subject=payload.subject.strip(),
+        subject=(payload.subject or "").strip() or "General",
         workspace_path=ws_dir,
         output_path=out_dir,
     )
@@ -346,7 +346,7 @@ async def api_import_local_syllabus_to_library(payload: SyllabusImportPayload) -
 
 class SyllabusCreatePayload(BaseModel):
     title: str = Field(..., min_length=1)
-    subject: str = Field(..., min_length=1)
+    subject: str = "General"
 
 
 class SyllabusSlicePayload(BaseModel):
@@ -359,7 +359,11 @@ class SyllabusExtractPayload(BaseModel):
 
 @router.post("/syllabi")
 def api_create_syllabus(payload: SyllabusCreatePayload) -> dict[str, Any]:
-    row = get_db().create_syllabus(title=payload.title.strip(), subject=payload.subject.strip(), status="pending")
+    row = get_db().create_syllabus(
+        title=payload.title.strip(),
+        subject=(payload.subject or "").strip() or "General",
+        status="pending",
+    )
     return {**_syllabus_summary(row), "points": [], **load_syllabus_artifacts(row["id"])}
 
 
@@ -795,12 +799,23 @@ async def api_refine_chapters(
 
 
 @router.get("/workspaces/{workspace_id}/chapters/{chapter_no}/markdown")
-def api_get_chapter_markdown(workspace_id: str, chapter_no: str) -> dict[str, Any]:
+def api_get_chapter_markdown(workspace_id: str, chapter_no: str, version: int | None = None) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
     ws_dir = Path(ws["workspace_path"])
     state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
     ch_info = (state.get("chapters") or {}).get(str(chapter_no)) or {}
     rel = ch_info.get("output_rel_path")
+    target_info = ch_info
+    if version is not None and int(ch_info.get("version") or 0) != int(version):
+        matched = next(
+            (v for v in (ch_info.get("versions") or []) if int(v.get("version") or 0) == int(version)),
+            None,
+        )
+        if matched and matched.get("output_rel_path"):
+            rel = matched["output_rel_path"]
+            target_info = matched
+        else:
+            return {"exists": False, "markdown": "", "obsidian_uri": "", "info": ch_info}
     if not rel:
         return {"exists": False, "markdown": "", "obsidian_uri": ""}
     md_path = ws_dir / "output" / rel
@@ -809,7 +824,7 @@ def api_get_chapter_markdown(workspace_id: str, chapter_no: str) -> dict[str, An
 
     vault_raw = get_db().get_global_settings().get("obsidian_vault_path", "").strip()
     obs_uri = ""
-    if vault_raw:
+    if vault_raw and version is None:
         padded = chapter_no.zfill(2) if chapter_no.isdigit() else chapter_no
         vault_rel = f"{ws['subject']}/10_Textbooks/{ws['slug'].upper()}/Chapter {padded}/{md_path.name}"
         obs_uri = build_obsidian_uri(Path(vault_raw), vault_rel)
@@ -818,7 +833,8 @@ def api_get_chapter_markdown(workspace_id: str, chapter_no: str) -> dict[str, An
         "exists": True,
         "markdown": md_path.read_text(encoding="utf-8"),
         "obsidian_uri": obs_uri,
-        "info": ch_info,
+        "file_path": str(md_path),
+        "info": target_info,
     }
 
 

@@ -294,6 +294,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
         sessions={sessions}
         selectedId={selectedSessionId}
         layout="grid"
+        collapsible
         onSelect={setSelectedSessionId}
         onCreateSession={() => void handleCreateSession()}
         onRename={handleRenameSession}
@@ -348,7 +349,13 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
             }}
             aria-label={ws.title}
           >
-            {isWsExpanded ? "▾" : "▸"}
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+              {isWsExpanded ? (
+                <polygon points="4,7 20,7 12,18" />
+              ) : (
+                <polygon points="7,4 18,12 7,20" />
+              )}
+            </svg>
           </button>
           <span className="sessions-tree-ws-title" title={ws.title}>
             {ws.title}
@@ -421,7 +428,15 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
                       }))
                     }
                   >
-                    <span className="sessions-tree-caret">{isModExpanded ? "▾" : "▸"}</span>
+                    <span className="sessions-tree-caret" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+                        {isModExpanded ? (
+                          <polygon points="4,7 20,7 12,18" />
+                        ) : (
+                          <polygon points="7,4 18,12 7,20" />
+                        )}
+                      </svg>
+                    </span>
                     <span>{getModuleLabel(mod.module_type)}</span>
                   </button>
 
@@ -464,7 +479,13 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
                                 aria-label={folder.name}
                                 aria-expanded={isFolderExpanded}
                               >
-                                {isFolderExpanded ? "▾" : "▸"}
+                                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+                                  {isFolderExpanded ? (
+                                    <polygon points="4,7 20,7 12,18" />
+                                  ) : (
+                                    <polygon points="7,4 18,12 7,20" />
+                                  )}
+                                </svg>
                               </button>
                               <span className="sessions-tree-ws-title" title={folder.name}>
                                 {folder.name}

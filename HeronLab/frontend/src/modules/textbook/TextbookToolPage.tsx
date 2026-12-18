@@ -26,7 +26,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   onActiveWorkspaceChange,
   reloadToken,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [showSettings, setShowSettings] = useState(false);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
@@ -58,6 +58,9 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   // Editable TOC draft & confirm remove
   const [tocDraft, setTocDraft] = useState<any[]>([]);
   const [pendingRemoveTocIdx, setPendingRemoveTocIdx] = useState<number | null>(null);
+  const [confirmUnbindOpen, setConfirmUnbindOpen] = useState(false);
+  const [tocListCollapsed, setTocListCollapsed] = useState(false);
+  const [refineListCollapsed, setRefineListCollapsed] = useState(false);
 
   // Chapter Workbench state
   const [selectedChapters, setSelectedChapters] = useState<Record<string, boolean>>({});
@@ -66,6 +69,18 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [previewTitle, setPreviewTitle] = useState("");
   const [previewMd, setPreviewMd] = useState("");
   const [previewObsUri, setPreviewObsUri] = useState("");
+  const [previewFilePath, setPreviewFilePath] = useState("");
+  const [versionModalChapter, setVersionModalChapter] = useState<{
+    chapterNo: string;
+    title: string;
+    versions: Array<{
+      version: number;
+      preset_id?: string;
+      kp_count?: number;
+      updated_at?: string;
+      isCurrent?: boolean;
+    }>;
+  } | null>(null);
 
   const loadList = useCallback(async (resetOcrDefault = false) => {
     const [wsList, folderList, prs, syls, ocrs, cfg] = await Promise.all([
@@ -119,9 +134,9 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim() || !newSubject.trim()) return;
+    if (!newTitle.trim()) return;
     try {
-      const ws = await api.createWorkspace({ title: newTitle, subject: newSubject });
+      const ws = await api.createWorkspace({ title: newTitle, subject: newSubject.trim() || "General" });
       setNewTitle("");
       setCreateOpen(false);
       await loadList();
@@ -196,12 +211,49 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     }
   };
 
-  const handlePreviewChapter = async (chNo: string) => {
+  const handlePreviewChapter = async (chNo: string, version?: number, chTitle?: string) => {
     if (!activeId) return;
-    const res = await api.getChapterMarkdown(activeId, chNo);
-    setPreviewTitle(`Chapter ${chNo}`);
+    const res = await api.getChapterMarkdown(activeId, chNo, version);
+    const verLabel = version !== undefined ? ` (v${version})` : "";
+    setPreviewTitle(`Chapter ${chNo}${chTitle ? `: ${chTitle}` : ""}${verLabel}`);
     setPreviewMd(res.exists ? res.markdown : t("textbook.stepC.notRefined"));
     setPreviewObsUri(res.obsidian_uri || "");
+    setPreviewFilePath(res.file_path || "");
+  };
+
+  const handleChapterTitleClick = (ch: any) => {
+    const cno = String(ch.chapter_no);
+    const st = detail?.state?.chapters?.[cno] || { status: "pending" };
+    if (st.status !== "done" && !st.version) return;
+    const history: any[] = Array.isArray(st.versions) ? st.versions : [];
+    const currentVer = Number(st.version || 0);
+    if (history.length > 0) {
+      const allVersions = [
+        {
+          version: currentVer,
+          preset_id: st.preset_id || "",
+          kp_count: Number(st.kp_count || 0),
+          updated_at: st.updated_at || "",
+          isCurrent: true,
+        },
+        ...[...history]
+          .sort((a, b) => Number(b.version || 0) - Number(a.version || 0))
+          .map((v) => ({
+            version: Number(v.version || 0),
+            preset_id: v.preset_id || "",
+            kp_count: Number(v.kp_count || 0),
+            updated_at: v.updated_at || "",
+            isCurrent: false,
+          })),
+      ];
+      setVersionModalChapter({
+        chapterNo: cno,
+        title: String(ch.title || `Chapter ${cno}`),
+        versions: allVersions,
+      });
+    } else {
+      void handlePreviewChapter(cno, undefined, String(ch.title || ""));
+    }
   };
 
   const handlePublish = async () => {
@@ -241,16 +293,26 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     registerDirectory({
       moduleType: "textbook",
       title: t("textbook.workspaces"),
-      items: workspaces.map((w) => ({
-        id: w.id,
-        title: w.title,
-        subtitle: w.slug,
-        badgeText: w.subject,
-        folderId: w.folder_id || "",
-        sortOrder: w.sort_order ?? 0,
-        tooltip: w.workspace_path || w.slug,
-        updatedAt: w.updated_at,
-      })),
+      disableHoverExpand: true,
+      items: workspaces.map((w) => {
+        const boundTitle = w.state?.syllabus?.syllabus_title || "";
+        const boundId = w.state?.syllabus?.syllabus_id || "";
+        const isBound = Boolean(boundId);
+        return {
+          id: w.id,
+          title: w.title,
+          badgeText: isBound
+            ? boundTitle || boundId
+            : lang === "zh"
+              ? "未绑定"
+              : "Unbound",
+          badgeClass: isBound ? "badge tb-badge-bound" : "badge tb-badge-unbound",
+          folderId: w.folder_id || "",
+          sortOrder: w.sort_order ?? 0,
+          tooltip: w.workspace_path || w.slug,
+          updatedAt: w.updated_at,
+        };
+      }),
       folders,
       activeId,
       emptyText: t("textbook.emptyWorkspaces"),
@@ -263,16 +325,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         <form className="ws-create-box" onSubmit={handleCreateWorkspace}>
           <input
             type="text"
-            placeholder={t("textbook.subjectPlaceholder")}
-            value={newSubject}
-            onChange={(e) => setNewSubject(e.target.value)}
-            required
-          />
-          <input
-            type="text"
             placeholder={t("textbook.titlePlaceholder")}
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
+            autoFocus
             required
           />
           <div className="row" style={{ justifyContent: "flex-end" }}>
@@ -339,11 +395,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               )}
             </div>
 
-            <div className="row form-row-aligned">
-              <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                <span className="field-label" title={t("textbook.stepA.select")}>
-                  {t("textbook.stepA.select")}
-                </span>
+            <div className="row tb-bind-row">
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <CustomSelect
                   value={bindChoice}
                   placeholder={t("textbook.stepA.selectPlaceholder")}
@@ -358,27 +411,25 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   ]}
                   onChange={(val) => setBindChoice(val)}
                 />
-              </label>
+              </div>
               <button
                 type="button"
-                className="primary form-row-btn"
+                className="primary tb-bind-btn"
                 disabled={!bindChoice || bindChoice === detail.state?.syllabus?.syllabus_id}
                 onClick={() => handleBindSyllabus(bindChoice)}
               >
                 {t("textbook.stepA.bindBtn")}
               </button>
               {detail.state?.syllabus?.syllabus_id && (
-                <button type="button" className="form-row-btn" onClick={() => handleBindSyllabus("")}>
+                <button
+                  type="button"
+                  className="danger tb-bind-btn"
+                  onClick={() => setConfirmUnbindOpen(true)}
+                >
                   {t("textbook.stepA.unbindBtn")}
                 </button>
               )}
             </div>
-
-            {detail.syllabus?.points?.length > 0 && (
-              <div className="mono-box" style={{ marginTop: 10, maxHeight: 200 }}>
-                {detail.syllabus.points.map((p: any) => `[${p.code}] ${p.title}`).join("\n")}
-              </div>
-            )}
           </div>
         ),
       },
@@ -447,7 +498,21 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         render: () => (
           <div className="panel">
             <div className="panel-header-bar">
-              <h3>{t("textbook.stepB2.title")}</h3>
+              <button
+                type="button"
+                className="panel-collapse-heading"
+                aria-expanded={!tocListCollapsed}
+                onClick={() => setTocListCollapsed((v) => !v)}
+              >
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  {tocListCollapsed ? (
+                    <polygon points="7,4 18,12 7,20" />
+                  ) : (
+                    <polygon points="4,7 20,7 12,18" />
+                  )}
+                </svg>
+                <h3>{t("textbook.stepB2.title")}</h3>
+              </button>
               <div className="action-bar-nowrap">
                 <button
                   type="button"
@@ -472,84 +537,86 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               </div>
             </div>
 
-            <table>
-              <thead>
-                <tr>
-                  <th style={{ width: 70 }}>{t("textbook.stepB2.col.ch")}</th>
-                  <th>{t("textbook.stepB2.col.title")}</th>
-                  <th style={{ width: 95 }}>{t("textbook.stepB2.col.start")}</th>
-                  <th style={{ width: 95 }}>{t("textbook.stepB2.col.end")}</th>
-                  <th style={{ width: 90 }}>{t("common.actions")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tocDraft.length === 0 ? (
+            {!tocListCollapsed && (
+              <table>
+                <thead>
                   <tr>
-                    <td colSpan={5} className="muted">
-                      {t("textbook.stepB2.empty")}
-                    </td>
+                    <th style={{ width: 70 }}>{t("textbook.stepB2.col.ch")}</th>
+                    <th>{t("textbook.stepB2.col.title")}</th>
+                    <th style={{ width: 95 }}>{t("textbook.stepB2.col.start")}</th>
+                    <th style={{ width: 95 }}>{t("textbook.stepB2.col.end")}</th>
+                    <th style={{ width: 90 }}>{t("common.actions")}</th>
                   </tr>
-                ) : (
-                  tocDraft.map((ch, idx) => (
-                    <tr key={idx}>
-                      <td>
-                        <input
-                          type="text"
-                          value={ch.chapter_no}
-                          onChange={(e) => {
-                            const copy = [...tocDraft];
-                            copy[idx] = { ...ch, chapter_no: e.target.value };
-                            setTocDraft(copy);
-                          }}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={ch.title}
-                          onChange={(e) => {
-                            const copy = [...tocDraft];
-                            copy[idx] = { ...ch, title: e.target.value };
-                            setTocDraft(copy);
-                          }}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          value={ch.start_page}
-                          onChange={(e) => {
-                            const copy = [...tocDraft];
-                            copy[idx] = { ...ch, start_page: Number(e.target.value) };
-                            setTocDraft(copy);
-                          }}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          value={ch.end_page}
-                          onChange={(e) => {
-                            const copy = [...tocDraft];
-                            copy[idx] = { ...ch, end_page: Number(e.target.value) };
-                            setTocDraft(copy);
-                          }}
-                        />
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="danger"
-                          onClick={() => setPendingRemoveTocIdx(idx)}
-                        >
-                          {t("common.remove")}
-                        </button>
+                </thead>
+                <tbody>
+                  {tocDraft.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="muted">
+                        {t("textbook.stepB2.empty")}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    tocDraft.map((ch, idx) => (
+                      <tr key={idx}>
+                        <td>
+                          <input
+                            type="text"
+                            value={ch.chapter_no}
+                            onChange={(e) => {
+                              const copy = [...tocDraft];
+                              copy[idx] = { ...ch, chapter_no: e.target.value };
+                              setTocDraft(copy);
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={ch.title}
+                            onChange={(e) => {
+                              const copy = [...tocDraft];
+                              copy[idx] = { ...ch, title: e.target.value };
+                              setTocDraft(copy);
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            value={ch.start_page}
+                            onChange={(e) => {
+                              const copy = [...tocDraft];
+                              copy[idx] = { ...ch, start_page: Number(e.target.value) };
+                              setTocDraft(copy);
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            value={ch.end_page}
+                            onChange={(e) => {
+                              const copy = [...tocDraft];
+                              copy[idx] = { ...ch, end_page: Number(e.target.value) };
+                              setTocDraft(copy);
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => setPendingRemoveTocIdx(idx)}
+                          >
+                            {t("common.remove")}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            )}
             <InlineJobProgress jobs={jobs} kinds={["coarse_mapping"]} />
           </div>
         ),
@@ -558,90 +625,125 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         id: "stepC",
         render: () => (
           <div className="panel">
-            <h3>{t("textbook.stepC.title")}</h3>
-            <div className="row form-row-aligned" style={{ marginBottom: 12 }}>
-              <label className="field" style={{ width: 260, marginBottom: 0, flexShrink: 0 }}>
-                <span className="field-label" title={t("textbook.stepC.preset")}>
-                  {t("textbook.stepC.preset")}
-                </span>
-                <CustomSelect
-                  value={selectedPreset}
-                  options={presets.map((pr) => ({ value: pr.id, label: pr.name }))}
-                  onChange={(val) => setSelectedPreset(val)}
-                />
-              </label>
-              <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                <span className="field-label" title={t("textbook.stepC.feedback")}>
-                  {t("textbook.stepC.feedback")}
-                </span>
-                <input
-                  type="text"
-                  placeholder={t("textbook.stepC.feedbackPlaceholder")}
-                  value={customFeedback}
-                  onChange={(e) => setCustomFeedback(e.target.value)}
-                />
-              </label>
+            <div className="panel-header-bar" style={{ marginBottom: refineListCollapsed ? 0 : 12 }}>
               <button
                 type="button"
-                className="primary form-row-btn"
-                onClick={handleRefineSelected}
+                className="panel-collapse-heading"
+                aria-expanded={!refineListCollapsed}
+                onClick={() => setRefineListCollapsed((v) => !v)}
               >
-                {t("textbook.stepC.refineBtn")}
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  {refineListCollapsed ? (
+                    <polygon points="7,4 18,12 7,20" />
+                  ) : (
+                    <polygon points="4,7 20,7 12,18" />
+                  )}
+                </svg>
+                <h3>{t("textbook.stepC.title")}</h3>
               </button>
             </div>
+            {!refineListCollapsed && (
+              <>
+                <div className="row form-row-aligned" style={{ marginBottom: 12 }}>
+                  <label className="field" style={{ width: 260, marginBottom: 0, flexShrink: 0 }}>
+                    <span className="field-label" title={t("textbook.stepC.preset")}>
+                      {t("textbook.stepC.preset")}
+                    </span>
+                    <CustomSelect
+                      value={selectedPreset}
+                      options={presets.map((pr) => ({ value: pr.id, label: pr.name }))}
+                      onChange={(val) => setSelectedPreset(val)}
+                    />
+                  </label>
+                  <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
+                    <span className="field-label" title={t("textbook.stepC.feedback")}>
+                      {t("textbook.stepC.feedback")}
+                    </span>
+                    <input
+                      type="text"
+                      placeholder={t("textbook.stepC.feedbackPlaceholder")}
+                      value={customFeedback}
+                      onChange={(e) => setCustomFeedback(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="primary form-row-btn"
+                    onClick={handleRefineSelected}
+                  >
+                    {t("textbook.stepC.refineBtn")}
+                  </button>
+                </div>
 
-            <InlineJobProgress jobs={jobs} kinds={["chapter_refine"]} />
+                <InlineJobProgress jobs={jobs} kinds={["chapter_refine"]} />
 
-            <table>
-              <thead>
-                <tr>
-                  <th style={{ width: 46 }}>{t("textbook.stepC.col.pick")}</th>
-                  <th style={{ width: 55 }}>{t("textbook.stepC.col.ch")}</th>
-                  <th>{t("textbook.stepC.col.title")}</th>
-                  <th style={{ width: 95 }}>{t("textbook.stepC.col.pages")}</th>
-                  <th style={{ width: 90 }}>{t("textbook.stepC.col.status")}</th>
-                  <th style={{ width: 85 }}>{t("textbook.stepC.col.ver")}</th>
-                  <th style={{ width: 150 }}>{t("textbook.stepC.col.preset")}</th>
-                  <th style={{ width: 100 }}>{t("textbook.stepC.col.preview")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(detail.toc || []).map((ch: any) => {
-                  const cno = String(ch.chapter_no);
-                  const st = detail.state?.chapters?.[cno] || { status: "pending" };
-                  return (
-                    <tr key={cno}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={!!selectedChapters[cno]}
-                          onChange={(e) =>
-                            setSelectedChapters({ ...selectedChapters, [cno]: e.target.checked })
-                          }
-                        />
-                      </td>
-                      <td>{cno}</td>
-                      <td>{ch.title}</td>
-                      <td>
-                        {ch.start_page}–{ch.end_page}
-                      </td>
-                      <td>
-                        <span className={`badge ${st.status}`}>{st.status}</span>
-                      </td>
-                      <td>
-                        v{st.version || 0} / {st.kp_count || 0}
-                      </td>
-                      <td className="muted">{st.preset_id || "-"}</td>
-                      <td>
-                        <button type="button" onClick={() => handlePreviewChapter(cno)}>
-                          {t("textbook.stepC.viewMd")}
-                        </button>
-                      </td>
+                <table>
+                  <thead>
+                    <tr>
+                      <th style={{ width: 46 }}>{t("textbook.stepC.col.pick")}</th>
+                      <th style={{ width: 55 }}>{t("textbook.stepC.col.ch")}</th>
+                      <th>{t("textbook.stepC.col.title")}</th>
+                      <th style={{ width: 95 }}>{t("textbook.stepC.col.pages")}</th>
+                      <th style={{ width: 90 }}>{t("textbook.stepC.col.status")}</th>
+                      <th style={{ width: 85 }}>{lang === "zh" ? "版本数" : "Versions"}</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  </thead>
+                  <tbody>
+                    {(detail.toc || []).map((ch: any) => {
+                      const cno = String(ch.chapter_no);
+                      const st = detail.state?.chapters?.[cno] || { status: "pending" };
+                      const isDone = st.status === "done" || Number(st.version || 0) > 0;
+                      const versionCount = isDone
+                        ? 1 + (Array.isArray(st.versions) ? st.versions.length : 0)
+                        : 0;
+                      return (
+                        <tr key={cno}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={!!selectedChapters[cno]}
+                              onChange={(e) =>
+                                setSelectedChapters({ ...selectedChapters, [cno]: e.target.checked })
+                              }
+                            />
+                          </td>
+                          <td>{cno}</td>
+                          <td>
+                            {isDone ? (
+                              <button
+                                type="button"
+                                className="tb-chapter-link"
+                                onClick={() => handleChapterTitleClick(ch)}
+                                title={
+                                  versionCount > 1
+                                    ? lang === "zh"
+                                      ? "点击选择版本预览"
+                                      : "Click to choose version"
+                                    : lang === "zh"
+                                      ? "点击预览精炼文档"
+                                      : "Click to preview markdown"
+                                }
+                              >
+                                {ch.title}
+                              </button>
+                            ) : (
+                              <span>{ch.title}</span>
+                            )}
+                          </td>
+                          <td>
+                            {ch.start_page}–{ch.end_page}
+                          </td>
+                          <td>
+                            <span className={`badge ${st.status}`}>{st.status}</span>
+                          </td>
+                          <td>{versionCount}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </>
+            )}
 
             {previewMd && (
               <div style={{ marginTop: 12 }}>
@@ -650,6 +752,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   title={previewTitle}
                   obsidianUri={previewObsUri || undefined}
                   obsidianLabel={t("textbook.stepC.openObsidian")}
+                  filePath={previewFilePath || undefined}
                 />
               </div>
             )}
@@ -719,8 +822,12 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     previewMd,
     previewTitle,
     previewObsUri,
+    previewFilePath,
+    tocListCollapsed,
+    refineListCollapsed,
     activeId,
     t,
+    lang,
     onNavigateTab,
   ]);
 
@@ -791,6 +898,76 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         onClose={() => setShowSettings(false)}
         onUpdated={() => loadList(true)}
       />
+
+      <ConfirmModal
+        open={confirmUnbindOpen}
+        title={lang === "zh" ? "解除考纲绑定" : "Unbind Syllabus"}
+        message={
+          lang === "zh"
+            ? "确定要解除当前教材与考纲的绑定吗？"
+            : "Are you sure you want to unbind the syllabus from this textbook?"
+        }
+        detail={detail?.state?.syllabus?.syllabus_title || detail?.state?.syllabus?.syllabus_id}
+        confirmLabel={t("textbook.stepA.unbindBtn")}
+        cancelLabel={t("common.cancel")}
+        danger
+        onConfirm={() => {
+          setConfirmUnbindOpen(false);
+          void handleBindSyllabus("");
+        }}
+        onCancel={() => setConfirmUnbindOpen(false)}
+      />
+
+      {versionModalChapter && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setVersionModalChapter(null)}
+        >
+          <div className="modal-card" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 style={{ margin: 0 }}>
+                Ch {versionModalChapter.chapterNo}: {versionModalChapter.title}
+              </h3>
+              <button type="button" onClick={() => setVersionModalChapter(null)}>
+                {t("common.close")}
+              </button>
+            </div>
+            <div className="tb-version-list">
+              {versionModalChapter.versions.map((ver) => (
+                <button
+                  key={`${ver.version}-${ver.isCurrent ? "cur" : "arc"}`}
+                  type="button"
+                  className="tb-version-item"
+                  onClick={() => {
+                    const chNo = versionModalChapter.chapterNo;
+                    const chTitle = versionModalChapter.title;
+                    setVersionModalChapter(null);
+                    void handlePreviewChapter(
+                      chNo,
+                      ver.isCurrent ? undefined : ver.version,
+                      chTitle
+                    );
+                  }}
+                >
+                  <div className="tb-version-item-top">
+                    <strong>
+                      v{ver.version}
+                      {ver.isCurrent ? (lang === "zh" ? "（最新）" : " (Latest)") : ""}
+                    </strong>
+                    <span className="muted">
+                      {ver.kp_count ?? 0} KP
+                    </span>
+                  </div>
+                  <div className="tb-version-item-meta muted">
+                    <span>{ver.preset_id || "-"}</span>
+                    <span>{ver.updated_at ? ver.updated_at.replace("T", " ").slice(0, 19) : ""}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmModal
         open={pendingRemoveTocIdx !== null}

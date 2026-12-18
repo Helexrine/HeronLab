@@ -7,6 +7,7 @@ interface SessionCardStripProps {
   selectedId: string;
   liveTraces?: ReasoningTrace[];
   layout?: "strip" | "grid";
+  collapsible?: boolean;
   onSelect: (id: string) => void;
   onCreateSession?: () => void;
   onRename?: (sessionId: string, newTitle: string) => void | Promise<void>;
@@ -19,15 +20,17 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   selectedId,
   liveTraces = [],
   layout = "strip",
+  collapsible = false,
   onSelect,
   onCreateSession,
   onRename,
   onArchive,
   onDelete,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [editingId, setEditingId] = useState<string>("");
   const [draftTitle, setDraftTitle] = useState<string>("");
+  const [gridExpanded, setGridExpanded] = useState<boolean>(false);
 
   const latestLiveTrace = React.useMemo(() => {
     if (!liveTraces.length) return null;
@@ -52,9 +55,13 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
     setDraftTitle("");
   };
 
-  return (
+  const isCollapsibleRow = collapsible && layout === "grid" && !gridExpanded;
+
+  const stripBody = (
     <div
-      className={`session-card-strip session-card-strip--${layout}`}
+      className={`session-card-strip session-card-strip--${
+        isCollapsibleRow ? "single-row" : layout
+      }`}
       role="listbox"
       aria-label={t("sessions.title")}
     >
@@ -185,7 +192,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
         );
       })}
 
-      {onCreateSession && (
+      {onCreateSession && !isCollapsibleRow && (
         <button
           type="button"
           className="session-card session-card--new"
@@ -196,6 +203,52 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
           <span className="session-card-new-plus">+</span>
         </button>
       )}
+    </div>
+  );
+
+  if (!collapsible || layout !== "grid") {
+    return stripBody;
+  }
+
+  return (
+    <div className="session-card-strip-wrap">
+      <div className="session-card-strip-bar">
+        {stripBody}
+        {onCreateSession && isCollapsibleRow && (
+          <button
+            type="button"
+            className="session-card session-card--new session-card--new-pinned"
+            onClick={onCreateSession}
+            title={t("agent.newSession")}
+            aria-label={t("agent.newSession")}
+          >
+            <span className="session-card-new-plus">+</span>
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        className="session-strip-expand-bar"
+        aria-expanded={gridExpanded}
+        onClick={() => setGridExpanded((v) => !v)}
+      >
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+          {gridExpanded ? (
+            <polygon points="4,17 20,17 12,6" />
+          ) : (
+            <polygon points="4,7 20,7 12,18" />
+          )}
+        </svg>
+        <span>
+          {gridExpanded
+            ? lang === "zh"
+              ? "收起会话"
+              : "Collapse sessions"
+            : lang === "zh"
+              ? `展开全部会话 (${sessions.length})`
+              : `Expand all sessions (${sessions.length})`}
+        </span>
+      </button>
     </div>
   );
 };

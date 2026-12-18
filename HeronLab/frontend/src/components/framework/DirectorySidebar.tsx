@@ -49,10 +49,10 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 }) => {
   const { t } = useI18n();
 
-  // Hover-expanding mirrors LeftModuleRail: a persisted collapsed rail expands
-  // in-flow while the pointer is inside it and collapses again on mouse leave.
+  // Hover-expanding mirrors LeftModuleRail unless explicitly disabled by module.
   const [hovered, setHovered] = useState(false);
-  const effectiveCollapsed = collapsed && !hovered;
+  const hoverEnabled = !config?.disableHoverExpand;
+  const effectiveCollapsed = collapsed && !(hoverEnabled && hovered);
 
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -350,7 +350,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 
   if (!config) return null;
 
-  const hoverExpanded = collapsed && hovered;
+  const hoverExpanded = collapsed && hoverEnabled && hovered;
   const sortLabel = (mode: WorkspaceSortMode) => t(`textbook.sort.${mode}`);
 
   const startResize = (e: React.MouseEvent) => {
@@ -493,7 +493,9 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     return (
       <aside
         className="dir-sidebar is-collapsed"
-        onMouseEnter={() => setHovered(true)}
+        onMouseEnter={() => {
+          if (hoverEnabled) setHovered(true);
+        }}
         onMouseLeave={() => setHovered(false)}
       >
         <button
@@ -569,7 +571,9 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
         className="dir-sidebar is-expanded"
         ref={sidebarRef}
         style={{ width }}
-        onMouseEnter={() => setHovered(true)}
+        onMouseEnter={() => {
+          if (hoverEnabled) setHovered(true);
+        }}
         onMouseLeave={() => setHovered(false)}
       >
         <div className="panel dir-panel">

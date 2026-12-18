@@ -34,6 +34,7 @@ export interface DirectorySidebarRegistration {
   onCreateItemClick?: () => void;
   createItemTitle?: string;
   createFormNode?: React.ReactNode;
+  disableHoverExpand?: boolean;
   onFoldersChanged: () => void | Promise<void>;
 }
 

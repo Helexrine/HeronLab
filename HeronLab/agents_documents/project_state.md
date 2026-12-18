@@ -10,9 +10,9 @@
 | 域 / 模块 | 当前状态（一句话客观描述） | 文档入口 |
 | --- | --- | --- |
 | `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽、SnapBoard 分栏、AgentDock 流式 Harness、OCR/LLM 池与存储迁移均已实现并随 v0.6.7 发布；已完成左侧功能栏长按拖拽排序、Markdown 预览工具条重构、LLM 输入区重构及全局 UI 基础控件统一。pending条目：(0) | `project_architecture.md` |
-| `textbook`（教材解构） | 已实现工作区创建、考纲绑定、PDF/本地教材导入与 TOC 切分、按章子 Agent 精炼（预设开关生效、公式表格无反引号、旧版本自动归档）、渐进式考纲映射与 Obsidian `output/` 发布，接入 DirectorySidebar、SnapBoard 与 AgentDock。pending条目：(5) | `modules/textbook/README.md` |
-| `syllabus`（考纲库与解析） | 已实现独立考纲库导入、OCR 数字化、TOC 切分与考点提取、Markdown 预览、手工编辑与跨教材覆盖率查看；后端路由目前仍寄宿于 `backend/modules/textbook/router.py`。pending条目：(3) | `modules/syllabus/README.md` |
-| `sessions`（会话管理） | 已实现跨工作区会话树浏览、归档筛选、会话新建/重命名/归档/删除、流式对话与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑（文件夹指令自动注入其内工作区会话并随数据目录迁移），切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(2) | `modules/sessions/README.md` |
+| `textbook`（教材解构） | 已实现工作区创建、考纲绑定、PDF/本地教材导入与 TOC 切分、按章子 Agent 精炼（预设开关生效、公式表格无反引号、旧版本自动归档与多版本弹窗预览）、渐进式考纲映射与 Obsidian `output/` 发布，接入 DirectorySidebar（禁用悬停展开）、SnapBoard 与 AgentDock。pending条目：(0) | `modules/textbook/README.md` |
+| `syllabus`（考纲库与解析） | 已实现独立考纲库导入、OCR 数字化、TOC 切分与考点提取、Markdown 预览、手工编辑与跨教材覆盖率查看（默认跨书覆盖页且目录名按考纲名称命名）；后端路由目前仍寄宿于 `backend/modules/textbook/router.py`。pending条目：(0) | `modules/syllabus/README.md` |
+| `sessions`（会话管理） | 已实现跨工作区会话树浏览、归档筛选、会话新建/重命名/归档/删除、单行可展开会话卡片条、独立滚动条流式对话与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑，切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(0) | `modules/sessions/README.md` |
 | `past_papers` / `video_notes` / `knowledge_hub` | 仅在 `backend/core/config.py` 与 `db.py` 中预留了工作区目录骨架及 `question_items` / `vault_documents` 表，尚未开始业务代码开发。 | — |
 
 ## 当前主线任务（Active Workstreams）
