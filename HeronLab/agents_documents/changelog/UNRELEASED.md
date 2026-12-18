@@ -12,6 +12,9 @@
 - 升级根目录 `AGENTS.md` 并新增 `HeronLab/AGENTS.md` 独立克隆薄入口，固化冷启动导航与任务收尾文档同步门禁。
 - Sessions 页支持虚拟文件夹级 `Agents.md`：文件夹行可选中、显示 `Agents.md` 徽标并复用编辑器完成新建/模板/保存/预览；新增 `GET/PUT /api/agent/folder-agents-md` 与 `data_root/folders/<module_type>/<folder_id>/Agents.md` 持久化，Agent 每步按“基础约束 → 文件夹 → 工作区 → preset”注入，文件夹删除与数据迁移同步清理/保留。
 
+### Changed
+- Swarm 协作协议改为 Worker 在独立分支/worktree 内完工即提交 git，Coordinator 逐个审核合并并支持按 Worker 合并提交局部回退；同步更新 `MAINTENANCE.md`、总地图与根 `AGENTS.md`。
+
 ### Fixed
 - 完成 `syllabus`（3/3）、`textbook`（5/5）、`sessions`（2/2）全部剩余 pending：考纲库目录改为可读考纲名称；创建教材/考纲移除“学科”字段并去掉工作区灰字，教材格子以绿/红徽标展示已绑定考纲名或“未绑定”；考纲界面默认打开且前置“跨书覆盖”；教材绑定/解绑对齐、移除考纲预览、解绑改为红色按钮并加二次确认；切分章节列表与精炼列表支持折叠；会话管理页对话面板锁定视口高度以启用独立滚动条，并放大层级折叠三角且去除悬停阴影。
 - 修复框架与公共 UI 待办（9/9）：放大左侧功能栏/目录栏展开三角并融入容器去边框阴影；工作区拖拽条改为六圆点视觉；统一全局直角滚动条（尖锐三角箭头）与直角正方形勾选框；重构 `MarkdownReader` 工具条消除双层描边并移除复制按钮、整合左侧下拉操作菜单与最左无框悬停变黄折叠三角；重构 `HarnessChatView` 输入区（可拖动调节高度、模型/权限紧凑上移、预留 Token 用量面板）并移除右侧预设快捷按钮；修复 `SessionCardStrip` / `AgentDockPanel` 在任务结束后仍残留显示“运行思维链”的 bug。

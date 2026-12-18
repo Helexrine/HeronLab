@@ -26,8 +26,8 @@
 ## Swarm Coordinator 速查
 
 - **拆单阶段**：仅读本文件 + `project_state.md` + 涉及模块的 `modules/<name>/README.md`。
-- **派单阶段**：按 `MAINTENANCE.md` 中的派单模板，为每个 Worker 指定唯一的 `Allowed Write Scope` 与 `Forbidden Scope`（隔离其他模块文档与源码）。
-- **收口阶段**：收集各 Worker 的 `Doc-Sync Summary`，统一更新 `project_state.md` 与 `changelog/UNRELEASED.md`。
+- **派单阶段**：按 `MAINTENANCE.md` 中的派单模板，为每个 Worker 分配独立分支/worktree，并指定唯一的 `Allowed Write Scope`、`Forbidden Scope` 与提交要求（完工仅在自身分支提交，禁止 push/merge）。
+- **收口阶段**：收集各 Worker 的 commit hash、验证结果与 `Doc-Sync Summary`，逐个审核并合并 Worker 分支；可单独回退某个 Worker 的合并提交，再统一更新 `project_state.md` 与 `changelog/UNRELEASED.md`。
 
 ## 文档库索引与行数预算
 
