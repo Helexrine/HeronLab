@@ -65,6 +65,25 @@ CHAPTER_OUTPUT_SCHEMA_GUIDE = """Return STRICT JSON (no markdown fences, no comm
 }"""
 
 
+def build_chapter_output_schema_guide(preset: dict[str, Any] | None = None) -> str:
+    """Build the JSON schema guide and explicit toggle directives from the active preset."""
+    if not preset:
+        return CHAPTER_OUTPUT_SCHEMA_GUIDE
+
+    req_glossary = bool(preset.get("require_glossary", False))
+    req_derivation = bool(preset.get("require_derivation", False))
+    req_examples = bool(preset.get("require_formula_examples", True))
+
+    directives = [
+        "=== PRESET OUTPUT REQUIREMENTS (STRICTLY FOLLOW) ===",
+        f"- `glossary` (Terminology & Notation Glossary): {'REQUIRED — include a comprehensive centralized glossary.' if req_glossary else 'OMIT — return an empty array `[]`.'}",
+        f"- `derivation_or_proof` (Step-by-step derivation / proof): {'REQUIRED — include rigorous derivations/proofs for theorems and rules.' if req_derivation else 'OMIT — return an empty string `\"\"`.'}",
+        f"- `worked_example_problem` / `worked_example_solution` (Formula worked examples): {'REQUIRED — pair every core formula with a concise worked example.' if req_examples else 'OMIT — return empty strings `\"\"` for both fields.'}",
+        "- Inside JSON string fields, wrap inline math in `$...$` without surrounding backticks or quotes.",
+    ]
+    return "\n".join(directives) + "\n\n" + CHAPTER_OUTPUT_SCHEMA_GUIDE
+
+
 def _check_balanced_latex(text: str) -> bool:
     """Verify $ and $$ delimiters are balanced (ignoring escaped \\$)."""
     if not text:
@@ -167,13 +186,17 @@ def render_chapter_markdown(
     book_code: str,
     chapter_no: str,
     preset_id: str,
+    preset: dict[str, Any] | None = None,
     syllabus_refs: list[str] | None = None,
 ) -> str:
     """Deterministically render validated chapter JSON to high-density English Markdown with YAML frontmatter."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     ch_title = str(payload.get("chapter_title") or f"Chapter {chapter_no}").strip()
     overview = str(payload.get("overview") or "").strip()
-    glossary = payload.get("glossary") or []
+    include_glossary = bool(preset.get("require_glossary", False)) if preset is not None else True
+    include_derivation = bool(preset.get("require_derivation", False)) if preset is not None else True
+    include_examples = bool(preset.get("require_formula_examples", True)) if preset is not None else True
+    glossary = (payload.get("glossary") or []) if include_glossary else []
     kps = payload.get("knowledge_points") or []
     themes = payload.get("themes") or []
 
@@ -254,28 +277,29 @@ def render_chapter_markdown(
         if core:
             lines.extend(["**Core Statement & Method**", "", core, ""])
 
-        deriv = str(kp.get("derivation_or_proof") or "").strip()
+        deriv = str(kp.get("derivation_or_proof") or "").strip() if include_derivation else ""
         if deriv:
             lines.extend(["**Derivation / Proof**", "", deriv, ""])
 
         formulas = kp.get("formulas_with_examples") or []
         if formulas:
-            lines.append("**Key Formulas & Worked Examples**")
+            heading = "**Key Formulas & Worked Examples**" if include_examples else "**Key Formulas**"
+            lines.append(heading)
             lines.append("")
             for fm in formulas:
                 all_formulas.append(fm)
                 fname = str(fm.get("name") or "Formula").strip()
                 expr = str(fm.get("formula_latex") or "").strip().strip("$").strip()
                 cond = str(fm.get("conditions") or "").strip()
-                prob = str(fm.get("worked_example_problem") or "").strip()
-                sol = str(fm.get("worked_example_solution") or "").strip()
+                prob = str(fm.get("worked_example_problem") or "").strip() if include_examples else ""
+                sol = str(fm.get("worked_example_solution") or "").strip() if include_examples else ""
                 spg = str(fm.get("source_page") or "").strip()
                 lines.append(f"- **{fname}**" + (f" *(p. {spg})*" if spg else ""))
                 if expr:
                     lines.extend(["", f"  $$\n  {expr}\n  $$", ""])
                 if cond:
                     lines.append(f"  *Conditions:* {cond}")
-                if prob or sol:
+                if include_examples and (prob or sol):
                     lines.append(f"  > **Worked Example:** {prob}")
                     if sol:
                         lines.append(f"  > **Solution:** {sol}")
@@ -329,7 +353,7 @@ def render_chapter_markdown(
             expr = str(fm.get("formula_latex") or "").strip().strip("$").replace("|", "\\|")
             cond = str(fm.get("conditions") or "-").replace("|", "\\|")
             spg = str(fm.get("source_page") or "-")
-            lines.append(f"| {fname} | `${expr}$` | {cond} | {spg} |")
+            lines.append(f"| {fname} | ${expr}$ | {cond} | {spg} |")
         lines.append("")
 
     return "\n".join(lines).strip() + "\n"
@@ -361,10 +385,11 @@ async def run_chapter_refinement(
         raise ValueError(f"Preset '{preset_id}' not found.")
 
     book_code = workspace["slug"].upper()
+    schema_guide = build_chapter_output_schema_guide(preset)
     system_prompt = (
         f"{preset['system_prompt']}\n\n"
         f"{preset.get('extra_instructions', '')}\n\n"
-        f"{CHAPTER_OUTPUT_SCHEMA_GUIDE}"
+        f"{schema_guide}"
     ).strip()
 
     feedback_block = (
@@ -427,19 +452,58 @@ async def run_chapter_refinement(
             if block_errors:
                 raise ValueError("Chapter validation failed after repair: " + "; ".join(block_errors))
 
-        # Persist validated KP JSON
+        # Archive previous refinement outputs before overwriting
         kp_dir = ws_dir / "parsed" / "kp"
         os.makedirs(kp_dir, exist_ok=True)
         kp_json_path = kp_dir / f"ch{padded}.json"
-        kp_json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-        # Render full English refinement Markdown into output/chapters/chNN/
         slug = chapter_meta.get("slug") or f"Chapter_{ch_no}"
         md_filename = f"Chapter{padded}_{slug}_Refinement.md"
         out_ch_dir = ws_dir / "output" / "chapters" / f"ch{padded}"
         os.makedirs(out_ch_dir, exist_ok=True)
         out_md_path = out_ch_dir / md_filename
 
+        versions: list[dict[str, Any]] = list(ch_state.get("versions") or [])
+        if prev_version > 0 and (out_md_path.exists() or kp_json_path.exists()):
+            archived_md_rel = ""
+            if out_md_path.exists():
+                archive_ch_dir = out_ch_dir / "archive"
+                os.makedirs(archive_ch_dir, exist_ok=True)
+                archived_md_name = f"v{prev_version}_{md_filename}"
+                archived_md_path = archive_ch_dir / archived_md_name
+                if archived_md_path.exists():
+                    ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+                    archived_md_name = f"v{prev_version}_{ts_tag}_{md_filename}"
+                    archived_md_path = archive_ch_dir / archived_md_name
+                shutil.copy2(out_md_path, archived_md_path)
+                archived_md_rel = f"chapters/ch{padded}/archive/{archived_md_name}"
+
+            if kp_json_path.exists():
+                kp_archive_dir = kp_dir / "archive"
+                os.makedirs(kp_archive_dir, exist_ok=True)
+                kp_archive_path = kp_archive_dir / f"ch{padded}_v{prev_version}.json"
+                if kp_archive_path.exists():
+                    ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+                    kp_archive_path = kp_archive_dir / f"ch{padded}_v{prev_version}_{ts_tag}.json"
+                shutil.copy2(kp_json_path, kp_archive_path)
+
+            versions.append(
+                {
+                    "version": prev_version,
+                    "preset_id": ch_state.get("preset_id") or preset_id,
+                    "custom_feedback": ch_state.get("custom_feedback") or "",
+                    "kp_count": int(ch_state.get("kp_count") or 0),
+                    "glossary_count": int(ch_state.get("glossary_count") or 0),
+                    "output_rel_path": archived_md_rel or ch_state.get("output_rel_path") or "",
+                    "updated_at": ch_state.get("updated_at") or "",
+                    "archived_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                }
+            )
+
+        # Persist validated KP JSON
+        kp_json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # Render full English refinement Markdown into output/chapters/chNN/
         doc_id = f"doc-tb-{workspace['slug']}-ch{padded}"
         md_content = render_chapter_markdown(
             payload,
@@ -449,6 +513,7 @@ async def run_chapter_refinement(
             book_code=book_code,
             chapter_no=ch_no,
             preset_id=preset_id,
+            preset=preset,
         )
         out_md_path.write_text(md_content, encoding="utf-8")
 
@@ -490,12 +555,13 @@ async def run_chapter_refinement(
             "preset_id": preset_id,
             "custom_feedback": custom_feedback.strip(),
             "kp_count": len(kp_records),
-            "glossary_count": len(payload.get("glossary") or []),
+            "glossary_count": len(payload.get("glossary") or []) if preset.get("require_glossary") else 0,
             "warnings": warnings,
             "input_hash": file_sha256(ch_md_path),
             "output_rel_path": f"chapters/ch{padded}/{md_filename}",
             "doc_id": doc_id,
             "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "versions": versions,
         }
         save_state(ws_dir, state)
 

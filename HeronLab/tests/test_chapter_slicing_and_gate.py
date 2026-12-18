@@ -7,6 +7,7 @@ from pathlib import Path
 
 from backend.modules.textbook.book_ingestor import slice_book_by_toc
 from backend.modules.textbook.chapter_harness import (
+    build_chapter_output_schema_guide,
     render_chapter_markdown,
     validate_chapter_payload,
 )
@@ -146,3 +147,62 @@ def test_valid_chapter_passes_gate_and_renders_english_markdown() -> None:
     assert "**Derivation / Proof**" in md
     assert "**Worked Example:**" in md
     assert "## Formula Quick Reference" in md
+    assert "| Arc length | $l = r\\theta$ |" in md
+    assert "| `$" not in md
+
+
+def test_preset_toggles_control_schema_and_rendered_sections() -> None:
+    payload = {
+        "chapter_no": "2",
+        "chapter_title": "Radians",
+        "glossary": [
+            {"term": "Radian", "symbol": "\\text{rad}", "definition": "Def", "intuition": "Int", "page": "10"}
+        ],
+        "themes": [],
+        "knowledge_points": [
+            {
+                "id": "KP-P2-2.1-1",
+                "section": "2.1",
+                "title": "Arc length",
+                "pages": ["10"],
+                "block_ids": ["b0010-1"],
+                "core_statement": "Arc length is $l = r\\theta$.",
+                "derivation_or_proof": "Proof chain.",
+                "formulas_with_examples": [
+                    {
+                        "name": "Arc length",
+                        "formula_latex": "l = r\\theta",
+                        "conditions": "$\\theta$ in rad.",
+                        "worked_example_problem": "Find $l$.",
+                        "worked_example_solution": "$l = 2$.",
+                        "source_page": "10",
+                    }
+                ],
+            }
+        ],
+    }
+
+    minimal_preset = {
+        "id": "minimal",
+        "require_glossary": False,
+        "require_derivation": False,
+        "require_formula_examples": False,
+    }
+    guide = build_chapter_output_schema_guide(minimal_preset)
+    assert "OMIT — return an empty array `[]`" in guide
+    assert "OMIT — return an empty string" in guide
+
+    md_min = render_chapter_markdown(
+        payload,
+        doc_id="doc-tb-p2-ch02",
+        subject="AL-Mathematics",
+        syllabus_id="syl-1",
+        book_code="P2",
+        chapter_no="2",
+        preset_id="minimal",
+        preset=minimal_preset,
+    )
+    assert "## Terminology & Notation Glossary" not in md_min
+    assert "**Derivation / Proof**" not in md_min
+    assert "**Worked Example:**" not in md_min
+    assert "| Arc length | $l = r\\theta$ |" in md_min

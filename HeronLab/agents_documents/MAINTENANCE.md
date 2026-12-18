@@ -17,11 +17,18 @@
 单 Agent 完成代码改动与验证后、提交 git 前，按以下 6 步收尾：
 
 1. **判定影响域**：对照上表，确定本次改动属于框架层、某个业务模块，还是纯内部微调。
-2. **更新 `state.md`**：删除已完成待办，补充新发现的坑点（Gotchas），必要时修正模块的一句话客观现状。
-3. **更新 `architecture.md` / `README.md`**：仅当文件入口、核心流程、表结构或对外接口发生变化时更新；禁止写实现级代码细节。
+2. **更新 `state.md`**：删除已完成的 `pending` 条目，补充新发现的坑点（Gotchas），必要时修正模块的一句话客观现状。**「已落地能力清单」只记录较大的新增功能**，纯前端 UI 样式/细节调整无需写入已落地清单（由 Agent 自行判断）。
+3. **更新 `architecture.md` / `README.md` / `ui_design.md`**：仅当文件入口、核心流程、表结构、对外接口或通用 UI 规范发生变化时更新；禁止写实现级代码细节。
 4. **检查 ADR 需求**：若引入或推翻了重大架构权衡，在 `decisions/` 新增 ADR 并更新索引。
 5. **追加 `CHANGELOG.md`**：在 `[Unreleased]` 下按 `Added / Changed / Fixed / Removed` 追加 1 行简明条目并刷新日期。
 6. **篇幅防膨胀检查**：确认改动过的文档未超过 `README.md` 约定的行数上限；若超限，先压缩冗余描述或移除已解决的历史坑点再提交。
+
+### 2.1 Pending 条目管理流程
+
+- **登记位置**：模块专属 pending 写入对应 `modules/<name>/state.md` 的 `## Pending` 节；跨模块/全局框架与公共 UI pending 写入 `project_state.md` 的 `## Pending（框架与公共 UI）` 节。
+- **数量透出**：在 `project_state.md` 的「各模块当前状态」表中，为存在 pending 的域/模块标注 `pending条目：(数字)`，每次增删 pending 同步更新数字。
+- **新对话读取**：当用户在新对话中要求“完成 pending 条目”时，Agent 必须先读取 `project_state.md`（及对应 `modules/*/state.md`），向用户**完整列举相关 pending 任务**后再推进执行。
+- **完成收尾**：任务完成收尾时**自动从对应 `state.md` / `project_state.md` 删除已完成的 pending 条目并刷新 `pending条目：(数字)`**；仅较大的新增功能需要追加进「已落地能力清单」，普通 UI 调整或小修不写入已落地清单。
 
 ## 3. Swarm 多 Agent 协作协议
 

@@ -19,6 +19,7 @@
 | 修改**考纲库与考纲解析**（导入/OCR/切分/提取/覆盖率） | `modules/syllabus/README.md` → `architecture.md` + `state.md` | `modules/textbook`（除共享路由声明）, `modules/sessions` |
 | 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` → `architecture.md` + `state.md` | `modules/textbook`, `modules/syllabus` |
 | 了解项目当前状态、已知坑点、待办或近期变更 | `project_state.md` / `CHANGELOG.md` | 业务代码 |
+| 修改前端 UI 视觉、交互控件、滚动条、折叠三角或布局 | `ui_design.md` → 对应模块或 `project_architecture.md` | 无关后端代码 |
 | 新增业务模块、执行任务收尾、或发起 Swarm 拆单派发 | `MAINTENANCE.md` | 业务代码 |
 
 ## Swarm Coordinator 速查
@@ -36,6 +37,7 @@
 | `project_state.md` | 版本基线、模块客观现状、主线任务与跨模块坑点 | ≤ 120 行 |
 | `CHANGELOG.md` | Keep a Changelog 历史流水（只增不改） | 无上限 |
 | `MAINTENANCE.md` | Agent 自维护、任务收尾门禁与 Swarm 协作手册 | ≤ 180 行 |
+| `ui_design.md` | 全局 UI 视觉与交互约束规范（修改 UI 必读） | ≤ 120 行 |
 | `decisions/README.md` | 架构决策记录（ADR）索引与模板（按需读取） | 索引 ≤ 60 / 单篇 ≤ 80 |
 | `modules/<name>/README.md` | 模块小地图、入口文件表与隔离边界 | ≤ 80 行 |
 | `modules/<name>/architecture.md` | 模块复用的框架能力 + 独特数据流与专有路由 | ≤ 150 行 |

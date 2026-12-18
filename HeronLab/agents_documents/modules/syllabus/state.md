@@ -18,6 +18,12 @@
 1. **后端路由暂未物理独立**：所有 `/syllabi*` 路由目前仍在 `backend/modules/textbook/router.py` 且 API 前缀为 `/api/modules/textbook/syllabi*`；改动路由前缀会破坏 `frontend/src/api.ts` 与现有测试，需按跨模块契约变更处理。
 2. **SnapBoard 面板 ID 稳定**：`step1`、`step2`、`step3`、`results` 已持久化在用户 `localStorage`，不可随意改名。
 
+## Pending
+
+- [ ] 考纲在 `HeronData/syllabi/` 里的文件夹名称改为应用内设定的考纲名称（当前为随机 ID 形式）
+- [ ] 创建考纲去掉“学科”字段；工作区栏考纲底下灰字去掉
+- [ ] 点开考纲界面后默认打开“跨书覆盖”而非“文档阅读”，并将“跨书覆盖”按钮移到最左边
+
 ## 下一步待办（Next Up）
 
 - 评估在后续版本将 `syllabus_library.py`、`syllabus_parser.py` 与 `/syllabi*` 路由物理迁出至 `backend/modules/syllabus/`（保持向后兼容路由别名）。

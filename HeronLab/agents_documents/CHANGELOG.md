@@ -5,11 +5,16 @@
 ## [Unreleased] - 2026-12-18
 
 ### Added
+- 新增 `agents_documents/ui_design.md` 全局 UI 视觉与交互约束规范，并在 `MAINTENANCE.md` 中补充 Pending 条目登记、读取与收尾删除工作流。
+- Textbook 章节精炼支持旧版本自动归档（`output/chapters/chNN/archive/` 与 `parsed/kp/archive/`），并在 `state.json` 记录 `versions` 历史版本元数据。
 - 建立 `HeronLab/agents_documents/` 分层 Agent 引导库（总地图、框架架构、全局状态、4 篇核心 ADR、自维护与 Swarm 协作手册，以及 `textbook` / `syllabus` / `sessions` 模块三件套文档）。
 - 升级根目录 `AGENTS.md` 并新增 `HeronLab/AGENTS.md` 独立克隆薄入口，固化冷启动导航与任务收尾文档同步门禁。
 - Sessions 页支持虚拟文件夹级 `Agents.md`：文件夹行可选中、显示 `Agents.md` 徽标并复用编辑器完成新建/模板/保存/预览；新增 `GET/PUT /api/agent/folder-agents-md` 与 `data_root/folders/<module_type>/<folder_id>/Agents.md` 持久化，Agent 每步按“基础约束 → 文件夹 → 工作区 → preset”注入，文件夹删除与数据迁移同步清理/保留。
 
 ### Fixed
+- 修复 `chapter_harness.py` 末尾 Formula Quick Reference 表格硬编码反引号 `` `${expr}$` `` 导致数学公式无法渲染的问题，并批量清理现有 3 份精炼文档中的 84 处公式表格反引号。
+- 修复 `chapter_harness.py` 忽略预设开关（`require_glossary` / `require_derivation` / `require_formula_examples`）的问题，现已在 Prompt 与 Markdown 渲染层双重生效。
+- 清理 `D:\HeronLabData\workspaces\textbook\pure-math-year{1,2}\raw\` 中冗余的旧版考纲 PDF 残留（原文件已在全局 `syllabi/` 库中维护）。
 - 修复窗口化模式窄宽度下拖动 LLM 停靠栏挤压工作区导致的按钮重叠：壳层增加工作区/停靠栏/目录栏保底宽度，工作区按实际可用宽度切换响应式断点，操作按钮组与表单行允许换行。
 - 修复全屏/宽屏下顶栏未对齐窗口左右：`.topbar-inner` 改为全宽；顶部功能条悬停其他功能时不再收起当前激活功能，而是同时展开悬停目标；工作区目录侧栏折叠后支持鼠标悬停展开、移出恢复与点击锁定展开。
 
