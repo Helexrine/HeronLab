@@ -1,0 +1,85 @@
+# HeronLab 发布与打包手册（RELEASE）
+
+> 本文件是发版、Changelog 归档、桌面打包与 GitHub Release 的唯一流程来源。日常开发收尾仍按 `MAINTENANCE.md` 执行。
+
+## 1. 硬性约束
+
+- 交给人工核验前必须打包（纯文档变更除外）。
+- 当用户要求提交 GitHub 时，仅提交 `D:\Antigravity_Workspace\Heron_Lab\HeronLab` 内的改动，并自动把打包好的安装包发布到 GitHub Release。
+- 未被要求时不要推送代码或创建 GitHub Release。
+
+## 2. 发版前准备
+
+1. 确定版本号 `x.y.z`，同步以下位置（均在 `HeronLab/` 下）：
+   - `pyproject.toml`
+   - `backend/main.py`
+   - `frontend/package.json`、`frontend/package-lock.json`
+   - `src-tauri/tauri.conf.json`
+   - `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`
+2. 更新 `agents_documents/project_state.md` 中的“当前发布基线”。
+3. 运行测试；涉及界面或打包配置时按需做构建验证。
+
+## 3. Changelog 归档（发版必经）
+
+日常开发只写 `agents_documents/changelog/UNRELEASED.md`。发版前确认条目完整，在 `HeronLab/` 下执行：
+
+```powershell
+.\.venv\Scripts\python.exe .\scripts\release_changelog.py x.y.z
+```
+
+- 脚本将 `UNRELEASED.md` 归档为 `agents_documents/changelog/releases/x.y.z.md`，在 `CHANGELOG.md` 索引表顶部插入新版本行，并把 `UNRELEASED.md` 重置为空模板。
+- 归档日期默认当天，可用 `--date YYYY-MM-DD` 指定。脚本拒绝覆盖已有版本、归档空日志或处理格式损坏的索引。
+- 禁止手写 `releases/*.md` 或直接修改历史发布记录；归档完成后检查三个文件及索引链接。
+
+## 4. 打包
+
+在 `HeronLab/` 下执行：
+
+```powershell
+# 1. 构建前端
+cd frontend; npm run build; cd ..
+
+# 2. 构建 FastAPI PyInstaller Sidecar
+.\.venv\Scripts\python.exe .\scripts\build_sidecar.py
+
+# 3. 构建 Tauri 可执行文件与 NSIS 安装包
+.\frontend\node_modules\.bin\tauri.cmd build
+```
+
+产物：
+- 安装包：`src-tauri/target/release/bundle/nsis/HeronLab_x.y.z_x64-setup.exe`
+- 便携版：`src-tauri/target/release/heronlab.exe`（需与 `heron-backend.exe` 放在一起）
+
+## 5. 提交 GitHub 与 GitHub Release
+
+仅当用户明确要求提交 GitHub 或发布时执行：
+
+```powershell
+cd D:\Antigravity_Workspace\Heron_Lab
+git status
+git add HeronLab/<path>   # 仅逐个暂存 HeronLab 内的本次发布文件，排除 UserGuide/Archived/_acl_recovery 等
+git diff --cached --name-only
+git commit -m "chore(release): vx.y.z"
+git push origin master
+```
+
+发布 Release（使用 GitHub CLI）：
+
+```powershell
+gh release create vx.y.z "HeronLab\src-tauri\target\release\bundle\nsis\HeronLab_x.y.z_x64-setup.exe" `
+  --repo Helexrine/HeronLab `
+  --title "HeronLab vx.y.z" `
+  --notes-file "HeronLab\agents_documents\changelog\releases\x.y.z.md"
+```
+
+- 标签沿用 `vX.Y.Z`；Release 说明直接使用 `changelog/releases/X.Y.Z.md`。
+- 若本机没有 `gh`，在 GitHub 网页按同一版本号创建 Release 并手动上传安装包；不要省略安装包。
+- 远端：`https://github.com/Helexrine/HeronLab.git`。
+
+## 6. 发版验收清单
+
+- [ ] 版本号已在所有声明与锁文件中同步。
+- [ ] `UNRELEASED.md` 已通过脚本归档，索引含新版本链接，活动日志已重置。
+- [ ] 测试通过，安装包与便携版已生成且文件名匹配新版本。
+- [ ] 提交只包含 `HeronLab` 范围内的发布改动。
+- [ ] （仅 GitHub 发布时）`vX.Y.Z` Release 已创建并附带安装包。

@@ -1,6 +1,6 @@
 # HeronLab 项目全局状态（Project State）
 
-> **性质**：实时客观快照（可随时覆写保持精短）。历史变更见 `CHANGELOG.md`；模块内部细节见各 `modules/<name>/state.md`。
+> **性质**：实时客观快照（可随时覆写保持精短）。历史变更见 `changelog/CHANGELOG.md`（索引）与 `changelog/releases/`；模块内部细节见各 `modules/<name>/state.md`。
 
 - **当前发布基线**：`v0.6.7`（同步于 `pyproject.toml`、`backend/main.py`、`src-tauri/tauri.conf.json`）
 - **最后核对日期**：2026-12-18
@@ -29,7 +29,7 @@
 1. **物理路由耦合**：`syllabus` 模块的 `/api/modules/textbook/syllabi*` 路由目前仍写在 `backend/modules/textbook/router.py` 中；Swarm 并发修改 `textbook` 与 `syllabus` 后端路由时需避免同时编辑该文件。
 2. **Sidecar 路径解析**：`backend/core/config.py` 依赖 `sys.frozen` 区分源码运行与 PyInstaller 打包态，修改路径逻辑时务必保证两种模式与 `src-tauri/src/lib.rs` 的 `data_root_pointer.json` 约定一致。
 3. **Obsidian 覆盖保护**：`vault_publisher.py` 仅覆盖文件头前 600 字符含 `heron_managed: true` 的目标文件，新模块生成待发布 Markdown 时必须包含该 frontmatter 标记。
-4. **版本号三处同步**：发版时需同步 `HeronLab/pyproject.toml`、`HeronLab/backend/main.py`、`HeronLab/src-tauri/tauri.conf.json`（及 `Cargo.toml` / `package.json` 若适用）。
+4. **版本号与发版同步**：发版按 `RELEASE.md` 执行；同步 `pyproject.toml`、`backend/main.py`、`frontend/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`（及锁文件），并运行 `scripts/release_changelog.py <version>` 归档 `changelog/UNRELEASED.md` 到 `changelog/releases/<version>.md`。
 5. **工作区响应式边界**：工作区内部断点跟随停靠栏/目录栏挤压后的实际宽度，不跟随视口宽度；改布局时不要在工作区祖先上启用 CSS size containment 或容器查询，否则工作区内 `position: fixed` 弹窗会改以工作区为定位基准。
 
 ## 已冻结跨模块契约（修改前需先评估影响面）

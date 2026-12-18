@@ -6,9 +6,9 @@
 
 | 代码变更类型 | 必须更新的文档 | 无需更新 |
 | --- | --- | --- |
-| 模块内新增功能、修复已知坑点、完成待办 | `modules/<name>/state.md` + `CHANGELOG.md` `[Unreleased]` | 顶层 `project_architecture.md` |
+| 模块内新增功能、修复已知坑点、完成待办 | `modules/<name>/state.md` + `changelog/UNRELEASED.md` | 顶层 `project_architecture.md` |
 | 模块内新增/调整 API 路由、入口文件或核心数据流 | `modules/<name>/architecture.md`（若入口变动同步 `modules/<name>/README.md`）+ `state.md` | 其他模块文档 |
-| 框架层（`backend/core` / `routers` / `components/framework` / `src-tauri`）架构或契约变动 | `project_architecture.md` + `project_state.md` + `CHANGELOG.md` | 未受影响的业务模块 |
+| 框架层（`backend/core` / `routers` / `components/framework` / `src-tauri`）架构或契约变动 | `project_architecture.md` + `project_state.md` + `changelog/UNRELEASED.md` | 未受影响的业务模块 |
 | 做出重要且难逆的底层技术选型或架构权衡 | 新增 `decisions/ADR-NNN-*.md` 并在 `decisions/README.md` 加 1 行索引 | — |
 | 仅内部重构、变量重命名、注释/样式微调（无行为与契约变化） | 无需改动文档 | 全部 |
 
@@ -20,7 +20,7 @@
 2. **更新 `state.md`**：删除已完成的 `pending` 条目，补充新发现的坑点（Gotchas），必要时修正模块的一句话客观现状。**「已落地能力清单」只记录较大的新增功能**，纯前端 UI 样式/细节调整无需写入已落地清单（由 Agent 自行判断）。
 3. **更新 `architecture.md` / `README.md` / `ui_design.md`**：仅当文件入口、核心流程、表结构、对外接口或通用 UI 规范发生变化时更新；禁止写实现级代码细节。
 4. **检查 ADR 需求**：若引入或推翻了重大架构权衡，在 `decisions/` 新增 ADR 并更新索引。
-5. **追加 `CHANGELOG.md`**：在 `[Unreleased]` 下按 `Added / Changed / Fixed / Removed` 追加 1 行简明条目并刷新日期。
+5. **追加 `changelog/UNRELEASED.md`**：在 `[Unreleased]` 下按 `Added / Changed / Fixed / Removed` 追加 1 行简明条目并刷新日期。
 6. **篇幅防膨胀检查**：确认改动过的文档未超过 `README.md` 约定的行数上限；若超限，先压缩冗余描述或移除已解决的历史坑点再提交。
 
 ### 2.1 Pending 条目管理流程
@@ -30,10 +30,14 @@
 - **新对话读取**：当用户在新对话中要求“完成 pending 条目”时，Agent 必须先读取 `project_state.md`（及对应 `modules/*/state.md`），向用户**完整列举相关 pending 任务**后再推进执行。
 - **完成收尾**：任务完成收尾时**自动从对应 `state.md` / `project_state.md` 删除已完成的 pending 条目并刷新 `pending条目：(数字)`**；仅较大的新增功能需要追加进「已落地能力清单」，普通 UI 调整或小修不写入已落地清单。
 
+### 2.2 发版流程
+
+发版、Changelog 归档、打包与 GitHub Release 的统一流程见 `RELEASE.md`；其中 `changelog/UNRELEASED.md` 的归档由 `scripts/release_changelog.py <version>` 自动完成，属于发版必经步骤。
+
 ## 3. Swarm 多 Agent 协作协议
 
 ### 3.1 写入权隔离（防止并发 Merge 冲突）
-- **Coordinator 独占写入**：`README.md`、`project_architecture.md`、`project_state.md`、`CHANGELOG.md`、`decisions/*`。
+- **Coordinator 独占写入**：`README.md`、`project_architecture.md`、`project_state.md`、`changelog/*`、`RELEASE.md`、`decisions/*`。
 - **Worker 独占写入**：仅限被指派模块的 `modules/<name>/{README,architecture,state}.md`。**Worker 严禁编辑顶层文档或其他模块的任何文档与代码。**
 
 ### 3.2 Coordinator 派单标准模板
@@ -44,7 +48,7 @@ Coordinator 拆单前仅读 `README.md` + `project_state.md` + 目标模块 `mod
 - **Task**: <合并拆分后的明确目标与验收标准>
 - **Allowed Read Docs**: `HeronLab/agents_documents/modules/<module_name>/{README,architecture,state}.md`（如需框架契约，仅指明 `project_architecture.md` 的具体章节）
 - **Allowed Write Scope**: `<代码路径清单>` + `HeronLab/agents_documents/modules/<module_name>/*`
-- **Forbidden Scope**: 严禁读取或修改其他模块（`modules/<other>/*` 及对应源码），严禁修改顶层 `CHANGELOG.md` / `project_state.md` / `README.md` / `project_architecture.md`。
+- **Forbidden Scope**: 严禁读取或修改其他模块（`modules/<other>/*` 及对应源码），严禁修改 `changelog/*`、`RELEASE.md`、`project_state.md`、`README.md`、`project_architecture.md`。
 - **Closeout Requirement**: 完工后更新本模块文档，并在回复末尾附带标准 `Doc-Sync Summary`。
 ```
 
@@ -61,7 +65,7 @@ Coordinator 拆单前仅读 `README.md` + `project_state.md` + 目标模块 `mod
 
 ### 3.4 Coordinator 统一收口流程
 1. 收集所有 Worker 的 `Doc-Sync Summary` 与代码改动。
-2. 一次性更新 `CHANGELOG.md`（`[Unreleased]`）与 `project_state.md`（若模块一句话现状或跨模块坑点变化）。
+2. 一次性更新 `changelog/UNRELEASED.md` 与 `project_state.md`（若模块一句话现状或跨模块坑点变化）。
 3. 若有跨模块契约变更，同步更新 `project_architecture.md`（必要时补 ADR）。
 4. 运行测试/构建验证，统一提交 git。
 
