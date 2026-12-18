@@ -6,7 +6,7 @@
 - 大模型对话栏 Token 用量改为真实数据：后端从流式响应采集每步 usage，经 SSE `usage` 事件推送并随助手消息持久化；前端按完整助手回合汇总总量、缓存命中/未命中、输出 Token 与缓存命中率。
 - 顶部标签模式支持与左侧功能栏一致的长按拖拽排序，并共享模块标签顺序持久化。
 - 章节精炼工作台支持点击超链接章节标题直接预览，多版本章节弹窗列出各历史版本（版本号、预设、知识点数、时间）并支持 `?version=` 按版本读取归档 Markdown。
-- `DirectorySidebarRegistration` 新增 `disableHoverExpand`，教材工作区关闭悬停展开；`SessionCardStrip` 新增 `collapsible` 单行模式（右侧固定新增按钮 + 下方长条展开按钮）。
+- `DirectorySidebarRegistration` 新增 `disableHoverExpand`，教材工作区关闭悬停展开；`SessionCardStrip` 新增 `collapsible` 单行模式（新建对话首格 + 下方长条展开按钮）。
 - 左侧功能栏（`LeftModuleRail`）支持展开状态下长按图标拖拽排序功能格子并持久化至 `localStorage`。
 - 新增 `agents_documents/ui_design.md` 全局 UI 视觉与交互约束规范，并在 `MAINTENANCE.md` 中补充 Pending 条目登记、读取与收尾删除工作流。
 - Textbook 章节精炼支持旧版本自动归档（`output/chapters/chNN/archive/` 与 `parsed/kp/archive/`），并在 `state.json` 记录 `versions` 历史版本元数据。
@@ -24,7 +24,7 @@
 ### Fixed
 - 修复会话管理会话卡片条收起态格子放大、新建对话位于条外及鼠标滚轮无法横向滚动的问题；统一格子尺寸并让新建对话位于首格，AgentDock 的 strip 布局保持兼容。
 - 完成 `syllabus`（3/3）、`textbook`（5/5）、`sessions`（2/2）全部剩余 pending：考纲库目录改为可读考纲名称；创建教材/考纲移除“学科”字段并去掉工作区灰字，教材格子以绿/红徽标展示已绑定考纲名或“未绑定”；考纲界面默认打开且前置“跨书覆盖”；教材绑定/解绑对齐、移除考纲预览、解绑改为红色按钮并加二次确认；切分章节列表与精炼列表支持折叠；会话管理页对话面板锁定视口高度以启用独立滚动条，并放大层级折叠三角且去除悬停阴影。
-- 修复框架与公共 UI 待办（9/9）：放大左侧功能栏/目录栏展开三角并融入容器去边框阴影；工作区拖拽条改为六圆点视觉；统一全局直角滚动条（尖锐三角箭头）与直角正方形勾选框；重构 `MarkdownReader` 工具条消除双层描边并移除复制按钮、整合左侧下拉操作菜单与最左无框悬停变黄折叠三角；重构 `HarnessChatView` 输入区（可拖动调节高度、模型/权限紧凑上移、预留 Token 用量面板）并移除右侧预设快捷按钮；修复 `SessionCardStrip` / `AgentDockPanel` 在任务结束后仍残留显示“运行思维链”的 bug。
+- 修复框架与公共 UI 待办（9/9）：放大左侧功能栏/目录栏展开三角并融入容器去边框阴影；工作区拖拽条改为六圆点视觉；统一全局直角滚动条（尖锐三角箭头）与直角正方形勾选框；重构 `MarkdownReader` 工具条消除双层描边并移除复制按钮、整合左侧下拉操作菜单与最左无框悬停变黄折叠三角；重构 `HarnessChatView` 输入区（可拖动调节高度、模型/权限紧凑上移、Token 用量面板）并移除右侧预设快捷按钮；修复 `SessionCardStrip` / `AgentDockPanel` 在任务结束后仍残留显示“运行思维链”的 bug。
 - 修复 `chapter_harness.py` 末尾 Formula Quick Reference 表格硬编码反引号 `` `${expr}$` `` 导致数学公式无法渲染的问题，并批量清理现有 3 份精炼文档中的 84 处公式表格反引号。
 - 修复 `chapter_harness.py` 忽略预设开关（`require_glossary` / `require_derivation` / `require_formula_examples`）的问题，现已在 Prompt 与 Markdown 渲染层双重生效。
 - 清理 `D:\HeronLabData\workspaces\textbook\pure-math-year{1,2}\raw\` 中冗余的旧版考纲 PDF 残留（原文件已在全局 `syllabi/` 库中维护）。
