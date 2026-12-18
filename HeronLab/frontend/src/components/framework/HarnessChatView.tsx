@@ -90,6 +90,110 @@ function formatToolLabel(tc: ChatToolCall): string {
   return tc.name;
 }
 
+interface UsageTotals {
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  cache_hit_tokens: number | null;
+  cache_miss_tokens: number | null;
+}
+
+const EMPTY_TOKEN_VALUE = "--";
+
+function normalizeTokenCount(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return Math.round(value);
+}
+
+function summarizeTurnUsage(messages: ChatMessage[]): UsageTotals | null {
+  let lastUserIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === "user") {
+      lastUserIndex = i;
+      break;
+    }
+  }
+  if (lastUserIndex === -1) return null;
+
+  const totals: UsageTotals = {
+    prompt_tokens: null,
+    completion_tokens: null,
+    total_tokens: null,
+    cache_hit_tokens: null,
+    cache_miss_tokens: null,
+  };
+  let sawUsage = false;
+
+  for (let i = lastUserIndex + 1; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (message.role !== "assistant" || !message.usage) continue;
+    sawUsage = true;
+
+    const prompt = normalizeTokenCount(message.usage.prompt_tokens);
+    const completion = normalizeTokenCount(message.usage.completion_tokens);
+    const reportedTotal = normalizeTokenCount(message.usage.total_tokens);
+    const total =
+      reportedTotal !== null
+        ? reportedTotal
+        : prompt !== null && completion !== null
+          ? prompt + completion
+          : null;
+    const cacheHit = normalizeTokenCount(message.usage.cache_hit_tokens);
+    const cacheMiss = normalizeTokenCount(message.usage.cache_miss_tokens);
+
+    if (prompt !== null) totals.prompt_tokens = (totals.prompt_tokens ?? 0) + prompt;
+    if (completion !== null) {
+      totals.completion_tokens = (totals.completion_tokens ?? 0) + completion;
+    }
+    if (total !== null) totals.total_tokens = (totals.total_tokens ?? 0) + total;
+    if (cacheHit !== null) {
+      totals.cache_hit_tokens = (totals.cache_hit_tokens ?? 0) + cacheHit;
+    }
+    if (cacheMiss !== null) {
+      totals.cache_miss_tokens = (totals.cache_miss_tokens ?? 0) + cacheMiss;
+    }
+  }
+
+  if (!sawUsage) return null;
+  if (
+    totals.total_tokens === null &&
+    totals.prompt_tokens !== null &&
+    totals.completion_tokens !== null
+  ) {
+    totals.total_tokens = totals.prompt_tokens + totals.completion_tokens;
+  }
+  return Object.values(totals).some((value) => value !== null) ? totals : null;
+}
+
+function computeCacheHitRate(totals: UsageTotals | null): number | null {
+  if (!totals) return null;
+  const hit = totals.cache_hit_tokens;
+  if (hit === null) return null;
+  const miss = totals.cache_miss_tokens;
+  if (miss !== null && hit + miss > 0) return hit / (hit + miss);
+  const prompt = totals.prompt_tokens;
+  if (prompt !== null && prompt > 0 && hit <= prompt) return hit / prompt;
+  return null;
+}
+
+function formatTokenCount(value: number | null): string {
+  return value === null ? EMPTY_TOKEN_VALUE : value.toLocaleString("en-US");
+}
+
+function formatCompactTokens(value: number | null): string {
+  if (value === null) return EMPTY_TOKEN_VALUE;
+  if (value < 1000) return String(value);
+  if (value < 999_950) {
+    return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}K`;
+  }
+  return `${(value / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`;
+}
+
+function formatCacheHitRate(rate: number | null): string {
+  if (rate === null || !Number.isFinite(rate)) return EMPTY_TOKEN_VALUE;
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
 const ReasoningBlock: React.FC<{ reasoning: string; isStreaming: boolean }> = ({
   reasoning,
   isStreaming,
@@ -333,6 +437,9 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     return map;
   }, [messages]);
 
+  const turnUsage = useMemo(() => summarizeTurnUsage(messages), [messages]);
+  const cacheHitRate = useMemo(() => computeCacheHitRate(turnUsage), [turnUsage]);
+
   const effectiveModelId =
     selectedModelId || session?.model_profile_id || llmProfiles[0]?.id || "";
   const effectiveProfile = llmProfiles.find((p) => p.id === effectiveModelId) || null;
@@ -422,11 +529,38 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
         },
         (ev) => {
           if (ev.type === "message_start" && ev.message_id) {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantMsgId ? { ...m, id: ev.message_id || m.id } : m
-              )
-            );
+            const startedMessageId = ev.message_id;
+            setMessages((prev) => {
+              if (prev.some((m) => m.id === startedMessageId)) return prev;
+              let replacedPlaceholder = false;
+              const renamed = prev.map((m) => {
+                if (!replacedPlaceholder && m.id === assistantMsgId) {
+                  replacedPlaceholder = true;
+                  return { ...m, id: startedMessageId };
+                }
+                return m;
+              });
+              if (replacedPlaceholder) return renamed;
+              // Tool-calling turns emit one message_start per model step.
+              const nextMessage: ChatMessage = {
+                id: startedMessageId,
+                session_id: activeSession.id,
+                role: "assistant",
+                content: "",
+                reasoning: "",
+                tool_calls: [],
+                status: "streaming",
+                created_at: new Date().toISOString(),
+              };
+              return [
+                ...renamed.map((m) =>
+                  m.role === "assistant" && m.status === "streaming"
+                    ? { ...m, status: "done" }
+                    : m
+                ),
+                nextMessage,
+              ];
+            });
             return;
           }
           if (ev.type === "reasoning_delta" && ev.delta) {
@@ -447,6 +581,25 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
                   : m
               )
             );
+            return;
+          }
+          if (ev.type === "usage" && ev.usage) {
+            const eventUsage = ev.usage;
+            setMessages((prev) => {
+              if (ev.message_id) {
+                return prev.map((m) =>
+                  m.id === ev.message_id ? { ...m, usage: eventUsage } : m
+                );
+              }
+              for (let i = prev.length - 1; i >= 0; i -= 1) {
+                if (prev[i].role === "assistant") {
+                  const next = [...prev];
+                  next[i] = { ...next[i], usage: eventUsage };
+                  return next;
+                }
+              }
+              return prev;
+            });
             return;
           }
           if (ev.type === "tool_call" && ev.tool_call) {
@@ -735,10 +888,11 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
                 type="button"
                 className="harness-compact-trigger harness-compact-trigger--token"
                 aria-expanded={tokenMenuOpen}
-                title={lang === "zh" ? "本轮 Token 用量（预留）" : "Turn token usage (reserved)"}
+                aria-label={lang === "zh" ? "本轮 Token 用量" : "Turn token usage"}
+                title={lang === "zh" ? "本轮 Token 用量" : "Turn token usage"}
                 onClick={() => setTokenMenuOpen((v) => !v)}
               >
-                <span>--</span>
+                <span>{formatCompactTokens(turnUsage?.total_tokens ?? null)}</span>
                 <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor" aria-hidden="true">
                   <polygon points="4,7 20,7 12,18" />
                 </svg>
@@ -747,19 +901,19 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
                 <div className="harness-popover-menu harness-popover-menu--right harness-token-popover" role="dialog">
                   <div className="harness-token-row">
                     <span>{lang === "zh" ? "缓存命中" : "Cache Hit"}</span>
-                    <span>--</span>
+                    <span>{formatTokenCount(turnUsage?.cache_hit_tokens ?? null)}</span>
                   </div>
                   <div className="harness-token-row">
                     <span>{lang === "zh" ? "缓存未命中写入" : "Cache Miss / Write"}</span>
-                    <span>--</span>
+                    <span>{formatTokenCount(turnUsage?.cache_miss_tokens ?? null)}</span>
                   </div>
                   <div className="harness-token-row">
                     <span>{lang === "zh" ? "输出 Token" : "Output Tokens"}</span>
-                    <span>--</span>
+                    <span>{formatTokenCount(turnUsage?.completion_tokens ?? null)}</span>
                   </div>
                   <div className="harness-token-row">
                     <span>{lang === "zh" ? "缓存命中率" : "Cache Hit Rate"}</span>
-                    <span>--</span>
+                    <span>{formatCacheHitRate(cacheHitRate)}</span>
                   </div>
                 </div>
               )}

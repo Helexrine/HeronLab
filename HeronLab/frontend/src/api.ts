@@ -192,6 +192,14 @@ export interface ChatToolCall {
   summary?: string;
 }
 
+export interface TokenUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cache_hit_tokens?: number;
+  cache_miss_tokens?: number;
+}
+
 export interface ChatMessage {
   id: string;
   session_id: string;
@@ -203,6 +211,7 @@ export interface ChatMessage {
   tool_name?: string;
   status: string;
   error?: string;
+  usage?: TokenUsage | null;
   created_at: string;
 }
 
@@ -214,6 +223,7 @@ export interface AgentStreamEvent {
     | "tool_call"
     | "tool_result"
     | "command_approval_required"
+    | "usage"
     | "done"
     | "error";
   message_id?: string;
@@ -224,6 +234,7 @@ export interface AgentStreamEvent {
   cwd?: string;
   error?: string;
   session?: ChatSession;
+  usage?: TokenUsage | null;
 }
 
 export interface AgentPresetGoal {

@@ -9,8 +9,28 @@ export interface TopModuleBarProps {
   onToggleExpandedAll: () => void;
   onSelectTab: (id: string) => void;
   onSwitchToLeft: () => void;
+  onReorderTabs?: (orderedIds: string[]) => void;
   renderIcon: (icon: HeronTabIcon) => React.ReactNode;
 }
+
+const LONG_PRESS_MS = 220;
+const SCROLL_DRAG_THRESHOLD_PX = 5;
+
+interface TopModuleDragState {
+  active: boolean;
+  pointerId: number | null;
+  startX: number;
+  startScrollLeft: number;
+  scrollMoved: boolean;
+}
+
+const createIdleDragState = (): TopModuleDragState => ({
+  active: false,
+  pointerId: null,
+  startX: 0,
+  startScrollLeft: 0,
+  scrollMoved: false,
+});
 
 const LayoutSwitchToLeftIcon: React.FC = () => (
   <svg
@@ -34,25 +54,31 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
   onToggleExpandedAll,
   onSelectTab,
   onSwitchToLeft,
+  onReorderTabs,
   renderIcon,
 }) => {
   const { t } = useI18n();
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const dragStateRef = useRef<{
-    active: boolean;
-    startX: number;
-    startScrollLeft: number;
-    moved: boolean;
-  }>({
-    active: false,
-    startX: 0,
-    startScrollLeft: 0,
-    moved: false,
-  });
+  const dragStateRef = useRef<TopModuleDragState>(createIdleDragState());
+  const draggingIdRef = useRef<string | null>(null);
+  const dragOverIdRef = useRef<string | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const clickSuppressTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
+  // Latest values for the window-level drag listeners, so those listeners can
+  // stay bound once and still reorder against the current tab list.
+  const tabsRef = useRef(tabs);
+  const onReorderTabsRef = useRef(onReorderTabs);
+
+  useEffect(() => {
+    tabsRef.current = tabs;
+    onReorderTabsRef.current = onReorderTabs;
+  }, [tabs, onReorderTabs]);
 
   useEffect(() => {
     const track = trackRef.current;
@@ -73,55 +99,200 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
   }, []);
 
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
+    const clearHoldTimer = () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+    };
+
+    const clearClickSuppressTimer = () => {
+      if (clickSuppressTimerRef.current !== null) {
+        window.clearTimeout(clickSuppressTimerRef.current);
+        clickSuppressTimerRef.current = null;
+      }
+    };
+
+    const suppressNextClick = () => {
+      suppressClickRef.current = true;
+      clearClickSuppressTimer();
+      clickSuppressTimerRef.current = window.setTimeout(() => {
+        clickSuppressTimerRef.current = null;
+        suppressClickRef.current = false;
+      }, 0);
+    };
+
+    const resetDragState = () => {
+      clearHoldTimer();
+      dragStateRef.current = createIdleDragState();
+      draggingIdRef.current = null;
+      dragOverIdRef.current = null;
+      setDraggingId(null);
+      setDragOverId(null);
+      setIsDragging(false);
+    };
+
+    const findTabIdAt = (clientX: number, clientY: number): string | null => {
+      const elements = document.elementsFromPoint(clientX, clientY);
+      for (const el of elements) {
+        if (!(el instanceof HTMLElement)) continue;
+        const id = el.dataset.topTabId;
+        if (id) return id;
+      }
+      return null;
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
       const state = dragStateRef.current;
       const track = trackRef.current;
       if (!state.active || !track) return;
+      if (state.pointerId !== null && e.pointerId !== state.pointerId) return;
 
+      const activeDragId = draggingIdRef.current;
+      if (activeDragId) {
+        // Reorder drag: track the tab under the pointer; moving off a tab keeps
+        // the last valid target (same behavior as the left module rail).
+        const overId = findTabIdAt(e.clientX, e.clientY);
+        if (overId) {
+          const nextOverId = overId === activeDragId ? activeDragId : overId;
+          if (dragOverIdRef.current !== nextOverId) {
+            dragOverIdRef.current = nextOverId;
+            setDragOverId(nextOverId);
+          }
+        }
+        return;
+      }
+
+      // Before the long-press fires, horizontal movement becomes track scroll.
       const deltaX = e.clientX - state.startX;
-      if (!state.moved && Math.abs(deltaX) > 5) {
-        state.moved = true;
+      if (!state.scrollMoved && Math.abs(deltaX) > SCROLL_DRAG_THRESHOLD_PX) {
+        clearHoldTimer();
+        state.scrollMoved = true;
         setIsDragging(true);
       }
-      if (state.moved) {
+      if (state.scrollMoved) {
         track.scrollLeft = state.startScrollLeft - deltaX;
       }
     };
 
-    const handleMouseUp = () => {
+    const finishDrag = (cancelled: boolean) => {
       const state = dragStateRef.current;
       if (!state.active) return;
-      const didMove = state.moved;
-      state.active = false;
-      state.moved = false;
-      setIsDragging(false);
 
-      if (didMove) {
-        suppressClickRef.current = true;
-        window.setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 0);
+      const activeDragId = draggingIdRef.current;
+      const targetId = dragOverIdRef.current;
+      const didScroll = state.scrollMoved;
+
+      resetDragState();
+
+      if (cancelled) {
+        if (activeDragId || didScroll) suppressNextClick();
+        return;
+      }
+
+      if (activeDragId) {
+        // Suppress the click that follows pointerup before an optional reorder
+        // re-renders the tab list.
+        suppressNextClick();
+        const callback = onReorderTabsRef.current;
+        if (callback && targetId && targetId !== activeDragId) {
+          const ids = tabsRef.current.map((tab) => tab.id);
+          const fromIdx = ids.indexOf(activeDragId);
+          const toIdx = ids.indexOf(targetId);
+          if (fromIdx >= 0 && toIdx >= 0) {
+            const [moved] = ids.splice(fromIdx, 1);
+            ids.splice(toIdx, 0, moved);
+            callback(ids);
+          }
+        }
+      } else if (didScroll) {
+        suppressNextClick();
       }
     };
 
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
+    const handlePointerUp = (e: PointerEvent) => {
+      const state = dragStateRef.current;
+      if (!state.active) return;
+      if (state.pointerId !== null && e.pointerId !== state.pointerId) return;
+      finishDrag(false);
+    };
+
+    const handlePointerCancel = (e: PointerEvent) => {
+      const state = dragStateRef.current;
+      if (!state.active) return;
+      if (state.pointerId !== null && e.pointerId !== state.pointerId) return;
+      finishDrag(true);
+    };
+
+    const handleWindowBlur = () => {
+      if (!dragStateRef.current.active) return;
+      finishDrag(true);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("blur", handleWindowBlur);
     return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
+      window.removeEventListener("blur", handleWindowBlur);
+      clearHoldTimer();
+      clearClickSuppressTimer();
+      suppressClickRef.current = false;
+      dragStateRef.current = createIdleDragState();
+      draggingIdRef.current = null;
+      dragOverIdRef.current = null;
     };
   }, []);
 
-  const handleTrackMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+  const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !e.isPrimary) return;
     const track = trackRef.current;
     if (!track) return;
+
+    const target = e.target instanceof Element ? e.target : null;
+    const tabEl = target?.closest("[data-top-tab-id]");
+    const tabId =
+      tabEl instanceof HTMLElement ? tabEl.dataset.topTabId ?? null : null;
+
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    // Recover from any drag state left behind by a missed pointerup.
+    setIsDragging(false);
+    setDraggingId(null);
+    setDragOverId(null);
     dragStateRef.current = {
       active: true,
+      pointerId: e.pointerId,
       startX: e.clientX,
       startScrollLeft: track.scrollLeft,
-      moved: false,
+      scrollMoved: false,
     };
+    draggingIdRef.current = null;
+    dragOverIdRef.current = null;
+
+    if (tabId && onReorderTabsRef.current) {
+      holdTimerRef.current = window.setTimeout(() => {
+        holdTimerRef.current = null;
+        const state = dragStateRef.current;
+        if (
+          !state.active ||
+          state.scrollMoved ||
+          state.pointerId !== e.pointerId
+        ) {
+          return;
+        }
+        if (!tabsRef.current.some((tab) => tab.id === tabId)) return;
+        draggingIdRef.current = tabId;
+        dragOverIdRef.current = tabId;
+        setDraggingId(tabId);
+        setDragOverId(tabId);
+      }, LONG_PRESS_MS);
+    }
   };
 
   const toggleTitle = expandedAll
@@ -138,21 +309,39 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
         aria-expanded={expandedAll}
         onClick={onToggleExpandedAll}
       >
-        <span aria-hidden="true">{expandedAll ? "\u25C2" : "\u25B8"}</span>
+        <svg
+          viewBox="0 0 24 24"
+          width="18"
+          height="18"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          {expandedAll ? (
+            <polygon points="17,4 6,12 17,20" />
+          ) : (
+            <polygon points="7,4 18,12 7,20" />
+          )}
+        </svg>
       </button>
 
       <div
         ref={trackRef}
-        className={`top-module-bar-track ${isDragging ? "is-dragging" : ""}`}
+        className={`top-module-bar-track ${isDragging ? "is-dragging" : ""} ${
+          draggingId ? "is-reordering" : ""
+        }`}
         role="tablist"
         aria-label="Primary"
-        onMouseDown={handleTrackMouseDown}
+        onPointerDown={handleTrackPointerDown}
         onMouseLeave={() => setHoveredTabId(null)}
       >
         {tabs.map((tab) => {
           const isActive = tab.id === activeTab;
           const showLabel =
-            expandedAll || isActive || tab.id === hoveredTabId;
+            expandedAll ||
+            isActive ||
+            tab.id === hoveredTabId ||
+            tab.id === draggingId ||
+            tab.id === dragOverId;
 
           return (
             <button
@@ -161,8 +350,15 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
               role="tab"
               aria-selected={isActive}
               title={t(tab.labelKey)}
+              data-top-tab-id={tab.id}
               className={`top-module-bar-tab ${isActive ? "active" : ""} ${
                 showLabel ? "is-label-visible" : "is-collapsed"
+              } ${draggingId === tab.id ? "is-dragging" : ""} ${
+                dragOverId === tab.id &&
+                draggingId !== null &&
+                draggingId !== tab.id
+                  ? "is-drag-over"
+                  : ""
               }`}
               onMouseEnter={() => setHoveredTabId(tab.id)}
               onClick={(e) => {

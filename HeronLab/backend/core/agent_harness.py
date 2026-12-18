@@ -181,6 +181,174 @@ def _extract_reasoning_delta(delta: Any) -> str:
     return ""
 
 
+def _usage_field(source: Any, key: str) -> Any:
+    """Read a usage field from dicts, SDK models, or extra provider payloads."""
+    if source is None:
+        return None
+    if isinstance(source, dict):
+        return source.get(key)
+    value = getattr(source, key, None)
+    if value is not None:
+        return value
+    extra = getattr(source, "model_extra", None)
+    if isinstance(extra, dict):
+        return extra.get(key)
+    return None
+
+
+def _token_count(value: Any) -> int | None:
+    """Coerce a reported token count; never fabricate a missing value as zero."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        return int(value) if value.is_integer() and value >= 0 else None
+    if isinstance(value, str):
+        raw = value.strip()
+        return int(raw) if raw.isdigit() else None
+    return None
+
+
+def _first_token_count(*candidates: Any) -> int | None:
+    for candidate in candidates:
+        count = _token_count(candidate)
+        if count is not None:
+            return count
+    return None
+
+
+def normalize_usage(raw_usage: Any) -> dict[str, int]:
+    """Normalize provider-specific usage into stable token fields.
+
+    Supports OpenAI (`prompt_tokens_details.cached_tokens`), DeepSeek
+    (`prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`), and Anthropic-style
+    aliases (`input_tokens`, `output_tokens`, `cache_read_input_tokens`,
+    `cache_creation_input_tokens`). Missing fields are omitted rather than
+    fabricated as zero.
+    """
+    if raw_usage is None:
+        return {}
+
+    prompt = _first_token_count(
+        _usage_field(raw_usage, "prompt_tokens"),
+        _usage_field(raw_usage, "input_tokens"),
+    )
+    completion = _first_token_count(
+        _usage_field(raw_usage, "completion_tokens"),
+        _usage_field(raw_usage, "output_tokens"),
+    )
+    total = _token_count(_usage_field(raw_usage, "total_tokens"))
+    if total is None and prompt is not None and completion is not None:
+        total = prompt + completion
+
+    prompt_details = _usage_field(raw_usage, "prompt_tokens_details")
+    input_details = _usage_field(raw_usage, "input_tokens_details")
+
+    cache_hit = _first_token_count(
+        _usage_field(raw_usage, "prompt_cache_hit_tokens"),
+        _usage_field(raw_usage, "cache_read_input_tokens"),
+        _usage_field(raw_usage, "cache_hit_tokens"),
+        _usage_field(raw_usage, "input_cache_hit_tokens"),
+        _usage_field(prompt_details, "cached_tokens"),
+        _usage_field(input_details, "cached_tokens"),
+        _usage_field(prompt_details, "cache_read_tokens"),
+        _usage_field(raw_usage, "cached_tokens"),
+    )
+    cache_miss = _first_token_count(
+        _usage_field(raw_usage, "prompt_cache_miss_tokens"),
+        _usage_field(raw_usage, "cache_miss_tokens"),
+        _usage_field(raw_usage, "input_cache_miss_tokens"),
+        _usage_field(prompt_details, "cache_miss_tokens"),
+        _usage_field(input_details, "cache_miss_tokens"),
+    )
+    # OpenAI reports only the cached portion; input - hit is the uncached miss.
+    if cache_miss is None and prompt is not None and cache_hit is not None and prompt >= cache_hit:
+        cache_miss = prompt - cache_hit
+    # Providers that report cache writes explicitly but no miss counter.
+    if cache_miss is None:
+        cache_miss = _first_token_count(
+            _usage_field(raw_usage, "cache_creation_input_tokens"),
+            _usage_field(prompt_details, "cache_creation_tokens"),
+            _usage_field(prompt_details, "cache_write_tokens"),
+            _usage_field(input_details, "cache_creation_tokens"),
+            _usage_field(raw_usage, "cache_write_tokens"),
+        )
+
+    usage: dict[str, int] = {}
+    if prompt is not None:
+        usage["prompt_tokens"] = prompt
+    if completion is not None:
+        usage["completion_tokens"] = completion
+    if total is not None:
+        usage["total_tokens"] = total
+    if cache_hit is not None:
+        usage["cache_hit_tokens"] = cache_hit
+    if cache_miss is not None:
+        usage["cache_miss_tokens"] = cache_miss
+    return usage
+
+
+def _extract_usage_from_chunk(chunk: Any) -> Any:
+    return _usage_field(chunk, "usage")
+
+
+def _should_retry_without_stream_options(exc: Exception) -> bool:
+    """Detect providers that reject `stream_options` (often as a bare 400/422)."""
+    message = str(exc).lower()
+    if "stream_options" in message or "include_usage" in message:
+        return True
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        response = getattr(exc, "response", None)
+        status = getattr(response, "status_code", None)
+    return status in (400, 422)
+
+
+async def _close_stream_quietly(stream_resp: Any) -> None:
+    if stream_resp is None:
+        return
+    for attr in ("aclose", "close"):
+        closer = getattr(stream_resp, attr, None)
+        if closer is None:
+            continue
+        try:
+            result = closer()
+            if hasattr(result, "__await__"):
+                await result
+        except Exception:
+            pass
+        return
+
+
+async def _stream_chat_completion(
+    client: AsyncOpenAI,
+    request_kwargs: dict[str, Any],
+) -> AsyncIterator[Any]:
+    """Stream a chat completion, requesting usage and falling back once if unsupported.
+
+    Some OpenAI-compatible providers reject `stream_options`; retrying only happens
+    when the failed attempt produced no chunks, so emitted deltas cannot duplicate.
+    """
+    for attempt in range(2):
+        kwargs = dict(request_kwargs)
+        if attempt == 0:
+            kwargs["stream_options"] = {"include_usage": True}
+        produced_chunk = False
+        stream_resp: Any = None
+        try:
+            stream_resp = await client.chat.completions.create(**kwargs)
+            async for chunk in stream_resp:
+                produced_chunk = True
+                yield chunk
+            return
+        except Exception as exc:
+            if attempt == 0 and not produced_chunk and _should_retry_without_stream_options(exc):
+                await _close_stream_quietly(stream_resp)
+                continue
+            raise
+
+
 async def run_agent_turn_stream(
     db: HeronDB,
     session_id: str,
@@ -251,16 +419,23 @@ async def run_agent_turn_stream(
         content_acc = ""
         reasoning_acc = ""
         tc_builders: dict[int, dict[str, Any]] = {}
+        usage_acc: dict[str, int] = {}
         in_think = False
+        request_kwargs = {
+            "model": profile["model"],
+            "messages": outbound_messages,
+            "tools": tools,
+            "stream": True,
+        }
 
         try:
-            stream_resp = await client.chat.completions.create(
-                model=profile["model"],
-                messages=outbound_messages,
-                tools=tools,
-                stream=True,
-            )
-            async for chunk in stream_resp:
+            async for chunk in _stream_chat_completion(client, request_kwargs):
+                chunk_usage = _extract_usage_from_chunk(chunk)
+                if chunk_usage is not None:
+                    normalized_usage = normalize_usage(chunk_usage)
+                    if normalized_usage:
+                        usage_acc.update(normalized_usage)
+
                 choices = getattr(chunk, "choices", None) or []
                 if not choices:
                     continue
@@ -327,6 +502,7 @@ async def run_agent_turn_stream(
                 reasoning=reasoning_acc,
                 status="error",
                 error=err_str,
+                usage=usage_acc or None,
             )
             yield {"type": "error", "message_id": msg_id, "error": err_str}
             return
@@ -356,7 +532,10 @@ async def run_agent_turn_stream(
             reasoning=reasoning_acc,
             tool_calls=parsed_tool_calls,
             status="done",
+            usage=usage_acc or None,
         )
+        if usage_acc:
+            yield {"type": "usage", "message_id": msg_id, "usage": dict(usage_acc)}
 
         if not parsed_tool_calls:
             break

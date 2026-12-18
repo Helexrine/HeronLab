@@ -233,6 +233,7 @@ const AppContent: React.FC<{
           }
           onSelectTab={setActiveTab}
           onSwitchToLeft={toggleNavLayout}
+          onReorderTabs={handleReorderTabs}
           renderIcon={renderTabIcon}
         />
       )}

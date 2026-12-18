@@ -23,6 +23,8 @@ type DropTarget =
   | { kind: "item"; id: string }
   | { kind: "ungrouped" };
 
+const COLLAPSED_SIDEBAR_WIDTH = 48;
+
 const NewFolderIcon: React.FC = () => (
   <svg
     width="15"
@@ -83,6 +85,19 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
   useEffect(() => {
     if (!collapsed || !config) setHovered(false);
   }, [collapsed, config]);
+
+  // Switching views hides one subtree (inert + visibility), so release focus
+  // instead of keeping it trapped inside the invisible view.
+  useEffect(() => {
+    const active = document.activeElement;
+    const sidebar = sidebarRef.current;
+    if (!(active instanceof HTMLElement) || !sidebar?.contains(active)) return;
+    const hiddenClass = effectiveCollapsed
+      ? ".dir-sidebar-view--expanded"
+      : ".dir-sidebar-view--collapsed";
+    const hiddenView = sidebar.querySelector(hiddenClass);
+    if (hiddenView?.contains(active)) active.blur();
+  }, [effectiveCollapsed]);
 
   useEffect(() => {
     if (!sortMenuOpen) return;
@@ -489,94 +504,99 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     );
   };
 
-  if (effectiveCollapsed) {
-    return (
-      <aside
-        className="dir-sidebar is-collapsed"
-        onMouseEnter={() => {
-          if (hoverEnabled) setHovered(true);
-        }}
-        onMouseLeave={() => setHovered(false)}
-      >
-        <button
-          type="button"
-          className="dir-collapse-btn"
-          title={t("dir.expand")}
-          aria-label={t("dir.expand")}
-          aria-expanded={false}
-          onClick={onToggleCollapsed}
-        >
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-            <polygon points="7,4 18,12 7,20" />
-          </svg>
-        </button>
-
-        <div className="dir-collapsed-list">
-          {sortedFolders.map((folder) => {
-            const children = itemsByFolder.map.get(folder.id) || [];
-            const hasActiveChild = children.some(
-              (it) => it.id === config.activeId
-            );
-            const squareActive = folder.collapsed && hasActiveChild;
-
-            return (
-              <React.Fragment key={folder.id}>
-                <button
-                  type="button"
-                  className={`dir-shape-square ${
-                    squareActive ? "is-active" : ""
-                  }`}
-                  title={folder.name}
-                  aria-label={folder.name}
-                  aria-expanded={!folder.collapsed}
-                  onClick={() => handleToggleFolderCollapse(folder)}
-                />
-                {!folder.collapsed &&
-                  children.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className={`dir-shape-circle ${
-                        item.id === config.activeId ? "is-active" : ""
-                      }`}
-                      title={item.title}
-                      aria-label={item.title}
-                      onClick={() => config.onSelect(item.id)}
-                    />
-                  ))}
-              </React.Fragment>
-            );
-          })}
-
-          {itemsByFolder.ungrouped.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`dir-shape-circle ${
-                item.id === config.activeId ? "is-active" : ""
-              }`}
-              title={item.title}
-              aria-label={item.title}
-              onClick={() => config.onSelect(item.id)}
-            />
-          ))}
-        </div>
-      </aside>
-    );
-  }
+  const sidebarClassName = `dir-sidebar ${
+    effectiveCollapsed ? "is-collapsed" : "is-expanded"
+  } ${draggingSplit ? "is-resizing" : ""}`.trim();
 
   return (
     <>
       <aside
-        className="dir-sidebar is-expanded"
+        className={sidebarClassName}
         ref={sidebarRef}
-        style={{ width }}
+        style={{ width: effectiveCollapsed ? COLLAPSED_SIDEBAR_WIDTH : width }}
         onMouseEnter={() => {
           if (hoverEnabled) setHovered(true);
         }}
         onMouseLeave={() => setHovered(false)}
       >
-        <div className="panel dir-panel">
+        {/* Both layouts remain mounted under the same aside so the width
+            transition cross-fades content instead of swapping DOM trees. The
+            inactive view is inert, visibility-hidden and not hit-testable. */}
+        <div
+          className="dir-sidebar-view dir-sidebar-view--collapsed"
+          aria-hidden={!effectiveCollapsed}
+          inert={!effectiveCollapsed}
+        >
+          <button
+            type="button"
+            className="dir-collapse-btn"
+            title={t("dir.expand")}
+            aria-label={t("dir.expand")}
+            aria-expanded={false}
+            onClick={onToggleCollapsed}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <polygon points="7,4 18,12 7,20" />
+            </svg>
+          </button>
+
+          <div className="dir-collapsed-list">
+            {sortedFolders.map((folder) => {
+              const children = itemsByFolder.map.get(folder.id) || [];
+              const hasActiveChild = children.some(
+                (it) => it.id === config.activeId
+              );
+              const squareActive = folder.collapsed && hasActiveChild;
+
+              return (
+                <React.Fragment key={folder.id}>
+                  <button
+                    type="button"
+                    className={`dir-shape-square ${
+                      squareActive ? "is-active" : ""
+                    }`}
+                    title={folder.name}
+                    aria-label={folder.name}
+                    aria-expanded={!folder.collapsed}
+                    onClick={() => handleToggleFolderCollapse(folder)}
+                  />
+                  {!folder.collapsed &&
+                    children.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`dir-shape-circle ${
+                          item.id === config.activeId ? "is-active" : ""
+                        }`}
+                        title={item.title}
+                        aria-label={item.title}
+                        onClick={() => config.onSelect(item.id)}
+                      />
+                    ))}
+                </React.Fragment>
+              );
+            })}
+
+            {itemsByFolder.ungrouped.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`dir-shape-circle ${
+                  item.id === config.activeId ? "is-active" : ""
+                }`}
+                title={item.title}
+                aria-label={item.title}
+                onClick={() => config.onSelect(item.id)}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div
+          className="panel dir-panel dir-sidebar-view dir-sidebar-view--expanded"
+          aria-hidden={effectiveCollapsed}
+          inert={effectiveCollapsed}
+        >
           <div className="panel-header-bar dir-header">
             <div className="dir-header-left">
               <button
@@ -850,14 +870,16 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
         </div>
       </aside>
 
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        className={`split-resizer dir-sidebar-resizer ${
-          draggingSplit ? "is-dragging" : ""
-        }`}
-        onMouseDown={startResize}
-      />
+      {!effectiveCollapsed && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          className={`split-resizer dir-sidebar-resizer ${
+            draggingSplit ? "is-dragging" : ""
+          }`}
+          onMouseDown={startResize}
+        />
+      )}
 
       {dragPayload &&
         ghostPos &&

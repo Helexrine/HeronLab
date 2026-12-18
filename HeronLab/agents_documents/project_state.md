@@ -9,10 +9,10 @@
 
 | 域 / 模块 | 当前状态（一句话客观描述） | 文档入口 |
 | --- | --- | --- |
-| `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽、SnapBoard 分栏、AgentDock 流式 Harness、OCR/LLM 池与存储迁移均已实现并随 v0.6.7 发布；已完成左侧功能栏长按拖拽排序、Markdown 预览工具条重构、LLM 输入区重构及全局 UI 基础控件统一。pending条目：(6) | `project_architecture.md` |
+| `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽与展开/收起过渡、顶部标签长按排序、SnapBoard 分栏、AgentDock 流式 Harness（Token 用量真实采集并随消息持久化）、OCR/LLM 池与存储迁移均已实现，基础版本已随 v0.6.7 发布；本轮统一了工作区表单对齐与折叠三角悬停。pending条目：(0) | `project_architecture.md` |
 | `textbook`（教材解构） | 已实现工作区创建、考纲绑定、PDF/本地教材导入与 TOC 切分、按章子 Agent 精炼（预设开关生效、公式表格无反引号、旧版本自动归档与多版本弹窗预览）、渐进式考纲映射与 Obsidian `output/` 发布，接入 DirectorySidebar（禁用悬停展开）、SnapBoard 与 AgentDock。pending条目：(0) | `modules/textbook/README.md` |
-| `syllabus`（考纲库与解析） | 已实现独立考纲库导入、OCR 数字化、TOC 切分与考点提取、Markdown 预览、手工编辑与跨教材覆盖率查看（默认跨书覆盖页且目录名按考纲名称命名）；后端路由目前仍寄宿于 `backend/modules/textbook/router.py`。pending条目：(1) | `modules/syllabus/README.md` |
-| `sessions`（会话管理） | 已实现跨工作区会话树浏览、归档筛选、会话新建/重命名/归档/删除、单行可展开会话卡片条、独立滚动条流式对话与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑，切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(2) | `modules/sessions/README.md` |
+| `syllabus`（考纲库与解析） | 已实现独立考纲库导入、OCR 数字化、TOC 切分与考点提取、Markdown 预览、手工编辑与跨教材覆盖率查看（默认跨书覆盖页且目录名按考纲名称命名，覆盖条按已精炼/目录级着色）；页码表、考点编辑表与跨书覆盖表支持折叠；后端路由目前仍寄宿于 `backend/modules/textbook/router.py`。pending条目：(0) | `modules/syllabus/README.md` |
+| `sessions`（会话管理） | 已实现跨工作区会话树浏览、归档筛选、会话新建/重命名/归档/删除、统一尺寸的可展开会话卡片条（新建首格、收起态滚轮横向浏览）、独立滚动条流式对话与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑，切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(1) | `modules/sessions/README.md` |
 | `past_papers` / `video_notes` / `knowledge_hub` | 仅在 `backend/core/config.py` 与 `db.py` 中预留了工作区目录骨架及 `question_items` / `vault_documents` 表，尚未开始业务代码开发。 | — |
 
 ## 当前主线任务（Active Workstreams）
@@ -22,12 +22,7 @@
 
 ## Pending（框架与公共 UI）
 
-1. **工作区表单控件与同行按钮对齐**：修复 `form-row-aligned` 在普通、紧凑和换行布局下的垂直对齐，按钮以相邻输入框/下拉框的控件本体（而非字段标签行顶）为基准。覆盖考纲“考点清洗与提取”的模型选择/提取按钮与教材“精炼所选章节”的反馈输入/按钮，并排查同类表单行；修复后把“带标签控件与同行按钮须对齐控件本体、窄屏换行时保持成组”写入 `ui_design.md`。
-2. **折叠三角按钮视觉统一**：工作区左栏三角按钮悬停/按下时不再出现方形投影与位移，仅保留填充色变化；顶部标签模式的展开三角改为与左侧功能栏同规格；其右边缘与折叠态工作区左栏右边缘对齐。按 `ui_design.md` 同步检查目录文件夹、层级树、折叠标题等同类三角按钮。
-3. **工作区左栏展开/收起动画**：目录侧栏在点击锁定展开/收起与悬停临时展开/移出收起时使用宽度与内容过渡，保持现有交互和宽度记忆；不能瞬切。
-4. **顶部标签模式长按拖拽排序**：与左侧功能栏一致，顶部标签支持长按拖拽调整模块顺序；顺序持久化并与左侧模式共用；区分点击、横向滚动和排序手势，避免误触。
-5. **大模型对话 Token 用量真实数据**：替换对话栏中的 `--` 占位。后端从模型流式响应采集本轮用量（缓存命中、缓存未命中写入、输出 Token），随助手消息持久化并通过 SSE 提供给前端；前端按一次用户提问的完整助手回合（含工具调用多步模型调用）汇总，显示总量、明细与缓存命中率；无 usage、旧消息或字段缺失显示“—”。
-6. **跨书覆盖进度条分级着色**：进度条按已精炼（绿）、目录级覆盖（黄）、未覆盖（底色）分段；用统计文字或图例标明目录级数量，并让考纲模块与教材模块考纲库弹窗两处跨书覆盖视图保持一致。
+（当前无待办）
 
 ## 跨模块已知坑点与技术债（Gotchas & Tech Debt）
 

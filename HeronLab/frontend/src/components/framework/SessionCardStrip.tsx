@@ -31,6 +31,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   const [editingId, setEditingId] = useState<string>("");
   const [draftTitle, setDraftTitle] = useState<string>("");
   const [gridExpanded, setGridExpanded] = useState<boolean>(false);
+  const stripRef = React.useRef<HTMLDivElement | null>(null);
 
   const latestLiveTrace = React.useMemo(() => {
     if (!liveTraces.length) return null;
@@ -55,16 +56,48 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
     setDraftTitle("");
   };
 
-  const isCollapsibleRow = collapsible && layout === "grid" && !gridExpanded;
+  const isGridLayout = layout === "grid";
+  const isCollapsibleRow = collapsible && isGridLayout && !gridExpanded;
+
+  React.useEffect(() => {
+    if (!isCollapsibleRow) return;
+    const strip = stripRef.current;
+    if (!strip) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (strip.scrollWidth <= strip.clientWidth) return;
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      strip.scrollLeft += e.deltaY;
+    };
+
+    strip.addEventListener("wheel", handleWheel, { passive: false });
+    return () => strip.removeEventListener("wheel", handleWheel);
+  }, [isCollapsibleRow]);
+
+  const newSessionCard = onCreateSession ? (
+    <button
+      type="button"
+      className="session-card session-card--new"
+      onClick={onCreateSession}
+      title={t("agent.newSession")}
+      aria-label={t("agent.newSession")}
+    >
+      <span className="session-card-new-plus">+</span>
+    </button>
+  ) : null;
 
   const stripBody = (
     <div
+      ref={stripRef}
       className={`session-card-strip session-card-strip--${
         isCollapsibleRow ? "single-row" : layout
       }`}
       role="listbox"
       aria-label={t("sessions.title")}
     >
+      {isGridLayout && newSessionCard}
+
       {latestLiveTrace && (
         <div
           role="option"
@@ -192,17 +225,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
         );
       })}
 
-      {onCreateSession && !isCollapsibleRow && (
-        <button
-          type="button"
-          className="session-card session-card--new"
-          onClick={onCreateSession}
-          title={t("agent.newSession")}
-          aria-label={t("agent.newSession")}
-        >
-          <span className="session-card-new-plus">+</span>
-        </button>
-      )}
+      {!isGridLayout && newSessionCard}
     </div>
   );
 
@@ -212,20 +235,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
 
   return (
     <div className="session-card-strip-wrap">
-      <div className="session-card-strip-bar">
-        {stripBody}
-        {onCreateSession && isCollapsibleRow && (
-          <button
-            type="button"
-            className="session-card session-card--new session-card--new-pinned"
-            onClick={onCreateSession}
-            title={t("agent.newSession")}
-            aria-label={t("agent.newSession")}
-          >
-            <span className="session-card-new-plus">+</span>
-          </button>
-        )}
-      </div>
+      <div className="session-card-strip-bar">{stripBody}</div>
       <button
         type="button"
         className="session-strip-expand-bar"

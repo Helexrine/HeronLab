@@ -11,6 +11,7 @@ import {
   SyllabusSummary,
 } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { CoverageProgress } from "../../components/CoverageProgress";
 import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
 import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
@@ -28,6 +29,19 @@ const SYLLABUS_DEFAULT_ROWS: SnapRow[] = [
   { type: "full", id: "step2" },
   { type: "full", id: "results" },
 ];
+
+const CollapseHeading: React.FC<{
+  collapsed: boolean;
+  title: string;
+  onToggle: () => void;
+}> = ({ collapsed, title, onToggle }) => (
+  <button type="button" className="panel-collapse-heading" aria-expanded={!collapsed} onClick={onToggle}>
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+      {collapsed ? <polygon points="7,4 18,12 7,20" /> : <polygon points="4,7 20,7 12,18" />}
+    </svg>
+    <h3>{title}</h3>
+  </button>
+);
 
 export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   registerDirectory,
@@ -63,6 +77,11 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   // Step 2: TOC sections draft
   const [tocDraft, setTocDraft] = useState<SyllabusSection[]>([]);
+
+  // Collapsible tables (expanded by default)
+  const [tocTableCollapsed, setTocTableCollapsed] = useState(false);
+  const [pointsTableCollapsed, setPointsTableCollapsed] = useState(false);
+  const [coverageTableCollapsed, setCoverageTableCollapsed] = useState(false);
 
   // Result tabs & Markdown reader
   const [resultTab, setResultTab] = useState<ResultTab>("coverage");
@@ -241,7 +260,6 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const updatePoint = (idx: number, patch: Partial<SyllabusPoint>) =>
     setEditPoints((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
 
-  const covPct = coverage && coverage.total ? Math.round((coverage.covered / coverage.total) * 100) : 0;
   const statusLabel = (s: "refined" | "coarse" | "uncovered") =>
     s === "refined"
       ? t("textbook.library.refined")
@@ -430,8 +448,12 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         id: "step2",
         render: () => (
           <div className="panel">
-            <div className="panel-header-bar">
-              <h3>{t("syllabus.step2.title")}</h3>
+            <div className="panel-header-bar" style={{ marginBottom: tocTableCollapsed ? 0 : 12 }}>
+              <CollapseHeading
+                collapsed={tocTableCollapsed}
+                title={t("syllabus.step2.title")}
+                onToggle={() => setTocTableCollapsed((v) => !v)}
+              />
               <div className="action-bar-nowrap">
                 <button
                   type="button"
@@ -461,76 +483,78 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                 </button>
               </div>
             </div>
-            <table>
-              <thead>
-                <tr>
-                  <th style={{ width: 62 }}>{t("syllabus.step2.col.include")}</th>
-                  <th style={{ width: 62 }}>{t("syllabus.step2.col.no")}</th>
-                  <th>{t("syllabus.step2.col.title")}</th>
-                  <th style={{ width: 88 }}>{t("textbook.stepB2.col.start")}</th>
-                  <th style={{ width: 88 }}>{t("textbook.stepB2.col.end")}</th>
-                  <th style={{ width: 76 }}>{t("common.actions")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tocDraft.length === 0 ? (
+            {!tocTableCollapsed && (
+              <table>
+                <thead>
                   <tr>
-                    <td colSpan={6} className="muted">
-                      {t("syllabus.step2.empty")}
-                    </td>
+                    <th style={{ width: 62 }}>{t("syllabus.step2.col.include")}</th>
+                    <th style={{ width: 62 }}>{t("syllabus.step2.col.no")}</th>
+                    <th>{t("syllabus.step2.col.title")}</th>
+                    <th style={{ width: 88 }}>{t("textbook.stepB2.col.start")}</th>
+                    <th style={{ width: 88 }}>{t("textbook.stepB2.col.end")}</th>
+                    <th style={{ width: 76 }}>{t("common.actions")}</th>
                   </tr>
-                ) : (
-                  tocDraft.map((sec, idx) => (
-                    <tr key={idx}>
-                      <td style={{ textAlign: "center" }}>
-                        <input
-                          type="checkbox"
-                          checked={!!sec.is_exam_content}
-                          onChange={(e) => updateToc(idx, { is_exam_content: e.target.checked })}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={sec.section_no}
-                          onChange={(e) => updateToc(idx, { section_no: e.target.value })}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={sec.title}
-                          onChange={(e) => updateToc(idx, { title: e.target.value })}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          value={sec.start_page}
-                          onChange={(e) => updateToc(idx, { start_page: Number(e.target.value) })}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          value={sec.end_page}
-                          onChange={(e) => updateToc(idx, { end_page: Number(e.target.value) })}
-                        />
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="danger"
-                          onClick={() => setTocDraft(tocDraft.filter((_, i) => i !== idx))}
-                        >
-                          {t("common.remove")}
-                        </button>
+                </thead>
+                <tbody>
+                  {tocDraft.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="muted">
+                        {t("syllabus.step2.empty")}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    tocDraft.map((sec, idx) => (
+                      <tr key={idx}>
+                        <td style={{ textAlign: "center" }}>
+                          <input
+                            type="checkbox"
+                            checked={!!sec.is_exam_content}
+                            onChange={(e) => updateToc(idx, { is_exam_content: e.target.checked })}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={sec.section_no}
+                            onChange={(e) => updateToc(idx, { section_no: e.target.value })}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={sec.title}
+                            onChange={(e) => updateToc(idx, { title: e.target.value })}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            value={sec.start_page}
+                            onChange={(e) => updateToc(idx, { start_page: Number(e.target.value) })}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            value={sec.end_page}
+                            onChange={(e) => updateToc(idx, { end_page: Number(e.target.value) })}
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => setTocDraft(tocDraft.filter((_, i) => i !== idx))}
+                          >
+                            {t("common.remove")}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            )}
           </div>
         ),
       },
@@ -601,61 +625,71 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                     {t("textbook.library.saveBtn")}
                   </button>
                 </div>
-                <table>
-                  <thead>
-                    <tr>
-                      <th style={{ width: 90 }}>{t("textbook.library.col.code")}</th>
-                      <th>{t("textbook.library.col.title")}</th>
-                      <th>{t("textbook.library.col.desc")}</th>
-                      <th style={{ width: 80 }}>{t("common.actions")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {editPoints.map((p, idx) => (
-                      <tr key={idx}>
-                        <td>
-                          <input type="text" value={p.code} onChange={(e) => updatePoint(idx, { code: e.target.value })} />
-                        </td>
-                        <td>
-                          <input type="text" value={p.title} onChange={(e) => updatePoint(idx, { title: e.target.value })} />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            value={p.description || ""}
-                            onChange={(e) => updatePoint(idx, { description: e.target.value })}
-                          />
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="danger"
-                            onClick={() => setEditPoints(editPoints.filter((_, i) => i !== idx))}
-                          >
-                            {t("common.remove")}
-                          </button>
-                        </td>
+                <div className="panel-header-bar" style={{ marginBottom: pointsTableCollapsed ? 0 : 12 }}>
+                  <CollapseHeading
+                    collapsed={pointsTableCollapsed}
+                    title={t("textbook.library.tab.points")}
+                    onToggle={() => setPointsTableCollapsed((v) => !v)}
+                  />
+                </div>
+                {!pointsTableCollapsed && (
+                  <table>
+                    <thead>
+                      <tr>
+                        <th style={{ width: 90 }}>{t("textbook.library.col.code")}</th>
+                        <th>{t("textbook.library.col.title")}</th>
+                        <th>{t("textbook.library.col.desc")}</th>
+                        <th style={{ width: 80 }}>{t("common.actions")}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {editPoints.map((p, idx) => (
+                        <tr key={idx}>
+                          <td>
+                            <input
+                              type="text"
+                              value={p.code}
+                              onChange={(e) => updatePoint(idx, { code: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              value={p.title}
+                              onChange={(e) => updatePoint(idx, { title: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              value={p.description || ""}
+                              onChange={(e) => updatePoint(idx, { description: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="danger"
+                              onClick={() => setEditPoints(editPoints.filter((_, i) => i !== idx))}
+                            >
+                              {t("common.remove")}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </>
             )}
 
             {resultTab === "coverage" && coverage && (
               <>
-                <div className="row" style={{ marginBottom: 8 }}>
-                  <strong>
-                    {t("textbook.library.covered")} {coverage.covered}/{coverage.total} ({covPct}%)
-                  </strong>
-                  <span className="muted">
-                    {t("textbook.library.refined")} {coverage.refined} · {t("textbook.library.uncovered")}{" "}
-                    {coverage.uncovered}
-                  </span>
-                </div>
-                <div className="progress-track progress-done">
-                  <div className="progress-fill" style={{ width: `${covPct}%` }} />
-                </div>
+                <CoverageProgress
+                  total={coverage.total}
+                  covered={coverage.covered}
+                  refined={coverage.refined}
+                />
                 <div className="row" style={{ margin: "10px 0" }}>
                   <span className="muted">{t("textbook.library.books")}:</span>
                   {coverage.books.length === 0 ? (
@@ -668,41 +702,50 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                     ))
                   )}
                 </div>
-                <table>
-                  <thead>
-                    <tr>
-                      <th style={{ width: 70 }}>{t("textbook.library.col.code")}</th>
-                      <th>{t("textbook.library.col.title")}</th>
-                      <th style={{ width: 90 }}>{t("textbook.library.col.status")}</th>
-                      <th>{t("textbook.library.col.books")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {coverage.points.map((p) => (
-                      <tr key={p.code}>
-                        <td>{p.code}</td>
-                        <td>{p.title}</td>
-                        <td>
-                          <span
-                            className={`badge ${
-                              p.status === "refined" ? "done" : p.status === "coarse" ? "running" : ""
-                            }`}
-                          >
-                            {statusLabel(p.status)}
-                          </span>
-                        </td>
-                        <td className="muted">
-                          {p.covered_by
-                            .map(
-                              (h) =>
-                                `${h.book_title} (Ch ${h.chapters.join(", ")}${h.kp_count ? ` · ${h.kp_count} KP` : ""})`
-                            )
-                            .join(" ; ") || "-"}
-                        </td>
+                <div className="panel-header-bar" style={{ marginBottom: coverageTableCollapsed ? 0 : 12 }}>
+                  <CollapseHeading
+                    collapsed={coverageTableCollapsed}
+                    title={t("textbook.library.tab.coverage")}
+                    onToggle={() => setCoverageTableCollapsed((v) => !v)}
+                  />
+                </div>
+                {!coverageTableCollapsed && (
+                  <table>
+                    <thead>
+                      <tr>
+                        <th style={{ width: 70 }}>{t("textbook.library.col.code")}</th>
+                        <th>{t("textbook.library.col.title")}</th>
+                        <th style={{ width: 90 }}>{t("textbook.library.col.status")}</th>
+                        <th>{t("textbook.library.col.books")}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {coverage.points.map((p) => (
+                        <tr key={p.code}>
+                          <td>{p.code}</td>
+                          <td>{p.title}</td>
+                          <td>
+                            <span
+                              className={`badge ${
+                                p.status === "refined" ? "done" : p.status === "coarse" ? "running" : ""
+                              }`}
+                            >
+                              {statusLabel(p.status)}
+                            </span>
+                          </td>
+                          <td className="muted">
+                            {p.covered_by
+                              .map(
+                                (h) =>
+                                  `${h.book_title} (Ch ${h.chapters.join(", ")}${h.kp_count ? ` · ${h.kp_count} KP` : ""})`
+                              )
+                              .join(" ; ") || "-"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </>
             )}
           </div>
@@ -728,7 +771,9 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     editSubject,
     editPoints,
     coverage,
-    covPct,
+    tocTableCollapsed,
+    pointsTableCollapsed,
+    coverageTableCollapsed,
     t,
   ]);
 

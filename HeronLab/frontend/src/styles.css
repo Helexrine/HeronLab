@@ -1045,6 +1045,57 @@ button:active:not(:disabled) {
   box-shadow: 1px 1px 0px var(--color-shadow);
 }
 
+/* Collapse triangles and caret controls are bare icon buttons. The global
+   button hover/active lift above has higher specificity than their component
+   `:hover` rules, so it would otherwise add a square offset shadow and
+   translation. Keep these icon controls flat and let their own rules change
+   only the glyph fill/color. */
+button.dir-collapse-btn:hover:not(:disabled),
+button.dir-folder-toggle:hover:not(:disabled),
+button.sessions-tree-caret:hover:not(:disabled),
+button.md-collapse-caret-btn:hover:not(:disabled),
+button.panel-collapse-heading:hover:not(:disabled),
+button.top-module-bar-toggle:hover:not(:disabled),
+button.left-rail-pin-btn:hover:not(:disabled),
+button.agent-dock-collapsed-handle:hover:not(:disabled),
+button.agent-dock-collapse-btn:hover:not(:disabled),
+button.chat-reasoning-toggle:hover:not(:disabled),
+button.chat-tool-header:hover:not(:disabled),
+button.snap-drag-triangle:hover:not(:disabled),
+button.dir-shape-square:hover:not(:disabled),
+button.dir-shape-circle:hover:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+button.dir-collapse-btn:active:not(:disabled),
+button.dir-folder-toggle:active:not(:disabled),
+button.sessions-tree-caret:active:not(:disabled),
+button.md-collapse-caret-btn:active:not(:disabled),
+button.panel-collapse-heading:active:not(:disabled),
+button.top-module-bar-toggle:active:not(:disabled),
+button.left-rail-pin-btn:active:not(:disabled),
+button.agent-dock-collapsed-handle:active:not(:disabled),
+button.agent-dock-collapse-btn:active:not(:disabled),
+button.chat-reasoning-toggle:active:not(:disabled),
+button.chat-tool-header:active:not(:disabled),
+button.snap-drag-triangle:active:not(:disabled),
+button.dir-shape-square:active:not(:disabled),
+button.dir-shape-circle:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+/* Collapsed directory rail: the expand triangle keeps its header surface and
+   changes only its fill on hover. The selector must beat the collapsed-rail
+   button color rule declared later in this file. */
+.dir-sidebar.is-collapsed .dir-collapse-btn:hover:not(:disabled) {
+  background: var(--bg-surface-alt);
+  color: var(--color-accent);
+  transform: none;
+  box-shadow: none;
+}
+
 button.primary {
   background: var(--color-accent);
   color: var(--text-on-accent);
@@ -2018,9 +2069,11 @@ tbody tr:hover {
 }
 
 .top-module-bar-toggle {
-  border-right: 2px solid var(--color-border);
+  width: 48px;
+  border-right: var(--border-width-strong) solid var(--color-border);
   color: var(--color-accent);
   font-size: 14px;
+  transition: color 0.12s ease;
 }
 
 .top-module-bar-switch {
@@ -2030,14 +2083,18 @@ tbody tr:hover {
 
 .top-module-bar-toggle:hover,
 .top-module-bar-switch:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--text-on-canvas);
   transform: none;
   box-shadow: none;
 }
 
 .top-module-bar-toggle:hover {
-  color: var(--color-accent);
+  background: transparent;
+  color: #f4d03f;
+}
+
+.top-module-bar-switch:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-on-canvas);
 }
 
 .top-module-bar-track {
@@ -2050,6 +2107,7 @@ tbody tr:hover {
   overflow-x: auto;
   scrollbar-width: none;
   cursor: grab;
+  user-select: none;
 }
 
 .top-module-bar-track::-webkit-scrollbar {
@@ -2057,6 +2115,14 @@ tbody tr:hover {
 }
 
 .top-module-bar-track.is-dragging {
+  cursor: grabbing;
+}
+
+.top-module-bar-track.is-reordering {
+  cursor: grabbing;
+}
+
+.top-module-bar-track.is-reordering .top-module-bar-tab {
   cursor: grabbing;
 }
 
@@ -2091,6 +2157,15 @@ tbody tr:hover {
   color: var(--text-on-canvas);
   transform: none;
   box-shadow: none;
+}
+
+.top-module-bar-tab.is-dragging {
+  opacity: 0.45;
+}
+
+.top-module-bar-tab.is-drag-over {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
 }
 
 .top-module-bar-tab.active {
@@ -2668,6 +2743,10 @@ tbody tr:hover {
    DirectorySidebar (Collapsible, Folder Tree & Drag-Reorder)
    ============================================================================ */
 .dir-sidebar {
+  --dir-collapsed-width: 48px;
+  --dir-collapsed-content-width: calc(
+    var(--dir-collapsed-width) - var(--border-width-strong)
+  );
   position: relative;
   height: 100%;
   flex: 0 1 auto;
@@ -2679,13 +2758,58 @@ tbody tr:hover {
   border-right: var(--border-width-strong) solid var(--color-border);
   z-index: 30;
   overflow: hidden;
+  transition: width 0.22s ease, min-width 0.22s ease;
 }
 
 .dir-sidebar.is-collapsed {
-  flex: 0 0 48px;
-  min-width: 48px;
-  width: 48px;
+  min-width: var(--dir-collapsed-width);
+  width: var(--dir-collapsed-width);
+}
+
+.dir-sidebar.is-resizing {
+  transition: none;
+}
+
+/* Both layouts stay mounted under the same aside so the width animation can
+   cross-fade its content. The inactive view is inert, visibility-hidden and
+   removed from pointer hit-testing. */
+.dir-sidebar-view {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  transition: opacity 0.18s ease, visibility 0.18s ease;
+}
+
+.dir-sidebar-view--collapsed {
+  width: var(--dir-collapsed-content-width);
+  display: flex;
+  flex-direction: column;
   align-items: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.dir-sidebar.is-collapsed .dir-sidebar-view--collapsed {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.dir-sidebar-view--expanded {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.dir-sidebar.is-expanded .dir-sidebar-view--expanded {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .dir-sidebar.is-collapsed .dir-collapse-btn {
@@ -4260,15 +4384,6 @@ tbody tr:hover {
   background: transparent;
 }
 
-.session-card-strip--single-row .session-card {
-  flex: 0 0 156px;
-}
-
-.session-card--new-pinned {
-  flex: 0 0 42px;
-  min-width: 42px;
-}
-
 .session-strip-expand-bar {
   display: flex;
   align-items: center;
@@ -4501,9 +4616,12 @@ tbody tr:hover {
   justify-content: flex-end;
 }
 
+/* Buttons in a form row align with the control body (bottom edge) of the
+   adjacent labeled field in normal, compact and wrapped layouts. `stretch`
+   pushed fixed-height buttons to the top of the whole label+control field. */
 .container--workspace .form-row-aligned {
   flex-wrap: wrap;
-  align-items: stretch;
+  align-items: flex-end;
 }
 
 .harness-controls-row {

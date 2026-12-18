@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, SyllabusCoverage, SyllabusDetail, SyllabusPoint, SyllabusSummary } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { CoverageProgress } from "../../components/CoverageProgress";
 import { useI18n } from "../../i18n";
 
 interface Props {
@@ -92,7 +93,6 @@ export const SyllabusLibraryModal: React.FC<Props> = ({ open, onClose, onChanged
     onChanged?.();
   };
 
-  const pct = coverage && coverage.total ? Math.round((coverage.covered / coverage.total) * 100) : 0;
   const statusLabel = (s: "refined" | "coarse" | "uncovered") =>
     s === "refined"
       ? t("textbook.library.refined")
@@ -167,18 +167,11 @@ export const SyllabusLibraryModal: React.FC<Props> = ({ open, onClose, onChanged
 
                     {tab === "coverage" && (
                       <>
-                        <div className="row" style={{ marginBottom: 8 }}>
-                          <strong>
-                            {t("textbook.library.covered")} {coverage.covered}/{coverage.total} ({pct}%)
-                          </strong>
-                          <span className="muted">
-                            {t("textbook.library.refined")} {coverage.refined} · {t("textbook.library.uncovered")}{" "}
-                            {coverage.uncovered}
-                          </span>
-                        </div>
-                        <div className="progress-track progress-done">
-                          <div className="progress-fill" style={{ width: `${pct}%` }} />
-                        </div>
+                        <CoverageProgress
+                          total={coverage.total}
+                          covered={coverage.covered}
+                          refined={coverage.refined}
+                        />
                         <div className="row" style={{ margin: "10px 0" }}>
                           <span className="muted">{t("textbook.library.books")}:</span>
                           {coverage.books.length === 0 ? (

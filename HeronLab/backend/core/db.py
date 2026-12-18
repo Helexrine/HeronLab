@@ -174,6 +174,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     tool_name TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'done',
     error TEXT NOT NULL DEFAULT '',
+    usage_json TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 """
@@ -198,6 +199,13 @@ class HeronDB:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN folder_id TEXT NOT NULL DEFAULT ''")
                 if "sort_order" not in cols:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+            msg_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()
+            }
+            if "usage_json" not in msg_cols:
+                conn.execute(
+                    "ALTER TABLE chat_messages ADD COLUMN usage_json TEXT NOT NULL DEFAULT ''"
+                )
             now = utc_now()
             defaults = {
                 "data_root": str(self._data_root),
@@ -835,6 +843,16 @@ class HeronDB:
             item["tool_calls"] = json.loads(raw_tc or "[]")
         except json.JSONDecodeError:
             item["tool_calls"] = []
+        raw_usage = item.pop("usage_json", "")
+        usage: Any = None
+        if raw_usage:
+            try:
+                parsed_usage = json.loads(raw_usage)
+            except (json.JSONDecodeError, TypeError):
+                parsed_usage = None
+            if isinstance(parsed_usage, dict) and parsed_usage:
+                usage = parsed_usage
+        item["usage"] = usage
         return item
 
     def list_chat_sessions(
@@ -965,14 +983,15 @@ class HeronDB:
         tool_name: str = "",
         status: str = "done",
         error: str = "",
+        usage: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         mid = f"msg-{uuid.uuid4().hex[:10]}"
         now = utc_now()
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT INTO chat_messages (id, session_id, role, content, reasoning, tool_calls_json, tool_call_id, tool_name, status, error, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO chat_messages (id, session_id, role, content, reasoning, tool_calls_json, tool_call_id, tool_name, status, error, usage_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     mid,
@@ -985,6 +1004,7 @@ class HeronDB:
                     tool_name,
                     status,
                     error,
+                    json.dumps(usage, ensure_ascii=False) if usage else "",
                     now,
                 ),
             )
@@ -1002,6 +1022,7 @@ class HeronDB:
         tool_calls: list[dict[str, Any]] | None = None,
         status: str | None = None,
         error: str | None = None,
+        usage: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         existing = self.get_chat_message(message_id)
         if not existing:
@@ -1011,11 +1032,12 @@ class HeronDB:
         new_tc = tool_calls if tool_calls is not None else existing["tool_calls"]
         new_status = status if status is not None else existing["status"]
         new_error = error if error is not None else existing["error"]
+        new_usage = usage if usage is not None else existing.get("usage")
         with self.connect() as conn:
             conn.execute(
                 """
                 UPDATE chat_messages
-                SET content=?, reasoning=?, tool_calls_json=?, status=?, error=?
+                SET content=?, reasoning=?, tool_calls_json=?, status=?, error=?, usage_json=?
                 WHERE id=?
                 """,
                 (
@@ -1024,6 +1046,7 @@ class HeronDB:
                     json.dumps(new_tc, ensure_ascii=False),
                     new_status,
                     new_error,
+                    json.dumps(new_usage, ensure_ascii=False) if new_usage else "",
                     message_id,
                 ),
             )
