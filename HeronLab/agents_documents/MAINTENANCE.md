@@ -34,6 +34,11 @@
 
 发版、Changelog 归档、打包与 GitHub Release 的统一流程见 `RELEASE.md`；其中 `changelog/UNRELEASED.md` 的归档由 `scripts/release_changelog.py <version>` 自动完成，属于发版必经步骤。
 
+### 2.3 人工核验交付门禁
+
+- 即使不发布版本，只要涉及代码或运行时行为改动，交付人工核验前也必须按 `RELEASE.md` 第 4 节完成桌面打包；纯文档变更无需打包。
+- 未生成新的安装包时，不得将代码改动标记为可人工核验。
+
 ## 3. Swarm 多 Agent 协作协议
 
 ### 3.1 分支隔离与写入权隔离
@@ -72,7 +77,7 @@ Coordinator 拆单前仅读 `README.md` + `project_state.md` + 目标模块 `mod
 2. 按依赖顺序逐个把 Worker 分支合并回 `master`（`git merge --no-ff <worker-branch>` 或 `git cherry-pick <commit>`）；冲突只能由 Coordinator 解决，每次合并后运行相关测试。
 3. **局部回档**：某部分不满意时，未合并的直接退回对应 Worker 分支返修或弃用该分支；已合并的只回退该 Worker 的合并提交（`git revert -m 1 <merge-commit>`）。不得 `reset` 共享分支或整仓覆盖，确保其他 Worker 的改动不受影响。
 4. 全部合并完成后，再单独提交顶层文档更新：`changelog/UNRELEASED.md` 与 `project_state.md`（若模块现状或跨模块坑点变化），以及必要的 `project_architecture.md` / ADR。
-5. 运行完整测试/构建验证后完成最终提交；除非用户明确要求，不 push，也不清理尚未验收的 Worker 分支。
+5. 运行完整测试/构建验证后完成最终提交；交付人工核验前按 2.3 完成打包。除非用户明确要求，不 push，也不清理尚未验收的 Worker 分支。
 
 ## 4. 新增业务模块文档脚手架（4 步）
 

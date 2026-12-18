@@ -4,7 +4,7 @@
 
 ## 1. 硬性约束
 
-- 交给人工核验前必须打包（纯文档变更除外）。
+- 无论是否正式发版，凡涉及代码或运行时行为改动，交给人工核验前都必须打包（纯文档变更除外）。
 - 当用户要求提交 GitHub 时，仅提交 `D:\Antigravity_Workspace\Heron_Lab\HeronLab` 内的改动，并自动把打包好的安装包发布到 GitHub Release。
 - 未被要求时不要推送代码或创建 GitHub Release。
 
