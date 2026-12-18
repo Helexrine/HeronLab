@@ -1,0 +1,67 @@
+# Agent 自维护与 Swarm 协作手册（MAINTENANCE）
+
+> **Skill 化设计说明**：本手册按低耦合模块编写。其中 **第 2 节（任务收尾门禁）** 对应未来的 `task-closeout` Skill，**第 3 节（Swarm 派单与收口）** 对应未来的 `swarm-dispatch` Skill，后续可直接抽离复用。
+
+## 1. 变更 → 文档更新触发矩阵
+
+| 代码变更类型 | 必须更新的文档 | 无需更新 |
+| --- | --- | --- |
+| 模块内新增功能、修复已知坑点、完成待办 | `modules/<name>/state.md` + `CHANGELOG.md` `[Unreleased]` | 顶层 `project_architecture.md` |
+| 模块内新增/调整 API 路由、入口文件或核心数据流 | `modules/<name>/architecture.md`（若入口变动同步 `modules/<name>/README.md`）+ `state.md` | 其他模块文档 |
+| 框架层（`backend/core` / `routers` / `components/framework` / `src-tauri`）架构或契约变动 | `project_architecture.md` + `project_state.md` + `CHANGELOG.md` | 未受影响的业务模块 |
+| 做出重要且难逆的底层技术选型或架构权衡 | 新增 `decisions/ADR-NNN-*.md` 并在 `decisions/README.md` 加 1 行索引 | — |
+| 仅内部重构、变量重命名、注释/样式微调（无行为与契约变化） | 无需改动文档 | 全部 |
+
+## 2. 任务收尾门禁（Task Closeout / Doc-Sync Gate）
+
+单 Agent 完成代码改动与验证后、提交 git 前，按以下 6 步收尾：
+
+1. **判定影响域**：对照上表，确定本次改动属于框架层、某个业务模块，还是纯内部微调。
+2. **更新 `state.md`**：删除已完成待办，补充新发现的坑点（Gotchas），必要时修正模块的一句话客观现状。
+3. **更新 `architecture.md` / `README.md`**：仅当文件入口、核心流程、表结构或对外接口发生变化时更新；禁止写实现级代码细节。
+4. **检查 ADR 需求**：若引入或推翻了重大架构权衡，在 `decisions/` 新增 ADR 并更新索引。
+5. **追加 `CHANGELOG.md`**：在 `[Unreleased]` 下按 `Added / Changed / Fixed / Removed` 追加 1 行简明条目并刷新日期。
+6. **篇幅防膨胀检查**：确认改动过的文档未超过 `README.md` 约定的行数上限；若超限，先压缩冗余描述或移除已解决的历史坑点再提交。
+
+## 3. Swarm 多 Agent 协作协议
+
+### 3.1 写入权隔离（防止并发 Merge 冲突）
+- **Coordinator 独占写入**：`README.md`、`project_architecture.md`、`project_state.md`、`CHANGELOG.md`、`decisions/*`。
+- **Worker 独占写入**：仅限被指派模块的 `modules/<name>/{README,architecture,state}.md`。**Worker 严禁编辑顶层文档或其他模块的任何文档与代码。**
+
+### 3.2 Coordinator 派单标准模板
+Coordinator 拆单前仅读 `README.md` + `project_state.md` + 目标模块 `modules/<name>/README.md`，向每个 Worker 派单时必须包含以下字段：
+
+```markdown
+- **Target Module**: `<module_name>`
+- **Task**: <合并拆分后的明确目标与验收标准>
+- **Allowed Read Docs**: `HeronLab/agents_documents/modules/<module_name>/{README,architecture,state}.md`（如需框架契约，仅指明 `project_architecture.md` 的具体章节）
+- **Allowed Write Scope**: `<代码路径清单>` + `HeronLab/agents_documents/modules/<module_name>/*`
+- **Forbidden Scope**: 严禁读取或修改其他模块（`modules/<other>/*` 及对应源码），严禁修改顶层 `CHANGELOG.md` / `project_state.md` / `README.md` / `project_architecture.md`。
+- **Closeout Requirement**: 完工后更新本模块文档，并在回复末尾附带标准 `Doc-Sync Summary`。
+```
+
+### 3.3 Worker 交付 `Doc-Sync Summary` 标准格式
+每个 Worker 完工回报必须附带以下 4 行摘要，供 Coordinator 无痛收口：
+
+```markdown
+### Doc-Sync Summary
+- **Module**: `<module_name>`
+- **Module Docs Updated**: `<已更新的模块文档或 None>`
+- **Cross-Module / Contract Impact**: `<None 或 简述影响的共享契约/路由>`
+- **Suggested Changelog Entry**: `<Added/Changed/Fixed: 一句话描述>`
+```
+
+### 3.4 Coordinator 统一收口流程
+1. 收集所有 Worker 的 `Doc-Sync Summary` 与代码改动。
+2. 一次性更新 `CHANGELOG.md`（`[Unreleased]`）与 `project_state.md`（若模块一句话现状或跨模块坑点变化）。
+3. 若有跨模块契约变更，同步更新 `project_architecture.md`（必要时补 ADR）。
+4. 运行测试/构建验证，统一提交 git。
+
+## 4. 新增业务模块文档脚手架（4 步）
+
+当新增 `past_papers`、`video_notes` 等模块时：
+1. 新建 `HeronLab/agents_documents/modules/<new_module>/` 下的 `README.md`（≤80 行）、`architecture.md`（≤150 行）、`state.md`（≤100 行）。
+2. 在 `modules/<new_module>/architecture.md` 中**点名复用的框架能力**，只展开本模块独有的流水线、状态机与路由。
+3. 在顶层 `README.md` 的「任务路由表」与「已注册模块」中各追加 1 行。
+4. 在 `project_state.md` 的「各模块当前状态」表中更新该模块的一句话客观描述。

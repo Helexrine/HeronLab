@@ -1,0 +1,36 @@
+# Architecture Decision Records（ADR 索引）
+
+> **使用规则**：常规任务**不需要**读取本目录。仅当你准备重构或改动某项底层机制、不确定“为什么当初这么设计”时，按下方索引点开对应 ADR，避免跨对话反复推翻已有权衡。
+
+## 决策索引
+
+| 编号 | 标题 | 状态 | 适用范围 |
+| --- | --- | --- | --- |
+| [ADR-001](ADR-001-tauri-pyinstaller-sidecar.md) | 采用 Tauri v2 + PyInstaller FastAPI Sidecar 与动态端口 | Accepted | `src-tauri/`, `backend/sidecar_entry.py`, `scripts/build_sidecar.py` |
+| [ADR-002](ADR-002-mother-child-output-contract.md) | Mother/Child `output/manifest.json` 隔离与 `heron_managed` 保护 | Accepted | `backend/core/vault_publisher.py`, 各模块发布器 |
+| [ADR-003](ADR-003-snapboard-custom-layout.md) | 自研轻量指针拖拽分栏 `SnapBoard` 替代第三方停靠库 | Accepted | `frontend/src/components/framework/SnapBoard.tsx` |
+| [ADR-004](ADR-004-sqlite-and-json-hybrid-state.md) | 全局 SQLite 索引 + 工作区本地 JSON/Markdown 文件混合存储 | Accepted | `backend/core/db.py`, `backend/core/config.py`, 模块工作区 |
+
+## 新增 ADR 轻量模板（单篇 ≤ 80 行）
+
+```markdown
+# ADR-NNN: <简短标题>
+
+- **Status**: Accepted | Superseded by ADR-XXX
+- **Date**: YYYY-MM-DD
+- **Scope**: `<受影响的目录或文件>`
+
+## 背景（Context）
+用 2-4 句话说明面临的问题与约束。
+
+## 决策（Decision）
+明确说明选定的方案与核心边界。
+
+## 放弃的备选方案（Rejected Alternatives）
+- 方案 A：放弃原因。
+- 方案 B：放弃原因。
+
+## 后果与约束（Consequences）
+- 正面收益。
+- 必须遵守的副作用或维护约束（防 Agent 踩坑）。
+```

@@ -1,0 +1,33 @@
+# Syllabus 模块 — 技术架构（Architecture）
+
+> **去重声明**：不重复框架层说明（见 `project_architecture.md`）。本文仅声明本模块复用的框架能力、独特解析流水线及与 `textbook` 的共享边界。
+
+## 1. 复用的框架能力（点名）
+
+- **前端壳层**：`HeronModuleProps`、`DirectorySidebar`（`module_type="syllabus"`）、`SnapBoard`（4 块默认行：`step1`/`step3` split、`step2`、`results`）、`AgentDockPanel`（预设目标 `syl-summary-md`、`syl-audit-points`）、`MarkdownReader`、`InlineJobProgress`、`FilePickerInput`。
+- **后端核心**：`HeronDB`（`syllabi` 表及 `folders`）、`ocr_providers`（含 MinerU `load_ocr_output_dir`）、`llm_client`、`jobs`。
+
+## 2. 考纲存储目录与产物
+
+目录路径：`heron_data/syllabi/<syllabus_id>/`
+- `ocr/`：OCR 引擎原始产物
+- `raw.md`：数字化原始全文；若缺失或为空，`syllabus_library.recover_raw_md_from_ocr()` 会自动从 `ocr/` 重建
+- `toc.json` & `toc_raw.md`：切分后的考纲章节目录结构与原始目录 Markdown
+- `syllabus.json`：结构化考点列表（`code`, `title`, `description`, `parent_code` 等）
+- `Syllabus_Points.md`：面向阅读与 Agent 检视的考点汇总 Markdown
+
+## 3. 核心三步流水线与结果视图
+
+1. **Step 1（数字化输入）**：新建考纲条目，支持文件上传或本地路径导入 + `page_offset`，调用所选 `OCRProfile` 生成 `ocr/` 与 `raw.md`。
+2. **Step 2（目录切分）**：`/syllabi/{id}/slice` 生成 `toc.json` 草案，前端支持手工增删改章节区间。
+3. **Step 3（考点提取）**：`/syllabi/{id}/extract` 调用所选 `LLMProfile` 按目录结构提取考点，写入 `syllabus.json` 与 `Syllabus_Points.md`，同步更新 SQLite `syllabi.point_count` 与状态。
+4. **Results 面板（三标签）**：
+   - `reader`：切换预览 `points` / `toc` / `raw` 三种 Markdown
+   - `points`：在线手工编辑标题、学科与逐条考点并 `PUT /syllabi/{id}` 保存
+   - `coverage`：查询 `/syllabi/{id}/coverage` 展示该考纲在各已绑定教材工作区中的覆盖情况
+
+## 4. 专有 API 路由（当前寄宿于 `/api/modules/textbook`）
+
+- 列表与创建：`GET/POST /syllabi`、`POST /syllabi/{upload,import-local}`
+- 流水线：`POST /syllabi/{id}/{digitize-upload,digitize-local,slice,extract}`
+- 详情、读写与覆盖率：`GET/PUT/DELETE /syllabi/{id}`、`GET /syllabi/{id}/markdown`、`GET /syllabi/{id}/coverage`

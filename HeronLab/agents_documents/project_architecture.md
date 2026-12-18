@@ -1,0 +1,66 @@
+# HeronLab 框架层技术架构（Project Architecture）
+
+> **边界**：本文仅描述 HeronLab **框架本身**与**跨模块共享契约**。具体业务模块内部实现见 `modules/<name>/architecture.md`。涉及底层权衡原因见 `decisions/README.md`。
+
+## 1. 进程拓扑与技术栈
+
+- **桌面壳（Tauri v2 / Rust）**：`src-tauri/src/lib.rs`、`src-tauri/src/main.rs`、`src-tauri/tauri.conf.json`
+  - 启动时绑定随机空闲端口（`find_free_port`），拉起 PyInstaller 打包的 FastAPI 侧车 `heron-backend.exe`（开发态连本地 `127.0.0.1:8787`），通过 Tauri Command `get_backend_url` 暴露给前端。
+  - 提供 Windows 原生系统能力：`list_system_fonts`、`pick_folder`（PowerShell STA 文件夹选择框）。
+  - 读取与 `heronlab.exe` 同级的 `data_root_pointer.json` 定位母数据目录（详见 `decisions/ADR-001`）。
+- **后端（Python 3.11+ / FastAPI / SQLite）**：入口 `backend/main.py`（`create_app`）、侧车入口 `backend/sidecar_entry.py`。
+- **前端（React + TypeScript + Vite）**：入口 `frontend/src/main.tsx` → `frontend/src/App.tsx`，通过 `frontend/src/api/hostBridge.ts` 与 `frontend/src/api.ts` 访问后端。
+
+## 2. 后端框架层（`backend/core/` + `backend/routers/`）
+
+### 核心基础设施（`backend/core/`）
+| 模块 | 职责 |
+| --- | --- |
+| `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,past_papers,video_notes,external}`、`presets/`、`syllabi/` 骨架；禁止磁盘根目录。 |
+| `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`），含 14 张表：`global_settings`, `llm_profiles`, `ocr_profiles`, `syllabi`, `tool_settings`, `workspaces`, `syllabus_points`, `knowledge_points`, `syllabus_kp_links`, `question_items`（预留）, `vault_documents`, `folders`, `chat_sessions`, `chat_messages`，支持幂等列迁移与 `rebind_data_root`。 |
+| `agent_harness.py` & `agent_tools.py` | 工作区级多轮流式 SSE Agent（`MAX_AGENT_STEPS=12`）：将工具调用严格沙箱化在单个工作区目录内，自动注入工作区 `Agents.md` 与 `PRESET_GOALS`，含命令审批 Future 机制（`APPROVAL_TIMEOUT_SECONDS=180`），且出站历史消息剥离 CoT/Reasoning。 |
+| `llm_client.py` | 统一 OpenAI-compatible 异步/同步调用与并发控制。 |
+| `ocr_providers.py` & `mineru_manager.py` | 多 OCR 引擎适配（含 MinerU 4.1.7 `middle_json` 解析与本地服务进程生命周期管理，在 `lifespan` 关闭时 `stop_all()`）。 |
+| `jobs.py` | 内存异步任务队列与实时 Reasoning Trace 缓冲。 |
+| `storage_migrator.py` | 母数据目录与 Obsidian Vault 路径迁移（原子切换指针并重绑 `HeronDB`）。 |
+| `vault_publisher.py` | Mother/Child 发布契约：仅读取工作区 `output/manifest.json`，向 Obsidian Vault 同步文档与图片；覆盖前强制校验目标文件头含 `heron_managed: true`（详见 `decisions/ADR-002`）。 |
+
+### 全局路由（`backend/routers/`）
+- `/api/health`（`backend/main.py`）：健康检查与 `REGISTERED_MODULES` 列表。
+- `/api/global/*`（`global_settings.py`）：存储路径与迁移、原生选文件夹、LLM Profile CRUD/测试、OCR Profile CRUD/测试与本地服务启停。
+- `/api/jobs/*`（`jobs.py`）：后台任务查询与 Reasoning Trace 列表/清空。
+- `/api/folders/*`（`folders.py`）：各模块左侧目录文件夹 CRUD 与拖拽重排（`/reorder`）。
+- `/api/agent/*`（`agent_chat.py`）：跨工作区树 `/tree`、会话 CRUD、消息查询、流式 `/sessions/{id}/stream`、命令审批 `/approve-command`、预设目标 `/presets`、工作区 `Agents.md` 读写。
+
+## 3. 前端框架壳层（`frontend/src/`）
+
+### 壳层布局与组件（`components/framework/`）
+- **主壳层（`App.tsx`）**：管理 `activeTab`、日/夜主题与 4 角色本地字体（`settings/appSettings.ts`）、中英双语（`i18n/index.ts`）、全局 Reasoning 轮询与 `reloadToken`（存储迁移后刷新）。
+- **双模式导航**：`LeftModuleRail.tsx`（左侧竖栏）与 `TopModuleBar.tsx`（顶部横栏），由 `settings.navLayout` 切换。
+- **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏。
+- **右侧 LLM 交互坞（`AgentDockPanel.tsx` + `HarnessChatView.tsx` + `SessionCardStrip.tsx`）**：绑定当前 `activeWorkspace`，提供多会话卡片条、SSE 流式对话、工具调用与命令审批卡片。
+- **可拖拽重组面板（`SnapBoard.tsx`）**：基于 `full` / `split` 行模型与指针拖拽（左/右/中/上下边吸附），布局按 `boardId` 持久化在 `localStorage`（前缀 `heron.snapBoard.v1.`，详见 `decisions/ADR-003`）。
+
+### 共享通用组件（`frontend/src/components/`）
+`SettingsModal.tsx`（通用/主题字体/存储/LLM/OCR 分页设置）、`OcrProfilesPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`、`FontPicker.tsx`、`CustomSelect.tsx`、`ConfirmModal.tsx`。
+
+## 4. 可插拔模块注册契约
+
+1. **后端**：在 `backend/modules/<module_id>/` 实现 `router.py`，在 `backend/main.py` 注册到 `REGISTERED_MODULES` 并 `app.include_router(...)`。
+2. **前端**：在 `frontend/src/modules/<module_id>/` 实现页面组件（接收 `HeronModuleProps`），在 `frontend/src/moduleRegistry.ts` 的 `HERON_TABS` 注册；通过 `registerDirectory` 与 `onActiveWorkspaceChange` 接入左侧目录和右侧 AgentDock。
+
+## 5. 开发、测试与构建速查（工作目录：`HeronLab/`）
+
+```powershell
+# 后端单元测试
+.\.venv\Scripts\python.exe -m pytest -v
+
+# 开发态启动（两终端）
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8787 --reload
+.\frontend\node_modules\.bin\tauri.cmd dev
+
+# 完整桌面发布构建（顺序固定）
+cd frontend; npm run build; cd ..
+.\.venv\Scripts\python.exe .\scripts\build_sidecar.py
+.\frontend\node_modules\.bin\tauri.cmd build
+```
