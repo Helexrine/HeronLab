@@ -43,6 +43,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
   const dragStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
 
   const workspaceTraces = useMemo(() => {
     if (!activeWorkspace) return [];
@@ -163,6 +164,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
   return (
     <aside
       className="agent-dock-panel"
+      ref={panelRef}
       style={{ width: `${clampAgentDockWidth(width)}px` }}
       aria-label={t("agent.title")}
     >
@@ -172,7 +174,10 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
         aria-orientation="vertical"
         onMouseDown={(e) => {
           e.preventDefault();
-          dragStateRef.current = { startX: e.clientX, startWidth: width };
+          dragStateRef.current = {
+            startX: e.clientX,
+            startWidth: panelRef.current?.getBoundingClientRect().width ?? width,
+          };
         }}
       />
 

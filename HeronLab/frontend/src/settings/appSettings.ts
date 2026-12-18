@@ -123,7 +123,7 @@ export function clampReasoningPanelWidth(value: number): number {
 
 export function clampAgentDockWidth(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_APP_SETTINGS.agentDockWidth;
-  return Math.max(320, Math.min(680, Math.round(value)));
+  return Math.max(260, Math.min(680, Math.round(value)));
 }
 
 function normalizeFontRole(raw: unknown, fallback: FontRoleConfig): FontRoleConfig {

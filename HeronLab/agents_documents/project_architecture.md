@@ -40,6 +40,7 @@
 - **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏。
 - **右侧 LLM 交互坞（`AgentDockPanel.tsx` + `HarnessChatView.tsx` + `SessionCardStrip.tsx`）**：绑定当前 `activeWorkspace`，提供多会话卡片条、SSE 流式对话、工具调用与命令审批卡片。
 - **可拖拽重组面板（`SnapBoard.tsx`）**：基于 `full` / `split` 行模型与指针拖拽（左/右/中/上下边吸附），布局按 `boardId` 持久化在 `localStorage`（前缀 `heron.snapBoard.v1.`，详见 `decisions/ADR-003`）。
+- **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。
 
 ### 共享通用组件（`frontend/src/components/`）
 `SettingsModal.tsx`（通用/主题字体/存储/LLM/OCR 分页设置）、`OcrProfilesPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`、`FontPicker.tsx`、`CustomSelect.tsx`、`ConfirmModal.tsx`。

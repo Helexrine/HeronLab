@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, LLMProfile, ReasoningTrace } from "./api";
 import { AgentDockPanel } from "./components/framework/AgentDockPanel";
 import { DirectorySidebar } from "./components/framework/DirectorySidebar";
@@ -51,6 +51,15 @@ const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
 
 const renderTabIcon = (icon: HeronTabIcon) => <TabIconSvg icon={icon} />;
 
+type WorkspaceSize = "wide" | "narrow" | "compact" | "tiny";
+
+function getWorkspaceSize(width: number): WorkspaceSize {
+  if (width <= 360) return "tiny";
+  if (width <= 560) return "compact";
+  if (width <= 760) return "narrow";
+  return "wide";
+}
+
 const AppContent: React.FC<{
   settings: AppSettings;
   resolvedTheme: ResolvedTheme;
@@ -64,6 +73,42 @@ const AppContent: React.FC<{
   const [directoryReg, setDirectoryReg] = useState<DirectorySidebarRegistration | null>(null);
   const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspaceRef | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [workspaceSize, setWorkspaceSize] = useState<WorkspaceSize>("wide");
+  const workspaceRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    const el = workspaceRef.current;
+    if (!el) return;
+
+    const measureWidth = (width: number) => {
+      const next = getWorkspaceSize(width);
+      setWorkspaceSize((prev) => (prev === next ? prev : next));
+    };
+
+    const styles = window.getComputedStyle(el);
+    measureWidth(
+      el.clientWidth -
+        parseFloat(styles.paddingLeft || "0") -
+        parseFloat(styles.paddingRight || "0")
+    );
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) measureWidth(entry.contentRect.width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const workspaceClasses = [
+    "container",
+    "container--workspace",
+    workspaceSize !== "wide" ? "workspace--narrow" : "",
+    workspaceSize === "compact" || workspaceSize === "tiny" ? "workspace--compact" : "",
+    workspaceSize === "tiny" ? "workspace--tiny" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const hasActiveThinking = reasoningTraces.some(
     (tr) => tr.status === "thinking" || tr.status === "answering"
@@ -188,7 +233,7 @@ const AppContent: React.FC<{
           />
         )}
 
-        <main className="container container--workspace">
+        <main className={workspaceClasses} ref={workspaceRef}>
           <ActiveComponent
             settings={settings}
             onUpdateSettings={onUpdateSettings}

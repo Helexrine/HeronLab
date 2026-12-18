@@ -1904,8 +1904,8 @@ tbody tr:hover {
 }
 
 .container--workspace {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 320px;
+  min-width: 240px;
   max-width: none;
   height: 100%;
   overflow-y: auto;
@@ -2244,8 +2244,8 @@ tbody tr:hover {
 }
 
 .app-body > .container {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 320px;
+  min-width: 240px;
 }
 
 .reasoning-toggle-btn {
@@ -2523,7 +2523,8 @@ tbody tr:hover {
 .dir-sidebar {
   position: relative;
   height: 100%;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 240px;
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
@@ -2534,6 +2535,8 @@ tbody tr:hover {
 }
 
 .dir-sidebar.is-collapsed {
+  flex: 0 0 48px;
+  min-width: 48px;
   width: 48px;
   align-items: center;
 }
@@ -3052,7 +3055,8 @@ tbody tr:hover {
 .agent-dock-panel {
   position: relative;
   height: 100%;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 260px;
   display: flex;
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -3939,4 +3943,112 @@ tbody tr:hover {
 
 .sessions-agents-preview {
   min-width: 0;
+}
+
+/* ============================================================================
+   Width-aware workspace and agent dock reflow
+   The workspace breakpoint classes come from the ResizeObserver in App.tsx.
+   Size containment is intentionally not used because modals inside the
+   workspace rely on position: fixed relative to the viewport.
+   ============================================================================ */
+.container--workspace .panel-header-bar {
+  flex-wrap: wrap;
+}
+
+.container--workspace .panel-header-bar > * {
+  min-width: 0;
+}
+
+.container--workspace .action-bar-nowrap {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+
+.container--workspace .form-row-aligned {
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+
+.harness-controls-row {
+  flex-wrap: wrap;
+}
+
+.harness-control-group {
+  flex: 1 1 160px;
+}
+
+.harness-select--policy {
+  flex: 0 1 132px;
+  max-width: 100%;
+}
+
+.chat-approval-actions {
+  flex-wrap: wrap;
+}
+
+.harness-composer {
+  flex-wrap: wrap;
+}
+
+.container--workspace.workspace--narrow .snap-row--split {
+  grid-template-columns: 1fr;
+}
+
+.container--workspace.workspace--narrow .grid-2 {
+  grid-template-columns: 1fr;
+}
+
+.container--workspace.workspace--narrow .workbench-split {
+  flex-direction: column;
+  gap: 16px;
+}
+
+.container--workspace.workspace--narrow .workbench-sidebar {
+  width: 100% !important;
+  max-width: none;
+}
+
+.container--workspace.workspace--narrow .workbench-split > .split-resizer {
+  display: none;
+}
+
+.container--workspace.workspace--compact .panel-header-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.container--workspace.workspace--compact .panel-header-bar > .action-bar-nowrap {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.container--workspace.workspace--compact .form-row-aligned > .field,
+.container--workspace.workspace--compact .form-row-aligned > input[type="text"],
+.container--workspace.workspace--compact .form-row-aligned > input[type="number"] {
+  flex: 1 1 100%;
+  min-width: 100% !important;
+}
+
+.container--workspace.workspace--compact .form-row-aligned > .form-row-btn {
+  flex: 1 1 auto;
+}
+
+.container--workspace.workspace--compact button {
+  white-space: normal;
+}
+
+.container--workspace.workspace--compact .panel {
+  padding: 14px;
+}
+
+.container--workspace.workspace--tiny .panel {
+  padding: 12px;
+}
+
+.container--workspace.workspace--tiny .action-bar-nowrap {
+  gap: 6px;
 }

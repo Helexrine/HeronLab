@@ -66,6 +66,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
   const [ghostPos, setGhostPos] = useState<{ x: number; y: number } | null>(null);
 
   const sortRef = useRef<HTMLDivElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
   const dragRef = useRef<{
     payload: DragPayload;
     startX: number;
@@ -345,7 +346,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
-    const startW = width;
+    const startW = sidebarRef.current?.getBoundingClientRect().width ?? width;
     setDraggingSplit(true);
 
     const onMove = (ev: MouseEvent) => {
@@ -548,7 +549,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 
   return (
     <>
-      <aside className="dir-sidebar is-expanded" style={{ width }}>
+      <aside className="dir-sidebar is-expanded" ref={sidebarRef} style={{ width }}>
         <div className="panel dir-panel">
           <div className="panel-header-bar dir-header">
             <div className="dir-header-left">
