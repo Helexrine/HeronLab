@@ -16,11 +16,14 @@ from backend.core.agent_harness import (
 )
 from backend.core.agent_tools import (
     get_agents_md_path,
+    get_folder_agents_md_path,
     read_agents_md,
+    read_folder_agents_md,
     resolve_workspace_root,
     write_agents_md,
+    write_folder_agents_md,
 )
-from backend.core.db import get_db
+from backend.core.db import HeronDB, get_db
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
@@ -49,6 +52,12 @@ class SaveAgentsMdPayload(BaseModel):
     content: str = ""
 
 
+class SaveFolderAgentsMdPayload(BaseModel):
+    module_type: str = Field(..., min_length=1)
+    folder_id: str = Field(..., min_length=1)
+    content: str = ""
+
+
 class StreamChatPayload(BaseModel):
     message: str = Field(..., min_length=1)
     model_profile_id: str = ""
@@ -74,6 +83,9 @@ def get_agent_tree(include_archived: bool = Query(default=False)) -> list[dict[s
                 "id": f["id"],
                 "name": f["name"],
                 "sort_order": f["sort_order"],
+                "has_agents_md": get_folder_agents_md_path(
+                    data_root, mod_type, f["id"]
+                ).is_file(),
                 "workspaces": [],
             }
             for f in folders
@@ -182,6 +194,16 @@ def get_presets(module_type: str = Query(..., min_length=1)) -> list[dict[str, A
     return list_preset_goals(module_type)
 
 
+def _require_folder(module_type: str, folder_id: str) -> tuple[HeronDB, str, str]:
+    db = get_db()
+    mod = (module_type or "").strip()
+    fid = (folder_id or "").strip()
+    folder = db.get_folder(fid) if fid else None
+    if not folder or folder.get("module_type") != mod:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    return db, mod, fid
+
+
 @router.get("/agents-md")
 def get_agents_md(
     module_type: str = Query(..., min_length=1),
@@ -213,6 +235,35 @@ def put_agents_md(payload: SaveAgentsMdPayload) -> dict[str, Any]:
     return {
         "module_type": payload.module_type.strip(),
         "workspace_id": payload.workspace_id.strip(),
+        "exists": True,
+        "path": str(path),
+        "content": payload.content,
+    }
+
+
+@router.get("/folder-agents-md")
+def get_folder_agents_md(
+    module_type: str = Query(..., min_length=1),
+    folder_id: str = Query(..., min_length=1),
+) -> dict[str, Any]:
+    db, mod, fid = _require_folder(module_type, folder_id)
+    exists, content = read_folder_agents_md(db.get_data_root(), mod, fid)
+    return {
+        "module_type": mod,
+        "folder_id": fid,
+        "exists": exists,
+        "path": str(get_folder_agents_md_path(db.get_data_root(), mod, fid)),
+        "content": content,
+    }
+
+
+@router.put("/folder-agents-md")
+def put_folder_agents_md(payload: SaveFolderAgentsMdPayload) -> dict[str, Any]:
+    db, mod, fid = _require_folder(payload.module_type, payload.folder_id)
+    path = write_folder_agents_md(db.get_data_root(), mod, fid, payload.content)
+    return {
+        "module_type": mod,
+        "folder_id": fid,
         "exists": True,
         "path": str(path),
         "content": payload.content,

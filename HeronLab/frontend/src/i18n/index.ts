@@ -364,10 +364,12 @@ const zh = {
   "sessions.tab.chat": "会话",
   "sessions.tab.agentsMd": "Agents.md",
   "sessions.agentsMd.empty": "当前工作区尚未创建 Agents.md。",
+  "sessions.agentsMd.folderEmpty": "当前文件夹尚未创建 Agents.md。",
   "sessions.agentsMd.create": "创建 Agents.md",
   "sessions.agentsMd.template": "填入模板",
   "sessions.agentsMd.saved": "Agents.md 已保存。",
-  "sessions.selectWorkspace": "在左侧选择工作区以管理会话或 Agents.md。",
+  "sessions.folderBadge": "文件夹",
+  "sessions.selectWorkspace": "在左侧选择工作区或文件夹以管理会话或 Agents.md。",
   "sessions.emptyTree": "暂无工作区。",
 
   // Textbook Settings Modal
@@ -776,10 +778,12 @@ const en: Record<TranslationKey, string> = {
   "sessions.tab.chat": "Sessions",
   "sessions.tab.agentsMd": "Agents.md",
   "sessions.agentsMd.empty": "No Agents.md in this workspace yet.",
+  "sessions.agentsMd.folderEmpty": "No Agents.md in this folder yet.",
   "sessions.agentsMd.create": "Create Agents.md",
   "sessions.agentsMd.template": "Insert Template",
   "sessions.agentsMd.saved": "Agents.md saved.",
-  "sessions.selectWorkspace": "Select a workspace on the left.",
+  "sessions.folderBadge": "Folder",
+  "sessions.selectWorkspace": "Select a workspace or folder on the left to manage sessions or Agents.md.",
   "sessions.emptyTree": "No workspaces yet.",
 
   // Textbook Settings Modal

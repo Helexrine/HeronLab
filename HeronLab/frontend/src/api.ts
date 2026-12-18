@@ -248,6 +248,7 @@ export interface SessionTreeFolder {
   id: string;
   name: string;
   sort_order: number;
+  has_agents_md: boolean;
   workspaces: SessionTreeWorkspace[];
 }
 
@@ -260,6 +261,14 @@ export interface SessionTreeModule {
 export interface AgentsMdPayload {
   module_type: string;
   workspace_id: string;
+  exists: boolean;
+  path: string;
+  content: string;
+}
+
+export interface FolderAgentsMdPayload {
+  module_type: string;
+  folder_id: string;
   exists: boolean;
   path: string;
   content: string;
@@ -639,6 +648,18 @@ export const api = {
     ),
   saveAgentsMd: (body: { module_type: string; workspace_id: string; content: string }) =>
     req<AgentsMdPayload>("/api/agent/agents-md", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  getFolderAgentsMd: (moduleType: string, folderId: string) =>
+    req<FolderAgentsMdPayload>(
+      `/api/agent/folder-agents-md?module_type=${encodeURIComponent(moduleType)}&folder_id=${encodeURIComponent(
+        folderId
+      )}`
+    ),
+  saveFolderAgentsMd: (body: { module_type: string; folder_id: string; content: string }) =>
+    req<FolderAgentsMdPayload>("/api/agent/folder-agents-md", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

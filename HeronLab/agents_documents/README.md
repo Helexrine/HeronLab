@@ -17,7 +17,7 @@
 | 修改 Tauri 桌面壳、PyInstaller Sidecar 或打包脚本 | `project_architecture.md`（桌面与构建节）→ `decisions/ADR-001-*` | `modules/*` |
 | 修改**教材解构**（导入/切分/按章精炼/考纲映射/发布） | `modules/textbook/README.md` → `architecture.md` + `state.md` | `modules/syllabus`, `modules/sessions` |
 | 修改**考纲库与考纲解析**（导入/OCR/切分/提取/覆盖率） | `modules/syllabus/README.md` → `architecture.md` + `state.md` | `modules/textbook`（除共享路由声明）, `modules/sessions` |
-| 修改**会话管理与工作区 Agents.md 编辑器** | `modules/sessions/README.md` → `architecture.md` + `state.md` | `modules/textbook`, `modules/syllabus` |
+| 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` → `architecture.md` + `state.md` | `modules/textbook`, `modules/syllabus` |
 | 了解项目当前状态、已知坑点、待办或近期变更 | `project_state.md` / `CHANGELOG.md` | 业务代码 |
 | 新增业务模块、执行任务收尾、或发起 Swarm 拆单派发 | `MAINTENANCE.md` | 业务代码 |
 
@@ -45,4 +45,4 @@
 
 - `modules/textbook/` — 教材解构工作台（`backend/modules/textbook` + `frontend/src/modules/textbook`）
 - `modules/syllabus/` — 全局考纲库与考纲解析（`frontend/src/modules/syllabus` + 后端 `syllabus_*`）
-- `modules/sessions/` — 跨工作区会话管理与工作区 `Agents.md` 编辑器（`frontend/src/modules/sessions` + `/api/agent/*`）
+- `modules/sessions/` — 跨工作区会话管理与工作区/文件夹两级 `Agents.md` 编辑器（`frontend/src/modules/sessions` + `/api/agent/*`）

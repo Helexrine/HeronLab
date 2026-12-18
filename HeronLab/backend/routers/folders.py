@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from backend.core.agent_tools import delete_folder_agents_md
 from backend.core.db import get_db
 
 router = APIRouter(prefix="/api/folders", tags=["folders"])
@@ -62,9 +63,16 @@ def update_folder(folder_id: str, payload: FolderUpdate) -> dict[str, Any]:
 
 @router.delete("/{folder_id}")
 def delete_folder(folder_id: str) -> dict[str, bool]:
-    deleted = get_db().delete_folder(folder_id)
+    db = get_db()
+    folder = db.get_folder(folder_id)
+    deleted = db.delete_folder(folder_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Folder not found")
+    if folder:
+        try:
+            delete_folder_agents_md(db.get_data_root(), folder["module_type"], folder["id"])
+        except Exception:
+            pass
     return {"deleted": True}
 
 

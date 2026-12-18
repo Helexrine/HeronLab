@@ -51,6 +51,88 @@ def write_agents_md(ws_root: Path, content: str) -> Path:
     return p
 
 
+def _validate_folder_segment(value: str, label: str) -> str:
+    raw = (value or "").strip()
+    if not raw or raw in (".", "..") or "/" in raw or "\\" in raw:
+        raise ValueError(f"Invalid {label}: {value!r}")
+    return raw
+
+
+def get_folder_agents_md_path(data_root: Path, module_type: str, folder_id: str) -> Path:
+    """Return <data_root>/folders/<module_type>/<folder_id>/Agents.md."""
+    mod = _validate_folder_segment(module_type, "module_type")
+    fid = _validate_folder_segment(folder_id, "folder_id")
+    return Path(data_root) / "folders" / mod / fid / "Agents.md"
+
+
+def read_folder_agents_md(
+    data_root: Path, module_type: str, folder_id: str
+) -> tuple[bool, str]:
+    p = get_folder_agents_md_path(data_root, module_type, folder_id)
+    if not p.is_file():
+        return False, ""
+    try:
+        return True, p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False, ""
+
+
+def write_folder_agents_md(
+    data_root: Path, module_type: str, folder_id: str, content: str
+) -> Path:
+    p = get_folder_agents_md_path(data_root, module_type, folder_id)
+    os.makedirs(p.parent, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+    return p
+
+
+def delete_folder_agents_md(data_root: Path, module_type: str, folder_id: str) -> None:
+    """Best-effort removal of a folder's Agents.md and its now-empty directories.
+
+    Missing files/directories are ignored, and the shared ``folders`` root is kept.
+    """
+    try:
+        p = get_folder_agents_md_path(data_root, module_type, folder_id)
+    except ValueError:
+        return
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+    folders_root = Path(data_root) / "folders"
+    cur = p.parent
+    while cur != folders_root and cur != cur.parent:
+        try:
+            cur.rmdir()
+        except OSError:
+            break
+        cur = cur.parent
+
+
+def read_folder_agents_md_for_workspace(
+    db: HeronDB, module_type: str, workspace_id: str
+) -> tuple[bool, str]:
+    """Read the folder Agents.md inherited by a workspace (or syllabus item)."""
+    mod = (module_type or "").strip()
+    wid = (workspace_id or "").strip()
+    if not mod or not wid:
+        return False, ""
+    item = db.get_syllabus(wid) if mod == "syllabus" else db.get_workspace(wid)
+    if not item:
+        return False, ""
+    folder_id = str(item.get("folder_id") or "").strip()
+    if not folder_id:
+        return False, ""
+    folder = db.get_folder(folder_id)
+    if not folder or folder.get("module_type") != mod:
+        return False, ""
+    try:
+        return read_folder_agents_md(db.get_data_root(), mod, folder_id)
+    except ValueError:
+        return False, ""
+
+
 def resolve_safe_path(ws_root: Path, rel_path: str = ".") -> Path:
     """Resolve rel_path strictly inside ws_root, blocking traversal and absolute paths."""
     root_resolved = ws_root.resolve()

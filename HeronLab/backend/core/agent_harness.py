@@ -13,6 +13,7 @@ from .agent_tools import (
     execute_tool,
     get_openai_tools,
     read_agents_md,
+    read_folder_agents_md_for_workspace,
     resolve_workspace_root,
 )
 from .db import HeronDB
@@ -98,12 +99,17 @@ def build_llm_messages(
     module_type: str,
     workspace_id: str,
     preset_goal_id: str | None = None,
+    folder_agents_content: str = "",
 ) -> list[dict[str, Any]]:
     """Build outbound OpenAI messages strictly WITHOUT historical reasoning/CoT."""
     sys_parts = [
         f"You are Heron Workspace Agent operating strictly inside the '{module_type}' workspace '{workspace_id}' (root: {ws_root}).",
         "Use the provided workspace tools to inspect, search, edit, or create files. Never attempt to access paths outside the workspace.",
     ]
+
+    folder_agents = (folder_agents_content or "").strip()
+    if folder_agents:
+        sys_parts.append(f"## Folder Agents.md Instructions\n{folder_agents}")
 
     has_agents, agents_content = read_agents_md(ws_root)
     if has_agents and agents_content.strip():
@@ -226,12 +232,16 @@ async def run_agent_turn_stream(
 
     for _step in range(MAX_AGENT_STEPS):
         history = db.list_chat_messages(session_id)
+        _, folder_agents_content = read_folder_agents_md_for_workspace(
+            db, session["module_type"], session["workspace_id"]
+        )
         outbound_messages = build_llm_messages(
             history,
             ws_root=ws_root,
             module_type=session["module_type"],
             workspace_id=session["workspace_id"],
             preset_goal_id=preset_goal_id,
+            folder_agents_content=folder_agents_content,
         )
 
         asst_msg = db.add_chat_message(session_id, role="assistant", status="streaming")

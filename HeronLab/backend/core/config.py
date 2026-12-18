@@ -91,6 +91,7 @@ def ensure_data_root_layout(root: Path) -> None:
         "presets",
         "presets/textbook",
         "syllabi",
+        "folders",
     ):
         target = root / rel if rel else root
         os.makedirs(target, exist_ok=True)

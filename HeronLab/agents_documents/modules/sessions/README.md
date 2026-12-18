@@ -1,21 +1,21 @@
 # Sessions 模块 — 小地图（README）
 
-> **一句话定位**：跨工作区 Agent 会话管理中心——集中浏览各模块/文件夹/工作区下的所有 LLM 会话树、复盘与继续流式对话，并在线创建/编辑各工作区的 `Agents.md` 指令文件。
+> **一句话定位**：跨工作区 Agent 会话管理中心——集中浏览各模块/文件夹/工作区下的所有 LLM 会话树、复盘与继续流式对话，并在线创建/编辑工作区与虚拟文件夹两级的 `Agents.md` 指令文件。
 
 ## 核心入口文件
 
 | 层级 | 路径 | 职责 |
 | --- | --- | --- |
-| 前端页面 | `frontend/src/modules/sessions/SessionManagerPage.tsx` | 会话管理主页面（注册为 `HERON_TABS` 的 `sessions`） |
+| 前端页面 | `frontend/src/modules/sessions/SessionManagerPage.tsx` | 会话管理主页面（注册为 `HERON_TABS` 的 `sessions`；含工作区/文件夹 `Agents.md` 编辑器） |
 | 复用的对话组件 | `frontend/src/components/framework/HarnessChatView.tsx`, `SessionCardStrip.tsx` | 流式对话视图与会话卡片条（与 `AgentDockPanel` 共享） |
-| 后端路由 | `backend/routers/agent_chat.py` | `/api/agent/*` 会话树、会话 CRUD、流式对话与 `Agents.md` 读写路由 |
-| 后端引擎 | `backend/core/agent_harness.py`, `backend/core/agent_tools.py` | 工作区沙箱多轮 SSE 执行、命令审批与 `Agents.md` 注入 |
-| 自动化测试 | `tests/test_folders_storage_agent.py` | 文件夹、会话树、Agent Harness 与 `Agents.md` 接口测试 |
+| 后端路由 | `backend/routers/agent_chat.py` | `/api/agent/*` 会话树、会话 CRUD、流式对话与工作区/文件夹 `Agents.md` 读写路由 |
+| 后端引擎 | `backend/core/agent_harness.py`, `backend/core/agent_tools.py` | 工作区沙箱多轮 SSE 执行、命令审批与工作区/文件夹 `Agents.md` 注入 |
+| 自动化测试 | `tests/test_folders_storage_agent.py` | 文件夹、会话树、Agent Harness 与工作区/文件夹 `Agents.md` 接口测试 |
 
 ## 跨模块交互边界
 
 - **与壳层联动**：在 `App.tsx` 中，当 `activeTab === "sessions"` 时会自动清空 `directoryReg` 与 `activeWorkspace`（隐藏公共 `DirectorySidebar` 并解绑右侧 `AgentDockPanel`，改由本页自带的三级会话树 + 内嵌 `HarnessChatView` 承接）。
-- **与业务模块解耦**：仅通过 `/api/agent/tree` 读取各模块工作区元数据，**不直接依赖** `textbook` 或 `syllabus` 的前端组件与业务流水线。
+- **与业务模块解耦**：仅通过 `/api/agent/tree` 读取各模块工作区与文件夹元数据（含 `has_agents_md`），**不直接依赖** `textbook` 或 `syllabus` 的前端组件与业务流水线。
 
 ## Swarm 隔离提示
 

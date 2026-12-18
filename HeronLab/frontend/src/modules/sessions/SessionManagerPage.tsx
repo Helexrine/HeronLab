@@ -4,7 +4,9 @@ import {
   type AgentCommandPolicy,
   type AgentsMdPayload,
   type ChatSession,
+  type FolderAgentsMdPayload,
   type LLMProfile,
+  type SessionTreeFolder,
   type SessionTreeModule,
   type SessionTreeWorkspace,
 } from "../../api";
@@ -12,7 +14,7 @@ import { ConfirmModal } from "../../components/ConfirmModal";
 import { MarkdownReader } from "../../components/MarkdownReader";
 import { HarnessChatView } from "../../components/framework/HarnessChatView";
 import { SessionCardStrip } from "../../components/framework/SessionCardStrip";
-import { useI18n } from "../../i18n";
+import { useI18n, type TranslationKey } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 
 const AGENTS_MD_TEMPLATE = `# Workspace Agent Instructions
@@ -25,10 +27,21 @@ const AGENTS_MD_TEMPLATE = `# Workspace Agent Instructions
 - Cite chapter or syllabus point codes when referencing workspace files.
 `;
 
-interface SelectedWorkspaceRef {
+interface SelectedWorkspaceTarget {
+  kind: "workspace";
   moduleType: string;
   workspace: SessionTreeWorkspace;
 }
+
+interface SelectedFolderTarget {
+  kind: "folder";
+  moduleType: string;
+  folder: SessionTreeFolder;
+}
+
+type SelectedTarget = SelectedWorkspaceTarget | SelectedFolderTarget;
+
+type AgentsMdState = AgentsMdPayload | FolderAgentsMdPayload;
 
 export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   settings,
@@ -46,7 +59,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Record<string, boolean>>({});
 
-  const [selectedWs, setSelectedWs] = useState<SelectedWorkspaceRef | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState<SelectedTarget | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string>("");
   const [detailTab, setDetailTab] = useState<"chat" | "agentsMd">("chat");
 
@@ -54,7 +67,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
 
-  const [agentsMd, setAgentsMd] = useState<AgentsMdPayload | null>(null);
+  const [agentsMd, setAgentsMd] = useState<AgentsMdState | null>(null);
   const [agentsMdDraft, setAgentsMdDraft] = useState<string>("");
   const [creatingAgentsMd, setCreatingAgentsMd] = useState<boolean>(false);
   const [savingAgentsMd, setSavingAgentsMd] = useState<boolean>(false);
@@ -99,11 +112,14 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     [showArchived]
   );
 
-  const loadAgentsMd = useCallback(async (moduleType: string, workspaceId: string) => {
+  const loadAgentsMd = useCallback(async (target: SelectedTarget) => {
     setCreatingAgentsMd(false);
     setAgentsMdSavedNotice(false);
     try {
-      const payload = await api.getAgentsMd(moduleType, workspaceId);
+      const payload =
+        target.kind === "workspace"
+          ? await api.getAgentsMd(target.moduleType, target.workspace.id)
+          : await api.getFolderAgentsMd(target.moduleType, target.folder.id);
       setAgentsMd(payload);
       setAgentsMdDraft(payload.content || "");
     } catch {
@@ -113,15 +129,23 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!selectedWs) return;
-    void loadWorkspaceSessions(selectedWs.moduleType, selectedWs.workspace.id);
-    void loadAgentsMd(selectedWs.moduleType, selectedWs.workspace.id);
-  }, [selectedWs, loadWorkspaceSessions, loadAgentsMd]);
+    if (!selectedTarget) return;
+    if (selectedTarget.kind === "folder") {
+      setSessions([]);
+      setSelectedSessionId("");
+      void loadAgentsMd(selectedTarget);
+      return;
+    }
+    void loadWorkspaceSessions(selectedTarget.moduleType, selectedTarget.workspace.id);
+    void loadAgentsMd(selectedTarget);
+  }, [selectedTarget, loadWorkspaceSessions, loadAgentsMd]);
 
   const selectedSession = useMemo(
     () => sessions.find((s) => s.id === selectedSessionId) || null,
     [sessions, selectedSessionId]
   );
+
+  const selectedWorkspace = selectedTarget?.kind === "workspace" ? selectedTarget : null;
 
   const getModuleLabel = (moduleType: string) => {
     if (moduleType === "textbook") return t("tab.textbook");
@@ -130,18 +154,22 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   };
 
   const handleSelectWorkspace = (moduleType: string, ws: SessionTreeWorkspace, sessionId?: string) => {
-    setSelectedWs({ moduleType, workspace: ws });
+    setSelectedTarget({ kind: "workspace", moduleType, workspace: ws });
     if (sessionId) {
       setSelectedSessionId(sessionId);
       setDetailTab("chat");
     }
   };
 
+  const handleSelectFolder = (moduleType: string, folder: SessionTreeFolder) => {
+    setSelectedTarget({ kind: "folder", moduleType, folder });
+  };
+
   const handleCreateSession = async () => {
-    if (!selectedWs) return;
+    if (!selectedWorkspace) return;
     const created = await api.createAgentSession({
-      module_type: selectedWs.moduleType,
-      workspace_id: selectedWs.workspace.id,
+      module_type: selectedWorkspace.moduleType,
+      workspace_id: selectedWorkspace.workspace.id,
       model_profile_id: settings.agentDefaultModelId || llmProfiles[0]?.id || "",
     });
     setSessions((prev) => [created, ...prev]);
@@ -157,8 +185,8 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
 
   const handleArchiveToggle = async (session: ChatSession) => {
     await api.updateAgentSession(session.id, { archived: !session.archived });
-    if (selectedWs) {
-      await loadWorkspaceSessions(selectedWs.moduleType, selectedWs.workspace.id);
+    if (selectedWorkspace) {
+      await loadWorkspaceSessions(selectedWorkspace.moduleType, selectedWorkspace.workspace.id);
     }
     void loadTree();
   };
@@ -168,22 +196,29 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     const targetId = deleteTarget.id;
     setDeleteTarget(null);
     await api.deleteAgentSession(targetId);
-    if (selectedWs) {
-      await loadWorkspaceSessions(selectedWs.moduleType, selectedWs.workspace.id);
+    if (selectedWorkspace) {
+      await loadWorkspaceSessions(selectedWorkspace.moduleType, selectedWorkspace.workspace.id);
     }
     void loadTree();
   };
 
   const handleSaveAgentsMd = async () => {
-    if (!selectedWs) return;
+    if (!selectedTarget) return;
     setSavingAgentsMd(true);
     setAgentsMdSavedNotice(false);
     try {
-      const saved = await api.saveAgentsMd({
-        module_type: selectedWs.moduleType,
-        workspace_id: selectedWs.workspace.id,
-        content: agentsMdDraft,
-      });
+      const saved =
+        selectedTarget.kind === "workspace"
+          ? await api.saveAgentsMd({
+              module_type: selectedTarget.moduleType,
+              workspace_id: selectedTarget.workspace.id,
+              content: agentsMdDraft,
+            })
+          : await api.saveFolderAgentsMd({
+              module_type: selectedTarget.moduleType,
+              folder_id: selectedTarget.folder.id,
+              content: agentsMdDraft,
+            });
       setAgentsMd(saved);
       setCreatingAgentsMd(false);
       setAgentsMdSavedNotice(true);
@@ -193,11 +228,110 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     }
   };
 
+  const renderAgentsMdEditor = (emptyKey: TranslationKey) => (
+    <div className="sessions-agents-tab">
+      {agentsMd && !agentsMd.exists && !creatingAgentsMd ? (
+        <div className="sessions-agents-empty">
+          <p className="muted">{t(emptyKey)}</p>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              setCreatingAgentsMd(true);
+              if (!agentsMdDraft.trim()) {
+                setAgentsMdDraft(AGENTS_MD_TEMPLATE);
+              }
+            }}
+          >
+            {t("sessions.agentsMd.create")}
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="sessions-agents-toolbar">
+            <span className="path-ellipsis muted" title={agentsMd?.path || "Agents.md"}>
+              {agentsMd?.path || "Agents.md"}
+            </span>
+            <div className="sessions-agents-toolbar-actions">
+              {agentsMdSavedNotice && (
+                <span className="sessions-agents-saved">{t("sessions.agentsMd.saved")}</span>
+              )}
+              <button type="button" onClick={() => setAgentsMdDraft(AGENTS_MD_TEMPLATE)}>
+                {t("sessions.agentsMd.template")}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={savingAgentsMd}
+                onClick={() => void handleSaveAgentsMd()}
+              >
+                {t("common.save")}
+              </button>
+            </div>
+          </div>
+
+          <div className="sessions-agents-editor-split">
+            <textarea
+              className="sessions-agents-textarea"
+              value={agentsMdDraft}
+              onChange={(e) => {
+                setAgentsMdDraft(e.target.value);
+                setAgentsMdSavedNotice(false);
+              }}
+            />
+            <div className="sessions-agents-preview">
+              <MarkdownReader markdown={agentsMdDraft} title="Agents.md" maxHeight={640} />
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  const renderWorkspaceChat = (target: SelectedWorkspaceTarget) => (
+    <div className="sessions-chat-tab">
+      <SessionCardStrip
+        sessions={sessions}
+        selectedId={selectedSessionId}
+        layout="grid"
+        onSelect={setSelectedSessionId}
+        onCreateSession={() => void handleCreateSession()}
+        onRename={handleRenameSession}
+        onArchive={handleArchiveToggle}
+        onDelete={setDeleteTarget}
+      />
+
+      <HarnessChatView
+        moduleType={target.moduleType}
+        workspaceId={target.workspace.id}
+        session={selectedSession}
+        llmProfiles={llmProfiles}
+        selectedModelId={settings.agentDefaultModelId}
+        onSelectModelId={(id) => onUpdateSettings({ agentDefaultModelId: id })}
+        commandPolicy={settings.agentCommandPolicy}
+        onChangeCommandPolicy={(p: AgentCommandPolicy) =>
+          onUpdateSettings({ agentCommandPolicy: p })
+        }
+        onSessionCreated={(created) => {
+          setSessions((prev) => [created, ...prev]);
+          setSelectedSessionId(created.id);
+          void loadTree();
+        }}
+        onSessionUpdated={() => {
+          void loadWorkspaceSessions(target.moduleType, target.workspace.id);
+          void loadTree();
+        }}
+      />
+    </div>
+  );
+
   const renderWorkspaceNode = (moduleType: string, ws: SessionTreeWorkspace) => {
     const wsKey = `${moduleType}:${ws.id}`;
     const isWsExpanded = expandedWorkspaces[wsKey] ?? true;
     const isSelectedWs =
-      selectedWs?.moduleType === moduleType && selectedWs?.workspace.id === ws.id;
+      selectedTarget?.kind === "workspace" &&
+      selectedTarget.moduleType === moduleType &&
+      selectedTarget.workspace.id === ws.id;
 
     return (
       <div key={wsKey} className="sessions-tree-ws">
@@ -296,23 +430,49 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
                       {mod.folders.map((folder) => {
                         const fKey = `${mod.module_type}:${folder.id}`;
                         const isFolderExpanded = expandedFolders[fKey] ?? true;
+                        const isSelectedFolder =
+                          selectedTarget?.kind === "folder" &&
+                          selectedTarget.moduleType === mod.module_type &&
+                          selectedTarget.folder.id === folder.id;
                         return (
                           <div key={fKey} className="sessions-tree-folder">
-                            <button
-                              type="button"
-                              className="sessions-tree-folder-row"
-                              onClick={() =>
-                                setExpandedFolders((prev) => ({
-                                  ...prev,
-                                  [fKey]: !isFolderExpanded,
-                                }))
-                              }
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              className={`sessions-tree-folder-row ${
+                                isSelectedFolder ? "is-selected" : ""
+                              }`}
+                              onClick={() => handleSelectFolder(mod.module_type, folder)}
+                              onKeyDown={(e) => {
+                                if (e.target !== e.currentTarget) return;
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  handleSelectFolder(mod.module_type, folder);
+                                }
+                              }}
                             >
-                              <span className="sessions-tree-caret">
+                              <button
+                                type="button"
+                                className="sessions-tree-caret"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedFolders((prev) => ({
+                                    ...prev,
+                                    [fKey]: !isFolderExpanded,
+                                  }));
+                                }}
+                                aria-label={folder.name}
+                                aria-expanded={isFolderExpanded}
+                              >
                                 {isFolderExpanded ? "▾" : "▸"}
+                              </button>
+                              <span className="sessions-tree-ws-title" title={folder.name}>
+                                {folder.name}
                               </span>
-                              <span>{folder.name}</span>
-                            </button>
+                              {folder.has_agents_md && (
+                                <span className="sessions-agents-badge">Agents.md</span>
+                              )}
+                            </div>
                             {isFolderExpanded && (
                               <div className="sessions-tree-folder-children">
                                 {folder.workspaces.map((ws) =>
@@ -346,136 +506,55 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
       </aside>
 
       <section className="sessions-detail-pane">
-        {!selectedWs ? (
+        {!selectedTarget ? (
           <div className="sessions-empty-detail muted">{t("sessions.selectWorkspace")}</div>
         ) : (
           <>
             <header className="sessions-detail-header">
               <div className="sessions-detail-title-group">
-                <h2 className="sessions-detail-title">{selectedWs.workspace.title}</h2>
+                <h2 className="sessions-detail-title">
+                  {selectedTarget.kind === "workspace"
+                    ? selectedTarget.workspace.title
+                    : selectedTarget.folder.name}
+                </h2>
                 <span className="sessions-detail-badge">
-                  {getModuleLabel(selectedWs.moduleType)}
+                  {getModuleLabel(selectedTarget.moduleType)}
                 </span>
-              </div>
-
-              <div className="sessions-subtabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={detailTab === "chat"}
-                  className={`sessions-subtab-btn ${detailTab === "chat" ? "active" : ""}`}
-                  onClick={() => setDetailTab("chat")}
-                >
-                  {t("sessions.tab.chat")}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={detailTab === "agentsMd"}
-                  className={`sessions-subtab-btn ${detailTab === "agentsMd" ? "active" : ""}`}
-                  onClick={() => setDetailTab("agentsMd")}
-                >
-                  {t("sessions.tab.agentsMd")}
-                </button>
-              </div>
-            </header>
-
-            {detailTab === "chat" ? (
-              <div className="sessions-chat-tab">
-                <SessionCardStrip
-                  sessions={sessions}
-                  selectedId={selectedSessionId}
-                  layout="grid"
-                  onSelect={setSelectedSessionId}
-                  onCreateSession={() => void handleCreateSession()}
-                  onRename={handleRenameSession}
-                  onArchive={handleArchiveToggle}
-                  onDelete={setDeleteTarget}
-                />
-
-                <HarnessChatView
-                  moduleType={selectedWs.moduleType}
-                  workspaceId={selectedWs.workspace.id}
-                  session={selectedSession}
-                  llmProfiles={llmProfiles}
-                  selectedModelId={settings.agentDefaultModelId}
-                  onSelectModelId={(id) => onUpdateSettings({ agentDefaultModelId: id })}
-                  commandPolicy={settings.agentCommandPolicy}
-                  onChangeCommandPolicy={(p: AgentCommandPolicy) =>
-                    onUpdateSettings({ agentCommandPolicy: p })
-                  }
-                  onSessionCreated={(created) => {
-                    setSessions((prev) => [created, ...prev]);
-                    setSelectedSessionId(created.id);
-                    void loadTree();
-                  }}
-                  onSessionUpdated={() => {
-                    void loadWorkspaceSessions(selectedWs.moduleType, selectedWs.workspace.id);
-                    void loadTree();
-                  }}
-                />
-              </div>
-            ) : (
-              <div className="sessions-agents-tab">
-                {agentsMd && !agentsMd.exists && !creatingAgentsMd ? (
-                  <div className="sessions-agents-empty">
-                    <p className="muted">{t("sessions.agentsMd.empty")}</p>
-                    <button
-                      type="button"
-                      className="primary"
-                      onClick={() => {
-                        setCreatingAgentsMd(true);
-                        if (!agentsMdDraft.trim()) {
-                          setAgentsMdDraft(AGENTS_MD_TEMPLATE);
-                        }
-                      }}
-                    >
-                      {t("sessions.agentsMd.create")}
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="sessions-agents-toolbar">
-                      <span className="path-ellipsis muted" title={agentsMd?.path || "Agents.md"}>
-                        {agentsMd?.path || "Agents.md"}
-                      </span>
-                      <div className="sessions-agents-toolbar-actions">
-                        {agentsMdSavedNotice && (
-                          <span className="sessions-agents-saved">{t("sessions.agentsMd.saved")}</span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setAgentsMdDraft(AGENTS_MD_TEMPLATE)}
-                        >
-                          {t("sessions.agentsMd.template")}
-                        </button>
-                        <button
-                          type="button"
-                          className="primary"
-                          disabled={savingAgentsMd}
-                          onClick={() => void handleSaveAgentsMd()}
-                        >
-                          {t("common.save")}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="sessions-agents-editor-split">
-                      <textarea
-                        className="sessions-agents-textarea"
-                        value={agentsMdDraft}
-                        onChange={(e) => {
-                          setAgentsMdDraft(e.target.value);
-                          setAgentsMdSavedNotice(false);
-                        }}
-                      />
-                      <div className="sessions-agents-preview">
-                        <MarkdownReader markdown={agentsMdDraft} title="Agents.md" maxHeight={640} />
-                      </div>
-                    </div>
-                  </>
+                {selectedTarget.kind === "folder" && (
+                  <span className="sessions-detail-badge">{t("sessions.folderBadge")}</span>
                 )}
               </div>
+
+              {selectedTarget.kind === "workspace" && (
+                <div className="sessions-subtabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === "chat"}
+                    className={`sessions-subtab-btn ${detailTab === "chat" ? "active" : ""}`}
+                    onClick={() => setDetailTab("chat")}
+                  >
+                    {t("sessions.tab.chat")}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === "agentsMd"}
+                    className={`sessions-subtab-btn ${detailTab === "agentsMd" ? "active" : ""}`}
+                    onClick={() => setDetailTab("agentsMd")}
+                  >
+                    {t("sessions.tab.agentsMd")}
+                  </button>
+                </div>
+              )}
+            </header>
+
+            {selectedTarget.kind === "folder" ? (
+              renderAgentsMdEditor("sessions.agentsMd.folderEmpty")
+            ) : detailTab === "chat" ? (
+              renderWorkspaceChat(selectedTarget)
+            ) : (
+              renderAgentsMdEditor("sessions.agentsMd.empty")
             )}
           </>
         )}

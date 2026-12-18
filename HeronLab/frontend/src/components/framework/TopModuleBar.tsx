@@ -151,11 +151,8 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
       >
         {tabs.map((tab) => {
           const isActive = tab.id === activeTab;
-          const showLabel = expandedAll
-            ? true
-            : hoveredTabId && hoveredTabId !== activeTab
-              ? tab.id === hoveredTabId
-              : isActive;
+          const showLabel =
+            expandedAll || isActive || tab.id === hoveredTabId;
 
           return (
             <button

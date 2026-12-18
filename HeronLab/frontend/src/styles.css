@@ -181,8 +181,8 @@ code {
 }
 
 .topbar-inner {
-  max-width: 1520px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
   padding: 10px 20px;
   display: flex;
   align-items: center;
@@ -3713,6 +3713,15 @@ tbody tr:hover {
   background: var(--bg-select-selected);
   transform: none;
   box-shadow: none;
+}
+
+.sessions-tree-folder-row[role="button"] {
+  cursor: pointer;
+}
+
+.sessions-tree-folder-row.is-selected {
+  background: var(--bg-select-selected);
+  border-color: var(--color-accent);
 }
 
 .sessions-tree-module-children,

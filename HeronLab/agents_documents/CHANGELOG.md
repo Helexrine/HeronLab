@@ -7,9 +7,11 @@
 ### Added
 - 建立 `HeronLab/agents_documents/` 分层 Agent 引导库（总地图、框架架构、全局状态、4 篇核心 ADR、自维护与 Swarm 协作手册，以及 `textbook` / `syllabus` / `sessions` 模块三件套文档）。
 - 升级根目录 `AGENTS.md` 并新增 `HeronLab/AGENTS.md` 独立克隆薄入口，固化冷启动导航与任务收尾文档同步门禁。
+- Sessions 页支持虚拟文件夹级 `Agents.md`：文件夹行可选中、显示 `Agents.md` 徽标并复用编辑器完成新建/模板/保存/预览；新增 `GET/PUT /api/agent/folder-agents-md` 与 `data_root/folders/<module_type>/<folder_id>/Agents.md` 持久化，Agent 每步按“基础约束 → 文件夹 → 工作区 → preset”注入，文件夹删除与数据迁移同步清理/保留。
 
 ### Fixed
 - 修复窗口化模式窄宽度下拖动 LLM 停靠栏挤压工作区导致的按钮重叠：壳层增加工作区/停靠栏/目录栏保底宽度，工作区按实际可用宽度切换响应式断点，操作按钮组与表单行允许换行。
+- 修复全屏/宽屏下顶栏未对齐窗口左右：`.topbar-inner` 改为全宽；顶部功能条悬停其他功能时不再收起当前激活功能，而是同时展开悬停目标；工作区目录侧栏折叠后支持鼠标悬停展开、移出恢复与点击锁定展开。
 
 ## [0.6.7] - 2026-12-18
 

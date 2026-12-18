@@ -16,9 +16,9 @@
 ### 核心基础设施（`backend/core/`）
 | 模块 | 职责 |
 | --- | --- |
-| `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,past_papers,video_notes,external}`、`presets/`、`syllabi/` 骨架；禁止磁盘根目录。 |
+| `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,past_papers,video_notes,external}`、`presets/`、`syllabi/`、`folders/` 骨架；禁止磁盘根目录。 |
 | `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`），含 14 张表：`global_settings`, `llm_profiles`, `ocr_profiles`, `syllabi`, `tool_settings`, `workspaces`, `syllabus_points`, `knowledge_points`, `syllabus_kp_links`, `question_items`（预留）, `vault_documents`, `folders`, `chat_sessions`, `chat_messages`，支持幂等列迁移与 `rebind_data_root`。 |
-| `agent_harness.py` & `agent_tools.py` | 工作区级多轮流式 SSE Agent（`MAX_AGENT_STEPS=12`）：将工具调用严格沙箱化在单个工作区目录内，自动注入工作区 `Agents.md` 与 `PRESET_GOALS`，含命令审批 Future 机制（`APPROVAL_TIMEOUT_SECONDS=180`），且出站历史消息剥离 CoT/Reasoning。 |
+| `agent_harness.py` & `agent_tools.py` | 工作区级多轮流式 SSE Agent（`MAX_AGENT_STEPS=12`）：将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加 `PRESET_GOALS`（工作区级优先），含命令审批 Future 机制（`APPROVAL_TIMEOUT_SECONDS=180`），且出站历史消息剥离 CoT/Reasoning。 |
 | `llm_client.py` | 统一 OpenAI-compatible 异步/同步调用与并发控制。 |
 | `ocr_providers.py` & `mineru_manager.py` | 多 OCR 引擎适配（含 MinerU 4.1.7 `middle_json` 解析与本地服务进程生命周期管理，在 `lifespan` 关闭时 `stop_all()`）。 |
 | `jobs.py` | 内存异步任务队列与实时 Reasoning Trace 缓冲。 |
@@ -30,14 +30,14 @@
 - `/api/global/*`（`global_settings.py`）：存储路径与迁移、原生选文件夹、LLM Profile CRUD/测试、OCR Profile CRUD/测试与本地服务启停。
 - `/api/jobs/*`（`jobs.py`）：后台任务查询与 Reasoning Trace 列表/清空。
 - `/api/folders/*`（`folders.py`）：各模块左侧目录文件夹 CRUD 与拖拽重排（`/reorder`）。
-- `/api/agent/*`（`agent_chat.py`）：跨工作区树 `/tree`、会话 CRUD、消息查询、流式 `/sessions/{id}/stream`、命令审批 `/approve-command`、预设目标 `/presets`、工作区 `Agents.md` 读写。
+- `/api/agent/*`（`agent_chat.py`）：跨工作区树 `/tree`（含文件夹 `has_agents_md`）、会话 CRUD、消息查询、流式 `/sessions/{id}/stream`、命令审批 `/approve-command`、预设目标 `/presets`、工作区与文件夹 `Agents.md` 读写（`/agents-md`、`/folder-agents-md`）。
 
 ## 3. 前端框架壳层（`frontend/src/`）
 
 ### 壳层布局与组件（`components/framework/`）
 - **主壳层（`App.tsx`）**：管理 `activeTab`、日/夜主题与 4 角色本地字体（`settings/appSettings.ts`）、中英双语（`i18n/index.ts`）、全局 Reasoning 轮询与 `reloadToken`（存储迁移后刷新）。
-- **双模式导航**：`LeftModuleRail.tsx`（左侧竖栏）与 `TopModuleBar.tsx`（顶部横栏），由 `settings.navLayout` 切换。
-- **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏。
+- **双模式导航**：`LeftModuleRail.tsx`（左侧竖栏）与 `TopModuleBar.tsx`（顶部横栏），由 `settings.navLayout` 切换；顶栏 `.topbar-inner` 全宽贴合窗口，顶部功能条悬停非当前标签时同时保留当前标签并展开悬停目标。
+- **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏；折叠态支持鼠标悬停临时展开、移出恢复，点击按钮可锁定展开。
 - **右侧 LLM 交互坞（`AgentDockPanel.tsx` + `HarnessChatView.tsx` + `SessionCardStrip.tsx`）**：绑定当前 `activeWorkspace`，提供多会话卡片条、SSE 流式对话、工具调用与命令审批卡片。
 - **可拖拽重组面板（`SnapBoard.tsx`）**：基于 `full` / `split` 行模型与指针拖拽（左/右/中/上下边吸附），布局按 `boardId` 持久化在 `localStorage`（前缀 `heron.snapBoard.v1.`，详见 `decisions/ADR-003`）。
 - **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。

@@ -10,7 +10,13 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from backend.core.agent_harness import build_llm_messages, run_agent_turn_stream
-from backend.core.agent_tools import execute_tool, resolve_safe_path
+from backend.core.agent_tools import (
+    delete_folder_agents_md,
+    execute_tool,
+    get_folder_agents_md_path,
+    read_folder_agents_md_for_workspace,
+    resolve_safe_path,
+)
 from backend.core.config import is_disk_root, read_pointer_data_root
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.llm_client import ReasoningTracker
@@ -395,5 +401,384 @@ def test_mocked_agent_harness_turn_omits_reasoning() -> None:
         assert any(e["type"] == "done" for e in events)
         assert len(captured_messages) == 1
         assert "OLD_COT_SHOULD_NOT_BE_SENT" not in str(captured_messages[0])
+    finally:
+        reset_db_singleton(None)
+
+
+def test_folder_agents_md_api_tree_and_delete() -> None:
+    tmp = _fresh_dir("folder_agents_api")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Chemistry", "subject": "Chem"},
+        ).json()
+        fld = client.post(
+            "/api/folders", json={"module_type": "textbook", "name": "Science"}
+        ).json()
+        client.post(
+            "/api/folders/reorder",
+            json={
+                "module_type": "textbook",
+                "folder_orders": [{"id": fld["id"], "sort_order": 0}],
+                "item_orders": [{"id": ws["id"], "folder_id": fld["id"], "sort_order": 0}],
+            },
+        )
+
+        # ensure_data_root_layout creates the folders root
+        assert (db.get_data_root() / "folders").is_dir()
+
+        # Tree initially reports no folder Agents.md
+        tree0 = client.get("/api/agent/tree?include_archived=false").json()
+        tb0 = next(m for m in tree0 if m["module_type"] == "textbook")
+        assert tb0["folders"][0]["id"] == fld["id"]
+        assert tb0["folders"][0]["has_agents_md"] is False
+
+        expected_path = db.get_data_root() / "folders" / "textbook" / fld["id"] / "Agents.md"
+
+        # Missing folder Agents.md -> GET reports exists false
+        g0_res = client.get(
+            f"/api/agent/folder-agents-md?module_type=textbook&folder_id={fld['id']}"
+        )
+        assert g0_res.status_code == 200
+        g0 = g0_res.json()
+        assert g0["module_type"] == "textbook"
+        assert g0["folder_id"] == fld["id"]
+        assert g0["exists"] is False
+        assert g0["content"] == ""
+        assert Path(g0["path"]).resolve() == expected_path.resolve()
+        assert not expected_path.exists()
+
+        # PUT creates the folder Agents.md
+        rule = "Always answer in English. Cite page numbers."
+        p1_res = client.put(
+            "/api/agent/folder-agents-md",
+            json={"module_type": "textbook", "folder_id": fld["id"], "content": rule},
+        )
+        assert p1_res.status_code == 200
+        p1 = p1_res.json()
+        assert p1["module_type"] == "textbook"
+        assert p1["folder_id"] == fld["id"]
+        assert p1["exists"] is True
+        assert p1["content"] == rule
+        assert Path(p1["path"]).resolve() == expected_path.resolve()
+        assert expected_path.is_file()
+        assert expected_path.read_text(encoding="utf-8") == rule
+
+        # GET reads the persisted content back
+        g1_res = client.get(
+            f"/api/agent/folder-agents-md?module_type=textbook&folder_id={fld['id']}"
+        )
+        assert g1_res.status_code == 200
+        g1 = g1_res.json()
+        assert g1["exists"] is True
+        assert g1["content"] == rule
+
+        # Tree now reports folder has_agents_md true; workspace file stays separate
+        tree1 = client.get("/api/agent/tree?include_archived=false").json()
+        tb1 = next(m for m in tree1 if m["module_type"] == "textbook")
+        assert tb1["folders"][0]["has_agents_md"] is True
+        assert tb1["folders"][0]["workspaces"][0]["has_agents_md"] is False
+
+        # 404 when module_type mismatches or folder does not exist
+        assert (
+            client.get(
+                f"/api/agent/folder-agents-md?module_type=syllabus&folder_id={fld['id']}"
+            ).status_code
+            == 404
+        )
+        assert (
+            client.get(
+                "/api/agent/folder-agents-md?module_type=textbook&folder_id=fld-missing"
+            ).status_code
+            == 404
+        )
+        assert (
+            client.put(
+                "/api/agent/folder-agents-md",
+                json={
+                    "module_type": "syllabus",
+                    "folder_id": fld["id"],
+                    "content": "Mismatched write must be rejected.",
+                },
+            ).status_code
+            == 404
+        )
+        assert (
+            client.put(
+                "/api/agent/folder-agents-md",
+                json={"module_type": "textbook", "folder_id": "fld-missing", "content": "x"},
+            ).status_code
+            == 404
+        )
+        assert expected_path.read_text(encoding="utf-8") == rule
+
+        # DELETE folder removes its Agents.md directory
+        del_res = client.delete(f"/api/folders/{fld['id']}")
+        assert del_res.status_code == 200
+        assert del_res.json() == {"deleted": True}
+        assert not expected_path.exists()
+        assert not expected_path.parent.exists()
+        assert (db.get_data_root() / "folders").is_dir()
+
+        # Cleanup of a missing folder's Agents.md is harmless; deleting a missing folder stays 404
+        delete_folder_agents_md(db.get_data_root(), "textbook", fld["id"])
+        assert client.delete(f"/api/folders/{fld['id']}").status_code == 404
+    finally:
+        reset_db_singleton(None)
+
+
+def test_folder_agents_md_injection_order_and_ungrouped() -> None:
+    tmp = _fresh_dir("folder_agents_prompt")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Physics", "subject": "Phys"},
+        ).json()
+        ws2 = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Math", "subject": "Math"},
+        ).json()
+        fld = client.post(
+            "/api/folders", json={"module_type": "textbook", "name": "Grouped"}
+        ).json()
+        other_fld = client.post(
+            "/api/folders", json={"module_type": "textbook", "name": "Other"}
+        ).json()
+        client.post(
+            "/api/folders/reorder",
+            json={
+                "module_type": "textbook",
+                "folder_orders": [
+                    {"id": fld["id"], "sort_order": 0},
+                    {"id": other_fld["id"], "sort_order": 1},
+                ],
+                "item_orders": [{"id": ws["id"], "folder_id": fld["id"], "sort_order": 0}],
+            },
+        )
+        client.put(
+            "/api/agent/folder-agents-md",
+            json={"module_type": "textbook", "folder_id": fld["id"], "content": "FOLDER_RULE_ALPHA"},
+        )
+        client.put(
+            "/api/agent/folder-agents-md",
+            json={
+                "module_type": "textbook",
+                "folder_id": other_fld["id"],
+                "content": "FOLDER_RULE_OTHER",
+            },
+        )
+        ws_root = Path(ws["workspace_path"])
+        (ws_root / "Agents.md").write_text("WORKSPACE_RULE_BETA", encoding="utf-8")
+
+        # Grouped workspace inherits only its own folder's instructions
+        has_folder, folder_content = read_folder_agents_md_for_workspace(db, "textbook", ws["id"])
+        assert has_folder is True
+        assert "FOLDER_RULE_ALPHA" in folder_content
+        assert "FOLDER_RULE_OTHER" not in folder_content
+
+        msgs = build_llm_messages(
+            [],
+            ws_root=ws_root,
+            module_type="textbook",
+            workspace_id=ws["id"],
+            preset_goal_id="tb-summary-md",
+            folder_agents_content=folder_content,
+        )
+        system = msgs[0]["content"]
+        assert "FOLDER_RULE_ALPHA" in system
+        assert "WORKSPACE_RULE_BETA" in system
+        assert "## Folder Agents.md Instructions" in system
+        assert "## Workspace Agents.md Instructions" in system
+        assert system.index("Use the provided workspace tools") < system.index(
+            "## Folder Agents.md Instructions"
+        )
+        assert system.index("## Folder Agents.md Instructions") < system.index(
+            "## Workspace Agents.md Instructions"
+        )
+        assert system.index("## Workspace Agents.md Instructions") < system.index(
+            "## Preset Goal Directive"
+        )
+
+        # Ungrouped workspace gets no folder instructions (even if other folders define them)
+        has_ungrouped, ungrouped_content = read_folder_agents_md_for_workspace(
+            db, "textbook", ws2["id"]
+        )
+        assert has_ungrouped is False
+        assert ungrouped_content == ""
+        msgs_ungrouped = build_llm_messages(
+            [],
+            ws_root=Path(ws2["workspace_path"]),
+            module_type="textbook",
+            workspace_id=ws2["id"],
+            folder_agents_content=ungrouped_content,
+        )
+        ung_system = msgs_ungrouped[0]["content"]
+        assert "## Folder Agents.md Instructions" not in ung_system
+        assert "FOLDER_RULE_OTHER" not in ung_system
+
+        # Unknown workspace resolves to no folder instructions
+        assert read_folder_agents_md_for_workspace(db, "textbook", "ws-missing") == (False, "")
+    finally:
+        reset_db_singleton(None)
+
+
+def test_harness_turn_reads_latest_folder_agents_md_each_step() -> None:
+    import asyncio
+
+    tmp = _fresh_dir("folder_agents_harness")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Biology", "subject": "Bio"},
+        ).json()
+        fld = client.post(
+            "/api/folders", json={"module_type": "textbook", "name": "Lab"}
+        ).json()
+        client.post(
+            "/api/folders/reorder",
+            json={
+                "module_type": "textbook",
+                "folder_orders": [{"id": fld["id"], "sort_order": 0}],
+                "item_orders": [{"id": ws["id"], "folder_id": fld["id"], "sort_order": 0}],
+            },
+        )
+        folder_file = get_folder_agents_md_path(db.get_data_root(), "textbook", fld["id"])
+        folder_file.parent.mkdir(parents=True, exist_ok=True)
+        folder_file.write_text("STEP_ONE_FOLDER_RULE", encoding="utf-8")
+
+        prof = db.create_llm_profile(
+            {
+                "name": "Mock",
+                "base_url": "https://example.com/v1",
+                "api_key": "sk-mock123456",
+                "model": "mock-model",
+            }
+        )
+        ses = db.create_chat_session(
+            "textbook", ws["id"], title="Folder Injection", model_profile_id=prof["id"]
+        )
+        captured_messages: list[list[dict]] = []
+
+        async def fake_create(**kwargs):
+            captured_messages.append(kwargs["messages"])
+            if len(captured_messages) == 1:
+                # Change instructions before step 2 so the harness must re-read them.
+                folder_file.write_text("STEP_TWO_FOLDER_RULE", encoding="utf-8")
+
+                async def _tool_gen():
+                    yield SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(
+                                    reasoning_content="",
+                                    content="",
+                                    tool_calls=[
+                                        SimpleNamespace(
+                                            index=0,
+                                            id="tc-1",
+                                            function=SimpleNamespace(
+                                                name="list_files", arguments='{"path": "."}'
+                                            ),
+                                        )
+                                    ],
+                                )
+                            )
+                        ]
+                    )
+
+                return _tool_gen()
+
+            async def _final_gen():
+                yield SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(
+                                reasoning_content="",
+                                content="Done",
+                                tool_calls=None,
+                            )
+                        )
+                    ]
+                )
+
+            return _final_gen()
+
+        async def _run():
+            events = []
+            with patch("backend.core.agent_harness.AsyncOpenAI") as mock_oai:
+                mock_oai.return_value.chat.completions.create = fake_create
+                async for ev in run_agent_turn_stream(
+                    db=db,
+                    session_id=ses["id"],
+                    user_message="Check the workspace",
+                    model_profile_id=prof["id"],
+                    command_policy="disabled",
+                ):
+                    events.append(ev)
+            return events
+
+        events = asyncio.run(_run())
+        assert any(e["type"] == "done" for e in events)
+        assert len(captured_messages) == 2
+        first_system = captured_messages[0][0]["content"]
+        second_system = captured_messages[1][0]["content"]
+        assert "## Folder Agents.md Instructions" in first_system
+        assert "STEP_ONE_FOLDER_RULE" in first_system
+        assert "STEP_TWO_FOLDER_RULE" in second_system
+        assert "STEP_ONE_FOLDER_RULE" not in second_system
+    finally:
+        reset_db_singleton(None)
+
+
+def test_data_migration_preserves_folder_agents_md() -> None:
+    tmp = _fresh_dir("folder_agents_migration")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Geography", "subject": "Geo"},
+        ).json()
+        fld = client.post(
+            "/api/folders", json={"module_type": "textbook", "name": "Fieldwork"}
+        ).json()
+        client.post(
+            "/api/folders/reorder",
+            json={
+                "module_type": "textbook",
+                "folder_orders": [{"id": fld["id"], "sort_order": 0}],
+                "item_orders": [{"id": ws["id"], "folder_id": fld["id"], "sort_order": 0}],
+            },
+        )
+        rule = "FIELDWORK_RULE"
+        put_res = client.put(
+            "/api/agent/folder-agents-md",
+            json={"module_type": "textbook", "folder_id": fld["id"], "content": rule},
+        )
+        assert put_res.status_code == 200
+        old_data_root = db.get_data_root()
+        old_file = old_data_root / "folders" / "textbook" / fld["id"] / "Agents.md"
+        assert old_file.is_file()
+
+        new_root = tmp / "migrated_data"
+        migrate_res = client.post(
+            "/api/global/storage/migrate-data-root",
+            json={"target_path": str(new_root)},
+        )
+        assert migrate_res.status_code == 200
+        body = migrate_res.json()
+        assert body["migrated"] is True
+        assert Path(body["new_path"]) == new_root.resolve()
+        new_file = new_root.resolve() / "folders" / "textbook" / fld["id"] / "Agents.md"
+        assert new_file.is_file()
+        assert new_file.read_text(encoding="utf-8") == rule
+        assert not (old_data_root / "folders").exists()
+
+        # Migrated workspace still inherits folder instructions from the new data root
+        has_folder, folder_content = read_folder_agents_md_for_workspace(db, "textbook", ws["id"])
+        assert has_folder is True
+        assert folder_content == rule
     finally:
         reset_db_singleton(None)

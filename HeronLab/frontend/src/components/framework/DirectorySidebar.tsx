@@ -49,6 +49,11 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 }) => {
   const { t } = useI18n();
 
+  // Hover-expanding mirrors LeftModuleRail: a persisted collapsed rail expands
+  // in-flow while the pointer is inside it and collapses again on mouse leave.
+  const [hovered, setHovered] = useState(false);
+  const effectiveCollapsed = collapsed && !hovered;
+
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -74,6 +79,10 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     started: boolean;
   } | null>(null);
   const dropTargetRef = useRef<DropTarget | null>(null);
+
+  useEffect(() => {
+    if (!collapsed || !config) setHovered(false);
+  }, [collapsed, config]);
 
   useEffect(() => {
     if (!sortMenuOpen) return;
@@ -341,6 +350,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 
   if (!config) return null;
 
+  const hoverExpanded = collapsed && hovered;
   const sortLabel = (mode: WorkspaceSortMode) => t(`textbook.sort.${mode}`);
 
   const startResize = (e: React.MouseEvent) => {
@@ -479,9 +489,13 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     );
   };
 
-  if (collapsed) {
+  if (effectiveCollapsed) {
     return (
-      <aside className="dir-sidebar is-collapsed">
+      <aside
+        className="dir-sidebar is-collapsed"
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+      >
         <button
           type="button"
           className="dir-collapse-btn"
@@ -549,19 +563,30 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 
   return (
     <>
-      <aside className="dir-sidebar is-expanded" ref={sidebarRef} style={{ width }}>
+      <aside
+        className="dir-sidebar is-expanded"
+        ref={sidebarRef}
+        style={{ width }}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+      >
         <div className="panel dir-panel">
           <div className="panel-header-bar dir-header">
             <div className="dir-header-left">
               <button
                 type="button"
                 className="dir-collapse-btn"
-                title={t("dir.collapse")}
-                aria-label={t("dir.collapse")}
-                aria-expanded={true}
-                onClick={onToggleCollapsed}
+                title={hoverExpanded ? t("dir.expand") : t("dir.collapse")}
+                aria-label={hoverExpanded ? t("dir.expand") : t("dir.collapse")}
+                aria-expanded={!hoverExpanded}
+                onClick={() => {
+                  setHovered(false);
+                  onToggleCollapsed();
+                }}
               >
-                <span aria-hidden="true">{"\u25C2"}</span>
+                <span aria-hidden="true">
+                  {hoverExpanded ? "\u25B8" : "\u25C2"}
+                </span>
               </button>
               <h3 className="dir-title">{config.title}</h3>
             </div>

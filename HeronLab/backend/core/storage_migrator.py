@@ -82,7 +82,7 @@ def _safe_rmtree(path: Path, warnings: list[str]) -> None:
 
 
 def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
-    """Migrate Heron data_root (workspaces, syllabi, presets, heron.db) to target_path."""
+    """Migrate Heron data_root (workspaces, syllabi, presets, folders, heron.db) to target_path."""
     old_root = db.get_data_root()
     validate_migration_target(old_root, target_path)
     target_resolved = target_path.resolve(strict=False)
@@ -93,7 +93,7 @@ def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
     old_roots = [old_root, old_resolved]
 
     # 1. Copy subdirectories (merging/preserving)
-    for sub in ("workspaces", "syllabi", "presets"):
+    for sub in ("workspaces", "syllabi", "presets", "folders"):
         src_dir = old_root / sub
         dst_dir = target_resolved / sub
         if src_dir.is_dir():
@@ -147,7 +147,7 @@ def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
     db.rebind_data_root(target_resolved)
 
     # 5. Best-effort cleanup of old subdirs (leave old heron.db if locked)
-    for sub in ("workspaces", "syllabi", "presets"):
+    for sub in ("workspaces", "syllabi", "presets", "folders"):
         _safe_rmtree(old_root / sub, warnings)
 
     return {
