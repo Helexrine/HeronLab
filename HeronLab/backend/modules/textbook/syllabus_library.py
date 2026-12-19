@@ -158,7 +158,10 @@ def save_library_syllabus(
         "subject": subject or existing.get("subject", ""),
         "points": normalized,
     }
-    (syllabus_dir(syllabus_id, database) / "syllabus.json").write_text(
+    # Resolve the current directory before updating the title so a rename below
+    # starts from the directory that actually holds the old syllabus.json.
+    cur_dir = syllabus_dir(syllabus_id, database)
+    (cur_dir / "syllabus.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     database.update_syllabus(
@@ -169,12 +172,11 @@ def save_library_syllabus(
         status=status,
         point_count=len(normalized),
     )
-    # Rename legacy ID-named directory to human-readable title when safe
+    # Rename the directory to match the human-readable title when safe
     root = database.get_data_root() / "syllabi"
-    cur_dir = syllabus_dir(syllabus_id, database)
     target_name = _safe_folder_name(final_title, syllabus_id)
     target_dir = root / target_name
-    if cur_dir.name == syllabus_id and target_dir != cur_dir and not target_dir.exists():
+    if cur_dir.name != target_name and target_dir != cur_dir and not target_dir.exists():
         try:
             cur_dir.rename(target_dir)
             if source_file and str(cur_dir) in source_file:
