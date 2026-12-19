@@ -86,6 +86,83 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.Sele
     None
 }
 
+#[tauri::command]
+fn pick_file(
+    title: Option<String>,
+    extensions: Option<Vec<String>>,
+    initial_dir: Option<String>,
+) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let ps_script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.OpenFileDialog
+$dlg.CheckFileExists = $true
+$dlg.Multiselect = $false
+$title = $env:HERON_PICK_TITLE
+if ($title) {
+    $dlg.Title = $title
+}
+$exts = $env:HERON_PICK_EXTENSIONS
+if ($exts) {
+    $patterns = ($exts -split ';' | Where-Object { $_ } | ForEach-Object { "*.$_" }) -join ';'
+    if ($patterns) {
+        $dlg.Filter = "Files ($patterns)|$patterns|All Files (*.*)|*.*"
+    }
+}
+$init = $env:HERON_PICK_INITIAL_DIR
+if ($init -and (Test-Path -LiteralPath $init -PathType Container)) {
+    $dlg.InitialDirectory = $init
+}
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.FileName) {
+    [Console]::Out.Write($dlg.FileName)
+}
+"#;
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-Sta", "-NoProfile", "-NonInteractive", "-Command", ps_script])
+            .creation_flags(CREATE_NO_WINDOW);
+        if let Some(title) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.env("HERON_PICK_TITLE", title);
+        }
+        if let Some(exts) = extensions.as_ref() {
+            let joined = exts
+                .iter()
+                .map(|ext| {
+                    ext.trim()
+                        .trim_start_matches('.')
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                        .collect::<String>()
+                })
+                .filter(|ext| !ext.is_empty())
+                .collect::<Vec<_>>()
+                .join(";");
+            if !joined.is_empty() {
+                cmd.env("HERON_PICK_EXTENSIONS", joined);
+            }
+        }
+        if let Some(dir) = initial_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.env("HERON_PICK_INITIAL_DIR", dir);
+        }
+        if let Ok(output) = cmd.output() {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !text.is_empty() {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (title, extensions, initial_dir);
+    }
+    None
+}
+
 fn resolve_data_root(pointer_dir: &std::path::Path) -> std::path::PathBuf {
     let pointer_file = pointer_dir.join("data_root_pointer.json");
     if let Ok(content) = std::fs::read_to_string(&pointer_file) {
@@ -193,7 +270,12 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_backend_url, list_system_fonts, pick_folder])
+        .invoke_handler(tauri::generate_handler![
+            get_backend_url,
+            list_system_fonts,
+            pick_folder,
+            pick_file
+        ])
         .build(tauri::generate_context!())
         .expect("error while building HeronLab Tauri application");
 

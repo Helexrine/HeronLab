@@ -31,6 +31,9 @@ const legendItemStyle: React.CSSProperties = {
   gap: 5,
 };
 
+// Fixed yellow so the coarse segment stays legible in both themes.
+const COARSE_COLOR = "#fbbf24";
+
 /** Refined (green) / TOC-level (yellow) / uncovered coverage bar shared by syllabus and textbook views. */
 export const CoverageProgress: React.FC<CoverageProgressProps> = ({ total, covered, refined }) => {
   const { t } = useI18n();
@@ -55,7 +58,7 @@ export const CoverageProgress: React.FC<CoverageProgressProps> = ({ total, cover
             {t("textbook.library.refined")} {safeRefined}
           </span>
           <span style={legendItemStyle}>
-            <span aria-hidden="true" style={swatchStyle("var(--color-warning)")} />
+            <span aria-hidden="true" style={swatchStyle(COARSE_COLOR)} />
             {t("textbook.library.coarse")} {coarse}
           </span>
           <span style={legendItemStyle}>
@@ -79,7 +82,7 @@ export const CoverageProgress: React.FC<CoverageProgressProps> = ({ total, cover
           />
           <div
             className="progress-fill"
-            style={{ width: `${coarsePct}%`, background: "var(--color-warning)" }}
+            style={{ width: `${coarsePct}%`, background: COARSE_COLOR }}
           />
         </div>
       </div>

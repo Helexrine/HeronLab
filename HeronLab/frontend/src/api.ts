@@ -463,7 +463,9 @@ export const api = {
       body: JSON.stringify(body),
     }),
   deleteSyllabus: (id: string) =>
-    req<{ deleted: boolean }>(`/api/modules/textbook/syllabi/${id}`, { method: "DELETE" }),
+    req<{ deleted: boolean; archived_to?: string }>(`/api/modules/textbook/syllabi/${id}`, {
+      method: "DELETE",
+    }),
   syllabusCoverage: (id: string) =>
     req<SyllabusCoverage>(`/api/modules/textbook/syllabi/${id}/coverage`),
   bindSyllabus: (workspaceId: string, syllabusId: string) =>
@@ -583,6 +585,10 @@ export const api = {
     }),
   publishToObsidian: (id: string) =>
     req<any>(`/api/modules/textbook/workspaces/${id}/publish`, { method: "POST" }),
+  deleteWorkspace: (id: string) =>
+    req<{ deleted: boolean; archived_to?: string }>(`/api/modules/textbook/workspaces/${id}`, {
+      method: "DELETE",
+    }),
 
   // Reasoning Traces
   listReasoning: (limit = 30) => req<ReasoningTrace[]>(`/api/jobs/reasoning?limit=${limit}`),

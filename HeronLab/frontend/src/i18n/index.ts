@@ -171,6 +171,8 @@ const zh = {
   "textbook.toolSettings": "教材设置",
   "textbook.syncObsidian": "同步到 Obsidian",
   "textbook.openMapObsidian": "在 Obsidian 打开地图",
+  "textbook.deleteConfirmTitle": "删除教材",
+  "textbook.deleteConfirmMsg": "删除后，该工作区将被移入 workspaces/textbook/ARCHIVED 归档文件夹（附时间戳）并从列表中移除。确定继续吗？",
 
   // Textbook Steps
   "textbook.stepA.title": "步骤 A · 绑定考纲",
@@ -261,7 +263,7 @@ const zh = {
   "textbook.library.saveBtn": "保存考纲",
   "textbook.library.saved": "考纲已保存，并已同步到所有绑定教材。",
   "textbook.library.deleteConfirmTitle": "删除考纲",
-  "textbook.library.deleteConfirmMsg": "删除后，绑定该考纲的教材将被解除绑定。确定继续吗？",
+  "textbook.library.deleteConfirmMsg": "删除后，该考纲文件夹将被移入 syllabi/ARCHIVED 归档文件夹（附时间戳），绑定该考纲的教材将被解除绑定。确定继续吗？",
 
   // Task Progress
   "job.pill.idle": "任务",
@@ -585,6 +587,8 @@ const en: Record<TranslationKey, string> = {
   "textbook.toolSettings": "Tool Settings",
   "textbook.syncObsidian": "Sync Obsidian",
   "textbook.openMapObsidian": "Open Map",
+  "textbook.deleteConfirmTitle": "Delete Textbook",
+  "textbook.deleteConfirmMsg": "The workspace folder will be moved to workspaces/textbook/ARCHIVED (with a timestamp) and removed from the list. Continue?",
 
   // Textbook Steps
   "textbook.stepA.title": "Step A · Bind Syllabus",
@@ -675,7 +679,7 @@ const en: Record<TranslationKey, string> = {
   "textbook.library.saveBtn": "Save Syllabus",
   "textbook.library.saved": "Syllabus saved and synced to all bound books.",
   "textbook.library.deleteConfirmTitle": "Delete Syllabus",
-  "textbook.library.deleteConfirmMsg": "Books bound to this syllabus will be unbound. Continue?",
+  "textbook.library.deleteConfirmMsg": "The syllabus folder will be moved to syllabi/ARCHIVED (with a timestamp), and bound textbooks will be unbound. Continue?",
 
   // Task Progress
   "job.pill.idle": "Tasks",
