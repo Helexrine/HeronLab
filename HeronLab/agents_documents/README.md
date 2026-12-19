@@ -22,6 +22,7 @@
 | 修改前端 UI 视觉、交互控件、滚动条、折叠三角或布局 | `ui_design.md` → 对应模块或 `project_architecture.md` | 无关后端代码 |
 | 发版、Changelog 归档、桌面打包或提交 GitHub Release | `RELEASE.md` | 业务代码 |
 | 新增业务模块、执行任务收尾、或发起 Swarm 拆单派发 | `MAINTENANCE.md` | 业务代码 |
+| 查看中长期演进规划、或启动某里程碑分析与拆 `pending` | `roadmap/README.md` → 对应 `roadmap/M*.md` | 无关里程碑、业务代码 |
 
 ## Swarm Coordinator 速查
 
@@ -40,6 +41,7 @@
 | `RELEASE.md` | 发版、Changelog 归档、桌面打包与 GitHub Release | ≤ 120 行 |
 | `ui_design.md` | 全局 UI 视觉与交互约束规范（修改 UI 必读） | ≤ 120 行 |
 | `decisions/README.md` | 架构决策记录（ADR）索引与模板（按需读取） | 索引 ≤ 60 / 单篇 ≤ 80 |
+| `roadmap/README.md` | 中长期演进路线图总索引与分里程碑规划（按需读取，不进日常冷启动） | 索引 ≤ 60 / 单篇 ≤ 120 |
 | `changelog/CHANGELOG.md` | 版本索引（只存版本、日期与归档链接，按需读取） | ≤ 80 行 |
 | `changelog/UNRELEASED.md` | 唯一活跃变更日志（每次开发读写，发版后重置） | 发版前按需增长 |
 | `changelog/releases/<version>.md` | 单版本完整变更记录（按需读取） | 无上限 |

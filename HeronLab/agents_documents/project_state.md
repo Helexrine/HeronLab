@@ -17,7 +17,8 @@
 
 ## 当前主线任务（Active Workstreams）
 
-- 建立 `HeronLab/agents_documents/` 分层 Agent 引导库与自维护/Swarm 协作协议（已新增 `ui_design.md` 与 pending 工作流）。
+- 建立 `HeronLab/agents_documents/` 分层 Agent 引导库与自维护/Swarm 协作协议（已新增 `ui_design.md`、`pending` 工作流与按需 `roadmap/` 目录）。
+- 已将中长期规划拆分为 `M1~M5` 五份独立里程碑文档（`agents_documents/roadmap/`）；下一步拟开新对话分析 `M1` 并拆解 `pending`。
 - 规划后续将 `MAINTENANCE.md` 中的「任务收尾（Doc-Sync Closeout）」与「Swarm 派单/收口」抽离为独立可复用 Skill 包。
 
 ## Pending（框架与公共 UI）
