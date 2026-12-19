@@ -379,8 +379,10 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
               <FilePickerInput
                 key={`s1-${fileKey}`}
                 file={file}
+                path={localPath}
                 accept=".pdf,.md,.txt,.json"
                 onChange={(f) => setFile(f)}
+                onPathChange={(p) => setLocalPath(p ?? "")}
               />
             </label>
             <div className="row form-row-aligned">

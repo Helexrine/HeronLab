@@ -4,6 +4,12 @@ export interface DesktopHostApi {
   getBackendUrl(): Promise<string>;
   listSystemFonts(): Promise<string[]>;
   pickFolder(initialDir?: string): Promise<string | null>;
+  isDesktop(): boolean;
+  pickFile(opts: {
+    title?: string;
+    extensions?: string[];
+    initialDir?: string;
+  }): Promise<string | null>;
 }
 
 interface TauriInternals {
@@ -21,6 +27,10 @@ let pendingBackendUrl: Promise<string> | null = null;
 let cachedSystemFonts: string[] | null = null;
 
 export const hostBridge: DesktopHostApi = {
+  isDesktop(): boolean {
+    return getTauriInvoke() !== null;
+  },
+
   async getBackendUrl(): Promise<string> {
     if (cachedBackendUrl !== null) return cachedBackendUrl;
     if (pendingBackendUrl) return pendingBackendUrl;
@@ -100,5 +110,20 @@ export const hostBridge: DesktopHostApi = {
     if (!res.ok) return null;
     const data = (await res.json()) as { path?: string | null };
     return data.path && data.path.trim() ? data.path.trim() : null;
+  },
+
+  async pickFile(opts: {
+    title?: string;
+    extensions?: string[];
+    initialDir?: string;
+  }): Promise<string | null> {
+    const invoke = getTauriInvoke();
+    if (!invoke) return null;
+    const picked = await invoke<string | null>("pick_file", {
+      title: opts.title || null,
+      extensions: opts.extensions && opts.extensions.length > 0 ? opts.extensions : null,
+      initialDir: opts.initialDir || null,
+    });
+    return picked && typeof picked === "string" && picked.trim() ? picked.trim() : null;
   },
 };

@@ -59,6 +59,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [tocDraft, setTocDraft] = useState<any[]>([]);
   const [pendingRemoveTocIdx, setPendingRemoveTocIdx] = useState<number | null>(null);
   const [confirmUnbindOpen, setConfirmUnbindOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [tocListCollapsed, setTocListCollapsed] = useState(false);
   const [refineListCollapsed, setRefineListCollapsed] = useState(false);
 
@@ -267,6 +268,19 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     await loadDetail(activeId);
   };
 
+  const handleDeleteWorkspace = async () => {
+    if (!activeId) return;
+    setConfirmDelete(false);
+    try {
+      await api.deleteWorkspace(activeId);
+      await loadList();
+      setDetail(null);
+      setMsg("Workspace archived.");
+    } catch (err: unknown) {
+      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   const activeWorkspace = workspaces.find((w) => w.id === activeId);
 
   useEffect(() => {
@@ -467,8 +481,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               <FilePickerInput
                 key={`book-${fileKey}`}
                 file={bookFile}
+                path={bookLocalPath}
                 accept=".pdf,.md,.json"
                 onChange={(f) => setBookFile(f)}
+                onPathChange={(p) => setBookLocalPath(p ?? "")}
               />
             </label>
             <div className="row form-row-aligned">
@@ -875,6 +891,9 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                 <button type="button" className="primary" onClick={handlePublish}>
                   {t("textbook.syncObsidian")}
                 </button>
+                <button type="button" className="danger" onClick={() => setConfirmDelete(true)}>
+                  {t("common.delete")}
+                </button>
               </>
             )}
           </div>
@@ -988,6 +1007,18 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           setPendingRemoveTocIdx(null);
         }}
         onCancel={() => setPendingRemoveTocIdx(null)}
+      />
+
+      <ConfirmModal
+        open={confirmDelete}
+        title={t("textbook.deleteConfirmTitle")}
+        message={t("textbook.deleteConfirmMsg")}
+        detail={activeWorkspace?.title ?? detail?.title}
+        confirmLabel={t("common.delete")}
+        cancelLabel={t("common.cancel")}
+        danger
+        onConfirm={handleDeleteWorkspace}
+        onCancel={() => setConfirmDelete(false)}
       />
     </div>
   );
