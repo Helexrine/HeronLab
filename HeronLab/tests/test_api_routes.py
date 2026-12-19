@@ -284,3 +284,35 @@ def test_delete_workspace_with_missing_directory_deletes_db_row() -> None:
             assert not archive_root.exists()
 
     asyncio.run(_run())
+
+
+def test_delete_workspace_db_failure_restores_archive(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = _fresh_db("api_ws_db_fail")
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("simulated db delete failure")
+
+    monkeypatch.setattr(db, "delete_workspace", _boom)
+
+    async def _run() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as client:
+            ws = (
+                await client.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Rollback Me", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            ws_dir = Path(ws["workspace_path"])
+            (ws_dir / "raw" / "keep.txt").write_text("must stay", encoding="utf-8")
+
+            r = await client.delete(f"/api/modules/textbook/workspaces/{ws['id']}")
+            assert r.status_code == 500
+            assert "delete" in r.json()["detail"].lower()
+            assert db.get_workspace(ws["id"]) is not None
+            assert (ws_dir / "raw" / "keep.txt").read_text(encoding="utf-8") == "must stay"
+            archive_root = db.get_data_root() / "workspaces" / "textbook" / "ARCHIVED"
+            assert not archive_root.exists()
+
+    asyncio.run(_run())

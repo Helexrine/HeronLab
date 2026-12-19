@@ -59,13 +59,19 @@ def _dir_owner(path: Path) -> str:
     return str(data.get("syllabus_id") or "")
 
 
-def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
+def find_syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path | None:
+    """Resolve an existing syllabus directory without creating anything.
+
+    Uses the same legacy-by-id and syllabus.json owner rules as ``syllabus_dir``
+    and returns ``None`` when no directory exists for this syllabus.
+    """
     database = db or get_db()
     root = database.get_data_root() / "syllabi"
-    os.makedirs(root, exist_ok=True)
+    if not root.is_dir():
+        return None
     # 1. Existing directory by id (legacy compatibility)
     legacy = root / syllabus_id
-    if legacy.exists():
+    if legacy.is_dir():
         return legacy
     row = database.get_syllabus(syllabus_id)
     title = str((row or {}).get("title") or "").strip()
@@ -83,6 +89,19 @@ def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
             continue
         if _dir_owner(child) == syllabus_id:
             return child
+    return None
+
+
+def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
+    database = db or get_db()
+    root = database.get_data_root() / "syllabi"
+    os.makedirs(root, exist_ok=True)
+    found = find_syllabus_dir(syllabus_id, database)
+    if found is not None:
+        return found
+    row = database.get_syllabus(syllabus_id)
+    title = str((row or {}).get("title") or "").strip()
+    safe_name = _safe_folder_name(title, syllabus_id) if title else ""
     # 3. Directory named after the syllabus title (create when nothing exists yet)
     if safe_name:
         named = root / safe_name
@@ -92,6 +111,7 @@ def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
                 named = root / f"{safe_name}_{syllabus_id[-6:]}"
         os.makedirs(named, exist_ok=True)
         return named
+    legacy = root / syllabus_id
     os.makedirs(legacy, exist_ok=True)
     return legacy
 
@@ -226,6 +246,69 @@ def _choose_syllabus_target_dir(root: Path, cur_dir: Path, title: str, syllabus_
     return suffixed
 
 
+def _restore_workspace_materializations(
+    workspaces: list[dict[str, Any]], library: dict[str, Any], database: HeronDB
+) -> None:
+    """Best-effort re-materialization of bound workspaces from an older library snapshot."""
+    for ws in workspaces:
+        try:
+            _write_workspace_materialization(ws, library, database)
+        except Exception:
+            pass
+
+
+def _rollback_library_save(
+    database: HeronDB,
+    syllabus_id: str,
+    old_dir: Path,
+    cur_dir: Path,
+    renamed: bool,
+    old_row: dict[str, Any],
+    old_library: dict[str, Any] | None,
+    old_meta_text: str | None,
+    bound_workspaces: list[dict[str, Any]],
+) -> None:
+    """Best-effort rollback of a failed save_library_syllabus transaction."""
+    # 1. Restore the DB row first so workspace state picks up the old source_file.
+    if old_row:
+        try:
+            database.update_syllabus(
+                syllabus_id,
+                title=old_row.get("title"),
+                subject=old_row.get("subject"),
+                source_file=old_row.get("source_file"),
+                status=old_row.get("status"),
+                point_count=old_row.get("point_count"),
+            )
+        except Exception:
+            pass
+    # 2. Restore the folder name, then the old syllabus.json content.
+    if renamed:
+        try:
+            cur_dir.rename(old_dir)
+        except OSError:
+            pass
+    meta_dir = old_dir if old_dir.is_dir() else cur_dir
+    try:
+        meta_path = meta_dir / "syllabus.json"
+        if old_meta_text is None:
+            if meta_path.exists():
+                meta_path.unlink()
+        else:
+            meta_path.write_text(old_meta_text, encoding="utf-8")
+    except OSError:
+        pass
+    # 3. Restore bound workspace state from the old library data without going
+    #    through the public materialize hook (which may be the failing step).
+    restore_library = old_library or {
+        "syllabus_id": syllabus_id,
+        "syllabus_title": str(old_row.get("title") or ""),
+        "subject": str(old_row.get("subject") or ""),
+        "points": [],
+    }
+    _restore_workspace_materializations(bound_workspaces, restore_library, database)
+
+
 def save_library_syllabus(
     syllabus_id: str,
     title: str,
@@ -239,7 +322,8 @@ def save_library_syllabus(
 
     A title change renames the syllabus folder before the new title is committed
     to the database; source paths inside the old folder are rewritten to the new
-    folder path.
+    folder path. Folder/content/DB/workspace changes roll back together when any
+    step, including the bound-workspace sync, fails.
     """
     database = db or get_db()
     normalized = _normalize_points(points)
@@ -255,23 +339,40 @@ def save_library_syllabus(
         "subject": final_subject,
         "points": normalized,
     }
-    # Resolve the directory that actually holds the old syllabus.json, then
-    # choose the folder for the (possibly new) title before touching the DB.
+    # Snapshot everything needed to undo this save before touching disk or DB.
     old_dir = syllabus_dir(syllabus_id, database)
-    root = database.get_data_root() / "syllabi"
-    target_dir = _choose_syllabus_target_dir(root, old_dir, final_title, syllabus_id)
+    old_meta_path = old_dir / "syllabus.json"
+    old_meta_text: str | None = None
+    old_library: dict[str, Any] | None = None
+    if old_meta_path.is_file():
+        try:
+            old_meta_text = old_meta_path.read_text(encoding="utf-8")
+        except OSError:
+            old_meta_text = None
+        if old_meta_text is not None:
+            try:
+                parsed = json.loads(old_meta_text)
+                old_library = parsed if isinstance(parsed, dict) else None
+            except json.JSONDecodeError:
+                old_library = None
+    bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
+    target_dir = _choose_syllabus_target_dir(
+        database.get_data_root() / "syllabi", old_dir, final_title, syllabus_id
+    )
     moved = target_dir != old_dir or target_dir.name != old_dir.name
     cur_dir = old_dir
-    if moved:
-        try:
-            old_dir.rename(target_dir)
-        except OSError as exc:
-            raise OSError(
-                f"Failed to rename syllabus folder '{old_dir.name}' to '{target_dir.name}': {exc}"
-            ) from exc
-        effective_source = _rewrite_path_prefix(effective_source, old_dir, target_dir)
-        cur_dir = target_dir
+    renamed = False
     try:
+        if moved:
+            try:
+                old_dir.rename(target_dir)
+            except OSError as exc:
+                raise OSError(
+                    f"Failed to rename syllabus folder '{old_dir.name}' to '{target_dir.name}': {exc}"
+                ) from exc
+            renamed = True
+            effective_source = _rewrite_path_prefix(effective_source, old_dir, target_dir)
+            cur_dir = target_dir
         (cur_dir / "syllabus.json").write_text(
             json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -283,20 +384,29 @@ def save_library_syllabus(
             status=status,
             point_count=len(normalized),
         )
+        for ws in bound_workspaces:
+            materialize_to_workspace(ws, result, database)
     except Exception:
-        if moved:
-            try:
-                cur_dir.rename(old_dir)
-            except OSError:
-                pass
+        try:
+            _rollback_library_save(
+                database,
+                syllabus_id,
+                old_dir,
+                cur_dir,
+                renamed,
+                existing,
+                old_library,
+                old_meta_text,
+                bound_workspaces,
+            )
+        except Exception:
+            pass
         raise
-    for ws in database.list_workspaces_by_syllabus(syllabus_id):
-        materialize_to_workspace(ws, result, database)
     return result
 
 
-def materialize_to_workspace(ws: dict[str, Any], library: dict[str, Any], db: HeronDB) -> None:
-    """Copy the library syllabus into a workspace (parsed/syllabus.json + SQLite points + state.json)."""
+def _write_workspace_materialization(ws: dict[str, Any], library: dict[str, Any], db: HeronDB) -> None:
+    """Write parsed/syllabus.json, SQLite points, and state.json for a bound workspace."""
     ws_dir = Path(ws["workspace_path"])
     os.makedirs(ws_dir / "parsed", exist_ok=True)
     points = [{**p, "id": f"sp-{ws['id']}-{p['code']}"} for p in library["points"]]
@@ -322,9 +432,12 @@ def materialize_to_workspace(ws: dict[str, Any], library: dict[str, Any], db: He
     save_state(ws_dir, state)
 
 
-def bind_workspace(ws: dict[str, Any], syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
-    """Bind a workspace to a library syllabus ('' unbinds)."""
-    database = db or get_db()
+def materialize_to_workspace(ws: dict[str, Any], library: dict[str, Any], db: HeronDB) -> None:
+    """Copy the library syllabus into a workspace (parsed/syllabus.json + SQLite points + state.json)."""
+    _write_workspace_materialization(ws, library, db)
+
+
+def _bind_workspace_impl(ws: dict[str, Any], syllabus_id: str, database: HeronDB) -> dict[str, Any]:
     ws_dir = Path(ws["workspace_path"])
     if not syllabus_id:
         database.update_workspace_status(ws["id"], ws.get("status", "created"), {"syllabus_id": ""})
@@ -351,6 +464,11 @@ def bind_workspace(ws: dict[str, Any], syllabus_id: str, db: HeronDB | None = No
     refreshed = database.get_workspace(ws["id"]) or ws
     materialize_to_workspace(refreshed, library, database)
     return {"syllabus_id": syllabus_id, "point_count": len(library["points"])}
+
+
+def bind_workspace(ws: dict[str, Any], syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
+    """Bind a workspace to a library syllabus ('' unbinds)."""
+    return _bind_workspace_impl(ws, syllabus_id, db or get_db())
 
 
 def migrate_legacy_workspace(ws: dict[str, Any], db: HeronDB | None = None) -> bool:
@@ -389,24 +507,42 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
 
     Returns ``{"deleted": bool, "archived_to": str}``. If archiving fails nothing
     is unbound or deleted; if a later step fails the archived folder is moved
-    back on a best-effort basis.
+    back, the snapshotted bound workspaces are re-bound on a best-effort basis,
+    and the original exception is re-raised.
     """
     database = db or get_db()
-    sdir = syllabus_dir(syllabus_id, database)
+    bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
+    sdir = find_syllabus_dir(syllabus_id, database)
     archive_root = database.get_data_root() / "syllabi" / "ARCHIVED"
     archived: Path | None = None
+    unbind_started = False
     try:
-        archived = move_to_archive(sdir, archive_root)
-        for ws in database.list_workspaces_by_syllabus(syllabus_id):
+        if sdir is not None:
+            archived = move_to_archive(sdir, archive_root)
+        unbind_started = True
+        for ws in bound_workspaces:
             bind_workspace(ws, "", database)
         ok = database.delete_syllabus(syllabus_id)
     except Exception:
-        if archived is not None:
+        if archived is not None and sdir is not None:
             try:
                 sdir.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(archived), str(sdir))
-            except OSError:
+                try:
+                    archived.parent.rmdir()
+                except OSError:
+                    pass
+            except Exception:
                 pass
+        if unbind_started:
+            for ws in bound_workspaces:
+                try:
+                    bind_workspace(ws, syllabus_id, database)
+                except Exception:
+                    try:
+                        _bind_workspace_impl(ws, syllabus_id, database)
+                    except Exception:
+                        pass
         raise
     return {"deleted": bool(ok), "archived_to": str(archived) if archived is not None else ""}
 

@@ -20,7 +20,7 @@
 1. **共享路由文件冲突风险**：`backend/modules/textbook/router.py` 同时承载了 `syllabus` 模块的 `/syllabi*` 路由；修改本文件时切勿误删或改动考纲库路由段。
 2. **原子写约束**：任何修改工作区 `state.json` 的逻辑必须通过 `state.py` 的 `save_state()`，禁止直接 `write_text` 覆盖。
 3. **SnapBoard 面板 ID 稳定**：`stepA`、`stepB`、`stepB2`、`stepC`、`stepD` 已持久化在用户本地 `localStorage`，改名会导致用户自定义布局重置。
-4. **删除即归档**：`DELETE /workspaces/{id}` 只移动工作区目录到 `workspaces/textbook/ARCHIVED/`，不删除聊天会话/消息、考纲库条目或 Obsidian 文件；归档失败时 DB 行保持不变。
+4. **删除即归档**：`DELETE /workspaces/{id}` 只移动工作区目录到 `workspaces/textbook/ARCHIVED/`，不删除聊天会话/消息、考纲库条目或 Obsidian 文件；归档失败时 DB 行保持不变，DB 删除失败时归档目录移回原路径且 DB 行保留。
 
 ## Pending
 

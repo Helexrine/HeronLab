@@ -21,11 +21,13 @@ from backend.core.jobs import JobRecord
 from backend.core.mineru_manager import MineruProcessManager
 from backend.core.ocr_providers import run_custom_http_ocr, run_local_cli_ocr, run_ocr_with_profile
 from backend.main import create_app
+from backend.modules.textbook import syllabus_library as syllabus_library_mod
 from backend.modules.textbook.mapper import save_mapping
 from backend.modules.textbook.syllabus_library import (
     bind_workspace,
     compute_cross_book_coverage,
     delete_library_syllabus,
+    find_syllabus_dir,
     load_library_syllabus,
     migrate_legacy_workspace,
     save_library_syllabus,
@@ -801,3 +803,180 @@ def test_syllabus_delete_move_failure_keeps_db_and_bindings(monkeypatch: pytest.
     assert sdir.is_dir()
     assert db.get_workspace(ws["id"])["meta"]["syllabus_id"] == syl["id"]
     assert (ws_dir / "parsed" / "syllabus.json").is_file()
+
+
+def test_http_syllabus_rename_rolls_back_when_workspace_sync_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = _fresh_db("api_syl_rename_sync_fail")
+    ws = _make_ws(db, "rename-sync-fail-book")
+    syl = db.create_syllabus("Old Sync Title", "AL-Mathematics")
+    save_library_syllabus(syl["id"], "Old Sync Title", "AL-Mathematics", POINTS, "", "done", db)
+    old_dir = syllabus_dir(syl["id"], db)
+    raw_file = old_dir / "raw" / "book.pdf"
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    raw_file.write_bytes(b"%PDF-1.4")
+    db.update_syllabus(syl["id"], source_file=str(raw_file))
+    bind_workspace(ws, syl["id"], db)
+    old_source = str(raw_file)
+    old_meta_text = (old_dir / "syllabus.json").read_text(encoding="utf-8")
+    ws_dir = Path(ws["workspace_path"])
+    old_local = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
+    original_materialize = syllabus_library_mod.materialize_to_workspace
+    calls = {"count": 0}
+
+    def _flaky_materialize(ws_arg, library, db_arg):
+        calls["count"] += 1
+        original_materialize(ws_arg, library, db_arg)  # apply new data, then fail
+        raise RuntimeError("simulated workspace sync failure")
+
+    monkeypatch.setattr(syllabus_library_mod, "materialize_to_workspace", _flaky_materialize)
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            r = await c.put(
+                f"/api/modules/textbook/syllabi/{syl['id']}",
+                json={
+                    "title": "New Sync Title",
+                    "subject": "AL-Mathematics",
+                    "points": POINTS[:2],
+                },
+            )
+            assert r.status_code == 500
+            assert "sync" in r.json()["detail"].lower()
+
+    asyncio.run(_run())
+    assert calls["count"] == 1
+    row = db.get_syllabus(syl["id"])
+    assert row["title"] == "Old Sync Title"
+    assert row["source_file"] == old_source
+    assert row["status"] == "done"
+    assert row["point_count"] == 4
+    assert old_dir.is_dir()
+    assert not (db.get_data_root() / "syllabi" / "New Sync Title").exists()
+    assert (old_dir / "syllabus.json").read_text(encoding="utf-8") == old_meta_text
+    state = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["syllabus"]["syllabus_title"] == "Old Sync Title"
+    assert state["syllabus"]["source_file"] == old_source
+    assert state["syllabus"]["point_count"] == 4
+    local = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
+    assert local["syllabus_title"] == "Old Sync Title"
+    assert local["points"] == old_local["points"]
+    assert db.get_workspace(ws["id"])["meta"]["syllabus_id"] == syl["id"]
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM syllabus_points WHERE workspace_id = ?", (ws["id"],)
+            ).fetchone()[0]
+            == 4
+        )
+
+
+def test_syllabus_delete_db_failure_restores_folder_and_bindings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = _fresh_db("api_syl_delete_db_fail")
+    ws = _make_ws(db, "delete-db-fail-book")
+    syl = db.create_syllabus("Restore Me", "AL-Mathematics")
+    save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
+    sdir = syllabus_dir(syl["id"], db)
+    (sdir / "raw.md").write_text("keep me", encoding="utf-8")
+    bind_workspace(ws, syl["id"], db)
+    ws_dir = Path(ws["workspace_path"])
+    data_root = db.get_data_root()
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("simulated db delete failure")
+
+    monkeypatch.setattr(db, "delete_syllabus", _boom)
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            assert r.status_code == 500
+            assert "delete" in r.json()["detail"].lower()
+
+    asyncio.run(_run())
+    assert db.get_syllabus(syl["id"]) is not None
+    assert sdir.is_dir()
+    assert (sdir / "raw.md").read_text(encoding="utf-8") == "keep me"
+    assert not (data_root / "syllabi" / "ARCHIVED").exists()
+    assert db.get_workspace(ws["id"])["meta"]["syllabus_id"] == syl["id"]
+    local = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
+    assert local["syllabus_id"] == syl["id"]
+    assert local["syllabus_title"] == "Restore Me"
+    state = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["syllabus"]["syllabus_id"] == syl["id"]
+    assert state["syllabus"]["syllabus_title"] == "Restore Me"
+    assert state["syllabus"]["status"] == "done"
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM syllabus_points WHERE workspace_id = ?", (ws["id"],)
+            ).fetchone()[0]
+            == 4
+        )
+
+
+def test_syllabus_delete_unbind_failure_restores_bindings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = _fresh_db("api_syl_unbind_fail")
+    ws = _make_ws(db, "unbind-fail-book")
+    syl = db.create_syllabus("Unbind Fail", "AL-Mathematics")
+    save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
+    sdir = syllabus_dir(syl["id"], db)
+    bind_workspace(ws, syl["id"], db)
+    ws_dir = Path(ws["workspace_path"])
+    original_bind = syllabus_library_mod.bind_workspace
+    calls = {"count": 0}
+
+    def _flaky_bind(ws_arg, syllabus_id_arg, db_arg=None):
+        calls["count"] += 1
+        if not syllabus_id_arg:
+            raise RuntimeError("simulated unbind failure")
+        return original_bind(ws_arg, syllabus_id_arg, db_arg)
+
+    monkeypatch.setattr(syllabus_library_mod, "bind_workspace", _flaky_bind)
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            assert r.status_code == 500
+            assert "unbind" in r.json()["detail"].lower()
+            assert (ws_dir / "parsed" / "syllabus.json").is_file()
+
+    asyncio.run(_run())
+    assert calls["count"] == 2  # one unbind attempt + one rollback re-bind
+    assert db.get_syllabus(syl["id"]) is not None
+    assert sdir.is_dir()
+    assert db.get_workspace(ws["id"])["meta"]["syllabus_id"] == syl["id"]
+    local = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
+    assert local["syllabus_id"] == syl["id"]
+    assert local["syllabus_title"] == "Unbind Fail"
+    state = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["syllabus"]["syllabus_id"] == syl["id"]
+    assert not (db.get_data_root() / "syllabi" / "ARCHIVED").exists()
+
+
+def test_http_syllabus_delete_missing_directory_does_not_archive() -> None:
+    db = _fresh_db("api_syl_delete_missing_dir")
+    syl = db.create_syllabus("Missing Folder", "AL-Mathematics")
+    data_root = db.get_data_root()
+    assert find_syllabus_dir(syl["id"], db) is None
+    assert not any((data_root / "syllabi").iterdir())
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            assert r.status_code == 200
+            assert r.json() == {"deleted": True, "archived_to": ""}
+            assert db.get_syllabus(syl["id"]) is None
+            assert not (data_root / "syllabi" / "ARCHIVED").exists()
+            assert not any((data_root / "syllabi").iterdir())
+
+    asyncio.run(_run())

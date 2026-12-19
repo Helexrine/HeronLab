@@ -184,14 +184,20 @@ def api_delete_workspace(workspace_id: str) -> dict[str, Any]:
         ) from exc
     try:
         db.delete_workspace(ws["id"])
-    except Exception:
+    except Exception as exc:
         if archived is not None:
             try:
                 ws_dir.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(archived), str(ws_dir))
-            except OSError:
+                try:
+                    archived.parent.rmdir()
+                except OSError:
+                    pass
+            except Exception:
                 pass
-        raise
+        raise HTTPException(
+            status_code=500, detail=f"Failed to delete workspace from database: {exc}"
+        ) from exc
     return {"deleted": True, "archived_to": str(archived) if archived is not None else ""}
 
 
@@ -549,7 +555,7 @@ def api_update_syllabus(syllabus_id: str, payload: SyllabusLibraryUpdate) -> dic
             None,
             "done",
         )
-    except OSError as exc:
+    except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to save syllabus: {exc}") from exc
     return api_get_syllabus(syllabus_id)
 
@@ -559,9 +565,9 @@ def api_delete_syllabus(syllabus_id: str) -> dict[str, Any]:
     _require_syllabus(syllabus_id)
     try:
         result = delete_library_syllabus(syllabus_id)
-    except OSError as exc:
+    except Exception as exc:
         raise HTTPException(
-            status_code=500, detail=f"Failed to archive syllabus directory: {exc}"
+            status_code=500, detail=f"Failed to archive or delete syllabus directory: {exc}"
         ) from exc
     return {"deleted": bool(result.get("deleted", True)), "archived_to": result.get("archived_to", "")}
 

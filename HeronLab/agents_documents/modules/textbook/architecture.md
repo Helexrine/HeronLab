@@ -30,7 +30,7 @@
 ## 4. 本模块专有 API 路由（前缀 `/api/modules/textbook`）
 
 - 配置与预设：`GET/PUT /settings`、`GET/PUT /presets`
-- 工作区生命周期：`GET/POST /workspaces`、`GET/DELETE /workspaces/{workspace_id}`（删除时目录归档至 `workspaces/textbook/ARCHIVED/<slug>_<时间戳>`，响应含 `archived_to`；聊天与考纲库数据不受影响）
+- 工作区生命周期：`GET/POST /workspaces`、`GET/DELETE /workspaces/{workspace_id}`（删除时目录归档至 `workspaces/textbook/ARCHIVED/<slug>_<时间戳>`，响应含 `archived_to`；归档/DB 删除失败时回滚目录并保留 DB 行，聊天与考纲库数据不受影响）
 - 考纲绑定：`POST /workspaces/{workspace_id}/syllabus/{bind,upload,import-local}`、`PUT /workspaces/{workspace_id}/syllabus`
 - 教材与切章：`POST /workspaces/{workspace_id}/book/{upload,import-local,slice-toc}`
 - 精炼、预览、映射与发布：`POST /workspaces/{workspace_id}/chapters/refine`、`GET /workspaces/{workspace_id}/chapters/{chapter_no}/markdown`、`POST /workspaces/{workspace_id}/mapping/rebuild`、`POST /workspaces/{workspace_id}/publish`

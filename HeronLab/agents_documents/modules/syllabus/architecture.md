@@ -16,7 +16,7 @@
 - `syllabus.json`：结构化考点列表（`code`, `title`, `description`, `parent_code` 等）
 - `Syllabus_Points.md`：面向阅读与 Agent 检视的考点汇总 Markdown
 
-删除的考纲目录归档到 `heron_data/syllabi/ARCHIVED/<原目录名>_<YYYYMMDD-HHMMSS>`（冲突时追加 `-2`、`-3`…）。
+删除的考纲目录归档到 `heron_data/syllabi/ARCHIVED/<原目录名>_<YYYYMMDD-HHMMSS>`（冲突时追加 `-2`、`-3`…）；目录不存在时不创建归档目录。
 
 ## 3. 核心三步流水线与结果视图
 
@@ -30,8 +30,8 @@
 
 ## 4. 专有 API 路由（当前寄宿于 `/api/modules/textbook`）
 
-- 列表与创建：`GET/POST /syllabi`、`POST /syllabi/{upload,import-local}`（`POST /syllabi` 校验归一化标题唯一性，冲突返回 409）
+- 列表与创建：`GET/POST /syllabi`、`POST /syllabi/{upload,import-local}`（仅 `POST /syllabi` 校验归一化标题唯一性，冲突返回 409；upload/import-local 等内部创建路径不校验）
 - 流水线：`POST /syllabi/{id}/{digitize-upload,digitize-local,slice,extract}`
 - 详情、读写与覆盖率：`GET/PUT/DELETE /syllabi/{id}`、`GET /syllabi/{id}/markdown`、`GET /syllabi/{id}/coverage`
-  - `PUT /syllabi/{id}`：标题改为其他已存在标题（归一化后）返回 409；成功改名会同步重命名目录、修复 `source_file` 并刷新已绑定教材工作区
-  - `DELETE /syllabi/{id}`：目录归档至 `ARCHIVED`，解绑全部教材工作区并删除 DB 行，响应含 `archived_to`
+  - `PUT /syllabi/{id}`：标题改为其他已存在标题（归一化后）返回 409；成功改名会同步重命名目录、修复 `source_file` 并刷新已绑定教材工作区；失败时回滚目录、DB 与工作区状态
+  - `DELETE /syllabi/{id}`：目录归档至 `ARCHIVED`，解绑全部教材工作区并删除 DB 行，响应含 `archived_to`；目录不存在时仅删 DB 行（`archived_to` 为空、不建 `ARCHIVED`），后续步骤失败时恢复目录并重新绑定工作区
