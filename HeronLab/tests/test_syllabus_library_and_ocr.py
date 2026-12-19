@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -14,6 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from backend.core import archive as archive_mod
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.jobs import JobRecord
 from backend.core.mineru_manager import MineruProcessManager
@@ -27,6 +29,7 @@ from backend.modules.textbook.syllabus_library import (
     load_library_syllabus,
     migrate_legacy_workspace,
     save_library_syllabus,
+    syllabus_dir,
 )
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
@@ -154,8 +157,13 @@ def test_shared_syllabus_binding_and_cross_book_coverage() -> None:
         pts = json.loads((Path(ws["workspace_path"]) / "parsed" / "syllabus.json").read_text(encoding="utf-8"))["points"]
         assert len(pts) == 5
 
-    # Deleting the syllabus unbinds the books but keeps them intact
-    delete_library_syllabus(syl["id"], db)
+    # Deleting the syllabus archives its folder, unbinds the books, and keeps them intact
+    deleted = delete_library_syllabus(syl["id"], db)
+    assert deleted["deleted"] is True
+    archived = Path(deleted["archived_to"])
+    assert archived.is_dir()
+    assert archived.parent == db.get_data_root() / "syllabi" / "ARCHIVED"
+    assert not (db.get_data_root() / "syllabi" / "Edexcel 9MA0").exists()
     assert db.get_syllabus(syl["id"]) is None
     assert not (Path(ws1["workspace_path"]) / "parsed" / "syllabus.json").exists()
     assert (db.get_workspace(ws1["id"])["meta"].get("syllabus_id") or "") == ""
@@ -514,3 +522,282 @@ def test_reasoning_tracker_streaming_and_api(monkeypatch: pytest.MonkeyPatch) ->
             assert r_after.json() == []
 
     asyncio.run(_check_api())
+
+
+def test_http_syllabus_delete_archives_and_unbinds_workspaces() -> None:
+    db = _fresh_db("api_syl_delete")
+    data_root = db.get_data_root()
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            ws = (
+                await c.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Bound Book", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            syl = db.create_syllabus("Archive Syllabus", "AL-Mathematics")
+            save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
+            sdir = syllabus_dir(syl["id"], db)
+            (sdir / "raw.md").write_text("syllabus raw text", encoding="utf-8")
+            r_bind = await c.post(
+                f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind",
+                json={"syllabus_id": syl["id"]},
+            )
+            assert r_bind.status_code == 200
+            ws_dir = Path(ws["workspace_path"])
+            assert (ws_dir / "parsed" / "syllabus.json").is_file()
+
+            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            assert r.status_code == 200
+            body = r.json()
+            assert body["deleted"] is True
+            archived = Path(body["archived_to"])
+            assert archived.is_dir()
+            assert archived.parent == data_root / "syllabi" / "ARCHIVED"
+            assert re.match(r"^Archive Syllabus_\d{8}-\d{6}(-\d+)?$", archived.name)
+            assert (archived / "raw.md").read_text(encoding="utf-8") == "syllabus raw text"
+            assert not sdir.exists()
+            assert db.get_syllabus(syl["id"]) is None
+            assert not (ws_dir / "parsed" / "syllabus.json").exists()
+            assert (db.get_workspace(ws["id"])["meta"].get("syllabus_id") or "") == ""
+            state = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
+            assert state["syllabus"]["syllabus_id"] == ""
+            assert state["syllabus"]["status"] == "pending"
+
+    asyncio.run(_run())
+
+
+def test_http_syllabus_create_rejects_duplicate_titles() -> None:
+    db = _fresh_db("api_syl_duplicate_create")
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            r = await c.post(
+                "/api/modules/textbook/syllabi",
+                json={"title": "Edexcel 9MA0", "subject": "AL-Mathematics"},
+            )
+            assert r.status_code == 200
+            first_id = r.json()["id"]
+            for variant in ("edexcel 9ma0", "  Edexcel 9MA0  ", "EDEXCEL 9MA0"):
+                r_dup = await c.post(
+                    "/api/modules/textbook/syllabi",
+                    json={"title": variant, "subject": "AL-Mathematics"},
+                )
+                assert r_dup.status_code == 409
+                assert "already exists" in r_dup.json()["detail"]
+                assert variant.strip() in r_dup.json()["detail"]
+            assert [row["id"] for row in db.list_syllabi()] == [first_id]
+            # A distinct title still succeeds.
+            r_other = await c.post(
+                "/api/modules/textbook/syllabi",
+                json={"title": "Edexcel 9MA0 Further", "subject": "AL-Mathematics"},
+            )
+            assert r_other.status_code == 200
+            assert len(db.list_syllabi()) == 2
+
+    asyncio.run(_run())
+
+
+def test_http_syllabus_rename_rejects_existing_title_and_keeps_state() -> None:
+    db = _fresh_db("api_syl_duplicate_rename")
+    ws = _make_ws(db, "rename-conflict-book")
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            alpha = (
+                await c.post(
+                    "/api/modules/textbook/syllabi",
+                    json={"title": "Alpha", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            beta = (
+                await c.post(
+                    "/api/modules/textbook/syllabi",
+                    json={"title": "Beta", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            save_library_syllabus(alpha["id"], "Alpha", "AL-Mathematics", POINTS, "", "done", db)
+            save_library_syllabus(beta["id"], "Beta", "AL-Mathematics", POINTS, "", "done", db)
+            alpha_dir = syllabus_dir(alpha["id"], db)
+            (alpha_dir / "raw.md").write_text("alpha file", encoding="utf-8")
+            source_before = str(alpha_dir / "raw.md")
+            db.update_syllabus(alpha["id"], source_file=source_before)
+            bind_workspace(ws, alpha["id"], db)
+            ws_dir = Path(ws["workspace_path"])
+            state_before = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
+            local_before = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
+
+            r = await c.put(
+                f"/api/modules/textbook/syllabi/{alpha['id']}",
+                json={"title": "  beta  ", "subject": "AL-Mathematics", "points": POINTS},
+            )
+            assert r.status_code == 409
+            assert "already exists" in r.json()["detail"]
+            row = db.get_syllabus(alpha["id"])
+            assert row["title"] == "Alpha"
+            assert row["source_file"] == source_before
+            assert alpha_dir.is_dir()
+            assert (alpha_dir / "raw.md").read_text(encoding="utf-8") == "alpha file"
+            names = sorted(p.name for p in (db.get_data_root() / "syllabi").iterdir() if p.is_dir())
+            assert names == ["Alpha", "Beta"]
+            state_after = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
+            assert state_after["syllabus"] == state_before["syllabus"]
+            local_after = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
+            assert local_after["syllabus_title"] == "Alpha"
+            assert local_after["points"] == local_before["points"]
+
+    asyncio.run(_run())
+
+
+def test_http_syllabus_rename_moves_folder_and_repairs_bound_paths() -> None:
+    db = _fresh_db("api_syl_rename")
+    ws = _make_ws(db, "rename-book")
+    syl = db.create_syllabus("Old Title", "AL-Mathematics")
+    save_library_syllabus(syl["id"], "Old Title", "AL-Mathematics", POINTS, "", "done", db)
+    old_dir = syllabus_dir(syl["id"], db)
+    raw_file = old_dir / "raw" / "book.pdf"
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    raw_file.write_bytes(b"%PDF-1.4")
+    db.update_syllabus(syl["id"], source_file=str(raw_file))
+    bind_workspace(ws, syl["id"], db)
+    new_dir = db.get_data_root() / "syllabi" / "New Title"
+    expected_source = str(new_dir / "raw" / "book.pdf")
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            r = await c.put(
+                f"/api/modules/textbook/syllabi/{syl['id']}",
+                json={"title": "New Title", "subject": "AL-Mathematics", "points": POINTS},
+            )
+            assert r.status_code == 200
+            body = r.json()
+            assert body["title"] == "New Title"
+            assert body["source_file"] == expected_source
+
+    asyncio.run(_run())
+    assert old_dir.name == "Old Title"
+    assert not old_dir.exists()
+    assert new_dir.is_dir()
+    assert (new_dir / "raw" / "book.pdf").read_bytes() == b"%PDF-1.4"
+    library = json.loads((new_dir / "syllabus.json").read_text(encoding="utf-8"))
+    assert library["syllabus_title"] == "New Title"
+    row = db.get_syllabus(syl["id"])
+    assert row["title"] == "New Title"
+    assert row["source_file"] == expected_source
+    assert row["point_count"] == 4
+    ws_dir = Path(ws["workspace_path"])
+    state = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["syllabus"]["syllabus_title"] == "New Title"
+    assert state["syllabus"]["source_file"] == expected_source
+    assert state["syllabus"]["syllabus_id"] == syl["id"]
+    local = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
+    assert local["syllabus_title"] == "New Title"
+    assert local["syllabus_id"] == syl["id"]
+    assert db.get_workspace(ws["id"])["meta"]["syllabus_id"] == syl["id"]
+
+
+def test_http_syllabus_case_only_title_change_does_not_self_conflict() -> None:
+    db = _fresh_db("api_syl_case_edit")
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            syl = (
+                await c.post(
+                    "/api/modules/textbook/syllabi",
+                    json={"title": "Edexcel 9MA0", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            r = await c.put(
+                f"/api/modules/textbook/syllabi/{syl['id']}",
+                json={"title": "  edexcel 9ma0  ", "subject": "AL-Mathematics", "points": POINTS},
+            )
+            assert r.status_code == 200
+            assert r.json()["title"] == "edexcel 9ma0"
+            assert db.get_syllabus(syl["id"])["title"] == "edexcel 9ma0"
+            names = [p.name for p in (db.get_data_root() / "syllabi").iterdir() if p.is_dir()]
+            assert names == ["edexcel 9ma0"]
+            assert (syllabus_dir(syl["id"], db) / "syllabus.json").is_file()
+
+    asyncio.run(_run())
+
+
+def test_syllabus_rename_uses_suffixed_folder_when_base_folder_is_taken() -> None:
+    db = _fresh_db("syl_rename_suffix")
+    data_root = db.get_data_root()
+    first = db.create_syllabus("Math/Stats", "AL-Mathematics")
+    save_library_syllabus(first["id"], "Math/Stats", "AL-Mathematics", POINTS, "", "done", db)
+    second = db.create_syllabus("Physics", "AL-Mathematics")
+    save_library_syllabus(second["id"], "Physics", "AL-Mathematics", POINTS, "", "done", db)
+    old_dir = syllabus_dir(second["id"], db)
+    (old_dir / "raw.md").write_text("second", encoding="utf-8")
+
+    save_library_syllabus(second["id"], "Math:Stats", "AL-Mathematics", POINTS, None, "done", db)
+
+    suffixed = data_root / "syllabi" / f"Math_Stats_{second['id'][-6:]}"
+    assert suffixed.is_dir()
+    assert not old_dir.exists()
+    assert (suffixed / "raw.md").read_text(encoding="utf-8") == "second"
+    assert syllabus_dir(second["id"], db) == suffixed
+    assert syllabus_dir(first["id"], db).name == "Math_Stats"
+    assert db.get_syllabus(second["id"])["title"] == "Math:Stats"
+
+
+def test_http_syllabus_rename_failure_keeps_title_and_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = _fresh_db("api_syl_rename_fail")
+    syl = db.create_syllabus("Old Name", "AL-Mathematics")
+    save_library_syllabus(syl["id"], "Old Name", "AL-Mathematics", POINTS, "", "done", db)
+    old_dir = syllabus_dir(syl["id"], db)
+
+    def _boom(self, target):
+        raise OSError("simulated rename failure")
+
+    monkeypatch.setattr(Path, "rename", _boom)
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            r = await c.put(
+                f"/api/modules/textbook/syllabi/{syl['id']}",
+                json={"title": "New Name", "subject": "AL-Mathematics", "points": POINTS},
+            )
+            assert r.status_code == 500
+            assert "rename" in r.json()["detail"].lower()
+
+    asyncio.run(_run())
+    assert db.get_syllabus(syl["id"])["title"] == "Old Name"
+    assert old_dir.is_dir()
+    assert not (db.get_data_root() / "syllabi" / "New Name").exists()
+
+
+def test_syllabus_delete_move_failure_keeps_db_and_bindings(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = _fresh_db("syl_delete_move_fail")
+    ws = _make_ws(db, "delete-fail-book")
+    syl = db.create_syllabus("Fail Delete", "AL-Mathematics")
+    save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
+    bind_workspace(ws, syl["id"], db)
+    sdir = syllabus_dir(syl["id"], db)
+    ws_dir = Path(ws["workspace_path"])
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("simulated archive failure")
+
+    monkeypatch.setattr(archive_mod.shutil, "move", _boom)
+
+    async def _run() -> None:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
+            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            assert r.status_code == 500
+            assert "archive" in r.json()["detail"].lower()
+
+    asyncio.run(_run())
+    assert db.get_syllabus(syl["id"]) is not None
+    assert sdir.is_dir()
+    assert db.get_workspace(ws["id"])["meta"]["syllabus_id"] == syl["id"]
+    assert (ws_dir / "parsed" / "syllabus.json").is_file()

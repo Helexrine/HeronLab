@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from backend.core.archive import move_to_archive
 from backend.core.db import HeronDB, get_db
 from backend.core.ocr_providers import load_ocr_output_dir
 from backend.modules.textbook.mapper import load_mapping
@@ -25,6 +26,39 @@ def _safe_folder_name(title: str, fallback: str) -> str:
     return cleaned or fallback
 
 
+def normalize_syllabus_title(title: str) -> str:
+    """Case/whitespace-insensitive key used for syllabus title uniqueness."""
+    return (title or "").strip().casefold()
+
+
+def find_syllabus_title_conflict(
+    title: str, exclude_id: str = "", db: HeronDB | None = None
+) -> dict[str, Any] | None:
+    """Return another syllabus whose normalized title equals *title*, if any."""
+    database = db or get_db()
+    key = normalize_syllabus_title(title)
+    for row in database.list_syllabi():
+        if exclude_id and row["id"] == exclude_id:
+            continue
+        if normalize_syllabus_title(str(row.get("title") or "")) == key:
+            return row
+    return None
+
+
+def _dir_owner(path: Path) -> str:
+    """Return the syllabus_id recorded in path/syllabus.json, or '' when unknown."""
+    meta_path = path / "syllabus.json"
+    if not meta_path.is_file():
+        return ""
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("syllabus_id") or "")
+
+
 def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
     database = db or get_db()
     root = database.get_data_root() / "syllabi"
@@ -33,20 +67,29 @@ def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
     legacy = root / syllabus_id
     if legacy.exists():
         return legacy
-    # 2. Directory named after the syllabus title
     row = database.get_syllabus(syllabus_id)
-    if row and row.get("title"):
-        safe_name = _safe_folder_name(str(row["title"]), syllabus_id)
+    title = str((row or {}).get("title") or "").strip()
+    safe_name = _safe_folder_name(title, syllabus_id) if title else ""
+    # 2. Existing directory whose syllabus.json names this syllabus as owner.
+    #    This survives title renames (including suffixed folder names).
+    candidates: list[Path] = []
+    if safe_name:
+        candidates = [root / safe_name, root / f"{safe_name}_{syllabus_id[-6:]}"]
+        for candidate in candidates:
+            if candidate.is_dir() and _dir_owner(candidate) == syllabus_id:
+                return candidate
+    for child in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
+        if child.name.casefold() == "archived" or not child.is_dir() or child in candidates:
+            continue
+        if _dir_owner(child) == syllabus_id:
+            return child
+    # 3. Directory named after the syllabus title (create when nothing exists yet)
+    if safe_name:
         named = root / safe_name
         if named.exists():
-            meta_path = named / "syllabus.json"
-            if meta_path.exists():
-                try:
-                    owner = json.loads(meta_path.read_text(encoding="utf-8")).get("syllabus_id")
-                    if owner and owner != syllabus_id:
-                        named = root / f"{safe_name}_{syllabus_id[-6:]}"
-                except Exception:
-                    pass
+            owner = _dir_owner(named)
+            if owner and owner != syllabus_id:
+                named = root / f"{safe_name}_{syllabus_id[-6:]}"
         os.makedirs(named, exist_ok=True)
         return named
     os.makedirs(legacy, exist_ok=True)
@@ -138,6 +181,51 @@ def _normalize_points(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _same_directory(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return a == b
+
+
+def _rewrite_path_prefix(path_str: str, old_dir: Path, new_dir: Path) -> str:
+    """Rewrite *path_str* onto *new_dir* when it points inside *old_dir*."""
+    if not path_str:
+        return path_str
+    try:
+        rel = Path(path_str).resolve().relative_to(old_dir.resolve())
+    except (OSError, ValueError):
+        old_str = str(old_dir)
+        if path_str == old_str:
+            return str(new_dir)
+        for sep in ("/", "\\"):
+            if path_str.startswith(old_str + sep):
+                return str(new_dir) + path_str[len(old_str):]
+        return path_str
+    return str(new_dir / rel)
+
+
+def _choose_syllabus_target_dir(root: Path, cur_dir: Path, title: str, syllabus_id: str) -> Path:
+    """Pick the folder for *title*; returns *cur_dir* when it should stay in place."""
+    safe_name = _safe_folder_name(title, syllabus_id)
+    base = root / safe_name
+    if base.exists() and _same_directory(base, cur_dir):
+        # Same folder, possibly differing only in letter case.
+        return base
+    if not base.exists():
+        return base
+    if _dir_owner(base) == syllabus_id:
+        # A duplicate folder already claims this syllabus; keep using the current one.
+        return cur_dir
+    # Base name belongs to another syllabus: use the consistent suffix scheme.
+    suffixed = root / f"{safe_name}_{syllabus_id[-6:]}"
+    if suffixed.exists() and not _same_directory(suffixed, cur_dir):
+        if _dir_owner(suffixed) == syllabus_id:
+            return cur_dir
+        raise OSError(f"Syllabus folder '{suffixed.name}' already exists")
+    return suffixed
+
+
 def save_library_syllabus(
     syllabus_id: str,
     title: str,
@@ -147,43 +235,61 @@ def save_library_syllabus(
     status: str = "done",
     db: HeronDB | None = None,
 ) -> dict[str, Any]:
-    """Persist library points + metadata, then re-sync every workspace bound to this syllabus."""
+    """Persist library points + metadata, then re-sync every workspace bound to this syllabus.
+
+    A title change renames the syllabus folder before the new title is committed
+    to the database; source paths inside the old folder are rewritten to the new
+    folder path.
+    """
     database = db or get_db()
     normalized = _normalize_points(points)
     existing = database.get_syllabus(syllabus_id) or {}
     final_title = title.strip() or existing.get("title") or f"{subject} Syllabus"
+    final_subject = subject or existing.get("subject", "")
+    effective_source = (
+        source_file if source_file is not None else str(existing.get("source_file") or "")
+    )
     result = {
         "syllabus_id": syllabus_id,
         "syllabus_title": final_title,
-        "subject": subject or existing.get("subject", ""),
+        "subject": final_subject,
         "points": normalized,
     }
-    # Resolve the current directory before updating the title so a rename below
-    # starts from the directory that actually holds the old syllabus.json.
-    cur_dir = syllabus_dir(syllabus_id, database)
-    (cur_dir / "syllabus.json").write_text(
-        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    database.update_syllabus(
-        syllabus_id,
-        title=final_title,
-        subject=result["subject"],
-        source_file=source_file,
-        status=status,
-        point_count=len(normalized),
-    )
-    # Rename the directory to match the human-readable title when safe
+    # Resolve the directory that actually holds the old syllabus.json, then
+    # choose the folder for the (possibly new) title before touching the DB.
+    old_dir = syllabus_dir(syllabus_id, database)
     root = database.get_data_root() / "syllabi"
-    target_name = _safe_folder_name(final_title, syllabus_id)
-    target_dir = root / target_name
-    if cur_dir.name != target_name and target_dir != cur_dir and not target_dir.exists():
+    target_dir = _choose_syllabus_target_dir(root, old_dir, final_title, syllabus_id)
+    moved = target_dir != old_dir or target_dir.name != old_dir.name
+    cur_dir = old_dir
+    if moved:
         try:
-            cur_dir.rename(target_dir)
-            if source_file and str(cur_dir) in source_file:
-                updated_src = source_file.replace(str(cur_dir), str(target_dir), 1)
-                database.update_syllabus(syllabus_id, source_file=updated_src)
-        except OSError:
-            pass
+            old_dir.rename(target_dir)
+        except OSError as exc:
+            raise OSError(
+                f"Failed to rename syllabus folder '{old_dir.name}' to '{target_dir.name}': {exc}"
+            ) from exc
+        effective_source = _rewrite_path_prefix(effective_source, old_dir, target_dir)
+        cur_dir = target_dir
+    try:
+        (cur_dir / "syllabus.json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        database.update_syllabus(
+            syllabus_id,
+            title=final_title,
+            subject=final_subject,
+            source_file=effective_source,
+            status=status,
+            point_count=len(normalized),
+        )
+    except Exception:
+        if moved:
+            try:
+                cur_dir.rename(old_dir)
+            except OSError:
+                pass
+        raise
     for ws in database.list_workspaces_by_syllabus(syllabus_id):
         materialize_to_workspace(ws, result, database)
     return result
@@ -278,13 +384,31 @@ def migrate_all_legacy(db: HeronDB | None = None) -> int:
     return sum(1 for ws in database.list_workspaces(module_type="textbook") if migrate_legacy_workspace(ws, database))
 
 
-def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> bool:
+def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
+    """Archive the syllabus folder, unbind its workspaces, then delete the DB row.
+
+    Returns ``{"deleted": bool, "archived_to": str}``. If archiving fails nothing
+    is unbound or deleted; if a later step fails the archived folder is moved
+    back on a best-effort basis.
+    """
     database = db or get_db()
-    for ws in database.list_workspaces_by_syllabus(syllabus_id):
-        bind_workspace(ws, "", database)
-    ok = database.delete_syllabus(syllabus_id)
-    shutil.rmtree(syllabus_dir(syllabus_id, database), ignore_errors=True)
-    return ok
+    sdir = syllabus_dir(syllabus_id, database)
+    archive_root = database.get_data_root() / "syllabi" / "ARCHIVED"
+    archived: Path | None = None
+    try:
+        archived = move_to_archive(sdir, archive_root)
+        for ws in database.list_workspaces_by_syllabus(syllabus_id):
+            bind_workspace(ws, "", database)
+        ok = database.delete_syllabus(syllabus_id)
+    except Exception:
+        if archived is not None:
+            try:
+                sdir.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(archived), str(sdir))
+            except OSError:
+                pass
+        raise
+    return {"deleted": bool(ok), "archived_to": str(archived) if archived is not None else ""}
 
 
 def compute_cross_book_coverage(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:

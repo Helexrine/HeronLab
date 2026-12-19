@@ -5,7 +5,7 @@
 ## 1. 复用的框架能力（点名）
 
 - **前端壳层**：`HeronModuleProps`、`DirectorySidebar`（`module_type="textbook"`）、`SnapBoard`（4 块默认行：`stepA`/`stepB` split、`stepB2`、`stepC`、`stepD`）、`AgentDockPanel`（预设目标 `tb-summary-md`、`tb-coverage-gaps`）、`MarkdownReader`、`InlineJobProgress`、`FilePickerInput`。
-- **后端核心**：`HeronDB`（`workspaces`, `tool_settings`, `syllabus_points`, `knowledge_points`, `syllabus_kp_links`）、`ocr_providers`、`llm_client`、`jobs`、`vault_publisher`（`output/manifest.json`）。
+- **后端核心**：`HeronDB`（`workspaces`, `tool_settings`, `syllabus_points`, `knowledge_points`, `syllabus_kp_links`）、`ocr_providers`、`llm_client`、`jobs`、`vault_publisher`（`output/manifest.json`）、`backend/core/archive.py`（删除目录归档 `move_to_archive`）。
 
 ## 2. 模块独有工作区结构与状态机
 
@@ -30,7 +30,7 @@
 ## 4. 本模块专有 API 路由（前缀 `/api/modules/textbook`）
 
 - 配置与预设：`GET/PUT /settings`、`GET/PUT /presets`
-- 工作区生命周期：`GET/POST /workspaces`、`GET/DELETE /workspaces/{workspace_id}`
+- 工作区生命周期：`GET/POST /workspaces`、`GET/DELETE /workspaces/{workspace_id}`（删除时目录归档至 `workspaces/textbook/ARCHIVED/<slug>_<时间戳>`，响应含 `archived_to`；聊天与考纲库数据不受影响）
 - 考纲绑定：`POST /workspaces/{workspace_id}/syllabus/{bind,upload,import-local}`、`PUT /workspaces/{workspace_id}/syllabus`
 - 教材与切章：`POST /workspaces/{workspace_id}/book/{upload,import-local,slice-toc}`
 - 精炼、预览、映射与发布：`POST /workspaces/{workspace_id}/chapters/refine`、`GET /workspaces/{workspace_id}/chapters/{chapter_no}/markdown`、`POST /workspaces/{workspace_id}/mapping/rebuild`、`POST /workspaces/{workspace_id}/publish`

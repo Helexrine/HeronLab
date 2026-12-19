@@ -9,12 +9,14 @@
 
 ## 2. 考纲存储目录与产物
 
-目录路径：`heron_data/syllabi/<syllabus_id>/`
+目录路径：`heron_data/syllabi/<安全标题>/`（标题冲突时为 `<安全标题>_<syllabus_id 末6位>`；兼容旧版按 `syllabus_id` 命名的目录，归属以目录内 `syllabus.json` 的 `syllabus_id` 为准）
 - `ocr/`：OCR 引擎原始产物
 - `raw.md`：数字化原始全文；若缺失或为空，`syllabus_library.recover_raw_md_from_ocr()` 会自动从 `ocr/` 重建
 - `toc.json` & `toc_raw.md`：切分后的考纲章节目录结构与原始目录 Markdown
 - `syllabus.json`：结构化考点列表（`code`, `title`, `description`, `parent_code` 等）
 - `Syllabus_Points.md`：面向阅读与 Agent 检视的考点汇总 Markdown
+
+删除的考纲目录归档到 `heron_data/syllabi/ARCHIVED/<原目录名>_<YYYYMMDD-HHMMSS>`（冲突时追加 `-2`、`-3`…）。
 
 ## 3. 核心三步流水线与结果视图
 
@@ -28,6 +30,8 @@
 
 ## 4. 专有 API 路由（当前寄宿于 `/api/modules/textbook`）
 
-- 列表与创建：`GET/POST /syllabi`、`POST /syllabi/{upload,import-local}`
+- 列表与创建：`GET/POST /syllabi`、`POST /syllabi/{upload,import-local}`（`POST /syllabi` 校验归一化标题唯一性，冲突返回 409）
 - 流水线：`POST /syllabi/{id}/{digitize-upload,digitize-local,slice,extract}`
 - 详情、读写与覆盖率：`GET/PUT/DELETE /syllabi/{id}`、`GET /syllabi/{id}/markdown`、`GET /syllabi/{id}/coverage`
+  - `PUT /syllabi/{id}`：标题改为其他已存在标题（归一化后）返回 409；成功改名会同步重命名目录、修复 `source_file` 并刷新已绑定教材工作区
+  - `DELETE /syllabi/{id}`：目录归档至 `ARCHIVED`，解绑全部教材工作区并删除 DB 行，响应含 `archived_to`
