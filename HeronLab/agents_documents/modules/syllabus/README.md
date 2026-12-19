@@ -9,7 +9,7 @@
 | 前端页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx` | 考纲库主页面（注册为 `HERON_TABS` 的 `syllabus`） |
 | 后端考纲库 | `backend/modules/textbook/syllabus_library.py` | 全局考纲目录管理、`raw.md` 自动恢复、工作区绑定与跨教材覆盖率聚合 |
 | 后端解析器 | `backend/modules/textbook/syllabus_parser.py` | 考纲 OCR 文本切分、LLM 考点提取与 `Syllabus_Points.md` 生成 |
-| 后端路由（共享文件） | `backend/modules/textbook/router.py`（307–528 行） | `/api/modules/textbook/syllabi*` 全部考纲 API 路由 |
+| 后端路由（共享文件） | `backend/modules/textbook/router.py`（`/syllabi*` 路由段） | `/api/modules/textbook/syllabi*` 全部考纲 API 路由 |
 | 自动化测试 | `tests/test_syllabus_library_and_ocr.py` | 考纲库导入、OCR 恢复、解析与覆盖率测试 |
 
 ## 跨模块交互边界

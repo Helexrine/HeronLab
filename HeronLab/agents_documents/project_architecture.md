@@ -6,7 +6,7 @@
 
 - **桌面壳（Tauri v2 / Rust）**：`src-tauri/src/lib.rs`、`src-tauri/src/main.rs`、`src-tauri/tauri.conf.json`
   - 启动时绑定随机空闲端口（`find_free_port`），拉起 PyInstaller 打包的 FastAPI 侧车 `heron-backend.exe`（开发态连本地 `127.0.0.1:8787`），通过 Tauri Command `get_backend_url` 暴露给前端。
-  - 提供 Windows 原生系统能力：`list_system_fonts`、`pick_folder`（PowerShell STA 文件夹选择框）。
+  - 提供 Windows 原生系统能力：`list_system_fonts`、`pick_folder`（PowerShell STA 文件夹选择框）、`pick_file`（PowerShell STA 原生文件选择框；应用常以管理员权限运行，WebView2 的 HTML 文件框不可用，桌面端文件选择统一走 `pick_file` + 后端 `import-local`）。
   - 读取与 `heronlab.exe` 同级的 `data_root_pointer.json` 定位母数据目录（详见 `decisions/ADR-001`）。
 - **后端（Python 3.11+ / FastAPI / SQLite）**：入口 `backend/main.py`（`create_app`）、侧车入口 `backend/sidecar_entry.py`。
 - **前端（React + TypeScript + Vite）**：入口 `frontend/src/main.tsx` → `frontend/src/App.tsx`，通过 `frontend/src/api/hostBridge.ts` 与 `frontend/src/api.ts` 访问后端。
@@ -22,6 +22,7 @@
 | `llm_client.py` | 统一 OpenAI-compatible 异步/同步调用与并发控制。 |
 | `ocr_providers.py` & `mineru_manager.py` | 多 OCR 引擎适配（含 MinerU 4.1.7 `middle_json` 解析与本地服务进程生命周期管理，在 `lifespan` 关闭时 `stop_all()`）。 |
 | `jobs.py` | 内存异步任务队列与实时 Reasoning Trace 缓冲。 |
+| `archive.py` | 删除工作区/考纲时将目录移入对应 `ARCHIVED` 目录，名称固定追加 `YYYYMMDD-HHMMSS` 时间戳，冲突时追加 `-2`、`-3`。 |
 | `storage_migrator.py` | 母数据目录与 Obsidian Vault 路径迁移（原子切换指针并重绑 `HeronDB`）。 |
 | `vault_publisher.py` | Mother/Child 发布契约：仅读取工作区 `output/manifest.json`，向 Obsidian Vault 同步文档与图片；覆盖前强制校验目标文件头含 `heron_managed: true`（详见 `decisions/ADR-002`）。 |
 
@@ -43,7 +44,7 @@
 - **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。
 
 ### 共享通用组件（`frontend/src/components/`）
-`SettingsModal.tsx`（通用/主题字体/存储/LLM/OCR 分页设置）、`OcrProfilesPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`、`FontPicker.tsx`、`CustomSelect.tsx`、`ConfirmModal.tsx`、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条）。
+`SettingsModal.tsx`（通用/主题字体/存储/LLM/OCR 分页设置）、`OcrProfilesPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`（桌面端调用 `pick_file` 并回填本地路径，浏览器开发态回退 HTML 文件框）、`FontPicker.tsx`、`CustomSelect.tsx`、`ConfirmModal.tsx`、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条，目录级固定为黄色 `#fbbf24`）。
 
 ## 4. 可插拔模块注册契约
 

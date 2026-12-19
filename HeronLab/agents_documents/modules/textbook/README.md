@@ -17,7 +17,7 @@
 
 ## 跨模块交互边界
 
-- **依赖 `syllabus`**：通过 `bind` 接口引用全局考纲库的 `syllabus_id`；当前 `syllabus` 的后端路由也暂写在 `backend/modules/textbook/router.py`（307–528 行）。
+- **依赖 `syllabus`**：通过 `bind` 接口引用全局考纲库的 `syllabus_id`；当前 `syllabus` 的后端路由也暂写在 `backend/modules/textbook/router.py`（`/syllabi*` 路由段）。
 - **依赖框架层**：`HeronDB`、`jobs`、`ocr_providers`、`llm_client`、`vault_publisher`、`DirectorySidebar`、`SnapBoard`、`AgentDockPanel`。
 
 ## Swarm 隔离提示
