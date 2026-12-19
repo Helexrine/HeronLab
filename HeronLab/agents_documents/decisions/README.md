@@ -10,6 +10,8 @@
 | [ADR-002](ADR-002-mother-child-output-contract.md) | Mother/Child `output/manifest.json` 隔离与 `heron_managed` 保护 | Accepted | `backend/core/vault_publisher.py`, 各模块发布器 |
 | [ADR-003](ADR-003-snapboard-custom-layout.md) | 自研轻量指针拖拽分栏 `SnapBoard` 替代第三方停靠库 | Accepted | `frontend/src/components/framework/SnapBoard.tsx` |
 | [ADR-004](ADR-004-sqlite-and-json-hybrid-state.md) | 全局 SQLite 索引 + 工作区本地 JSON/Markdown 文件混合存储 | Accepted | `backend/core/db.py`, `backend/core/config.py`, 模块工作区 |
+| [ADR-005](ADR-005-builtin-module-contract-and-archive-lifecycle.md) | 内置模块标准契约、专属设置与归档生命周期 | Accepted | `backend/core/{module_registry,archive,db}.py`, `frontend/src/{moduleRegistry,App}.tsx`, 模块管理页 |
+| [ADR-006](ADR-006-syllabus-three-layer-model-and-partwise-parsing.md) | 考纲三层数据模型、选修路线与两段式逐 Part 解析 | Accepted | `backend/core/db.py`, `backend/modules/syllabus/*`, `frontend/src/modules/syllabus/*` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

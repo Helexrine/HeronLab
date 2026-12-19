@@ -24,8 +24,10 @@
 
 ## Pending
 
-（当前无待办）
+- [ ] **M1-3 扶正 `syllabus` 物理独立模块与修复坑点 #8**（依据 `ADR-005`、依赖 M1-1）：将 `syllabus_library.py`、`syllabus_parser.py` 及 `/syllabi*` 路由物理迁出至 `backend/modules/syllabus/{router,library,parser,schemas}.py`，登记进 `ModuleManifest` 并挂载 `/api/modules/syllabus`（保留 `/api/modules/textbook/syllabi*` 兼容路由别名与薄导出 shim）；独立出 `tool_settings['syllabus']`（首读空时回退 `textbook` 默认值）并接入模块管理内嵌设置；修复 `agent_tools.py::resolve_workspace_root` 与 `agent_chat.py::get_agent_tree`（只读 `find_syllabus_dir`）的考纲目录解析不一致；清理废弃组件 `SyllabusLibraryModal.tsx` 并更新 `api.ts` 前缀。建议编排：DSH（`deepseek-flash`/`high`）主攻后端迁移与全套回归测试，GemLatch（`-WebModel 'Helium'`）负责前端微调并对后端改动执行 `-CrossReview`。
+- [ ] **M1-4 考纲三层模型与两段式逐 Part 解析引擎**（依据 `ADR-006`、依赖 M1-3）：在 `db.py` 幂等落地 `syllabus_parts`、`syllabus_library_points`（全局不可变 `point_id` + `UNIQUE(part_id, code)`）、`syllabus_routes` 三张权威表及 `syllabi` 扩展列并同步 `syllabus.json` v2；实现锚定 `pdf_page` 的 Stage 1 混合识别（多级 PDF 书签 + 全文骨架 + 表格 Topic `1`/`1.1` 重置点探测 + 考核概览/Appendix 9，默认排除 `Appendix 2` 等伪编号附录，区分 `content | glossary | reference`）；实现 Stage 2 逐 Part 表格纠错预处理器（去错位子表头、恢复 `rowspan` 左移 1 列、合并无编号左移 2 列续行）、Topic 边界分块、单 Part 内 `seen_codes` 去重、PUA/裸 LaTeX 修复、自检告警与单 Part 局部重跑；实现按激活路线计算的覆盖率接口与 M1 教材兼容物化（透传 `point_id`），并以 Edexcel 9FM0 样本完成回归测试。建议编排：DSH（`deepseek-flash`/`high`）先落 DB/Schema 契约后与 GemLatch（`-WebModel 'Helium'`）双 worktree 并行——DSH 写预处理/引擎/API/离线单测，Helium 负责 Stage 1/2 Prompt 工程与 9FM0 真实样本抽检。
+- [ ] **M1-5 考纲页「浏览态 / 维护态」重构、路线切换、考点删除迁移与 M1 打包核验**（依据 `ADR-006`、`ui_design.md`，依赖 M1-4）：后端新增 `points/{point_id}/references` 引用查询与删除考点接口（支持「解绑并删除」或「合并迁移到同考纲另一考点并同步改写已绑定教材 `mapping.json` / `syllabus_kp_links`」，含失败回滚单测）；前端重构 `SyllabusToolPage.tsx`，解析完成后默认全宽浏览态（路线选择与非阻断前置/超选校验提示、按 Part 分组覆盖率/阅读器/只读考点清单、顶部仅在任务运行/失败时显示状态条），显式维护态保留原 `SnapBoard` 布局 ID 并升级 `step2`（Stage 1 草案表与首页预览）、`step3`（单 Part 重跑与自检告警）及考点编辑与删除迁移弹窗；顶部降噪为「刷新 + 维护开关 + ⋯更多菜单」；全部验收后按 `RELEASE.md` 完成桌面打包供人工核验。建议编排：双 worktree 并行——DSH（`deepseek-flash`/`high`）负责删除迁移后端与单测，GemLatch（`-WebModel 'Helium'`）负责前端重构与 UI 规范打磨，主 Agent 合并并执行桌面打包。
 
 ## 下一步待办（Next Up）
 
-- 评估在后续版本将 `syllabus_library.py`、`syllabus_parser.py` 与 `/syllabi*` 路由物理迁出至 `backend/modules/syllabus/`（保持向后兼容路由别名）。
+- M1 全部 5 条 `pending` 验收打包清零后，按 `roadmap/README.md` 启动 M2（教材去考纲强绑定与独立 `knowledge_mappings` 表）分析与拆单。
