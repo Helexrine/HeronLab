@@ -3,13 +3,34 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import httpx
+import pytest
 
+from backend.core import archive as archive_mod
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
+
+
+def _fresh_db(name: str) -> HeronDB:
+    tmp = Path(__file__).resolve().parent / ".test_tmp" / name
+    if tmp.exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    db = HeronDB(db_path=tmp / "heron.db")
+    db.set_global_setting("data_root", str(tmp / "heron_data"))
+    reset_db_singleton(db)
+    return db
+
+
+@pytest.fixture(autouse=True)
+def _reset_singleton():
+    yield
+    reset_db_singleton(None)
 
 
 def test_http_api_and_frontend_bundle() -> None:
@@ -81,3 +102,185 @@ def test_http_api_and_frontend_bundle() -> None:
         asyncio.run(_run())
     finally:
         reset_db_singleton(None)
+
+
+def test_delete_workspace_archives_directory_and_keeps_chat_and_syllabus() -> None:
+    db = _fresh_db("api_ws_delete")
+    data_root = db.get_data_root()
+
+    async def _run() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as client:
+            ws = (
+                await client.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Archive Me", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            ws_dir = Path(ws["workspace_path"])
+            (ws_dir / "parsed" / "notes.md").write_text("archived content", encoding="utf-8")
+
+            r_syl = await client.post(
+                "/api/modules/textbook/syllabi",
+                json={"title": "Keep Me", "subject": "AL-Mathematics"},
+            )
+            assert r_syl.status_code == 200
+            syl_id = r_syl.json()["id"]
+            r_put = await client.put(
+                f"/api/modules/textbook/syllabi/{syl_id}",
+                json={"title": "Keep Me", "points": [{"code": "1", "title": "Algebra"}]},
+            )
+            assert r_put.status_code == 200
+            r_bind = await client.post(
+                f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind",
+                json={"syllabus_id": syl_id},
+            )
+            assert r_bind.status_code == 200
+
+            session = db.create_chat_session("textbook", ws["id"], "Workspace Chat")
+            message = db.add_chat_message(session["id"], "user", "still here?")
+            with db.connect() as conn:
+                assert (
+                    conn.execute(
+                        "SELECT COUNT(*) FROM syllabus_points WHERE workspace_id = ?", (ws["id"],)
+                    ).fetchone()[0]
+                    > 0
+                )
+
+            r_del = await client.delete(f"/api/modules/textbook/workspaces/{ws['id']}")
+            assert r_del.status_code == 200
+            body = r_del.json()
+            assert body["deleted"] is True
+            archived = Path(body["archived_to"])
+            assert archived.is_dir()
+            assert archived.parent == data_root / "workspaces" / "textbook" / "ARCHIVED"
+            assert re.match(rf"^{re.escape(ws['slug'])}_\d{{8}}-\d{{6}}(-\d+)?$", archived.name)
+            assert not ws_dir.exists()
+            assert (archived / "parsed" / "notes.md").read_text(encoding="utf-8") == "archived content"
+
+            assert db.get_workspace(ws["id"]) is None
+            with db.connect() as conn:
+                for table in ("syllabus_points", "knowledge_points", "syllabus_kp_links", "vault_documents"):
+                    assert (
+                        conn.execute(
+                            f"SELECT COUNT(*) FROM {table} WHERE workspace_id = ?", (ws["id"],)
+                        ).fetchone()[0]
+                        == 0
+                    )
+            # Chat history is intentionally preserved.
+            assert db.get_chat_session(session["id"]) is not None
+            assert db.get_chat_message(message["id"]) is not None
+            assert db.list_chat_messages(session["id"])[0]["content"] == "still here?"
+            # The syllabus library entry and its folder remain untouched.
+            assert db.get_syllabus(syl_id) is not None
+            assert (data_root / "syllabi" / "Keep Me" / "syllabus.json").is_file()
+            summaries = (await client.get("/api/modules/textbook/syllabi")).json()
+            assert [s["id"] for s in summaries] == [syl_id]
+            assert summaries[0]["books"] == []
+
+    asyncio.run(_run())
+
+
+def test_delete_workspace_archive_collision_uses_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = _fresh_db("api_ws_archive_collision")
+    data_root = db.get_data_root()
+
+    class FixedDateTime:
+        @classmethod
+        def now(cls) -> datetime:
+            return datetime(2026, 1, 2, 3, 4, 5)
+
+    monkeypatch.setattr(archive_mod, "datetime", FixedDateTime)
+    archive_root = data_root / "workspaces" / "textbook" / "ARCHIVED"
+    # Two workspace directories that share a basename make the archive names collide.
+    ws_dirs = [
+        data_root / "workspaces" / "textbook" / "group-a" / "dup",
+        data_root / "workspaces" / "textbook" / "group-b" / "dup",
+    ]
+    for index, ws_dir in enumerate(ws_dirs, start=1):
+        ws_dir.mkdir(parents=True, exist_ok=True)
+        (ws_dir / "marker.txt").write_text(f"workspace {index}", encoding="utf-8")
+    ws_a = db.create_workspace(
+        "textbook", "dup-a", "Dup A", "AL-Mathematics", ws_dirs[0], ws_dirs[0] / "output"
+    )
+    ws_b = db.create_workspace(
+        "textbook", "dup-b", "Dup B", "AL-Mathematics", ws_dirs[1], ws_dirs[1] / "output"
+    )
+
+    async def _run() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as client:
+            r_a = await client.delete(f"/api/modules/textbook/workspaces/{ws_a['id']}")
+            r_b = await client.delete(f"/api/modules/textbook/workspaces/{ws_b['id']}")
+            assert r_a.status_code == 200 and r_b.status_code == 200
+            archived_a = Path(r_a.json()["archived_to"])
+            archived_b = Path(r_b.json()["archived_to"])
+            assert archived_a != archived_b
+            assert archived_a.name == "dup_20260102-030405"
+            assert archived_b.name == "dup_20260102-030405-2"
+            assert archived_a.parent == archive_root and archived_b.parent == archive_root
+            assert (archived_a / "marker.txt").read_text(encoding="utf-8") == "workspace 1"
+            assert (archived_b / "marker.txt").read_text(encoding="utf-8") == "workspace 2"
+            assert not ws_dirs[0].exists() and not ws_dirs[1].exists()
+            assert db.get_workspace(ws_a["id"]) is None and db.get_workspace(ws_b["id"]) is None
+
+    asyncio.run(_run())
+
+
+def test_delete_workspace_move_failure_keeps_db_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = _fresh_db("api_ws_move_fail")
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("simulated move failure")
+
+    monkeypatch.setattr(archive_mod.shutil, "move", _boom)
+
+    async def _run() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as client:
+            ws = (
+                await client.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Sticky", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            ws_dir = Path(ws["workspace_path"])
+            (ws_dir / "raw" / "keep.txt").write_text("must stay", encoding="utf-8")
+            r = await client.delete(f"/api/modules/textbook/workspaces/{ws['id']}")
+            assert r.status_code == 500
+            assert "archive" in r.json()["detail"].lower()
+            assert db.get_workspace(ws["id"]) is not None
+            assert (ws_dir / "raw" / "keep.txt").read_text(encoding="utf-8") == "must stay"
+            archive_root = db.get_data_root() / "workspaces" / "textbook" / "ARCHIVED"
+            assert not archive_root.exists() or not any(archive_root.iterdir())
+
+    asyncio.run(_run())
+
+
+def test_delete_workspace_with_missing_directory_deletes_db_row() -> None:
+    db = _fresh_db("api_ws_missing_dir")
+
+    async def _run() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as client:
+            ws = (
+                await client.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Ghost", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            ws_dir = Path(ws["workspace_path"])
+            assert ws_dir.is_dir()
+            shutil.rmtree(ws_dir)
+            r = await client.delete(f"/api/modules/textbook/workspaces/{ws['id']}")
+            assert r.status_code == 200
+            assert r.json() == {"deleted": True, "archived_to": ""}
+            assert db.get_workspace(ws["id"]) is None
+            archive_root = db.get_data_root() / "workspaces" / "textbook" / "ARCHIVED"
+            assert not archive_root.exists()
+
+    asyncio.run(_run())

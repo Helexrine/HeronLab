@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from backend.core.archive import move_to_archive
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.ocr_providers import run_ocr_with_profile
@@ -40,11 +41,13 @@ from backend.modules.textbook.syllabus_library import (
     bind_workspace,
     compute_cross_book_coverage,
     delete_library_syllabus,
+    find_syllabus_title_conflict,
     load_library_syllabus,
     load_syllabus_artifacts,
     load_syllabus_markdown,
     migrate_all_legacy,
     migrate_legacy_workspace,
+    normalize_syllabus_title,
     recover_raw_md_from_ocr,
     save_library_syllabus,
     syllabus_dir,
@@ -168,10 +171,28 @@ def api_get_workspace_detail(workspace_id: str) -> dict[str, Any]:
 
 
 @router.delete("/workspaces/{workspace_id}")
-def api_delete_workspace(workspace_id: str) -> dict[str, bool]:
+def api_delete_workspace(workspace_id: str) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
-    get_db().delete_workspace(ws["id"])
-    return {"deleted": True}
+    db = get_db()
+    ws_dir = Path(ws["workspace_path"])
+    archive_root = db.get_data_root() / "workspaces" / "textbook" / "ARCHIVED"
+    try:
+        archived = move_to_archive(ws_dir, archive_root)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to archive workspace directory: {exc}"
+        ) from exc
+    try:
+        db.delete_workspace(ws["id"])
+    except Exception:
+        if archived is not None:
+            try:
+                ws_dir.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(archived), str(ws_dir))
+            except OSError:
+                pass
+        raise
+    return {"deleted": True, "archived_to": str(archived) if archived is not None else ""}
 
 
 # ---- Step A: Syllabus Library & Binding ----
@@ -232,6 +253,14 @@ def _require_syllabus(syllabus_id: str) -> dict[str, Any]:
     if not row:
         raise HTTPException(status_code=404, detail="Syllabus not found")
     return row
+
+
+def _ensure_unique_syllabus_title(title: str, exclude_id: str = "") -> None:
+    conflict = find_syllabus_title_conflict(title, exclude_id=exclude_id)
+    if conflict:
+        raise HTTPException(
+            status_code=409, detail=f"Syllabus title '{title.strip()}' already exists"
+        )
 
 
 def _syllabus_summary(row: dict[str, Any]) -> dict[str, Any]:
@@ -359,8 +388,10 @@ class SyllabusExtractPayload(BaseModel):
 
 @router.post("/syllabi")
 def api_create_syllabus(payload: SyllabusCreatePayload) -> dict[str, Any]:
+    title = payload.title.strip()
+    _ensure_unique_syllabus_title(title)
     row = get_db().create_syllabus(
-        title=payload.title.strip(),
+        title=title,
         subject=(payload.subject or "").strip() or "General",
         status="pending",
     )
@@ -506,22 +537,33 @@ def api_get_syllabus(syllabus_id: str) -> dict[str, Any]:
 @router.put("/syllabi/{syllabus_id}")
 def api_update_syllabus(syllabus_id: str, payload: SyllabusLibraryUpdate) -> dict[str, Any]:
     row = _require_syllabus(syllabus_id)
-    save_library_syllabus(
-        syllabus_id,
-        payload.title or row["title"],
-        payload.subject or row["subject"],
-        payload.points,
-        None,
-        "done",
-    )
+    new_title = payload.title or row["title"]
+    if normalize_syllabus_title(new_title) != normalize_syllabus_title(row.get("title") or ""):
+        _ensure_unique_syllabus_title(new_title, exclude_id=syllabus_id)
+    try:
+        save_library_syllabus(
+            syllabus_id,
+            new_title,
+            payload.subject or row["subject"],
+            payload.points,
+            None,
+            "done",
+        )
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to save syllabus: {exc}") from exc
     return api_get_syllabus(syllabus_id)
 
 
 @router.delete("/syllabi/{syllabus_id}")
-def api_delete_syllabus(syllabus_id: str) -> dict[str, bool]:
+def api_delete_syllabus(syllabus_id: str) -> dict[str, Any]:
     _require_syllabus(syllabus_id)
-    delete_library_syllabus(syllabus_id)
-    return {"deleted": True}
+    try:
+        result = delete_library_syllabus(syllabus_id)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to archive syllabus directory: {exc}"
+        ) from exc
+    return {"deleted": bool(result.get("deleted", True)), "archived_to": result.get("archived_to", "")}
 
 
 @router.get("/syllabi/{syllabus_id}/coverage")
