@@ -5909,6 +5909,8 @@ button.tb-ref-link:hover:not(:disabled) {
   background: transparent;
   box-shadow: none;
   transform: none;
+}
+
 /* ---------------------------------------------------------------------------
  * Memory Quiz (M3-3)
  * --------------------------------------------------------------------------- */
