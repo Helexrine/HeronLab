@@ -78,3 +78,8 @@ class SyllabusRoutePayload(BaseModel):
 
 class SyllabusExtractPartPayload(BaseModel):
     llm_profile_id: str = ""
+
+
+class SyllabusPointDeletePayload(BaseModel):
+    mode: Literal["unbind", "migrate"] = "unbind"
+    target_point_id: str = ""
