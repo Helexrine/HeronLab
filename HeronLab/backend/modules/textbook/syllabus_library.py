@@ -89,17 +89,43 @@ def find_syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path | Non
             continue
         if _dir_owner(child) == syllabus_id:
             return child
+    # 3. Fallback for pre-existing unowned directories created without syllabus.json
+    #    (e.g. newly created / OCR-digitized / TOC-sliced syllabi before Step 3).
+    for candidate in candidates:
+        if (
+            candidate.name.casefold() != "archived"
+            and candidate.is_dir()
+            and _dir_owner(candidate) == ""
+        ):
+            return candidate
     return None
+
+
+def _ensure_syllabus_meta_stub(sdir: Path, syllabus_id: str, row: dict[str, Any] | None) -> None:
+    """Persist a lightweight syllabus.json ownership stub if missing for a DB-backed syllabus."""
+    if not row:
+        return
+    meta_path = sdir / "syllabus.json"
+    if meta_path.exists():
+        return
+    stub = {
+        "syllabus_id": syllabus_id,
+        "syllabus_title": str(row.get("title") or "").strip(),
+        "subject": str(row.get("subject") or ""),
+        "points": [],
+    }
+    meta_path.write_text(json.dumps(stub, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
     database = db or get_db()
     root = database.get_data_root() / "syllabi"
     os.makedirs(root, exist_ok=True)
+    row = database.get_syllabus(syllabus_id)
     found = find_syllabus_dir(syllabus_id, database)
     if found is not None:
+        _ensure_syllabus_meta_stub(found, syllabus_id, row)
         return found
-    row = database.get_syllabus(syllabus_id)
     title = str((row or {}).get("title") or "").strip()
     safe_name = _safe_folder_name(title, syllabus_id) if title else ""
     # 3. Directory named after the syllabus title (create when nothing exists yet)
@@ -110,14 +136,19 @@ def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
             if owner and owner != syllabus_id:
                 named = root / f"{safe_name}_{syllabus_id[-6:]}"
         os.makedirs(named, exist_ok=True)
+        _ensure_syllabus_meta_stub(named, syllabus_id, row)
         return named
     legacy = root / syllabus_id
     os.makedirs(legacy, exist_ok=True)
+    _ensure_syllabus_meta_stub(legacy, syllabus_id, row)
     return legacy
 
 
 def load_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any] | None:
-    path = syllabus_dir(syllabus_id, db) / "syllabus.json"
+    sdir = find_syllabus_dir(syllabus_id, db)
+    if sdir is None:
+        return None
+    path = sdir / "syllabus.json"
     if not path.exists():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
@@ -149,7 +180,14 @@ def _ensure_raw_md(sdir: Path) -> str:
 
 def load_syllabus_artifacts(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
     """Return status flags and TOC structure for a syllabus directory."""
-    sdir = syllabus_dir(syllabus_id, db)
+    sdir = find_syllabus_dir(syllabus_id, db)
+    if sdir is None:
+        return {
+            "has_raw_md": False,
+            "has_toc_md": False,
+            "has_points_md": False,
+            "toc": [],
+        }
     raw_text = _ensure_raw_md(sdir)
     toc_path = sdir / "toc.json"
     sections: list[dict[str, Any]] = []
@@ -168,7 +206,9 @@ def load_syllabus_artifacts(syllabus_id: str, db: HeronDB | None = None) -> dict
 
 def load_syllabus_markdown(syllabus_id: str, kind: str = "points", db: HeronDB | None = None) -> str:
     """Read Syllabus_Points.md (kind='points'), raw.md ('raw'), or toc_raw.md ('toc')."""
-    sdir = syllabus_dir(syllabus_id, db)
+    sdir = find_syllabus_dir(syllabus_id, db)
+    if sdir is None:
+        return ""
     if kind == "raw":
         return _ensure_raw_md(sdir)
     mapping = {

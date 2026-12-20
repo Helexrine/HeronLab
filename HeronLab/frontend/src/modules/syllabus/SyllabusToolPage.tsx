@@ -243,10 +243,17 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   };
 
   const handleDelete = async () => {
-    setConfirmDelete(false);
     if (!activeId) return;
-    await api.deleteSyllabus(activeId);
-    await loadList();
+    setConfirmDelete(false);
+    try {
+      const res = await api.deleteSyllabus(activeId);
+      await loadList();
+      setDetail(null);
+      setCoverage(null);
+      setMsg(res.archived_to ? "Syllabus archived." : "Syllabus deleted.");
+    } catch (err: unknown) {
+      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const switchMdKind = (kind: MdKind) => {
