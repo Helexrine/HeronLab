@@ -112,7 +112,7 @@ def _syllabus_resolve_workspace_dir(
 ) -> Path | None:
     if not db.get_syllabus(syllabus_id):
         return None
-    from backend.modules.textbook.syllabus_library import find_syllabus_dir, syllabus_dir
+    from backend.modules.syllabus.library import find_syllabus_dir, syllabus_dir
 
     if create:
         return syllabus_dir(syllabus_id, db)
@@ -152,7 +152,7 @@ def _register_builtin_modules() -> None:
                 "Global syllabus library with digitization, TOC extraction, and cross-book coverage."
             ),
             role="target",
-            api_prefix="/api/modules/textbook",
+            api_prefix="/api/modules/syllabus",
             supports_workspaces=True,
             supports_agent_dock=True,
             supports_directory_sidebar=True,

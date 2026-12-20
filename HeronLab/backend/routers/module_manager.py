@@ -154,7 +154,7 @@ def _check_conflicts(
                 return "dir_exists", None
         return None, None
 
-    from backend.modules.textbook.syllabus_library import (
+    from backend.modules.syllabus.library import (
         find_syllabus_title_conflict,
         normalize_syllabus_title,
     )
@@ -613,7 +613,7 @@ def api_restore_archive(
                     ):
                         conflicting_items.append(item)
             else:
-                from backend.modules.textbook.syllabus_library import (
+                from backend.modules.syllabus.library import (
                     normalize_syllabus_title,
                 )
 
@@ -634,7 +634,7 @@ def api_restore_archive(
                 if manifest.id == "textbook":
                     item_dir: Path | None = Path(item["workspace_path"])
                 else:
-                    from backend.modules.textbook.syllabus_library import (
+                    from backend.modules.syllabus.library import (
                         find_syllabus_dir,
                     )
 

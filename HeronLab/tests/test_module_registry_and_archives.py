@@ -29,7 +29,7 @@ from backend.core.module_registry import (
 )
 from backend.core.agent_tools import resolve_workspace_root
 from backend.modules.textbook import state as textbook_state
-from backend.modules.textbook.syllabus_library import (
+from backend.modules.syllabus.library import (
     find_syllabus_dir,
     save_library_syllabus,
     syllabus_dir,
@@ -74,7 +74,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
     assert tb.has_module_settings and tb.togglable
     syl = get_module("syllabus")
     assert syl is not None and syl.role == "target" and syl.name == "Syllabus Library"
-    assert syl.api_prefix == "/api/modules/textbook"
+    assert syl.api_prefix == "/api/modules/syllabus"
     for fid in ("sessions", "modules"):
         m = get_module(fid)
         assert m is not None

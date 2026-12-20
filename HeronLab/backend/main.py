@@ -13,9 +13,13 @@ from fastapi.staticfiles import StaticFiles
 from backend.core.db import get_db
 from backend.core.mineru_manager import mineru_manager
 from backend.core.module_registry import list_public_modules
+from backend.modules.syllabus.library import migrate_legacy_syllabi_dir
+from backend.modules.syllabus.router import (
+    legacy_router as legacy_syllabus_router,
+    router as syllabus_router,
+)
 from backend.modules.textbook.router import router as textbook_router
 from backend.modules.textbook.settings import ensure_builtin_presets
-from backend.modules.textbook.syllabus_library import migrate_legacy_syllabi_dir
 from backend.routers.agent_chat import router as agent_chat_router
 from backend.routers.folders import router as folders_router
 from backend.routers.global_settings import router as global_router
@@ -52,6 +56,8 @@ def create_app() -> FastAPI:
     app.include_router(folders_router)
     app.include_router(agent_chat_router)
     app.include_router(textbook_router)
+    app.include_router(syllabus_router)
+    app.include_router(legacy_syllabus_router)
     app.include_router(module_manager_router)
 
     @app.get("/api/health")
