@@ -55,6 +55,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
     assert get_syllabus_settings(db) == {
         "default_ocr_profile_id": "ocr-tb-1",
         "extract_profile_id": "llm-toc-1",
+        "mapping_profile_id": "",
     }
 
     # 2. If toc_profile_id is empty, fall back to chapter_profile_id
@@ -62,6 +63,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
     assert get_syllabus_settings(db) == {
         "default_ocr_profile_id": "ocr-tb-1",
         "extract_profile_id": "llm-ch-1",
+        "mapping_profile_id": "",
     }
 
     # 3. Once explicitly saved (even with empty strings), no longer falls back to textbook
@@ -73,6 +75,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
             assert r_get.json() == {
                 "default_ocr_profile_id": "ocr-tb-1",
                 "extract_profile_id": "llm-ch-1",
+                "mapping_profile_id": "",
             }
 
             r_put = await c.put(
@@ -83,6 +86,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
             assert r_put.json() == {
                 "default_ocr_profile_id": "ocr-syl-9",
                 "extract_profile_id": "llm-syl-9",
+                "mapping_profile_id": "",
             }
 
             save_textbook_settings(
@@ -93,6 +97,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
             assert r_after.json() == {
                 "default_ocr_profile_id": "ocr-syl-9",
                 "extract_profile_id": "llm-syl-9",
+                "mapping_profile_id": "",
             }
 
             # Explicitly clearing values persists and still does NOT fall back
@@ -104,12 +109,14 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
             assert r_clear.json() == {
                 "default_ocr_profile_id": "",
                 "extract_profile_id": "",
+                "mapping_profile_id": "",
             }
 
     asyncio.run(_run())
     assert save_syllabus_settings({"extract_profile_id": "llm-final"}, db) == {
         "default_ocr_profile_id": "",
         "extract_profile_id": "llm-final",
+        "mapping_profile_id": "",
     }
 
 
