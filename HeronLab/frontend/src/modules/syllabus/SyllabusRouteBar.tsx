@@ -14,8 +14,36 @@ import { requirementLabelKey } from "./SyllabusShared";
 export const RouteValidationBanner: React.FC<{ validation?: SyllabusRouteValidation | null }> = ({
   validation,
 }) => {
+  const { t } = useI18n();
   if (!validation || !validation.warnings || validation.warnings.length === 0) return null;
   const hasWarning = validation.warnings.some((w) => w.severity !== "info");
+
+  const formatWarningText = (w: NonNullable<SyllabusRouteValidation["warnings"]>[number]): string => {
+    const anyW = w as Record<string, any>;
+    switch (w.code) {
+      case "missing_compulsory":
+        return `${t("syllabus.route.warn.missingCompulsory")}${anyW.part_code || anyW.part_id || w.message}`;
+      case "missing_prerequisite":
+        return `${t("syllabus.route.warn.missingPrereq")}${anyW.part_code || ""} → ${anyW.requires_part_code || anyW.requires_part_id || ""}`;
+      case "below_min_optional":
+        return t("syllabus.route.warn.belowMin")
+          .replace("{count}", String(anyW.optional_count ?? 0))
+          .replace("{min}", String(anyW.min_optional ?? 0));
+      case "over_selected":
+        return (
+          anyW.allow_extra_optional
+            ? t("syllabus.route.warn.overSelectedAllowed")
+            : t("syllabus.route.warn.overSelected")
+        )
+          .replace("{count}", String(anyW.optional_count ?? 0))
+          .replace("{max}", String(anyW.max_recommended_optional ?? 0));
+      case "unknown_part":
+        return t("syllabus.route.warn.unknownPart");
+      default:
+        return w.message || w.code;
+    }
+  };
+
   return (
     <div
       className={`syl-validation-banner ${
@@ -25,10 +53,7 @@ export const RouteValidationBanner: React.FC<{ validation?: SyllabusRouteValidat
     >
       {validation.warnings.map((w, idx) => (
         <div key={`${w.code}-${idx}`} className="syl-validation-item">
-          <span className={`badge ${w.severity === "info" ? "" : "running"}`}>
-            {w.code}
-          </span>
-          <span>{w.message}</span>
+          <span>• {formatWarningText(w)}</span>
         </div>
       ))}
     </div>

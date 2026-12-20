@@ -176,7 +176,7 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
               >
                 {t("syllabus.part.saveBtn")}
               </button>
-              {partsDraft.length === 0 && (
+              {partsDraft.length === 0 && tocDraft.length > 0 && (
                 <button type="button" onClick={() => setShowLegacyToc(true)}>
                   {t("syllabus.part.legacyToggle")}
                 </button>
@@ -298,20 +298,18 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
             <table className="syl-part-table">
               <thead>
                 <tr>
-                  <th style={{ width: 90 }}>{t("syllabus.part.col.code")}</th>
-                  <th style={{ minWidth: 150 }}>{t("syllabus.part.col.title")}</th>
-                  <th style={{ width: 120 }}>{t("syllabus.part.col.papers")}</th>
+                  <th style={{ width: 140, minWidth: 130 }}>{t("syllabus.part.col.code")}</th>
+                  <th style={{ minWidth: 180 }}>{t("syllabus.part.col.title")}</th>
                   <th style={{ width: 120 }}>{t("syllabus.part.col.req")}</th>
-                  <th style={{ width: 96 }}>{t("syllabus.part.col.group")}</th>
                   <th style={{ width: 130 }}>{t("syllabus.part.col.requires")}</th>
-                  <th style={{ minWidth: 290 }}>{t("syllabus.part.col.ranges")}</th>
+                  <th style={{ minWidth: 300 }}>{t("syllabus.part.col.ranges")}</th>
                   <th style={{ width: 70 }}>{t("common.actions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {partsDraft.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="muted">
+                    <td colSpan={6} className="muted">
                       {t("syllabus.part.empty")}
                     </td>
                   </tr>
@@ -339,21 +337,6 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
                           />
                         </td>
                         <td>
-                          <input
-                            type="text"
-                            placeholder={t("syllabus.part.papersPlaceholder")}
-                            value={(part.paper_codes || []).join(", ")}
-                            onChange={(e) =>
-                              updatePart(idx, {
-                                paper_codes: e.target.value
-                                  .split(",")
-                                  .map((s) => s.trim())
-                                  .filter(Boolean),
-                              })
-                            }
-                          />
-                        </td>
-                        <td>
                           <CustomSelect
                             compact
                             value={part.requirement}
@@ -367,13 +350,6 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
                                 requirement: val as SyllabusPart["requirement"],
                               })
                             }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            value={part.option_group || ""}
-                            onChange={(e) => updatePart(idx, { option_group: e.target.value })}
                           />
                         </td>
                         <td>

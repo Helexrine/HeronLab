@@ -473,3 +473,35 @@ def test_pydantic_v2_schemas() -> None:
 
     extract = SyllabusExtractPartPayload()
     assert extract.llm_profile_id == ""
+
+
+def test_replace_syllabus_parts_prunes_stale_route_part_ids() -> None:
+    tmp = _fresh_tmp_dir("v2_prune_routes")
+    db = HeronDB(db_path=tmp / "heron.db")
+    syl = db.create_syllabus("Prune Route Spec", "AL-Math")
+    sid = syl["id"]
+    parts = db.replace_syllabus_parts(
+        sid,
+        [
+            {"part_code": "CP", "title": "Core Pure", "requirement": "compulsory"},
+            {"part_code": "FP1", "title": "Further Pure 1", "requirement": "optional"},
+            {"part_code": "D1", "title": "Decision 1", "requirement": "optional"},
+        ],
+    )
+    cp_id, fp1_id, d1_id = parts[0]["id"], parts[1]["id"], parts[2]["id"]
+    route = db.upsert_syllabus_route(
+        sid, name="My Route", part_ids=[cp_id, fp1_id, d1_id], is_active=True
+    )
+    assert route["part_ids"] == [cp_id, fp1_id, d1_id]
+
+    # Remove D1 and keep CP + FP1
+    db.replace_syllabus_parts(
+        sid,
+        [
+            {"id": cp_id, "part_code": "CP", "title": "Core Pure", "requirement": "compulsory"},
+            {"id": fp1_id, "part_code": "FP1", "title": "Further Pure 1", "requirement": "optional"},
+        ],
+    )
+    refreshed = db.get_syllabus_route(route["id"])
+    assert refreshed is not None
+    assert refreshed["part_ids"] == [cp_id, fp1_id]

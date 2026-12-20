@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-12-20
 
 ### Added
+- 新增教材工作区安全改名接口 `PUT /api/modules/textbook/workspaces/{workspace_id}`（归一化标题唯一性校验 409、同步重命名目录与 `state.json`，异常完整回滚）及前端通用 `RenameModal`（考纲与教材顶部主标题旁统一重命名入口），并在考纲顶部「⋯ 更多」菜单新增「查看解析日志」集中弹窗。
 - 落地考纲考点引用查询与安全删除/合并迁移 API（M1-5）：新增 `GET /api/modules/syllabus/{id}/points/{point_id}/references`（纯只读不建目录）与 `DELETE /api/modules/syllabus/{id}/points/{point_id}`（支持 `unbind` 解绑删除与 `migrate` 跨已绑定教材去重合并迁移，同步刷新 `mapping.json`、`syllabus_kp_links`、`parsed/syllabus.json`、`syllabus.json` v2 与 `Syllabus_Points.md`，中途异常完整回滚，保留 legacy 兼容路由）。
 - 落地考纲三层数据模型与两段式逐 Part 解析引擎（M1-4）：SQLite 幂等新增 `syllabus_parts`、`syllabus_library_points`（全局不可变 `point_id` + `UNIQUE(part_id, code)`）、`syllabus_routes` 及 `syllabi` 扩展列并同步 `syllabus.json` v2；实现锚定 `pdf_page` 的 Stage 1 混合 Part 识别、Stage 2 确定性表格纠错预处理器（去错位子表头 / 恢复 `rowspan` 左移 / 合并无编号续行）、Topic 边界分块、单 Part 内去重、PUA/裸 LaTeX 修复、单 Part 局部重跑、非阻断式选修路线校验、按激活路线覆盖率与 M1 兼容物化（多 Part `<part_code>:<code>` + 透传 `point_id`），通过 Edexcel 9FM0 离线回归测试。
 - 物理独立考纲后端模块 `backend/modules/syllabus/{library,parser,schemas,settings,router}.py`，暴露扁平化 `/api/modules/syllabus*` 路由与独立设置存储 `tool_settings['syllabus']`（首读为空平滑回退 `textbook` 默认值），并在前端实装可编辑 `SyllabusSettingsPanel` 与 `SyllabusToolPage` 默认配置读取（M1-3）。
@@ -21,6 +22,7 @@
 - 考纲显式新建接口（`POST /syllabi`）与改名（`PUT /syllabi/{id}`）增加标题唯一性校验（trim + case-insensitive，冲突返回 409）；改名时同步重命名考纲目录、更新 `source_file`，并自动刷新绑定教材的 `state.json` / `parsed/syllabus.json` 中的路径与标题。
 
 ### Fixed
+- 修复 M1 人工核验交互细节并沉淀至 `ui_design.md`：统一 `.form-row-aligned` 下拉框与旁侧按钮等高去阴影底边齐平；全局去除表格内按钮与紧凑小按钮的阴影与位移；`replace_syllabus_parts` 自动清理选修路线中已删除的失效 `part_id` 并将路线校验条全部中文化；精简步骤 2 Part 草案表（移除「分组」「Paper 编号」列、加宽 Part 编号框、全新考纲不再展示旧版 TOC 入口）；移除步骤 3 逐行「n 条告警」按钮改为顶部集中查看；考纲与教材顶部反馈条按当前工作区隔离并在成功时自动淡出。
 - 修复考纲页删除未完成 Step 3 提取（新建/OCR/切分态）考纲时不归档、遗留孤儿目录的问题：`syllabus_dir()` 建目录即写初始 `syllabus.json` 归属标记、`find_syllabus_dir()` 对历史无 `syllabus.json` 目录增加无主同名回退、只读加载改为 `find_syllabus_dir()` 不再凭空建目录，并为 `SyllabusToolPage.tsx` 删除补齐 `try/catch` 状态与错误提示。
 - 修复覆盖式归档恢复中途失败回滚时遗漏被置换教材子表行（`syllabus_points`、`knowledge_points`、`syllabus_kp_links`、`vault_documents`）的问题，并在 `safe_resolve_archive_dir` 中拒绝 Windows 含冒号归档名（M1-2）。
 - 统一 `agent_tools.py::resolve_workspace_root` 与 `agent_chat.py::get_agent_tree` 走 `module_registry` 目录解析器，修复考纲 `Agents.md` 按旧 `syllabi/<id>` 解析不一致的问题，并确保只读树遍历不会创建空目录。

@@ -95,6 +95,11 @@ class WorkspaceCreate(BaseModel):
     slug: str = ""
 
 
+class WorkspaceUpdate(BaseModel):
+    title: str = Field(..., min_length=1)
+    subject: str | None = None
+
+
 @router.get("/workspaces")
 def api_list_workspaces() -> list[dict[str, Any]]:
     items = get_db().list_workspaces(module_type="textbook")
@@ -157,6 +162,121 @@ def api_get_workspace_detail(workspace_id: str) -> dict[str, Any]:
         "outline_md": outline_md,
         "obsidian_map_uri": obsidian_map_uri,
     }
+
+
+@router.put("/workspaces/{workspace_id}")
+def api_update_workspace(workspace_id: str, payload: WorkspaceUpdate) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    db = get_db()
+    new_title = (payload.title or "").strip()
+    if not new_title:
+        raise HTTPException(status_code=400, detail="Workspace title cannot be empty.")
+    new_subject = (
+        (payload.subject or "").strip() or ws["subject"]
+        if payload.subject is not None
+        else ws["subject"]
+    )
+
+    norm_new = new_title.casefold()
+    all_ws = db.list_workspaces(module_type="textbook")
+    for other in all_ws:
+        if other["id"] == ws["id"]:
+            continue
+        if str(other.get("title") or "").strip().casefold() == norm_new:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A textbook workspace titled '{new_title}' already exists.",
+            )
+
+    old_title = str(ws["title"])
+    old_slug = str(ws["slug"])
+    old_subject = str(ws["subject"])
+    old_dir = Path(ws["workspace_path"])
+    old_out = Path(ws["output_path"])
+
+    base_slug = _slugify(new_title)
+    other_slugs = {str(o["slug"]) for o in all_ws if o["id"] != ws["id"]}
+    new_slug = base_slug
+    if new_slug in other_slugs:
+        suffix = ws["id"][-6:]
+        new_slug = f"{base_slug}-{suffix}"
+
+    ws_root = db.get_data_root() / "workspaces" / "textbook"
+    candidate_dir = ws_root / new_slug
+    if candidate_dir != old_dir and candidate_dir.exists():
+        # Handle case-only rename on Windows vs true directory collision
+        try:
+            same_dir = old_dir.exists() and old_dir.resolve() == candidate_dir.resolve()
+        except OSError:
+            same_dir = False
+        if not same_dir:
+            new_slug = f"{base_slug}-{ws['id'][-6:]}"
+            candidate_dir = ws_root / new_slug
+
+    new_dir = candidate_dir if old_dir.exists() else old_dir
+    new_out = new_dir / "output"
+
+    old_state_path = old_dir / "state.json"
+    old_state_bytes = old_state_path.read_bytes() if old_state_path.exists() else None
+    moved = False
+
+    try:
+        if old_dir.exists() and new_dir != old_dir:
+            new_dir.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old_dir), str(new_dir))
+            moved = True
+
+        updated = db.rename_workspace(
+            ws["id"],
+            title=new_title,
+            slug=new_slug,
+            subject=new_subject,
+            workspace_path=new_dir,
+            output_path=new_out,
+        )
+        if not updated:
+            raise RuntimeError("Workspace disappeared during rename")
+
+        if new_dir.exists():
+            state = load_state(new_dir, ws["id"], new_slug, new_title, new_subject)
+            state["title"] = new_title
+            state["slug"] = new_slug
+            state["subject"] = new_subject
+            book = state.get("book")
+            if isinstance(book, dict) and isinstance(book.get("source_file"), str):
+                old_prefix = str(old_dir)
+                if book["source_file"].startswith(old_prefix):
+                    book["source_file"] = str(new_dir) + book["source_file"][len(old_prefix):]
+            save_state(new_dir, state)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        try:
+            db.rename_workspace(
+                ws["id"],
+                title=old_title,
+                slug=old_slug,
+                subject=old_subject,
+                workspace_path=old_dir,
+                output_path=old_out,
+            )
+        except Exception:
+            pass
+        if moved and new_dir.exists() and not old_dir.exists():
+            try:
+                shutil.move(str(new_dir), str(old_dir))
+            except Exception:
+                pass
+        if old_state_bytes is not None and old_dir.exists():
+            try:
+                (old_dir / "state.json").write_bytes(old_state_bytes)
+            except Exception:
+                pass
+        raise HTTPException(
+            status_code=500, detail=f"Failed to rename workspace: {exc}"
+        ) from exc
+
+    return api_get_workspace_detail(ws["id"])
 
 
 @router.delete("/workspaces/{workspace_id}")

@@ -17,6 +17,7 @@ import { ConfirmModal } from "../../components/ConfirmModal";
 import { CoverageProgress } from "../../components/CoverageProgress";
 import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
+import { RenameModal } from "../../components/RenameModal";
 import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
 import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
 import { MarkdownReader } from "../../components/MarkdownReader";
@@ -25,6 +26,7 @@ import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { SyllabusBrowseView } from "./SyllabusBrowseView";
 import { SyllabusHeaderBar } from "./SyllabusHeaderBar";
+import { SyllabusLogsModal } from "./SyllabusLogsModal";
 import { SyllabusPagePreviewModal } from "./SyllabusPagePreviewModal";
 import { SyllabusMetaDraft, SyllabusPartEditorPanel } from "./SyllabusPartEditorPanel";
 import { SyllabusPointDeleteModal } from "./SyllabusPointDeleteModal";
@@ -101,8 +103,21 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   // Modals
   const [routeModalOpen, setRouteModalOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [logsModalOpen, setLogsModalOpen] = useState(false);
   const [previewPage, setPreviewPage] = useState<number | null>(null);
   const [deletePointTarget, setDeletePointTarget] = useState<SyllabusPoint | null>(null);
+
+  // Isolate status banner per syllabus and auto-dismiss non-error messages
+  useEffect(() => {
+    setMsg("");
+  }, [activeId]);
+
+  useEffect(() => {
+    if (!msg || msg.startsWith("Error:")) return;
+    const timer = window.setTimeout(() => setMsg(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [msg]);
 
   // Maintain results tabs & editor
   const [resultTab, setResultTab] = useState<ResultTab>("coverage");
@@ -828,6 +843,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         onRefresh={() => {
           if (activeId) void loadDetail(activeId, activeRouteId || undefined);
         }}
+        onRenameClick={() => setRenameOpen(true)}
+        onViewLogsClick={() => setLogsModalOpen(true)}
         onResetLayout={() => {
           resetSnapBoardLayout("syllabus");
           setResetSignal((n) => n + 1);
@@ -901,6 +918,31 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
             multiPart={multiPart}
             onClose={() => setDeletePointTarget(null)}
             onDeleted={handlePointDeleted}
+          />
+
+          <RenameModal
+            open={renameOpen}
+            title={t("syllabus.rename.title")}
+            currentName={detail.title}
+            onCancel={() => setRenameOpen(false)}
+            onConfirm={async (nextName) => {
+              await api.updateSyllabus(detail.id, {
+                title: nextName,
+                subject: detail.subject,
+                points: detail.points,
+              });
+              setRenameOpen(false);
+              await loadList(detail.id);
+              await loadDetail(detail.id, activeRouteId || undefined);
+              setMsg(t("syllabus.rename.done"));
+            }}
+          />
+
+          <SyllabusLogsModal
+            open={logsModalOpen}
+            jobs={jobs}
+            parts={parts}
+            onClose={() => setLogsModalOpen(false)}
           />
         </>
       )}

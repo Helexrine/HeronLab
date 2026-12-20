@@ -316,3 +316,64 @@ def test_delete_workspace_db_failure_restores_archive(monkeypatch: pytest.Monkey
             assert not archive_root.exists()
 
     asyncio.run(_run())
+
+
+def test_rename_workspace_moves_dir_rejects_duplicate_and_rolls_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = _fresh_db("api_ws_rename")
+
+    async def _run() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as client:
+            ws1 = (
+                await client.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Pure Math 1", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            ws2 = (
+                await client.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Mechanics 1", "subject": "AL-Mathematics"},
+                )
+            ).json()
+            old_dir = Path(ws1["workspace_path"])
+            (old_dir / "raw" / "marker.txt").write_text("ok", encoding="utf-8")
+
+            # Duplicate title rejected with 409
+            dup = await client.put(
+                f"/api/modules/textbook/workspaces/{ws1['id']}",
+                json={"title": "  mechanics 1  "},
+            )
+            assert dup.status_code == 409
+
+            # Valid rename moves dir & updates DB + state.json
+            ok = await client.put(
+                f"/api/modules/textbook/workspaces/{ws1['id']}",
+                json={"title": "Pure Math Revised"},
+            )
+            assert ok.status_code == 200
+            renamed = ok.json()
+            assert renamed["title"] == "Pure Math Revised"
+            assert renamed["state"]["title"] == "Pure Math Revised"
+            new_dir = Path(renamed["workspace_path"])
+            assert new_dir != old_dir and new_dir.exists() and not old_dir.exists()
+            assert (new_dir / "raw" / "marker.txt").read_text(encoding="utf-8") == "ok"
+
+            # Simulated DB failure rolls back folder move
+            def _boom(*_a, **_kw):
+                raise RuntimeError("simulated db failure")
+
+            monkeypatch.setattr(db, "rename_workspace", _boom)
+            fail = await client.put(
+                f"/api/modules/textbook/workspaces/{ws1['id']}",
+                json={"title": "Should Rollback"},
+            )
+            assert fail.status_code == 500
+            assert new_dir.exists()
+            assert (new_dir / "raw" / "marker.txt").read_text(encoding="utf-8") == "ok"
+            assert ws2["id"] != ws1["id"]
+
+    asyncio.run(_run())

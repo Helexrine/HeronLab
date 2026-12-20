@@ -1060,6 +1060,12 @@ export const api = {
     }),
   publishToObsidian: (id: string) =>
     req<any>(`/api/modules/textbook/workspaces/${id}/publish`, { method: "POST" }),
+  renameWorkspace: (id: string, body: { title: string; subject?: string }) =>
+    req<any>(`/api/modules/textbook/workspaces/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   deleteWorkspace: (id: string) =>
     req<{ deleted: boolean; archived_to?: string }>(`/api/modules/textbook/workspaces/${id}`, {
       method: "DELETE",

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import type { JobRecord, LLMProfile, SyllabusDetail, SyllabusPart } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { InlineJobProgress } from "../../components/TaskProgressCenter";
@@ -27,7 +27,6 @@ export const SyllabusStep3Panel: React.FC<SyllabusStep3PanelProps> = ({
   onExtractPart,
 }) => {
   const { t } = useI18n();
-  const [expandedWarnings, setExpandedWarnings] = useState<Record<string, boolean>>({});
   const hasParts = parts.length > 0;
 
   return (
@@ -76,55 +75,28 @@ export const SyllabusStep3Panel: React.FC<SyllabusStep3PanelProps> = ({
             {t("syllabus.step3.partStatusTitle")}
           </div>
           <div className="syl-step3-parts-scroll">
-            {parts.map((part) => {
-              const warnings = part.extract_warnings || [];
-              const warnOpen = Boolean(expandedWarnings[part.id]);
-              return (
-                <div key={part.id} className="syl-step3-part-item">
-                  <div className="syl-step3-part-row">
-                    <span className="syl-mono-code">{part.part_code}</span>
-                    <span className="syl-step3-part-title" title={part.title}>
-                      {part.title}
-                    </span>
-                    <span className="badge">{t(requirementLabelKey(part.requirement))}</span>
-                    <span className={partStatusBadgeClass(part.extract_status)}>
-                      {part.extract_status || "pending"}
-                    </span>
-                    {warnings.length > 0 && (
-                      <button
-                        type="button"
-                        className="syl-warn-toggle"
-                        onClick={() =>
-                          setExpandedWarnings((prev) => ({
-                            ...prev,
-                            [part.id]: !prev[part.id],
-                          }))
-                        }
-                      >
-                        {warnings.length} {t("syllabus.step3.warningsCount")}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="syl-range-btn"
-                      disabled={!detail.has_raw_md || !llmProfileId || part.extract_status === "running"}
-                      onClick={() => onExtractPart(part)}
-                    >
-                      {t("syllabus.step3.rerunPart")}
-                    </button>
-                  </div>
-                  {warnOpen && warnings.length > 0 && (
-                    <div className="syl-step3-warnings-list">
-                      {warnings.map((w, i) => (
-                        <div key={i} className="muted" style={{ fontSize: 11.5 }}>
-                          • {w}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+            {parts.map((part) => (
+              <div key={part.id} className="syl-step3-part-item">
+                <div className="syl-step3-part-row">
+                  <span className="syl-mono-code">{part.part_code}</span>
+                  <span className="syl-step3-part-title" title={part.title}>
+                    {part.title}
+                  </span>
+                  <span className="badge">{t(requirementLabelKey(part.requirement))}</span>
+                  <span className={partStatusBadgeClass(part.extract_status)}>
+                    {part.extract_status || "pending"}
+                  </span>
+                  <button
+                    type="button"
+                    className="syl-range-btn"
+                    disabled={!detail.has_raw_md || !llmProfileId || part.extract_status === "running"}
+                    onClick={() => onExtractPart(part)}
+                  >
+                    {t("syllabus.step3.rerunPart")}
+                  </button>
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         </div>
       )}

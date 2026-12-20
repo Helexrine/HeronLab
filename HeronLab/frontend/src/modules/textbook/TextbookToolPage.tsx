@@ -3,6 +3,7 @@ import { api, ExtractionPreset, FolderItem, OCRProfile, SyllabusSummary } from "
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
+import { RenameModal } from "../../components/RenameModal";
 import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
 import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
 import { MarkdownReader } from "../../components/MarkdownReader";
@@ -62,7 +63,19 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [pendingRemoveTocIdx, setPendingRemoveTocIdx] = useState<number | null>(null);
   const [confirmUnbindOpen, setConfirmUnbindOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const [tocListCollapsed, setTocListCollapsed] = useState(false);
+
+  // Isolate status banner per workspace and auto-dismiss non-error messages
+  useEffect(() => {
+    setMsg("");
+  }, [activeId]);
+
+  useEffect(() => {
+    if (!msg || msg.startsWith("Error:")) return;
+    const timer = window.setTimeout(() => setMsg(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [msg]);
   const [refineListCollapsed, setRefineListCollapsed] = useState(false);
 
   // Chapter Workbench state
@@ -869,9 +882,21 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           }}
         >
           <div style={{ minWidth: 0 }}>
-            <h2 style={{ border: "none", padding: 0, margin: 0 }}>
-              {activeWorkspace ? activeWorkspace.title : t("tab.textbook")}
-            </h2>
+            <div className="ws-title-row">
+              <h2 style={{ border: "none", padding: 0, margin: 0 }}>
+                {activeWorkspace ? activeWorkspace.title : t("tab.textbook")}
+              </h2>
+              {activeWorkspace && (
+                <button
+                  type="button"
+                  className="ws-rename-btn"
+                  onClick={() => setRenameOpen(true)}
+                  title={t("common.rename")}
+                >
+                  {t("common.rename")}
+                </button>
+              )}
+            </div>
             {activeWorkspace && (
               <div className="path-ellipsis" title={activeWorkspace.workspace_path || activeWorkspace.slug}>
                 [{activeWorkspace.subject}] {activeWorkspace.workspace_path || activeWorkspace.slug}
@@ -908,7 +933,11 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
             )}
           </div>
         </div>
-        {msg && <div className="status-inline">{msg}</div>}
+        {msg && (
+          <div className={`status-inline ${msg.startsWith("Error:") ? "status-inline--error" : ""}`}>
+            {msg}
+          </div>
+        )}
       </div>
 
       {!detail ? (
@@ -919,6 +948,22 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           blocks={snapBlocks}
           defaultRows={TEXTBOOK_DEFAULT_ROWS}
           resetSignal={resetSignal}
+        />
+      )}
+
+      {activeWorkspace && (
+        <RenameModal
+          open={renameOpen}
+          title={t("textbook.rename.title")}
+          currentName={activeWorkspace.title}
+          onCancel={() => setRenameOpen(false)}
+          onConfirm={async (nextName) => {
+            await api.renameWorkspace(activeWorkspace.id, { title: nextName });
+            setRenameOpen(false);
+            await loadList();
+            await loadDetail(activeWorkspace.id);
+            setMsg(t("textbook.rename.done"));
+          }}
         />
       )}
 

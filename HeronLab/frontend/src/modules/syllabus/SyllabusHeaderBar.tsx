@@ -10,6 +10,8 @@ export interface SyllabusHeaderBarProps {
   msg: string;
   onToggleMode: () => void;
   onRefresh: () => void;
+  onRenameClick: () => void;
+  onViewLogsClick: () => void;
   onResetLayout: () => void;
   onDeleteClick: () => void;
   onEnterMaintain: () => void;
@@ -22,6 +24,8 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
   msg,
   onToggleMode,
   onRefresh,
+  onRenameClick,
+  onViewLogsClick,
   onResetLayout,
   onDeleteClick,
   onEnterMaintain,
@@ -66,9 +70,21 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
     <div className="panel syl-header-panel">
       <div className="panel-header-bar" style={{ marginBottom: msg || showJobBanner ? 8 : 0, paddingBottom: msg || showJobBanner ? 10 : 0, borderBottom: msg || showJobBanner ? undefined : "none" }}>
         <div style={{ minWidth: 0 }}>
-          <h2 style={{ border: "none", padding: 0, margin: 0 }}>
-            {detail ? detail.title : t("tab.syllabus")}
-          </h2>
+          <div className="ws-title-row">
+            <h2 style={{ border: "none", padding: 0, margin: 0 }}>
+              {detail ? detail.title : t("tab.syllabus")}
+            </h2>
+            {detail && (
+              <button
+                type="button"
+                className="ws-rename-btn"
+                onClick={onRenameClick}
+                title={t("common.rename")}
+              >
+                {t("common.rename")}
+              </button>
+            )}
+          </div>
           {detail && (
             <div className="path-ellipsis">
               {metaChunks.join(" · ")}
@@ -107,6 +123,28 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
               </button>
               {menuOpen && (
                 <div className="syl-more-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="syl-more-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onRenameClick();
+                    }}
+                  >
+                    {t("syllabus.menu.rename")}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="syl-more-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onViewLogsClick();
+                    }}
+                  >
+                    {t("syllabus.menu.viewLogs")}
+                  </button>
                   <button
                     type="button"
                     role="menuitem"

@@ -803,6 +803,28 @@ class HeronDB:
                     "UPDATE syllabi SET point_count = ?, updated_at = ? WHERE id = ?",
                     (int(cnt), now, syllabus_id),
                 )
+            # Prune removed part_ids from existing syllabus routes to avoid stale unknown_part warnings.
+            keep_set = set(keep_ids)
+            route_rows = conn.execute(
+                "SELECT id, part_ids_json FROM syllabus_routes WHERE syllabus_id = ?",
+                (syllabus_id,),
+            ).fetchall()
+            for rrow in route_rows:
+                try:
+                    raw_parsed = json.loads(rrow["part_ids_json"] or "[]")
+                    raw_ids = raw_parsed if isinstance(raw_parsed, list) else []
+                except Exception:
+                    raw_ids = []
+                cleaned_ids = [
+                    str(pid)
+                    for pid in raw_ids
+                    if str(pid or "").strip() and str(pid) in keep_set
+                ]
+                if cleaned_ids != [str(pid) for pid in raw_ids]:
+                    conn.execute(
+                        "UPDATE syllabus_routes SET part_ids_json = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps(cleaned_ids, ensure_ascii=False), now, str(rrow["id"])),
+                    )
         return self.list_syllabus_parts(syllabus_id)
 
     def update_syllabus_part_status(
@@ -1212,6 +1234,38 @@ class HeronDB:
                 "UPDATE workspaces SET status=?, meta_json=?, updated_at=? WHERE id=?",
                 (status, json.dumps(meta, ensure_ascii=False), utc_now(), existing["id"]),
             )
+
+    def rename_workspace(
+        self,
+        workspace_id: str,
+        *,
+        title: str,
+        slug: str,
+        subject: str,
+        workspace_path: Path | str,
+        output_path: Path | str,
+    ) -> dict[str, Any] | None:
+        existing = self.get_workspace(workspace_id)
+        if not existing:
+            return None
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE workspaces
+                SET title = ?, slug = ?, subject = ?, workspace_path = ?, output_path = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    title,
+                    slug,
+                    subject,
+                    str(workspace_path),
+                    str(output_path),
+                    utc_now(),
+                    existing["id"],
+                ),
+            )
+        return self.get_workspace(existing["id"])
 
     def delete_workspace(self, workspace_id: str) -> bool:
         with self.connect() as conn:
