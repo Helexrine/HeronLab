@@ -101,6 +101,11 @@ export interface SyllabusCoverage {
   points: (SyllabusPoint & { status: "refined" | "coarse" | "uncovered"; covered_by: CoverageHit[] })[];
 }
 
+export interface SyllabusToolSettings {
+  default_ocr_profile_id: string;
+  extract_profile_id: string;
+}
+
 export interface TextbookToolSettings {
   ocr_provider: "mineru_local" | "vlm_api" | "manual_import";
   default_ocr_profile_id: string;
@@ -575,28 +580,37 @@ export const api = {
       body: JSON.stringify(preset),
     }),
 
+  // Syllabus Module Settings
+  getSyllabusSettings: () => req<SyllabusToolSettings>("/api/modules/syllabus/settings"),
+  updateSyllabusSettings: (body: Partial<SyllabusToolSettings>) =>
+    req<SyllabusToolSettings>("/api/modules/syllabus/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
   // Syllabus Library & 3-Step Deconstruction
-  listSyllabi: () => req<SyllabusSummary[]>("/api/modules/textbook/syllabi"),
+  listSyllabi: () => req<SyllabusSummary[]>("/api/modules/syllabus"),
   createSyllabus: (body: { title: string; subject: string }) =>
-    req<SyllabusDetail>("/api/modules/textbook/syllabi", {
+    req<SyllabusDetail>("/api/modules/syllabus", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-  getSyllabus: (id: string) => req<SyllabusDetail>(`/api/modules/textbook/syllabi/${id}`),
+  getSyllabus: (id: string) => req<SyllabusDetail>(`/api/modules/syllabus/${id}`),
   digitizeSyllabusUpload: (id: string, file: File, pageOffset: number, ocrProfileId: string) => {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("page_offset", String(pageOffset));
     fd.append("ocr_profile_id", ocrProfileId);
     return req<{ syllabus: SyllabusSummary; job: JobRecord }>(
-      `/api/modules/textbook/syllabi/${id}/digitize-upload`,
+      `/api/modules/syllabus/${id}/digitize-upload`,
       { method: "POST", body: fd }
     );
   },
   digitizeSyllabusLocal: (id: string, filePath: string, pageOffset: number, ocrProfileId: string) =>
     req<{ syllabus: SyllabusSummary; job: JobRecord }>(
-      `/api/modules/textbook/syllabi/${id}/digitize-local`,
+      `/api/modules/syllabus/${id}/digitize-local`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -605,7 +619,7 @@ export const api = {
     ),
   sliceSyllabus: (id: string, sections: SyllabusSection[]) =>
     req<{ sections: SyllabusSection[]; exam_section_count: number }>(
-      `/api/modules/textbook/syllabi/${id}/slice`,
+      `/api/modules/syllabus/${id}/slice`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -613,27 +627,27 @@ export const api = {
       }
     ),
   extractSyllabus: (id: string, llmProfileId: string) =>
-    req<JobRecord>(`/api/modules/textbook/syllabi/${id}/extract`, {
+    req<JobRecord>(`/api/modules/syllabus/${id}/extract`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ llm_profile_id: llmProfileId }),
     }),
   getSyllabusMarkdown: (id: string, kind: "points" | "raw" | "toc" = "points") =>
     req<{ kind: string; exists: boolean; markdown: string }>(
-      `/api/modules/textbook/syllabi/${id}/markdown?kind=${encodeURIComponent(kind)}`
+      `/api/modules/syllabus/${id}/markdown?kind=${encodeURIComponent(kind)}`
     ),
   updateSyllabus: (id: string, body: { title: string; subject: string; points: SyllabusPoint[] }) =>
-    req<SyllabusDetail>(`/api/modules/textbook/syllabi/${id}`, {
+    req<SyllabusDetail>(`/api/modules/syllabus/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
   deleteSyllabus: (id: string) =>
-    req<{ deleted: boolean; archived_to?: string }>(`/api/modules/textbook/syllabi/${id}`, {
+    req<{ deleted: boolean; archived_to?: string }>(`/api/modules/syllabus/${id}`, {
       method: "DELETE",
     }),
   syllabusCoverage: (id: string) =>
-    req<SyllabusCoverage>(`/api/modules/textbook/syllabi/${id}/coverage`),
+    req<SyllabusCoverage>(`/api/modules/syllabus/${id}/coverage`),
   bindSyllabus: (workspaceId: string, syllabusId: string) =>
     req<{ syllabus_id: string; point_count: number }>(
       `/api/modules/textbook/workspaces/${workspaceId}/syllabus/bind`,
@@ -654,7 +668,7 @@ export const api = {
     fd.append("ocr_profile_id", opts.ocrProfileId);
     fd.append("bind_workspace_id", opts.bindWorkspaceId);
     return req<{ syllabus: SyllabusSummary; job: JobRecord }>(
-      "/api/modules/textbook/syllabi/upload",
+      "/api/modules/syllabus/upload",
       { method: "POST", body: fd }
     );
   },
@@ -665,7 +679,7 @@ export const api = {
     ocrProfileId: string;
     bindWorkspaceId: string;
   }) =>
-    req<{ syllabus: SyllabusSummary; job: JobRecord }>("/api/modules/textbook/syllabi/import-local", {
+    req<{ syllabus: SyllabusSummary; job: JobRecord }>("/api/modules/syllabus/import-local", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

@@ -97,7 +97,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       api.listFolders("syllabus"),
       api.listOCRProfiles(),
       api.listLLMProfiles(),
-      api.getTextbookSettings(),
+      api.getSyllabusSettings(),
     ]);
     setList(items);
     setFolders(folderList);
@@ -112,7 +112,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     setOcrProfileId((prev) => (ocrs.some((o) => o.id === prev) ? prev : prefOcr));
 
     const prefLlm =
-      llms.find((l) => l.id === cfg.toc_profile_id)?.id || llms[0]?.id || "";
+      llms.find((l) => l.id === cfg.extract_profile_id)?.id || llms[0]?.id || "";
     setLlmProfileId((prev) => (llms.some((l) => l.id === prev) ? prev : prefLlm));
 
     setActiveId((prev) => {
