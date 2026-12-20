@@ -1,7 +1,7 @@
 # M2：教材模块彻底解耦与 Mapping 入口反转
 
 > **定位**：第二里程碑（依赖 M1 完成模块契约与全局考纲三层模型）。将「Refine 一次、Mapping 多次」与「两套学习系统」落到真实数据层，使 `textbook` 回归纯粹的材料加工模块，并为 M4 知识图谱和 M5 题库铺平共享映射底座。  
-> **状态**：规划与契约已定稿（已落盘 [ADR-007](../decisions/ADR-007-knowledge-mappings-and-material-decoupling.md) 并拆解 `M2-1`~`M2-5` `pending` 条目，按 4 波次多 Agent 并行编排推进）。
+> **状态**：已完成（`M2-1`~`M2-5` 全部落地并通过全量测试与桌面打包，契约见 [ADR-007](../decisions/ADR-007-knowledge-mappings-and-material-decoupling.md)）。
 
 ## 1. 核心目标（Scope）
 

@@ -1,4 +1,4 @@
-"""Tests for M1-3: physically extracted syllabus module, flat routes, legacy aliases, and settings."""
+"""Tests for physically extracted syllabus module, flat routes, removed legacy aliases, and settings."""
 from __future__ import annotations
 
 import asyncio
@@ -12,11 +12,7 @@ from backend.core.agent_tools import resolve_workspace_root
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.module_registry import get_module, resolve_module_workspace_dir
 from backend.main import create_app
-from backend.modules.syllabus import library as syl_library
-from backend.modules.syllabus import parser as syl_parser
 from backend.modules.syllabus.settings import get_syllabus_settings, save_syllabus_settings
-from backend.modules.textbook import syllabus_library as shim_library
-from backend.modules.textbook import syllabus_parser as shim_parser
 from backend.modules.textbook.settings import save_textbook_settings
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
@@ -31,13 +27,6 @@ def _fresh_db(name: str) -> HeronDB:
     db.set_global_setting("data_root", str(tmp / "heron_data"))
     reset_db_singleton(db)
     return db
-
-
-def test_reexport_shims_match_canonical_module() -> None:
-    for sym in shim_library.__all__:
-        assert getattr(shim_library, sym) is getattr(syl_library, sym), f"library shim mismatch: {sym}"
-    for sym in shim_parser.__all__:
-        assert getattr(shim_parser, sym) is getattr(syl_parser, sym), f"parser shim mismatch: {sym}"
 
 
 def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
@@ -120,7 +109,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
     }
 
 
-def test_flat_and_legacy_routes_parity_and_no_shadowing() -> None:
+def test_flat_routes_no_shadowing_and_legacy_routes_removed() -> None:
     db = _fresh_db("syl_flat_legacy_routes")
 
     async def _run() -> None:
@@ -144,12 +133,14 @@ def test_flat_and_legacy_routes_parity_and_no_shadowing() -> None:
             assert r_imp.status_code == 400
             assert "file not found" in r_imp.json()["detail"].lower()
 
-            r_leg_imp = await c.post(
-                "/api/modules/textbook/syllabi/import-local",
-                json={"file_path": str(TMP_ROOT / "does-not-exist.pdf"), "subject": "Math"},
-            )
-            assert r_leg_imp.status_code == 400
-            assert "file not found" in r_leg_imp.json()["detail"].lower()
+            # Legacy /api/modules/textbook/syllabi* routes removed in M2-5
+            assert (await c.get("/api/modules/textbook/syllabi")).status_code == 404
+            assert (
+                await c.post(
+                    "/api/modules/textbook/syllabi/import-local",
+                    json={"file_path": str(TMP_ROOT / "does-not-exist.pdf"), "subject": "Math"},
+                )
+            ).status_code in (404, 405)
 
             # Create via flat route
             r_create = await c.post(
@@ -159,16 +150,11 @@ def test_flat_and_legacy_routes_parity_and_no_shadowing() -> None:
             assert r_create.status_code == 200
             syl_id = r_create.json()["id"]
 
-            # Visible from both flat and legacy list/detail
             flat_list = (await c.get("/api/modules/syllabus")).json()
-            legacy_list = (await c.get("/api/modules/textbook/syllabi")).json()
             assert [x["id"] for x in flat_list] == [syl_id]
-            assert [x["id"] for x in legacy_list] == [syl_id]
-
             assert (await c.get(f"/api/modules/syllabus/{syl_id}")).json()["title"] == "Flat Syllabus"
-            assert (await c.get(f"/api/modules/textbook/syllabi/{syl_id}")).json()["title"] == "Flat Syllabus"
 
-            # Update via flat route, inspect via legacy route
+            # Update via flat route
             r_put = await c.put(
                 f"/api/modules/syllabus/{syl_id}",
                 json={
@@ -179,7 +165,6 @@ def test_flat_and_legacy_routes_parity_and_no_shadowing() -> None:
             )
             assert r_put.status_code == 200
             assert r_put.json()["point_count"] == 1
-            assert (await c.get(f"/api/modules/textbook/syllabi/{syl_id}")).json()["point_count"] == 1
 
             # Coverage & markdown on flat route
             r_cov = await c.get(f"/api/modules/syllabus/{syl_id}/coverage")
@@ -214,8 +199,8 @@ def test_flat_and_legacy_routes_parity_and_no_shadowing() -> None:
             assert r_dig_up.status_code == 400
             assert "missing-ocr" in r_dig_up.json()["detail"].lower()
 
-            # Delete via legacy route and confirm gone on flat route
-            r_del = await c.delete(f"/api/modules/textbook/syllabi/{syl_id}")
+            # Delete via flat route
+            r_del = await c.delete(f"/api/modules/syllabus/{syl_id}")
             assert r_del.status_code == 200
             assert r_del.json()["deleted"] is True
             assert (await c.get(f"/api/modules/syllabus/{syl_id}")).status_code == 404

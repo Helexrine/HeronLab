@@ -261,7 +261,7 @@ def test_delete_workspace_and_syllabus_write_archive_metadata() -> None:
                 db,
             )
             sdir = syllabus_dir(syl_row["id"], db)
-            r_syl = await c.delete(f"/api/modules/textbook/syllabi/{syl_row['id']}")
+            r_syl = await c.delete(f"/api/modules/syllabus/{syl_row['id']}")
             assert r_syl.status_code == 200
             archived_syl = Path(r_syl.json()["archived_to"])
             syl_meta = json.loads(
@@ -500,7 +500,7 @@ def test_direct_restore_preserves_id_reconnects_sessions_and_updates_state() -> 
             (sdir / "raw.md").write_text("raw content", encoding="utf-8")
             syl_session = db.create_chat_session("syllabus", syl_row["id"], "Syl Chat")
             db.add_chat_message(syl_session["id"], "user", "syllabus question")
-            r_del_syl = await c.delete(f"/api/modules/textbook/syllabi/{syl_row['id']}")
+            r_del_syl = await c.delete(f"/api/modules/syllabus/{syl_row['id']}")
             arch_syl_name = Path(r_del_syl.json()["archived_to"]).name
             assert not sdir.exists()
 
@@ -832,7 +832,7 @@ def test_conflict_check_and_restore_strategies() -> None:
             )
             arch_s1 = Path(
                 (
-                    await c.delete(f"/api/modules/textbook/syllabi/{syl1['id']}")
+                    await c.delete(f"/api/modules/syllabus/{syl1['id']}")
                 ).json()["archived_to"]
             ).name
             active_syl = db.create_syllabus("Physics Syl", "Physics", status="pending")
@@ -1333,7 +1333,7 @@ def test_syllabus_rename_overwrite_and_rollback(
             db.add_chat_message(old_sess["id"], "user", "old chem q")
             arch_path = Path(
                 (
-                    await c.delete(f"/api/modules/textbook/syllabi/{syl_old['id']}")
+                    await c.delete(f"/api/modules/syllabus/{syl_old['id']}")
                 ).json()["archived_to"]
             )
             arch_name = arch_path.name
@@ -1420,7 +1420,7 @@ def test_syllabus_rename_overwrite_and_rollback(
             ren_sess = db.create_chat_session("syllabus", syl_ren["id"], "Bio Chat")
             db.add_chat_message(ren_sess["id"], "user", "bio q")
             arch_bio = Path(
-                (await c.delete(f"/api/modules/textbook/syllabi/{syl_ren['id']}")).json()[
+                (await c.delete(f"/api/modules/syllabus/{syl_ren['id']}")).json()[
                     "archived_to"
                 ]
             ).name
@@ -1541,7 +1541,7 @@ def test_legacy_archive_restore_and_syllabus_session_purge() -> None:
             sk_ses = db.create_chat_session("syllabus", s_keep["id"], "Keep Syl Chat")
             db.add_chat_message(sk_ses["id"], "user", "keep me")
             arch_keep = Path(
-                (await c.delete(f"/api/modules/textbook/syllabi/{s_keep['id']}")).json()[
+                (await c.delete(f"/api/modules/syllabus/{s_keep['id']}")).json()[
                     "archived_to"
                 ]
             ).name
@@ -1559,7 +1559,7 @@ def test_legacy_archive_restore_and_syllabus_session_purge() -> None:
             sd_ses = db.create_chat_session("syllabus", s_drop["id"], "Drop Syl Chat")
             db.add_chat_message(sd_ses["id"], "user", "drop me")
             arch_drop = Path(
-                (await c.delete(f"/api/modules/textbook/syllabi/{s_drop['id']}")).json()[
+                (await c.delete(f"/api/modules/syllabus/{s_drop['id']}")).json()[
                     "archived_to"
                 ]
             ).name

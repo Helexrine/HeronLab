@@ -338,32 +338,26 @@ def test_http_api_ocr_pool_and_syllabus_library() -> None:
             syl = db.create_syllabus("Edexcel", "AL-Mathematics")
             save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
 
-            r = await c.get("/api/modules/textbook/syllabi")
+            r = await c.get("/api/modules/syllabus")
             assert [s["id"] for s in r.json()] == [syl["id"]]
 
-            r = await c.post(f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind", json={"syllabus_id": syl["id"]})
-            assert r.json()["point_count"] == 4
-            detail = (await c.get(f"/api/modules/textbook/workspaces/{ws['id']}")).json()
-            assert detail["state"]["syllabus"]["syllabus_id"] == syl["id"]
-            assert len(detail["syllabus"]["points"]) == 4
+            # Legacy /syllabus/bind HTTP route removed in M2-5
+            r_old_bind = await c.post(
+                f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind",
+                json={"syllabus_id": syl["id"]},
+            )
+            assert r_old_bind.status_code in (404, 405)
 
-            r = await c.get(f"/api/modules/textbook/syllabi/{syl['id']}/coverage")
-            assert r.json()["total"] == 4 and r.json()["books"][0]["id"] == ws["id"]
+            r = await c.get(f"/api/modules/syllabus/{syl['id']}/coverage")
+            assert r.json()["total"] == 4
 
             r = await c.put(
-                f"/api/modules/textbook/syllabi/{syl['id']}",
+                f"/api/modules/syllabus/{syl['id']}",
                 json={"title": "Edexcel v2", "points": POINTS[:2]},
             )
             assert r.json()["title"] == "Edexcel v2" and len(r.json()["points"]) == 2
 
-            # Non-finished syllabi cannot be bound
-            pending = db.create_syllabus("Pending", "AL-Mathematics")
-            r = await c.post(f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind", json={"syllabus_id": pending["id"]})
-            assert r.status_code == 400
-
-            r = await c.post(f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind", json={"syllabus_id": ""})
-            assert r.json()["syllabus_id"] == ""
-            assert (await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")).json()["deleted"] is True
+            assert (await c.delete(f"/api/modules/syllabus/{syl['id']}")).json()["deleted"] is True
             assert (await c.delete(f"/api/global/ocr-profiles/{pid}")).json()["deleted"] is True
 
     asyncio.run(_run())
@@ -576,15 +570,11 @@ def test_http_syllabus_delete_archives_and_unbinds_workspaces() -> None:
             save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
             sdir = syllabus_dir(syl["id"], db)
             (sdir / "raw.md").write_text("syllabus raw text", encoding="utf-8")
-            r_bind = await c.post(
-                f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind",
-                json={"syllabus_id": syl["id"]},
-            )
-            assert r_bind.status_code == 200
+            bind_workspace(db.get_workspace(ws["id"]), syl["id"], db)
             ws_dir = Path(ws["workspace_path"])
             assert (ws_dir / "parsed" / "syllabus.json").is_file()
 
-            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            r = await c.delete(f"/api/modules/syllabus/{syl['id']}")
             assert r.status_code == 200
             body = r.json()
             assert body["deleted"] is True
@@ -611,14 +601,14 @@ def test_http_syllabus_create_rejects_duplicate_titles() -> None:
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
             r = await c.post(
-                "/api/modules/textbook/syllabi",
+                "/api/modules/syllabus",
                 json={"title": "Edexcel 9MA0", "subject": "AL-Mathematics"},
             )
             assert r.status_code == 200
             first_id = r.json()["id"]
             for variant in ("edexcel 9ma0", "  Edexcel 9MA0  ", "EDEXCEL 9MA0"):
                 r_dup = await c.post(
-                    "/api/modules/textbook/syllabi",
+                    "/api/modules/syllabus",
                     json={"title": variant, "subject": "AL-Mathematics"},
                 )
                 assert r_dup.status_code == 409
@@ -627,7 +617,7 @@ def test_http_syllabus_create_rejects_duplicate_titles() -> None:
             assert [row["id"] for row in db.list_syllabi()] == [first_id]
             # A distinct title still succeeds.
             r_other = await c.post(
-                "/api/modules/textbook/syllabi",
+                "/api/modules/syllabus",
                 json={"title": "Edexcel 9MA0 Further", "subject": "AL-Mathematics"},
             )
             assert r_other.status_code == 200
@@ -645,13 +635,13 @@ def test_http_syllabus_rename_rejects_existing_title_and_keeps_state() -> None:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
             alpha = (
                 await c.post(
-                    "/api/modules/textbook/syllabi",
+                    "/api/modules/syllabus",
                     json={"title": "Alpha", "subject": "AL-Mathematics"},
                 )
             ).json()
             beta = (
                 await c.post(
-                    "/api/modules/textbook/syllabi",
+                    "/api/modules/syllabus",
                     json={"title": "Beta", "subject": "AL-Mathematics"},
                 )
             ).json()
@@ -667,7 +657,7 @@ def test_http_syllabus_rename_rejects_existing_title_and_keeps_state() -> None:
             local_before = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
 
             r = await c.put(
-                f"/api/modules/textbook/syllabi/{alpha['id']}",
+                f"/api/modules/syllabus/{alpha['id']}",
                 json={"title": "  beta  ", "subject": "AL-Mathematics", "points": POINTS},
             )
             assert r.status_code == 409
@@ -706,7 +696,7 @@ def test_http_syllabus_rename_moves_folder_and_repairs_bound_paths() -> None:
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
             r = await c.put(
-                f"/api/modules/textbook/syllabi/{syl['id']}",
+                f"/api/modules/syllabus/{syl['id']}",
                 json={"title": "New Title", "subject": "AL-Mathematics", "points": POINTS},
             )
             assert r.status_code == 200
@@ -744,12 +734,12 @@ def test_http_syllabus_case_only_title_change_does_not_self_conflict() -> None:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
             syl = (
                 await c.post(
-                    "/api/modules/textbook/syllabi",
+                    "/api/modules/syllabus",
                     json={"title": "Edexcel 9MA0", "subject": "AL-Mathematics"},
                 )
             ).json()
             r = await c.put(
-                f"/api/modules/textbook/syllabi/{syl['id']}",
+                f"/api/modules/syllabus/{syl['id']}",
                 json={"title": "  edexcel 9ma0  ", "subject": "AL-Mathematics", "points": POINTS},
             )
             assert r.status_code == 200
@@ -798,7 +788,7 @@ def test_http_syllabus_rename_failure_keeps_title_and_folder(monkeypatch: pytest
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
             r = await c.put(
-                f"/api/modules/textbook/syllabi/{syl['id']}",
+                f"/api/modules/syllabus/{syl['id']}",
                 json={"title": "New Name", "subject": "AL-Mathematics", "points": POINTS},
             )
             assert r.status_code == 500
@@ -827,7 +817,7 @@ def test_syllabus_delete_move_failure_keeps_db_and_bindings(monkeypatch: pytest.
     async def _run() -> None:
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
-            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            r = await c.delete(f"/api/modules/syllabus/{syl['id']}")
             assert r.status_code == 500
             assert "archive" in r.json()["detail"].lower()
 
@@ -869,7 +859,7 @@ def test_http_syllabus_rename_rolls_back_when_workspace_sync_fails(
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
             r = await c.put(
-                f"/api/modules/textbook/syllabi/{syl['id']}",
+                f"/api/modules/syllabus/{syl['id']}",
                 json={
                     "title": "New Sync Title",
                     "subject": "AL-Mathematics",
@@ -927,7 +917,7 @@ def test_syllabus_delete_db_failure_restores_folder_and_bindings(
     async def _run() -> None:
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
-            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            r = await c.delete(f"/api/modules/syllabus/{syl['id']}")
             assert r.status_code == 500
             assert "delete" in r.json()["detail"].lower()
 
@@ -977,7 +967,7 @@ def test_syllabus_delete_unbind_failure_restores_bindings(
     async def _run() -> None:
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
-            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            r = await c.delete(f"/api/modules/syllabus/{syl['id']}")
             assert r.status_code == 500
             assert "unbind" in r.json()["detail"].lower()
             assert (ws_dir / "parsed" / "syllabus.json").is_file()
@@ -1005,7 +995,7 @@ def test_http_syllabus_delete_missing_directory_does_not_archive() -> None:
     async def _run() -> None:
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
-            r = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            r = await c.delete(f"/api/modules/syllabus/{syl['id']}")
             assert r.status_code == 200
             assert r.json() == {"deleted": True, "archived_to": ""}
             assert db.get_syllabus(syl["id"]) is None

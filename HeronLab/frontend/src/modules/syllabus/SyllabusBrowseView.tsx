@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from "react";
 import type {
+  JobRecord,
+  MappingStatus,
   SyllabusCoverage,
   SyllabusDetail,
   SyllabusPoint,
@@ -7,12 +9,13 @@ import type {
 } from "../../api";
 import { CoverageProgress } from "../../components/CoverageProgress";
 import { MarkdownReader } from "../../components/MarkdownReader";
+import { InlineJobProgress } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
+import { SyllabusCoverageEvidenceTable } from "./SyllabusCoverageEvidenceTable";
 import { SyllabusRouteBar } from "./SyllabusRouteBar";
 import {
   CollapseHeading,
   formatPointCode,
-  pointCoverageStatusClass,
   requirementLabelKey,
 } from "./SyllabusShared";
 
@@ -26,9 +29,17 @@ export interface SyllabusBrowseViewProps {
   activeRouteId: string;
   mdKind: MdKind;
   mdContent: string;
+  jobs: JobRecord[];
+  busyMappingId: string;
+  publishingOutline: boolean;
   onSelectRoute: (routeId: string) => void;
   onOpenRouteManager: () => void;
   onSwitchMdKind: (kind: MdKind) => void;
+  onOpenMappingModal: () => void;
+  onRecomputeStale: () => void;
+  onPublishOutline: () => void;
+  onUpdateMappingStatus: (mappingId: string, status: MappingStatus) => void;
+  onRecomputeChapter: (workspaceId: string, chapterNo: string) => void;
 }
 
 export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
@@ -38,9 +49,17 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
   activeRouteId,
   mdKind,
   mdContent,
+  jobs,
+  busyMappingId,
+  publishingOutline,
   onSelectRoute,
   onOpenRouteManager,
   onSwitchMdKind,
+  onOpenMappingModal,
+  onRecomputeStale,
+  onPublishOutline,
+  onUpdateMappingStatus,
+  onRecomputeChapter,
 }) => {
   const { t } = useI18n();
   const [tab, setTab] = useState<BrowseTab>("coverage");
@@ -51,13 +70,7 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
   const hasParts = parts.length > 0;
   const multiPart = parts.length > 1;
   const activeValidation = coverage?.route_validation ?? detail.route_validation ?? null;
-
-  const statusLabel = (s: "refined" | "coarse" | "uncovered") =>
-    s === "refined"
-      ? t("textbook.library.refined")
-      : s === "coarse"
-        ? t("textbook.library.coarse")
-        : t("textbook.library.uncovered");
+  const staleTotal = coverage?.stale_count ?? 0;
 
   const togglePart = (key: string) => {
     setCollapsedParts((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -162,12 +175,12 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
       {tab === "coverage" && coverage && (
         <div className="syl-coverage-browse">
           <div className="syl-coverage-summary-box">
-            <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-              <strong>
-                {t("syllabus.browse.allPartsSummary")}
-                {coverage.route_name ? ` · ${coverage.route_name}` : ""}
-              </strong>
-              <div className="row" style={{ gap: 6 }}>
+            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <strong>
+                  {t("syllabus.browse.allPartsSummary")}
+                  {coverage.route_name ? ` · ${coverage.route_name}` : ""}
+                </strong>
                 <span className="muted">{t("textbook.library.books")}:</span>
                 {coverage.books.length === 0 ? (
                   <span className="muted">{t("textbook.library.noBooks")}</span>
@@ -179,13 +192,44 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
                   ))
                 )}
               </div>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <button type="button" className="primary" onClick={onOpenMappingModal}>
+                  {t("syllabus.mapping.openBtn")}
+                </button>
+                <button
+                  type="button"
+                  disabled={publishingOutline}
+                  onClick={onPublishOutline}
+                >
+                  {publishingOutline
+                    ? t("syllabus.mapping.publishing")
+                    : t("syllabus.mapping.publishOutlineBtn")}
+                </button>
+              </div>
             </div>
             <CoverageProgress
               total={coverage.total}
               covered={coverage.covered}
               refined={coverage.refined}
             />
+            <InlineJobProgress jobs={jobs} kinds={["syllabus_mapping", "syllabus_mapping_stale"]} />
           </div>
+
+          {staleTotal > 0 && (
+            <div className="syl-stale-banner">
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <span className="badge syl-badge-stale">
+                  {t("syllabus.mapping.status.stale")} · {staleTotal}
+                </span>
+                <span>
+                  {staleTotal} {t("syllabus.mapping.staleBanner")}
+                </span>
+              </div>
+              <button type="button" className="syl-range-btn" onClick={onRecomputeStale}>
+                {t("syllabus.mapping.recomputeStaleBtn")}
+              </button>
+            </div>
+          )}
 
           {coverage.parts && coverage.parts.length > 0 ? (
             <div className="syl-parts-cov-list">
@@ -204,9 +248,16 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
                           </span>
                         }
                       />
-                      <span className="muted" style={{ fontSize: 12 }}>
-                        {cp.covered}/{cp.total} {t("textbook.library.covered")}
-                      </span>
+                      <div className="row" style={{ gap: 8 }}>
+                        {(cp.stale_count ?? 0) > 0 && (
+                          <span className="badge syl-badge-stale">
+                            {t("syllabus.mapping.status.stale")} {cp.stale_count}
+                          </span>
+                        )}
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          {cp.covered}/{cp.total} {t("textbook.library.covered")}
+                        </span>
+                      </div>
                     </div>
                     {!isCollapsed && (
                       <>
@@ -217,43 +268,14 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
                             refined={cp.refined}
                           />
                         </div>
-                        <div className="syl-table-scroll syl-table-scroll--compact">
-                          <table>
-                            <thead>
-                              <tr>
-                                <th style={{ width: 96 }}>{t("textbook.library.col.code")}</th>
-                                <th>{t("textbook.library.col.title")}</th>
-                                <th style={{ width: 90 }}>{t("textbook.library.col.status")}</th>
-                                <th>{t("textbook.library.col.books")}</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {cp.points.map((p) => (
-                                <tr key={p.point_id || `${cp.part_code}:${p.code}`}>
-                                  <td className="syl-mono-code">
-                                    {formatPointCode(p, multiPart)}
-                                  </td>
-                                  <td>{p.title}</td>
-                                  <td>
-                                    <span className={pointCoverageStatusClass(p.status)}>
-                                      {statusLabel(p.status)}
-                                    </span>
-                                  </td>
-                                  <td className="muted">
-                                    {p.covered_by
-                                      .map(
-                                        (h) =>
-                                          `${h.book_title} (Ch ${h.chapters.join(", ")}${
-                                            h.kp_count ? ` · ${h.kp_count} KP` : ""
-                                          })`
-                                      )
-                                      .join(" ; ") || "-"}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
+                        <SyllabusCoverageEvidenceTable
+                          points={cp.points}
+                          multiPart={multiPart}
+                          compact
+                          busyMappingId={busyMappingId}
+                          onUpdateStatus={onUpdateMappingStatus}
+                          onRecomputeChapter={onRecomputeChapter}
+                        />
                       </>
                     )}
                   </div>
@@ -261,41 +283,13 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
               })}
             </div>
           ) : (
-            <div className="syl-table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th style={{ width: 90 }}>{t("textbook.library.col.code")}</th>
-                    <th>{t("textbook.library.col.title")}</th>
-                    <th style={{ width: 90 }}>{t("textbook.library.col.status")}</th>
-                    <th>{t("textbook.library.col.books")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {coverage.points.map((p) => (
-                    <tr key={p.point_id || p.code}>
-                      <td className="syl-mono-code">{p.code}</td>
-                      <td>{p.title}</td>
-                      <td>
-                        <span className={pointCoverageStatusClass(p.status)}>
-                          {statusLabel(p.status)}
-                        </span>
-                      </td>
-                      <td className="muted">
-                        {p.covered_by
-                          .map(
-                            (h) =>
-                              `${h.book_title} (Ch ${h.chapters.join(", ")}${
-                                h.kp_count ? ` · ${h.kp_count} KP` : ""
-                              })`
-                          )
-                          .join(" ; ") || "-"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <SyllabusCoverageEvidenceTable
+              points={coverage.points}
+              multiPart={multiPart}
+              busyMappingId={busyMappingId}
+              onUpdateStatus={onUpdateMappingStatus}
+              onRecomputeChapter={onRecomputeChapter}
+            />
           )}
         </div>
       )}

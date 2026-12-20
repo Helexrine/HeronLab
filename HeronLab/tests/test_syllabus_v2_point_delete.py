@@ -540,7 +540,7 @@ def test_rollback_on_materialize_and_sync_failures(monkeypatch: pytest.MonkeyPat
     _assert_all_restored()
 
 
-def test_legacy_router_compatibility() -> None:
+def test_legacy_router_removed_and_flat_route_works() -> None:
     db = _fresh_db("pt_del_legacy_router")
     syl, _parts, pts = _setup_multipart_syllabus(db)
     sid = syl["id"]
@@ -572,13 +572,26 @@ def test_legacy_router_compatibility() -> None:
     async def _run() -> None:
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
-            r_ref = await c.get(f"/api/modules/textbook/syllabi/{sid}/points/{src_pid}/references")
+            # Legacy routes removed in M2-5
+            assert (
+                await c.get(f"/api/modules/textbook/syllabi/{sid}/points/{src_pid}/references")
+            ).status_code == 404
+            assert (
+                await c.request(
+                    "DELETE",
+                    f"/api/modules/textbook/syllabi/{sid}/points/{src_pid}",
+                    json={"mode": "migrate", "target_point_id": tgt_pid},
+                )
+            ).status_code in (404, 405)
+
+            # Flat routes work
+            r_ref = await c.get(f"/api/modules/syllabus/{sid}/points/{src_pid}/references")
             assert r_ref.status_code == 200
             assert r_ref.json()["total_references"] == 1
 
             r_del = await c.request(
                 "DELETE",
-                f"/api/modules/textbook/syllabi/{sid}/points/{src_pid}",
+                f"/api/modules/syllabus/{sid}/points/{src_pid}",
                 json={"mode": "migrate", "target_point_id": tgt_pid},
             )
             assert r_del.status_code == 200

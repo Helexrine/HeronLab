@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ExtractionPreset, FolderItem, OCRProfile, SyllabusSummary } from "../../api";
+import {
+  api,
+  ExtractionPreset,
+  FolderItem,
+  OCRProfile,
+  WorkspaceReferencesSummary,
+} from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
@@ -13,10 +19,9 @@ import type { HeronModuleProps } from "../../moduleRegistry";
 import { TextbookSettingsModal } from "./TextbookSettingsPanel";
 
 const TEXTBOOK_DEFAULT_ROWS: SnapRow[] = [
-  { type: "split", left: "stepA", right: "stepB" },
+  { type: "full", id: "stepB" },
   { type: "full", id: "stepB2" },
   { type: "full", id: "stepC" },
-  { type: "full", id: "stepD" },
 ];
 
 export const TextbookToolPage: React.FC<HeronModuleProps> = ({
@@ -39,11 +44,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [msg, setMsg] = useState("");
   const [resetSignal, setResetSignal] = useState(0);
 
-  // Syllabus binding & OCR selection
-  const [syllabi, setSyllabi] = useState<SyllabusSummary[]>([]);
+  // Read-only cross-module references & OCR selection
+  const [references, setReferences] = useState<WorkspaceReferencesSummary | null>(null);
   const [ocrProfiles, setOcrProfiles] = useState<OCRProfile[]>([]);
   const [ocrProfileId, setOcrProfileId] = useState("");
-  const [bindChoice, setBindChoice] = useState("");
   const [bookFile, setBookFile] = useState<File | null>(null);
   const [fileKey, setFileKey] = useState(0);
 
@@ -61,7 +65,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   // Editable TOC draft & confirm remove
   const [tocDraft, setTocDraft] = useState<any[]>([]);
   const [pendingRemoveTocIdx, setPendingRemoveTocIdx] = useState<number | null>(null);
-  const [confirmUnbindOpen, setConfirmUnbindOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [tocListCollapsed, setTocListCollapsed] = useState(false);
@@ -100,18 +103,16 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [activatingVersion, setActivatingVersion] = useState<number | null>(null);
 
   const loadList = useCallback(async (resetOcrDefault = false) => {
-    const [wsList, folderList, prs, syls, ocrs, cfg] = await Promise.all([
+    const [wsList, folderList, prs, ocrs, cfg] = await Promise.all([
       api.listWorkspaces(),
       api.listFolders("textbook"),
       api.listPresets(),
-      api.listSyllabi(),
       api.listOCRProfiles(),
       api.getTextbookSettings(),
     ]);
     setWorkspaces(wsList);
     setFolders(folderList);
     setPresets(prs);
-    setSyllabi(syls);
     setOcrProfiles(ocrs);
     const preferred =
       ocrs.find((o) => o.id === cfg.default_ocr_profile_id)?.id ||
@@ -127,17 +128,19 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
   const loadDetail = async (id: string) => {
     if (!id) return;
-    const d = await api.getWorkspace(id);
+    const [d, refs] = await Promise.all([
+      api.getWorkspace(id),
+      api.getWorkspaceReferences(id).catch(() => null),
+    ]);
     setDetail(d);
+    setReferences(refs);
     setTocDraft(d.toc || []);
     setPageOffset(d.state?.page_offset || 0);
-    setBindChoice(d.state?.syllabus?.syllabus_id || "");
   };
 
   const { jobs, reload: reloadJobs } = useJobs(activeId || undefined, {
     onFinished: () => {
-      if (activeId) loadDetail(activeId);
-      api.listSyllabi().then(setSyllabi).catch(() => undefined);
+      if (activeId) void loadDetail(activeId);
     },
   });
 
@@ -172,18 +175,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     }
   };
 
-  const handleBindSyllabus = async (syllabusId: string) => {
-    if (!activeId) return;
-    try {
-      await api.bindSyllabus(activeId, syllabusId);
-      setMsg(syllabusId ? "Syllabus bound." : "Syllabus unbound.");
-      await loadDetail(activeId);
-      setSyllabi(await api.listSyllabi());
-    } catch (err: unknown) {
-      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
   const handleStartBook = async () => {
     if (!activeId) return;
     if (!bookFile && !bookLocalPath.trim()) return;
@@ -206,8 +197,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const handleSliceToc = async () => {
     if (!activeId) return;
     try {
-      await api.sliceToc(activeId, tocDraft, true);
-      setMsg("Chapters sliced & Stage-1 mapping triggered.");
+      await api.sliceToc(activeId, tocDraft, false);
+      setMsg("Chapters sliced.");
       await loadDetail(activeId);
       await reloadJobs();
     } catch (err: unknown) {
@@ -226,7 +217,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         chapter_nos: chosen,
         preset_id: selectedPreset,
         custom_feedback: customFeedback,
-        auto_update_mapping: true,
+        auto_update_mapping: false,
       });
       setMsg(`Refining chapter(s): ${chosen.join(", ")}`);
       await loadDetail(activeId);
@@ -358,18 +349,16 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       title: t("textbook.workspaces"),
       disableHoverExpand: true,
       items: workspaces.map((w) => {
-        const boundTitle = w.state?.syllabus?.syllabus_title || "";
-        const boundId = w.state?.syllabus?.syllabus_id || "";
-        const isBound = Boolean(boundId);
+        const chaptersObj = (w.state?.chapters || {}) as Record<string, any>;
+        const chapterList = Object.values(chaptersObj);
+        const totalCh = Number(w.state?.book?.chapter_count || chapterList.length || 0);
+        const doneCh = chapterList.filter((c) => c?.status === "done" || Number(c?.version || 0) > 0).length;
+        const badgeText = totalCh > 0 ? `${doneCh}/${totalCh}` : w.state?.book?.status || "pending";
         return {
           id: w.id,
           title: w.title,
-          badgeText: isBound
-            ? boundTitle || boundId
-            : lang === "zh"
-              ? "未绑定"
-              : "Unbound",
-          badgeClass: isBound ? "badge tb-badge-bound" : "badge tb-badge-unbound",
+          badgeText,
+          badgeClass: doneCh > 0 ? "badge done" : "badge",
           folderId: w.folder_id || "",
           sortOrder: w.sort_order ?? 0,
           tooltip: w.workspace_path || w.slug,
@@ -429,73 +418,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const snapBlocks: SnapBlockDef[] = useMemo(() => {
     if (!detail) return [];
     return [
-      {
-        id: "stepA",
-        render: () => (
-          <div className="panel">
-            <div className="panel-header-bar">
-              <h3>{t("textbook.stepA.title")}</h3>
-              <button type="button" onClick={() => onNavigateTab?.("syllabus")}>
-                {t("textbook.stepA.goSyllabus")}
-              </button>
-            </div>
-            <div className="muted" style={{ marginBottom: 10 }}>
-              {t("textbook.stepA.bound")}:{" "}
-              {detail.state?.syllabus?.syllabus_id ? (
-                <strong>{detail.state.syllabus.syllabus_title || detail.state.syllabus.syllabus_id}</strong>
-              ) : (
-                <span className={`badge ${detail.state?.syllabus?.status}`}>{t("textbook.stepA.none")}</span>
-              )}{" "}
-              · {t("textbook.stepA.points")}: <strong>{detail.syllabus?.points?.length || 0}</strong>
-              {detail.state?.syllabus?.syllabus_id && (
-                <>
-                  {" "}
-                  · {t("textbook.stepA.sharedBy")}:{" "}
-                  <strong>
-                    {syllabi.find((s) => s.id === detail.state.syllabus.syllabus_id)?.books.length || 1}
-                  </strong>
-                </>
-              )}
-            </div>
-
-            <div className="row tb-bind-row">
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <CustomSelect
-                  value={bindChoice}
-                  placeholder={t("textbook.stepA.selectPlaceholder")}
-                  options={[
-                    { value: "", label: t("textbook.stepA.selectPlaceholder") },
-                    ...syllabi
-                      .filter((s) => s.status === "done")
-                      .map((s) => ({
-                        value: s.id,
-                        label: `${s.title} (${s.point_count})`,
-                      })),
-                  ]}
-                  onChange={(val) => setBindChoice(val)}
-                />
-              </div>
-              <button
-                type="button"
-                className="primary tb-bind-btn"
-                disabled={!bindChoice || bindChoice === detail.state?.syllabus?.syllabus_id}
-                onClick={() => handleBindSyllabus(bindChoice)}
-              >
-                {t("textbook.stepA.bindBtn")}
-              </button>
-              {detail.state?.syllabus?.syllabus_id && (
-                <button
-                  type="button"
-                  className="danger tb-bind-btn"
-                  onClick={() => setConfirmUnbindOpen(true)}
-                >
-                  {t("textbook.stepA.unbindBtn")}
-                </button>
-              )}
-            </div>
-          </div>
-        ),
-      },
       {
         id: "stepB",
         render: () => (
@@ -682,7 +604,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                 </tbody>
               </table>
             )}
-            <InlineJobProgress jobs={jobs} kinds={["coarse_mapping"]} />
           </div>
         ),
       },
@@ -824,54 +745,9 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           </div>
         ),
       },
-      {
-        id: "stepD",
-        render: () => (
-          <div className="panel">
-            <div className="panel-header-bar">
-              <h3>{t("textbook.stepD.title")}</h3>
-              <div className="action-bar-nowrap">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await api.rebuildMapping(activeId);
-                    setMsg("Triggered mapping rebuild.");
-                    await loadDetail(activeId);
-                    await reloadJobs();
-                  }}
-                >
-                  {t("textbook.stepD.rebuild")}
-                </button>
-                {detail.obsidian_map_uri && (
-                  <a href={detail.obsidian_map_uri} target="_blank" rel="noreferrer">
-                    {t("textbook.openMapObsidian")}
-                  </a>
-                )}
-              </div>
-            </div>
-            <div className="muted" style={{ marginBottom: 8 }}>
-              {t("textbook.stepD.covered")}:{" "}
-              <strong>{detail.state?.mapping?.covered_points || 0}</strong> ·{" "}
-              {t("textbook.stepD.uncovered")}:{" "}
-              <strong>{detail.state?.mapping?.uncovered_points || 0}</strong> ·{" "}
-              {t("textbook.stepD.beyond")}:{" "}
-              <strong>{detail.state?.mapping?.beyond_syllabus_kps || 0}</strong>
-            </div>
-            <MarkdownReader
-              markdown={detail.outline_md || ""}
-              emptyText={t("textbook.stepD.empty")}
-              obsidianUri={detail.obsidian_map_uri || undefined}
-              obsidianLabel={t("textbook.openMapObsidian")}
-            />
-            <InlineJobProgress jobs={jobs} kinds={["mapping_rebuild"]} />
-          </div>
-        ),
-      },
     ];
   }, [
     detail,
-    syllabi,
-    bindChoice,
     tocDraft,
     pageOffset,
     ocrProfileId,
@@ -893,7 +769,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     activeId,
     t,
     lang,
-    onNavigateTab,
   ]);
 
   return (
@@ -959,6 +834,43 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
             )}
           </div>
         </div>
+        {detail && (
+          <div className="tb-ref-bar">
+            <span className="muted">{t("textbook.references.label")}:</span>
+            {!references || references.references.length === 0 ? (
+              <span className="muted">{t("textbook.references.empty")}</span>
+            ) : (
+              <div className="tb-ref-chips">
+                {references.references.map((ref) => (
+                  <button
+                    key={ref.target_scope_id}
+                    type="button"
+                    className="tb-ref-chip"
+                    onClick={() => onNavigateTab?.("syllabus")}
+                    title={ref.target_title}
+                  >
+                    <span>{ref.target_title}</span>
+                    <span className="muted">
+                      · {ref.distinct_targets} {t("textbook.references.points")}
+                    </span>
+                    {ref.stale_count > 0 && (
+                      <span className="badge syl-badge-stale">
+                        {ref.stale_count} {t("textbook.references.stale")}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              className="tb-ref-link"
+              onClick={() => onNavigateTab?.("syllabus")}
+            >
+              {t("textbook.references.goSyllabus")}
+            </button>
+          </div>
+        )}
         {msg && (
           <div className={`status-inline ${msg.startsWith("Error:") ? "status-inline--error" : ""}`}>
             {msg}
@@ -997,25 +909,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         open={showSettings}
         onClose={() => setShowSettings(false)}
         onUpdated={() => loadList(true)}
-      />
-
-      <ConfirmModal
-        open={confirmUnbindOpen}
-        title={lang === "zh" ? "解除考纲绑定" : "Unbind Syllabus"}
-        message={
-          lang === "zh"
-            ? "确定要解除当前教材与考纲的绑定吗？"
-            : "Are you sure you want to unbind the syllabus from this textbook?"
-        }
-        detail={detail?.state?.syllabus?.syllabus_title || detail?.state?.syllabus?.syllabus_id}
-        confirmLabel={t("textbook.stepA.unbindBtn")}
-        cancelLabel={t("common.cancel")}
-        danger
-        onConfirm={() => {
-          setConfirmUnbindOpen(false);
-          void handleBindSyllabus("");
-        }}
-        onCancel={() => setConfirmUnbindOpen(false)}
       />
 
       {versionModalChapter && (

@@ -112,7 +112,7 @@ def test_read_only_probes_never_create_directories() -> None:
         app = create_app()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
-            r_get = await c.get(f"/api/modules/textbook/syllabi/{syl['id']}")
+            r_get = await c.get(f"/api/modules/syllabus/{syl['id']}")
             assert r_get.status_code == 200
             body = r_get.json()
             assert body["points"] == []
@@ -121,11 +121,11 @@ def test_read_only_probes_never_create_directories() -> None:
             assert body["has_points_md"] is False
             assert body["toc"] == []
 
-            r_md = await c.get(f"/api/modules/textbook/syllabi/{syl['id']}/markdown?kind=raw")
+            r_md = await c.get(f"/api/modules/syllabus/{syl['id']}/markdown?kind=raw")
             assert r_md.status_code == 200
             assert r_md.json() == {"kind": "raw", "exists": False, "markdown": ""}
 
-            r_cov = await c.get(f"/api/modules/textbook/syllabi/{syl['id']}/coverage")
+            r_cov = await c.get(f"/api/modules/syllabus/{syl['id']}/coverage")
             assert r_cov.status_code == 200
             assert r_cov.json()["total"] == 0
 
@@ -232,7 +232,7 @@ def test_delete_partial_syllabus_archives_and_restores(
         app = create_app()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
-            r_del = await c.delete(f"/api/modules/textbook/syllabi/{syl['id']}")
+            r_del = await c.delete(f"/api/modules/syllabus/{syl['id']}")
             assert r_del.status_code == 200
             del_body = r_del.json()
             assert del_body["deleted"] is True

@@ -94,6 +94,22 @@ export const SyllabusSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
             onChange={(val) => setSettings({ ...settings, extract_profile_id: val })}
           />
         </label>
+
+        <label className="field" style={{ marginBottom: 0 }}>
+          <span className="field-label">{t("syllabus.settings.mappingLlmLabel")}</span>
+          <CustomSelect
+            value={settings.mapping_profile_id || ""}
+            placeholder={t("syllabus.settings.mappingFallback")}
+            options={[
+              { value: "", label: t("syllabus.settings.mappingFallback") },
+              ...llmProfiles.map((p) => ({
+                value: p.id,
+                label: `${p.name} (${p.model})`,
+              })),
+            ]}
+            onChange={(val) => setSettings({ ...settings, mapping_profile_id: val })}
+          />
+        </label>
       </div>
 
       <div>

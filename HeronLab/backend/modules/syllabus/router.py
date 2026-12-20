@@ -1,4 +1,4 @@
-"""Syllabus Library FastAPI routers (flat /api/modules/syllabus + legacy /api/modules/textbook/syllabi)."""
+"""Syllabus Library FastAPI router (/api/modules/syllabus)."""
 from __future__ import annotations
 
 import json
@@ -62,7 +62,6 @@ from backend.modules.syllabus.settings import (
 )
 
 router = APIRouter(prefix="/api/modules/syllabus", tags=["syllabus"])
-legacy_router = APIRouter(prefix="/api/modules/textbook", tags=["syllabus-legacy"])
 
 
 def _reporter(job: JobRecord):
@@ -1218,29 +1217,3 @@ def api_publish_syllabus_outline(
         raise HTTPException(
             status_code=500, detail=f"Failed to generate or publish syllabus outline: {exc}"
         ) from exc
-
-
-# ---- Legacy /api/modules/textbook/syllabi* compatibility aliases ----
-legacy_router.add_api_route("/syllabi", api_list_syllabi, methods=["GET"])
-legacy_router.add_api_route("/syllabi/upload", api_upload_syllabus_to_library, methods=["POST"])
-legacy_router.add_api_route("/syllabi/import-local", api_import_local_syllabus_to_library, methods=["POST"])
-legacy_router.add_api_route("/syllabi", api_create_syllabus, methods=["POST"])
-legacy_router.add_api_route("/syllabi/{syllabus_id}/digitize-upload", api_digitize_syllabus_upload, methods=["POST"])
-legacy_router.add_api_route("/syllabi/{syllabus_id}/digitize-local", api_digitize_syllabus_local, methods=["POST"])
-legacy_router.add_api_route("/syllabi/{syllabus_id}/slice", api_slice_syllabus, methods=["POST"])
-legacy_router.add_api_route("/syllabi/{syllabus_id}/extract", api_extract_syllabus, methods=["POST"])
-legacy_router.add_api_route("/syllabi/{syllabus_id}/markdown", api_get_syllabus_markdown, methods=["GET"])
-legacy_router.add_api_route("/syllabi/{syllabus_id}", api_get_syllabus, methods=["GET"])
-legacy_router.add_api_route("/syllabi/{syllabus_id}", api_update_syllabus, methods=["PUT"])
-legacy_router.add_api_route("/syllabi/{syllabus_id}", api_delete_syllabus, methods=["DELETE"])
-legacy_router.add_api_route("/syllabi/{syllabus_id}/coverage", api_syllabus_coverage, methods=["GET"])
-legacy_router.add_api_route(
-    "/syllabi/{syllabus_id}/points/{point_id}/references",
-    api_get_syllabus_point_references,
-    methods=["GET"],
-)
-legacy_router.add_api_route(
-    "/syllabi/{syllabus_id}/points/{point_id}",
-    api_delete_syllabus_point,
-    methods=["DELETE"],
-)

@@ -122,31 +122,30 @@ def test_delete_workspace_archives_directory_and_keeps_chat_and_syllabus() -> No
             (ws_dir / "parsed" / "notes.md").write_text("archived content", encoding="utf-8")
 
             r_syl = await client.post(
-                "/api/modules/textbook/syllabi",
+                "/api/modules/syllabus",
                 json={"title": "Keep Me", "subject": "AL-Mathematics"},
             )
             assert r_syl.status_code == 200
             syl_id = r_syl.json()["id"]
             r_put = await client.put(
-                f"/api/modules/textbook/syllabi/{syl_id}",
+                f"/api/modules/syllabus/{syl_id}",
                 json={"title": "Keep Me", "points": [{"code": "1", "title": "Algebra"}]},
             )
             assert r_put.status_code == 200
-            r_bind = await client.post(
-                f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind",
-                json={"syllabus_id": syl_id},
-            )
-            assert r_bind.status_code == 200
+
+            # Deprecated textbook binding & rebuild routes are removed in M2-5
+            assert (
+                await client.post(
+                    f"/api/modules/textbook/workspaces/{ws['id']}/syllabus/bind",
+                    json={"syllabus_id": syl_id},
+                )
+            ).status_code in (404, 405)
+            assert (
+                await client.post(f"/api/modules/textbook/workspaces/{ws['id']}/mapping/rebuild")
+            ).status_code in (404, 405)
 
             session = db.create_chat_session("textbook", ws["id"], "Workspace Chat")
             message = db.add_chat_message(session["id"], "user", "still here?")
-            with db.connect() as conn:
-                assert (
-                    conn.execute(
-                        "SELECT COUNT(*) FROM syllabus_points WHERE workspace_id = ?", (ws["id"],)
-                    ).fetchone()[0]
-                    > 0
-                )
 
             r_del = await client.delete(f"/api/modules/textbook/workspaces/{ws['id']}")
             assert r_del.status_code == 200
@@ -175,7 +174,7 @@ def test_delete_workspace_archives_directory_and_keeps_chat_and_syllabus() -> No
             # The syllabus library entry and its folder remain untouched.
             assert db.get_syllabus(syl_id) is not None
             assert (data_root / "workspaces" / "syllabus" / "Keep Me" / "syllabus.json").is_file()
-            summaries = (await client.get("/api/modules/textbook/syllabi")).json()
+            summaries = (await client.get("/api/modules/syllabus")).json()
             assert [s["id"] for s in summaries] == [syl_id]
             assert summaries[0]["books"] == []
 
