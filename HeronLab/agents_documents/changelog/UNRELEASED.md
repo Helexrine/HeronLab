@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-12-20
 
 ### Added
+- 新增框架级「模块管理」页（`modules` / `ModuleManagerPage.tsx`），支持业务模块导航显隐开关、活跃工作区跳转与归档、归档 4 选 1 恢复冲突弹窗、彻底删除前关联 `chat_sessions` 预览（默认不勾选级联删除）与红色二次确认，以及详情页内嵌渲染模块自注册设置面板（抽离共享 `TextbookSettingsPanel` 并预留 `SyllabusSettingsPanel`）（M1-2）。
 - 新增内置模块契约注册表 `backend/core/module_registry.py`（`ModuleManifest` 与只读/读写目录解析器）、归档侧车元数据 `.heron_archive.json`（兼容旧归档降级推断）以及 `/api/modules-manager/*` 归档列表、恢复冲突校验、4 选 1 安全恢复（含先归档覆盖与失败回滚）、关联会话预览与可选级联清理 API 及前端 `api.ts` 封装（M1-1）。
 - 新增 Tauri 原生 `pick_file` 文件选择命令与 `hostBridge.pickFile()` / `isDesktop()`；桌面端的考纲与教材“选择文件”改走原生对话框并回填本地路径，浏览器开发模式保留 HTML 文件框回退。
 - 教材页顶部新增红色“删除”按钮与二次确认，删除即将工作区目录归档到 `workspaces/textbook/ARCHIVED/<名称>_<时间戳>` 并从列表移除（保留绑定考纲与 Agent 会话）。
@@ -13,6 +14,7 @@
 - 考纲显式新建接口（`POST /syllabi`）与改名（`PUT /syllabi/{id}`）增加标题唯一性校验（trim + case-insensitive，冲突返回 409）；改名时同步重命名考纲目录、更新 `source_file`，并自动刷新绑定教材的 `state.json` / `parsed/syllabus.json` 中的路径与标题。
 
 ### Fixed
+- 修复覆盖式归档恢复中途失败回滚时遗漏被置换教材子表行（`syllabus_points`、`knowledge_points`、`syllabus_kp_links`、`vault_documents`）的问题，并在 `safe_resolve_archive_dir` 中拒绝 Windows 含冒号归档名（M1-2）。
 - 统一 `agent_tools.py::resolve_workspace_root` 与 `agent_chat.py::get_agent_tree` 走 `module_registry` 目录解析器，修复考纲 `Agents.md` 按旧 `syllabi/<id>` 解析不一致的问题，并确保只读树遍历不会创建空目录。
 - 修复浅色模式考纲/教材覆盖条“目录级”段与图例显示为暗红/棕色的问题，固定为黄色 `#fbbf24`（深色模式保持不变）。
 - 修复教材删除/考纲删除或改名在同步或后续步骤失败时可能留下半完成状态的问题：失败时回滚目录、DB 行与绑定工作区状态；删除不存在的考纲目录不再创建并归档空目录。

@@ -9,7 +9,7 @@
 
 | 域 / 模块 | 当前状态（一句话客观描述） | 文档入口 |
 | --- | --- | --- |
-| `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽与展开/收起过渡、顶部标签长按排序、SnapBoard 分栏、AgentDock 流式 Harness（Token 用量真实采集并随消息持久化）、OCR/LLM 池、存储迁移与桌面端原生 `pick_file` 均已实现；已完成 M1-1 内置模块契约（`module_registry.py` / `moduleRegistry.ts` / `hiddenModules`、消除 `App.tsx` 硬编码）及归档元数据、恢复冲突校验/4 选 1 恢复与会话级联清理 API。pending条目：(1) | `project_architecture.md` |
+| `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽与展开/收起过渡、顶部标签长按排序、SnapBoard 分栏、AgentDock 流式 Harness（Token 用量真实采集并随消息持久化）、OCR/LLM 池、存储迁移与桌面端原生 `pick_file` 均已实现；已完成 M1-1 内置模块契约（`module_registry.py` / `moduleRegistry.ts` / `hiddenModules`、消除 `App.tsx` 硬编码）及归档元数据、恢复冲突校验/4 选 1 恢复与会话级联清理 API；已完成 M1-2 独立「模块管理」框架页（`modules` / `ModuleManagerPage.tsx`），支持导航显隐开关、活跃工作区跳转与归档、4 选 1 冲突恢复弹窗、删归档关联会话预览与红色二次确认及模块设置内嵌渲染（`TextbookSettingsPanel` / `SyllabusSettingsPanel`）。pending条目：(0) | `project_architecture.md` |
 | `textbook`（教材解构） | 已实现工作区创建、考纲绑定、PDF/本地教材导入与 TOC 切分、按章子 Agent 精炼（预设开关生效、公式表格无反引号、旧版本自动归档与多版本弹窗预览）、渐进式考纲映射与 Obsidian `output/` 发布，接入 DirectorySidebar（禁用悬停展开）、SnapBoard 与 AgentDock；删除教材改为归档工作区目录（带时间戳）并从列表移除。pending条目：(0) | `modules/textbook/README.md` |
 | `syllabus`（考纲库与解析） | 已实现独立考纲库导入、OCR 数字化、TOC 切分与考点提取、Markdown 预览、手工编辑与跨教材覆盖率查看（默认跨书覆盖页且目录名按考纲名称命名，覆盖条按已精炼/目录级着色）；页码表、考点编辑表与跨书覆盖表支持折叠；显式新建接口（`POST /syllabi`）与改名（`PUT /syllabi/{id}`）增加标题唯一性校验，改名同步重命名目录并修复绑定路径，删除改为归档；后端路由目前仍寄宿于 `backend/modules/textbook/router.py`。pending条目：(3) | `modules/syllabus/README.md` |
 | `sessions`（会话管理） | 已实现跨工作区会话树浏览、归档筛选、会话新建/重命名/归档/删除、统一尺寸的可展开会话卡片条（新建首格、收起态滚轮横向浏览）、独立滚动条流式对话与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑；会话树已改为贴边全高、可折叠（48px）/可调宽的左侧栏（实验性），切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(0) | `modules/sessions/README.md` |
@@ -23,7 +23,7 @@
 
 ## Pending（框架与公共 UI）
 
-- [ ] **M1-2 独立「模块管理」页与模块设置内嵌**（依据 `ADR-005`、`ui_design.md`，依赖 M1-1）：新增与 `sessions` 并列的框架页 `modules`（`ModuleManagerPage.tsx`），支持业务模块导航显隐开关、点进模块查看活跃/归档工作区、Windows 风格 4 选 1 恢复冲突弹窗、彻底删除前关联 `chat_sessions` 预览（默认不勾选级联删除）+ 红色二次确认，并支持在详情页内嵌渲染各模块自注册的 `settingsComponent`（抽离 `TextbookSettingsPanel` 并预留 `SyllabusSettingsPanel`）。建议编排：原生 `/swarm`（全员 `Gemini Helium (High)`，`workspace: "share"`）——前端 Worker 主攻 `ModuleManagerPage` / 弹窗 / 设置组件 / 双语 i18n，测试 Worker 补齐恢复冲突与级联删会话端到端测试，Coordinator 审核合并与收口。
+（暂无待办）
 
 ## 跨模块已知坑点与技术债（Gotchas & Tech Debt）
 
