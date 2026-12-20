@@ -369,6 +369,43 @@ def _displaced_metadata(
     }
 
 
+_TEXTBOOK_CHILD_TABLES = (
+    "syllabus_points",
+    "knowledge_points",
+    "syllabus_kp_links",
+    "vault_documents",
+)
+
+
+def _snapshot_workspace_children(
+    db: HeronDB, workspace_id: str
+) -> dict[str, list[dict[str, Any]]]:
+    snapshot: dict[str, list[dict[str, Any]]] = {}
+    with db.connect() as conn:
+        for table in _TEXTBOOK_CHILD_TABLES:
+            rows = conn.execute(
+                f"SELECT * FROM {table} WHERE workspace_id = ?", (workspace_id,)
+            ).fetchall()
+            snapshot[table] = [dict(r) for r in rows]
+    return snapshot
+
+
+def _restore_workspace_children(
+    conn: Any, children: dict[str, list[dict[str, Any]]]
+) -> None:
+    for table, rows in children.items():
+        if not rows or table not in _TEXTBOOK_CHILD_TABLES:
+            continue
+        cols = list(rows[0].keys())
+        col_sql = ", ".join(cols)
+        placeholders = ", ".join("?" for _ in cols)
+        for child_row in rows:
+            conn.execute(
+                f"INSERT OR IGNORE INTO {table} ({col_sql}) VALUES ({placeholders})",
+                tuple(child_row[c] for c in cols),
+            )
+
+
 def _rollback_restore(
     db: HeronDB,
     module_id: str,
@@ -458,6 +495,8 @@ def _rollback_restore(
                             str(row.get("updated_at") or ""),
                         ),
                     )
+                    if rec.get("db_children"):
+                        _restore_workspace_children(conn, rec["db_children"])
             else:
                 with db.connect() as conn:
                     conn.execute(
@@ -606,11 +645,16 @@ def api_restore_archive(
                     if item_dir is not None
                     else None
                 )
-                displaced_entry = {
+                displaced_entry: dict[str, Any] = {
                     "db_row": item,
                     "original_dir": item_dir,
                     "archive_path": archived_path,
                     "db_deleted": False,
+                    "db_children": (
+                        _snapshot_workspace_children(db, item_id)
+                        if manifest.id == "textbook"
+                        else None
+                    ),
                 }
                 displaced.append(displaced_entry)
                 if manifest.id == "textbook":
