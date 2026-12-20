@@ -66,7 +66,7 @@ def find_syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path | Non
     and returns ``None`` when no directory exists for this syllabus.
     """
     database = db or get_db()
-    root = database.get_data_root() / "syllabi"
+    root = database.get_data_root() / "workspaces" / "syllabus"
     if not root.is_dir():
         return None
     # 1. Existing directory by id (legacy compatibility)
@@ -119,7 +119,7 @@ def _ensure_syllabus_meta_stub(sdir: Path, syllabus_id: str, row: dict[str, Any]
 
 def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
     database = db or get_db()
-    root = database.get_data_root() / "syllabi"
+    root = database.get_data_root() / "workspaces" / "syllabus"
     os.makedirs(root, exist_ok=True)
     row = database.get_syllabus(syllabus_id)
     found = find_syllabus_dir(syllabus_id, database)
@@ -397,7 +397,7 @@ def save_library_syllabus(
                 old_library = None
     bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
     target_dir = _choose_syllabus_target_dir(
-        database.get_data_root() / "syllabi", old_dir, final_title, syllabus_id
+        database.get_data_root() / "workspaces" / "syllabus", old_dir, final_title, syllabus_id
     )
     moved = target_dir != old_dir or target_dir.name != old_dir.name
     cur_dir = old_dir
@@ -542,6 +542,173 @@ def migrate_all_legacy(db: HeronDB | None = None) -> int:
     return sum(1 for ws in database.list_workspaces(module_type="textbook") if migrate_legacy_workspace(ws, database))
 
 
+def _unique_child_path(parent: Path, name: str, *, is_dir: bool) -> Path:
+    """Return a non-colliding path inside *parent*, appending -2, -3, ... when needed."""
+    candidate = parent / name
+    if not candidate.exists():
+        return candidate
+    if is_dir:
+        stem, suffix = name, ""
+    else:
+        parsed = Path(name)
+        stem, suffix = parsed.stem, parsed.suffix
+    idx = 2
+    while True:
+        candidate = parent / f"{stem}-{idx}{suffix}"
+        if not candidate.exists():
+            return candidate
+        idx += 1
+
+
+def _replace_prefix_case_insensitive(
+    path_str: str, old_prefix: Path, new_prefix: Path
+) -> str | None:
+    """If *path_str* equals or sits inside *old_prefix*, return rewritten path under *new_prefix*."""
+    raw = (path_str or "").strip()
+    if not raw:
+        return None
+    norm_raw = os.path.normpath(raw)
+    norm_raw_cmp = norm_raw.casefold() if os.name == "nt" else norm_raw
+    old_candidates: list[Path] = [old_prefix]
+    try:
+        resolved_old = old_prefix.resolve(strict=False)
+        if resolved_old != old_prefix:
+            old_candidates.append(resolved_old)
+    except OSError:
+        pass
+    raw_candidates: list[tuple[str, str]] = [(norm_raw, norm_raw_cmp)]
+    try:
+        resolved_raw = os.path.normpath(str(Path(raw).resolve(strict=False)))
+        resolved_cmp = resolved_raw.casefold() if os.name == "nt" else resolved_raw
+        if resolved_cmp != norm_raw_cmp:
+            raw_candidates.append((resolved_raw, resolved_cmp))
+    except OSError:
+        pass
+
+    for old in old_candidates:
+        old_norm = os.path.normpath(str(old)).rstrip("\\/")
+        old_cmp = old_norm.casefold() if os.name == "nt" else old_norm
+        sep_prefix = old_cmp + os.sep
+        for cand_norm, cand_cmp in raw_candidates:
+            if cand_cmp == old_cmp:
+                return str(new_prefix)
+            if cand_cmp.startswith(sep_prefix):
+                tail = cand_norm[len(old_norm) + 1 :]
+                return str(new_prefix / tail)
+    return None
+
+
+def _rewrite_legacy_syllabus_path(
+    path_str: str,
+    legacy_root: Path,
+    new_root: Path,
+    moved_pairs: list[tuple[Path, Path]],
+) -> str:
+    """Rewrite a legacy <data_root>/syllabi/... path onto <data_root>/workspaces/syllabus/..."""
+    if not path_str or not path_str.strip():
+        return path_str
+    for old_dir, dst_dir in moved_pairs:
+        rewritten = _replace_prefix_case_insensitive(path_str, old_dir, dst_dir)
+        if rewritten is not None:
+            return rewritten
+    rewritten = _replace_prefix_case_insensitive(path_str, legacy_root, new_root)
+    return rewritten if rewritten is not None else path_str
+
+
+def migrate_legacy_syllabi_dir(db: HeronDB | None = None) -> dict[str, int]:
+    """Idempotently migrate <data_root>/syllabi/ into <data_root>/workspaces/syllabus/.
+
+    Moves active syllabus entries and merges ARCHIVED/ contents without overwriting
+    existing items (appending -2, -3, ... on collision), removes empty legacy
+    directories, and rewrites legacy source_file paths in SQLite and bound textbook
+    state.json files.
+    """
+    database = db or get_db()
+    data_root = database.get_data_root()
+    legacy_root = data_root / "syllabi"
+    new_root = data_root / "workspaces" / "syllabus"
+
+    moved_items = 0
+    moved_archives = 0
+    removed_legacy_root = 0
+    rewritten_syllabi = 0
+    rewritten_states = 0
+    moved_pairs: list[tuple[Path, Path]] = []
+
+    if legacy_root.is_dir():
+        os.makedirs(new_root, exist_ok=True)
+        for child in sorted(legacy_root.iterdir(), key=lambda p: p.name.casefold()):
+            if child.name.casefold() == "archived" and child.is_dir():
+                arch_children = sorted(child.iterdir(), key=lambda p: p.name.casefold())
+                if arch_children:
+                    new_archive_root = new_root / "ARCHIVED"
+                    os.makedirs(new_archive_root, exist_ok=True)
+                    for arch_child in arch_children:
+                        dst = _unique_child_path(
+                            new_archive_root, arch_child.name, is_dir=arch_child.is_dir()
+                        )
+                        shutil.move(str(arch_child), str(dst))
+                        moved_pairs.append((arch_child, dst))
+                        moved_archives += 1
+                try:
+                    child.rmdir()
+                except OSError:
+                    pass
+                continue
+
+            dst = _unique_child_path(new_root, child.name, is_dir=child.is_dir())
+            shutil.move(str(child), str(dst))
+            if dst.name != child.name:
+                moved_pairs.append((child, dst))
+            moved_items += 1
+
+        try:
+            legacy_root.rmdir()
+            removed_legacy_root = 1
+        except OSError:
+            pass
+
+    # Rewrite legacy source_file paths in SQLite syllabi table
+    for row in database.list_syllabi():
+        old_src = str(row.get("source_file") or "")
+        new_src = _rewrite_legacy_syllabus_path(old_src, legacy_root, new_root, moved_pairs)
+        if new_src != old_src:
+            database.update_syllabus(row["id"], source_file=new_src)
+            rewritten_syllabi += 1
+
+    # Rewrite legacy syllabus.source_file paths in existing textbook state.json files
+    for ws in database.list_workspaces(module_type="textbook"):
+        ws_path = str(ws.get("workspace_path") or "").strip()
+        if not ws_path:
+            continue
+        state_path = Path(ws_path) / "state.json"
+        if not state_path.is_file():
+            continue
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(state, dict):
+            continue
+        syl_state = state.get("syllabus")
+        if not isinstance(syl_state, dict):
+            continue
+        old_src = str(syl_state.get("source_file") or "")
+        new_src = _rewrite_legacy_syllabus_path(old_src, legacy_root, new_root, moved_pairs)
+        if new_src != old_src:
+            syl_state["source_file"] = new_src
+            state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+            rewritten_states += 1
+
+    return {
+        "moved_items": moved_items,
+        "moved_archives": moved_archives,
+        "rewritten_syllabi": rewritten_syllabi,
+        "rewritten_states": rewritten_states,
+        "removed_legacy_root": removed_legacy_root,
+    }
+
+
 def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
     """Archive the syllabus folder, unbind its workspaces, then delete the DB row.
 
@@ -554,7 +721,7 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
     bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
     row = database.get_syllabus(syllabus_id) or {}
     sdir = find_syllabus_dir(syllabus_id, database)
-    archive_root = database.get_data_root() / "syllabi" / "ARCHIVED"
+    archive_root = database.get_data_root() / "workspaces" / "syllabus" / "ARCHIVED"
     metadata = {
         "module_type": "syllabus",
         "original_id": syllabus_id,

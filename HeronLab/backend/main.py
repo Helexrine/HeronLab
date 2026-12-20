@@ -15,6 +15,7 @@ from backend.core.mineru_manager import mineru_manager
 from backend.core.module_registry import list_public_modules
 from backend.modules.textbook.router import router as textbook_router
 from backend.modules.textbook.settings import ensure_builtin_presets
+from backend.modules.textbook.syllabus_library import migrate_legacy_syllabi_dir
 from backend.routers.agent_chat import router as agent_chat_router
 from backend.routers.folders import router as folders_router
 from backend.routers.global_settings import router as global_router
@@ -44,6 +45,7 @@ def create_app() -> FastAPI:
     # Ensure DB & default presets are initialized on startup
     db = get_db()
     ensure_builtin_presets(db)
+    migrate_legacy_syllabi_dir(db)
 
     app.include_router(global_router)
     app.include_router(jobs_router)

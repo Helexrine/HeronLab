@@ -85,12 +85,12 @@ def ensure_data_root_layout(root: Path) -> None:
         "",
         "workspaces",
         "workspaces/textbook",
+        "workspaces/syllabus",
         "workspaces/past_papers",
         "workspaces/video_notes",
         "workspaces/external",
         "presets",
         "presets/textbook",
-        "syllabi",
         "folders",
     ):
         target = root / rel if rel else root

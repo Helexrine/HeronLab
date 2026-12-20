@@ -170,7 +170,7 @@ def test_read_only_agent_tree_never_creates_syllabus_dirs_and_finds_agents_md() 
     data_root = db.get_data_root()
     syl_missing = db.create_syllabus("No Folder Yet", "Math")
     syl_named = db.create_syllabus("Named Folder", "Math")
-    named_dir = data_root / "syllabi" / "Named Folder"
+    named_dir = data_root / "workspaces" / "syllabus" / "Named Folder"
     named_dir.mkdir(parents=True, exist_ok=True)
     (named_dir / "Agents.md").write_text("rule named", encoding="utf-8")
     (named_dir / "syllabus.json").write_text(
@@ -180,7 +180,7 @@ def test_read_only_agent_tree_never_creates_syllabus_dirs_and_finds_agents_md() 
 
     # Read-only resolver must not create anything
     assert resolve_module_workspace_dir(db, "syllabus", syl_missing["id"], create=False) is None
-    assert not (data_root / "syllabi" / "No Folder Yet").exists()
+    assert not (data_root / "workspaces" / "syllabus" / "No Folder Yet").exists()
     found = resolve_module_workspace_dir(db, "syllabus", syl_named["id"], create=False)
     assert found == named_dir
 
@@ -193,9 +193,9 @@ def test_read_only_agent_tree_never_creates_syllabus_dirs_and_finds_agents_md() 
             entries = {w["id"]: w for w in syl_mod["ungrouped_workspaces"]}
             assert entries[syl_missing["id"]]["has_agents_md"] is False
             assert entries[syl_named["id"]]["has_agents_md"] is True
-            assert not (data_root / "syllabi" / "No Folder Yet").exists()
+            assert not (data_root / "workspaces" / "syllabus" / "No Folder Yet").exists()
             # Only the manually created named folder exists
-            children = [p.name for p in (data_root / "syllabi").iterdir() if p.is_dir()]
+            children = [p.name for p in (data_root / "workspaces" / "syllabus").iterdir() if p.is_dir()]
             assert children == ["Named Folder"]
 
             # Agents.md API does create dirs when explicitly writing
@@ -210,9 +210,9 @@ def test_read_only_agent_tree_never_creates_syllabus_dirs_and_finds_agents_md() 
             assert r_put.status_code == 200
             # Pitfall #8: create=True resolves via syllabus_dir (title-named), not legacy id
             assert Path(r_put.json()["path"]).parent.name == "No Folder Yet"
-            assert (data_root / "syllabi" / "No Folder Yet" / "Agents.md").is_file()
+            assert (data_root / "workspaces" / "syllabus" / "No Folder Yet" / "Agents.md").is_file()
             assert resolve_workspace_root(db, "syllabus", syl_missing["id"]) == (
-                data_root / "syllabi" / "No Folder Yet"
+                data_root / "workspaces" / "syllabus" / "No Folder Yet"
             )
 
     asyncio.run(_run_api())
@@ -327,7 +327,7 @@ def test_legacy_archive_metadata_fallback_and_listing() -> None:
     assert info_bare["archived_at"] == "2025-01-03T04:05:06"
 
     # Legacy syllabus archive with syllabus.json
-    syl_root = data_root / "syllabi" / "ARCHIVED"
+    syl_root = data_root / "workspaces" / "syllabus" / "ARCHIVED"
     syl_root.mkdir(parents=True, exist_ok=True)
     old_syl = syl_root / "Old Syl_20250202-030405"
     old_syl.mkdir()
@@ -526,7 +526,7 @@ def test_direct_restore_preserves_id_reconnects_sessions_and_updates_state() -> 
             assert restored_syl["restored_item"]["status"] == "done"
             row_syl = db.get_syllabus(syl_row["id"])
             assert row_syl is not None and row_syl["point_count"] == 2
-            target = data_root / "syllabi" / "Restore Syllabus"
+            target = data_root / "workspaces" / "syllabus" / "Restore Syllabus"
             assert target.is_dir()
             assert (target / "raw.md").read_text(encoding="utf-8") == "raw content"
             assert not (target / ARCHIVE_META_FILENAME).exists()
@@ -861,7 +861,7 @@ def test_conflict_check_and_restore_strategies() -> None:
             assert rs["preserved_original_id"] is True
             assert rs["restored_item"]["id"] == syl1["id"]
             assert rs["restored_item"]["title"] == "Physics Syl (Restored)"
-            assert (data_root / "syllabi" / "Physics Syl (Restored)" / "syllabus.json").is_file()
+            assert (data_root / "workspaces" / "syllabus" / "Physics Syl (Restored)" / "syllabus.json").is_file()
 
     asyncio.run(_run_api())
 
@@ -1045,7 +1045,7 @@ def test_archive_sessions_preview_and_purge() -> None:
             assert db.get_chat_session(s1["id"]) is not None
 
             # Legacy archive without original_id: purge with delete_sessions=true is safe
-            legacy_root = data_root / "syllabi" / "ARCHIVED"
+            legacy_root = data_root / "workspaces" / "syllabus" / "ARCHIVED"
             legacy_root.mkdir(parents=True, exist_ok=True)
             legacy_dir = legacy_root / "Bare_20250101-000000"
             legacy_dir.mkdir()
@@ -1389,7 +1389,7 @@ def test_syllabus_rename_overwrite_and_rollback(
             assert db.get_syllabus(syl_active["id"]) is not None
             assert db.get_syllabus(syl_old["id"]) is None
             assert [
-                p.name for p in (data_root / "syllabi" / "ARCHIVED").iterdir()
+                p.name for p in (data_root / "workspaces" / "syllabus" / "ARCHIVED").iterdir()
             ] == [arch_name]
 
             # Successful archive_and_overwrite displaces active syllabus and reconnects old session
@@ -1403,7 +1403,7 @@ def test_syllabus_rename_overwrite_and_rollback(
             assert body["restored_item"]["id"] == syl_old["id"]
             displaced_name = body["displaced_archive_name"]
             assert displaced_name
-            displaced_dir = data_root / "syllabi" / "ARCHIVED" / displaced_name
+            displaced_dir = data_root / "workspaces" / "syllabus" / "ARCHIVED" / displaced_name
             assert (displaced_dir / "marker.txt").read_text(encoding="utf-8") == "active chem"
             assert read_archive_metadata(displaced_dir, "syllabus")["original_id"] == syl_active["id"]
             assert db.get_syllabus(syl_active["id"]) is None
@@ -1434,7 +1434,7 @@ def test_syllabus_rename_overwrite_and_rollback(
             assert ren_body["preserved_original_id"] is True
             assert ren_body["restored_item"]["id"] == syl_ren["id"]
             assert ren_body["restored_item"]["title"] == "Bio Syl Restored"
-            assert (data_root / "syllabi" / "Bio Syl Restored" / "syllabus.json").is_file()
+            assert (data_root / "workspaces" / "syllabus" / "Bio Syl Restored" / "syllabus.json").is_file()
             assert len(db.list_chat_sessions("syllabus", syl_ren["id"], include_archived=True)) == 1
 
     asyncio.run(_run_api())
@@ -1466,7 +1466,7 @@ def test_legacy_archive_restore_and_syllabus_session_purge() -> None:
     db.add_chat_message(leg_tb_sess["id"], "user", "legacy tb q")
 
     # Legacy syllabus archive (no .heron_archive.json, syllabus.json with points & no point_count)
-    syl_arch_root = data_root / "syllabi" / "ARCHIVED"
+    syl_arch_root = data_root / "workspaces" / "syllabus" / "ARCHIVED"
     syl_arch_root.mkdir(parents=True, exist_ok=True)
     legacy_syl = syl_arch_root / "Legacy Econ_20250111-120000"
     legacy_syl.mkdir()
@@ -1533,7 +1533,7 @@ def test_legacy_archive_restore_and_syllabus_session_purge() -> None:
             bare_body = r_bare.json()
             assert bare_body["preserved_original_id"] is False
             assert bare_body["restored_item"]["title"] == "Bare Topic"
-            assert (data_root / "syllabi" / "Bare Topic" / "syllabus.json").is_file()
+            assert (data_root / "workspaces" / "syllabus" / "Bare Topic" / "syllabus.json").is_file()
 
             # Explicit delete_sessions=false vs true for syllabus archives
             s_keep = db.create_syllabus("Syl Keep", "Math")
@@ -1579,7 +1579,7 @@ def test_legacy_syllabus_archive_rollback_without_meta_file(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db = _fresh_db("mm_legacy_syl_rollback")
-    syl_arch_root = db.get_data_root() / "syllabi" / "ARCHIVED"
+    syl_arch_root = db.get_data_root() / "workspaces" / "syllabus" / "ARCHIVED"
     syl_arch_root.mkdir(parents=True, exist_ok=True)
     bare_dir = syl_arch_root / "NoMeta_20250115-120000"
     bare_dir.mkdir()

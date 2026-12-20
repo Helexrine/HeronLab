@@ -174,7 +174,7 @@ def test_delete_workspace_archives_directory_and_keeps_chat_and_syllabus() -> No
             assert db.list_chat_messages(session["id"])[0]["content"] == "still here?"
             # The syllabus library entry and its folder remain untouched.
             assert db.get_syllabus(syl_id) is not None
-            assert (data_root / "syllabi" / "Keep Me" / "syllabus.json").is_file()
+            assert (data_root / "workspaces" / "syllabus" / "Keep Me" / "syllabus.json").is_file()
             summaries = (await client.get("/api/modules/textbook/syllabi")).json()
             assert [s["id"] for s in summaries] == [syl_id]
             assert summaries[0]["books"] == []

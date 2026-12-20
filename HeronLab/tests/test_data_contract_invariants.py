@@ -22,7 +22,11 @@ from backend.core.archive import ARCHIVE_META_FILENAME
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.module_registry import list_workspace_modules, resolve_module_workspace_dir
 from backend.main import create_app
-from backend.modules.textbook.syllabus_library import find_syllabus_dir, syllabus_dir
+from backend.modules.textbook.syllabus_library import (
+    find_syllabus_dir,
+    migrate_legacy_syllabi_dir,
+    syllabus_dir,
+)
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 
@@ -101,8 +105,8 @@ def test_read_only_probes_never_create_directories() -> None:
         assert resolved is None
 
     assert not ws_dir.exists()
-    assert not (data_root / "syllabi" / "Phantom Syllabus").exists()
-    assert _non_archive_dirs(data_root / "syllabi") == []
+    assert not (data_root / "workspaces" / "syllabus" / "Phantom Syllabus").exists()
+    assert _non_archive_dirs(data_root / "workspaces" / "syllabus") == []
 
     async def _run() -> None:
         app = create_app()
@@ -130,14 +134,14 @@ def test_read_only_probes_never_create_directories() -> None:
 
     asyncio.run(_run())
     assert not ws_dir.exists()
-    assert not (data_root / "syllabi" / "Phantom Syllabus").exists()
-    assert _non_archive_dirs(data_root / "syllabi") == []
+    assert not (data_root / "workspaces" / "syllabus" / "Phantom Syllabus").exists()
+    assert _non_archive_dirs(data_root / "workspaces" / "syllabus") == []
 
 
 def test_syllabus_dir_writes_ownership_stub_and_prefers_exact_owner() -> None:
     db = _fresh_db("inv_syllabus_stub_and_owner")
     data_root = db.get_data_root()
-    syllabi_root = data_root / "syllabi"
+    syllabi_root = data_root / "workspaces" / "syllabus"
 
     # Creating via syllabus_dir() immediately writes a lightweight syllabus.json stub.
     syl = db.create_syllabus("Fresh Draft", "Physics")
@@ -206,7 +210,7 @@ def test_delete_partial_syllabus_archives_and_restores(
 ) -> None:
     db = _fresh_db(f"inv_syl_partial_{case_name}")
     data_root = db.get_data_root()
-    syllabi_root = data_root / "syllabi"
+    syllabi_root = data_root / "workspaces" / "syllabus"
     archive_root = syllabi_root / "ARCHIVED"
 
     title = f"Partial {case_name}"
@@ -343,3 +347,202 @@ def test_delete_textbook_workspace_archives_and_restores() -> None:
             assert (ws_dir / "raw" / "note.md").read_text(encoding="utf-8") == "chapter draft"
 
     asyncio.run(_run())
+
+
+def test_all_workspace_modules_use_unified_workspaces_layout() -> None:
+    db = _fresh_db("inv_unified_layout")
+    data_root = db.get_data_root()
+    modules = list_workspace_modules()
+    assert {"textbook", "syllabus"} <= {m.id for m in modules}
+
+    assert not (data_root / "syllabi").exists()
+    for manifest in modules:
+        expected_root = data_root / "workspaces" / manifest.id
+        expected_archive_root = expected_root / "ARCHIVED"
+        assert expected_root.is_dir()
+        assert manifest.get_archive_root(db) == expected_archive_root
+
+    ws_dir = data_root / "workspaces" / "textbook" / "layout-book"
+    ws = db.create_workspace(
+        "textbook", "layout-book", "Layout Book", "Math", ws_dir, ws_dir / "output"
+    )
+    syl = db.create_syllabus("Layout Syllabus", "Math")
+    for manifest in modules:
+        item_id = ws["id"] if manifest.id == "textbook" else syl["id"]
+        created_dir = resolve_module_workspace_dir(db, manifest.id, item_id, create=True)
+        assert created_dir is not None
+        assert created_dir.parent == data_root / "workspaces" / manifest.id
+
+
+def test_migrate_legacy_syllabi_dir_is_safe_and_idempotent() -> None:
+    db = _fresh_db("inv_migrate_legacy_syllabi")
+    data_root = db.get_data_root()
+    legacy_root = data_root / "syllabi"
+    new_root = data_root / "workspaces" / "syllabus"
+    new_archive_root = new_root / "ARCHIVED"
+
+    # Seed legacy active syllabus + colliding active dir + archived dir with collision
+    legacy_active = legacy_root / "Edexcel 9MA0"
+    legacy_active.mkdir(parents=True, exist_ok=True)
+    legacy_pdf = legacy_active / "spec.pdf"
+    legacy_pdf.write_bytes(b"%PDF-1.4")
+    (legacy_active / "raw.md").write_text("legacy raw", encoding="utf-8")
+
+    # Colliding active dir already in workspaces/syllabus
+    legacy_dup = legacy_root / "Shared Name"
+    legacy_dup.mkdir(parents=True, exist_ok=True)
+    (legacy_dup / "origin.txt").write_text("from legacy", encoding="utf-8")
+    existing_dup = new_root / "Shared Name"
+    existing_dup.mkdir(parents=True, exist_ok=True)
+    (existing_dup / "origin.txt").write_text("already new", encoding="utf-8")
+
+    # Legacy ARCHIVED with both unique and colliding entries
+    legacy_arch_unique = legacy_root / "ARCHIVED" / "Old Unique_20250101-000000"
+    legacy_arch_unique.mkdir(parents=True, exist_ok=True)
+    (legacy_arch_unique / "note.txt").write_text("unique archive", encoding="utf-8")
+
+    legacy_arch_dup = legacy_root / "ARCHIVED" / "Old Dup_20250102-000000"
+    legacy_arch_dup.mkdir(parents=True, exist_ok=True)
+    (legacy_arch_dup / "note.txt").write_text("legacy archive", encoding="utf-8")
+    existing_arch_dup = new_archive_root / "Old Dup_20250102-000000"
+    existing_arch_dup.mkdir(parents=True, exist_ok=True)
+    (existing_arch_dup / "note.txt").write_text("new archive", encoding="utf-8")
+
+    # DB rows: one pointing into legacy syllabi (mixed slashes), one pointing into syllabi_backup (untouched)
+    syl = db.create_syllabus(
+        "Edexcel 9MA0",
+        "AL-Mathematics",
+        source_file=str(legacy_pdf).replace("\\", "/"),
+    )
+    syl_dup = db.create_syllabus(
+        "Shared Name Legacy",
+        "AL-Mathematics",
+        source_file=str(legacy_dup / "origin.txt"),
+    )
+    unrelated_src = str(data_root / "syllabi_backup" / "keep.pdf")
+    syl_keep = db.create_syllabus("Unrelated", "Physics", source_file=unrelated_src)
+
+    # Bound textbook workspace state.json pointing into legacy syllabi
+    ws_dir = data_root / "workspaces" / "textbook" / "bound-book"
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    state_path = ws_dir / "state.json"
+    state_path.write_text(
+        json.dumps(
+            {
+                "workspace_id": "ws-bound",
+                "syllabus": {
+                    "status": "done",
+                    "syllabus_id": syl["id"],
+                    "source_file": str(legacy_pdf),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    db.create_workspace(
+        "textbook", "bound-book", "Bound Book", "AL-Mathematics", ws_dir, ws_dir / "output"
+    )
+
+    stats = migrate_legacy_syllabi_dir(db)
+    assert stats == {
+        "moved_items": 2,
+        "moved_archives": 2,
+        "rewritten_syllabi": 2,
+        "rewritten_states": 1,
+        "removed_legacy_root": 1,
+    }
+    assert not legacy_root.exists()
+
+    # Active syllabus moved cleanly
+    migrated_dir = new_root / "Edexcel 9MA0"
+    assert (migrated_dir / "raw.md").read_text(encoding="utf-8") == "legacy raw"
+    assert (migrated_dir / "spec.pdf").read_bytes() == b"%PDF-1.4"
+
+    # Colliding active dir preserved both copies without clobbering
+    assert (existing_dup / "origin.txt").read_text(encoding="utf-8") == "already new"
+    assert (new_root / "Shared Name-2" / "origin.txt").read_text(encoding="utf-8") == "from legacy"
+
+    # Archives merged without overwriting
+    assert (new_archive_root / "Old Unique_20250101-000000" / "note.txt").read_text(
+        encoding="utf-8"
+    ) == "unique archive"
+    assert (existing_arch_dup / "note.txt").read_text(encoding="utf-8") == "new archive"
+    assert (new_archive_root / "Old Dup_20250102-000000-2" / "note.txt").read_text(
+        encoding="utf-8"
+    ) == "legacy archive"
+
+    # DB source_file paths rewritten accurately (and unrelated prefix untouched)
+    assert db.get_syllabus(syl["id"])["source_file"] == str(migrated_dir / "spec.pdf")
+    assert db.get_syllabus(syl_dup["id"])["source_file"] == str(
+        new_root / "Shared Name-2" / "origin.txt"
+    )
+    assert db.get_syllabus(syl_keep["id"])["source_file"] == unrelated_src
+
+    # Bound textbook state.json rewritten accurately
+    state_after = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state_after["syllabus"]["source_file"] == str(migrated_dir / "spec.pdf")
+
+    # Second run is 100% idempotent
+    stats_again = migrate_legacy_syllabi_dir(db)
+    assert stats_again == {
+        "moved_items": 0,
+        "moved_archives": 0,
+        "rewritten_syllabi": 0,
+        "rewritten_states": 0,
+        "removed_legacy_root": 0,
+    }
+
+
+def test_create_app_auto_migrates_legacy_syllabi() -> None:
+    db = _fresh_db("inv_startup_auto_migrate")
+    data_root = db.get_data_root()
+    legacy_root = data_root / "syllabi"
+    legacy_syl = legacy_root / "Startup Syl"
+    legacy_syl.mkdir(parents=True, exist_ok=True)
+    legacy_pdf = legacy_syl / "syllabus.pdf"
+    legacy_pdf.write_bytes(b"%PDF")
+    syl = db.create_syllabus("Startup Syl", "Physics", source_file=str(legacy_pdf))
+
+    create_app()
+
+    assert not legacy_root.exists()
+    expected = data_root / "workspaces" / "syllabus" / "Startup Syl" / "syllabus.pdf"
+    assert expected.is_file()
+    assert db.get_syllabus(syl["id"])["source_file"] == str(expected)
+
+
+def test_migrate_data_root_unifies_legacy_syllabi(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.core.storage_migrator import migrate_data_root
+
+    db = _fresh_db("inv_storage_migrator_legacy_syl")
+    old_root = db.get_data_root()
+    pointer_dir = old_root.parent / "pointer"
+    pointer_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HERON_POINTER_DIR", str(pointer_dir))
+
+    legacy_syl_dir = old_root / "syllabi" / "Legacy Move"
+    legacy_syl_dir.mkdir(parents=True, exist_ok=True)
+    legacy_pdf = legacy_syl_dir / "spec.pdf"
+    legacy_pdf.write_bytes(b"%PDF-move")
+    legacy_arch = old_root / "syllabi" / "ARCHIVED" / "Old Move_20250101-000000"
+    legacy_arch.mkdir(parents=True, exist_ok=True)
+    (legacy_arch / "marker.txt").write_text("archived move", encoding="utf-8")
+    syl = db.create_syllabus("Legacy Move", "Chemistry", source_file=str(legacy_pdf))
+
+    target_root = old_root.parent / "heron_data_new"
+    migrate_data_root(db, target_root)
+
+    target_resolved = target_root.resolve()
+    assert not (target_resolved / "syllabi").exists()
+    expected_pdf = target_resolved / "workspaces" / "syllabus" / "Legacy Move" / "spec.pdf"
+    expected_arch = (
+        target_resolved
+        / "workspaces"
+        / "syllabus"
+        / "ARCHIVED"
+        / "Old Move_20250101-000000"
+        / "marker.txt"
+    )
+    assert expected_pdf.is_file()
+    assert expected_arch.read_text(encoding="utf-8") == "archived move"
+    assert db.get_syllabus(syl["id"])["source_file"] == str(expected_pdf)

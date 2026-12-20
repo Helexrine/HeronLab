@@ -94,7 +94,7 @@ def _syllabus_target_dir(
 ) -> Path:
     fallback = fallback_id or fallback_slug or "syllabus"
     folder_name = _safe_folder_name(title, fallback)
-    return db.get_data_root() / "syllabi" / folder_name
+    return db.get_data_root() / "workspaces" / "syllabus" / folder_name
 
 
 def _conflict_item(item: dict[str, Any]) -> dict[str, Any]:

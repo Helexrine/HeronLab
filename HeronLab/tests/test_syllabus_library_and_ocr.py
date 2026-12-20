@@ -164,8 +164,8 @@ def test_shared_syllabus_binding_and_cross_book_coverage() -> None:
     assert deleted["deleted"] is True
     archived = Path(deleted["archived_to"])
     assert archived.is_dir()
-    assert archived.parent == db.get_data_root() / "syllabi" / "ARCHIVED"
-    assert not (db.get_data_root() / "syllabi" / "Edexcel 9MA0").exists()
+    assert archived.parent == db.get_data_root() / "workspaces" / "syllabus" / "ARCHIVED"
+    assert not (db.get_data_root() / "workspaces" / "syllabus" / "Edexcel 9MA0").exists()
     assert db.get_syllabus(syl["id"]) is None
     assert not (Path(ws1["workspace_path"]) / "parsed" / "syllabus.json").exists()
     assert (db.get_workspace(ws1["id"])["meta"].get("syllabus_id") or "") == ""
@@ -557,7 +557,7 @@ def test_http_syllabus_delete_archives_and_unbinds_workspaces() -> None:
             assert body["deleted"] is True
             archived = Path(body["archived_to"])
             assert archived.is_dir()
-            assert archived.parent == data_root / "syllabi" / "ARCHIVED"
+            assert archived.parent == data_root / "workspaces" / "syllabus" / "ARCHIVED"
             assert re.match(r"^Archive Syllabus_\d{8}-\d{6}(-\d+)?$", archived.name)
             assert (archived / "raw.md").read_text(encoding="utf-8") == "syllabus raw text"
             assert not sdir.exists()
@@ -644,7 +644,7 @@ def test_http_syllabus_rename_rejects_existing_title_and_keeps_state() -> None:
             assert row["source_file"] == source_before
             assert alpha_dir.is_dir()
             assert (alpha_dir / "raw.md").read_text(encoding="utf-8") == "alpha file"
-            names = sorted(p.name for p in (db.get_data_root() / "syllabi").iterdir() if p.is_dir())
+            names = sorted(p.name for p in (db.get_data_root() / "workspaces" / "syllabus").iterdir() if p.is_dir())
             assert names == ["Alpha", "Beta"]
             state_after = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
             assert state_after["syllabus"] == state_before["syllabus"]
@@ -666,7 +666,7 @@ def test_http_syllabus_rename_moves_folder_and_repairs_bound_paths() -> None:
     raw_file.write_bytes(b"%PDF-1.4")
     db.update_syllabus(syl["id"], source_file=str(raw_file))
     bind_workspace(ws, syl["id"], db)
-    new_dir = db.get_data_root() / "syllabi" / "New Title"
+    new_dir = db.get_data_root() / "workspaces" / "syllabus" / "New Title"
     expected_source = str(new_dir / "raw" / "book.pdf")
 
     async def _run() -> None:
@@ -722,7 +722,7 @@ def test_http_syllabus_case_only_title_change_does_not_self_conflict() -> None:
             assert r.status_code == 200
             assert r.json()["title"] == "edexcel 9ma0"
             assert db.get_syllabus(syl["id"])["title"] == "edexcel 9ma0"
-            names = [p.name for p in (db.get_data_root() / "syllabi").iterdir() if p.is_dir()]
+            names = [p.name for p in (db.get_data_root() / "workspaces" / "syllabus").iterdir() if p.is_dir()]
             assert names == ["edexcel 9ma0"]
             assert (syllabus_dir(syl["id"], db) / "syllabus.json").is_file()
 
@@ -741,7 +741,7 @@ def test_syllabus_rename_uses_suffixed_folder_when_base_folder_is_taken() -> Non
 
     save_library_syllabus(second["id"], "Math:Stats", "AL-Mathematics", POINTS, None, "done", db)
 
-    suffixed = data_root / "syllabi" / f"Math_Stats_{second['id'][-6:]}"
+    suffixed = data_root / "workspaces" / "syllabus" / f"Math_Stats_{second['id'][-6:]}"
     assert suffixed.is_dir()
     assert not old_dir.exists()
     assert (suffixed / "raw.md").read_text(encoding="utf-8") == "second"
@@ -774,7 +774,7 @@ def test_http_syllabus_rename_failure_keeps_title_and_folder(monkeypatch: pytest
     asyncio.run(_run())
     assert db.get_syllabus(syl["id"])["title"] == "Old Name"
     assert old_dir.is_dir()
-    assert not (db.get_data_root() / "syllabi" / "New Name").exists()
+    assert not (db.get_data_root() / "workspaces" / "syllabus" / "New Name").exists()
 
 
 def test_syllabus_delete_move_failure_keeps_db_and_bindings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -854,7 +854,7 @@ def test_http_syllabus_rename_rolls_back_when_workspace_sync_fails(
     assert row["status"] == "done"
     assert row["point_count"] == 4
     assert old_dir.is_dir()
-    assert not (db.get_data_root() / "syllabi" / "New Sync Title").exists()
+    assert not (db.get_data_root() / "workspaces" / "syllabus" / "New Sync Title").exists()
     assert (old_dir / "syllabus.json").read_text(encoding="utf-8") == old_meta_text
     state = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
     assert state["syllabus"]["syllabus_title"] == "Old Sync Title"
@@ -902,7 +902,7 @@ def test_syllabus_delete_db_failure_restores_folder_and_bindings(
     assert db.get_syllabus(syl["id"]) is not None
     assert sdir.is_dir()
     assert (sdir / "raw.md").read_text(encoding="utf-8") == "keep me"
-    assert not (data_root / "syllabi" / "ARCHIVED").exists()
+    assert not (data_root / "workspaces" / "syllabus" / "ARCHIVED").exists()
     assert db.get_workspace(ws["id"])["meta"]["syllabus_id"] == syl["id"]
     local = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
     assert local["syllabus_id"] == syl["id"]
@@ -959,7 +959,7 @@ def test_syllabus_delete_unbind_failure_restores_bindings(
     assert local["syllabus_title"] == "Unbind Fail"
     state = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
     assert state["syllabus"]["syllabus_id"] == syl["id"]
-    assert not (db.get_data_root() / "syllabi" / "ARCHIVED").exists()
+    assert not (db.get_data_root() / "workspaces" / "syllabus" / "ARCHIVED").exists()
 
 
 def test_http_syllabus_delete_missing_directory_does_not_archive() -> None:
@@ -967,7 +967,7 @@ def test_http_syllabus_delete_missing_directory_does_not_archive() -> None:
     syl = db.create_syllabus("Missing Folder", "AL-Mathematics")
     data_root = db.get_data_root()
     assert find_syllabus_dir(syl["id"], db) is None
-    assert not any((data_root / "syllabi").iterdir())
+    assert not any((data_root / "workspaces" / "syllabus").iterdir())
 
     async def _run() -> None:
         app = create_app()
@@ -976,7 +976,7 @@ def test_http_syllabus_delete_missing_directory_does_not_archive() -> None:
             assert r.status_code == 200
             assert r.json() == {"deleted": True, "archived_to": ""}
             assert db.get_syllabus(syl["id"]) is None
-            assert not (data_root / "syllabi" / "ARCHIVED").exists()
-            assert not any((data_root / "syllabi").iterdir())
+            assert not (data_root / "workspaces" / "syllabus" / "ARCHIVED").exists()
+            assert not any((data_root / "workspaces" / "syllabus").iterdir())
 
     asyncio.run(_run())
