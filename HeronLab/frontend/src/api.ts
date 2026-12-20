@@ -528,6 +528,23 @@ export interface ModuleItemsResponse {
   archived: ModuleArchivedItem[];
 }
 
+export interface QuizDeckSummary {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  question_type: string;
+  source_type: string;
+  source_ref: string;
+  version: number;
+  workspace_path: string;
+  tags: string[];
+  status: string;
+  item_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export type RestoreConflictReason =
   | "slug_exists"
   | "title_exists"
@@ -690,6 +707,30 @@ export const api = {
   listModuleItems: (moduleId: string) =>
     req<ModuleItemsResponse>(
       `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/items`
+    ),
+  archiveModuleItem: (moduleId: string, itemId: string) =>
+    req<{ deleted: boolean; id: string; archived_to: string }>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/items/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" }
+    ),
+
+  // Memory Quiz
+  listQuizDecks: () => req<QuizDeckSummary[]>("/api/modules/quiz/decks"),
+  createQuizDeck: (body: {
+    title: string;
+    description?: string;
+    question_type?: string;
+    tags?: string[];
+  }) =>
+    req<QuizDeckSummary>("/api/modules/quiz/decks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteQuizDeck: (deckId: string) =>
+    req<{ deleted: boolean; id: string; archived_to: string }>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}`,
+      { method: "DELETE" }
     ),
   checkArchiveRestore: (
     moduleId: string,

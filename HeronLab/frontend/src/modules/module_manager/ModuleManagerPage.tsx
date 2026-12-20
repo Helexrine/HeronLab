@@ -186,13 +186,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     setPageMsg("");
     setPageErr("");
     try {
-      if (selectedModule.id === "textbook") {
-        await api.deleteWorkspace(target.id);
-      } else if (selectedModule.id === "syllabus") {
-        await api.deleteSyllabus(target.id);
-      } else {
-        throw new Error(`Archive action not supported for module '${selectedModule.id}'`);
-      }
+      await api.archiveModuleItem(selectedModule.id, target.id);
       setPageMsg(`${t("modules.active.archivedSuccess")} ${target.title}`);
       await Promise.all([loadModuleItems(selectedModule.id), loadModules()]);
     } catch (err: unknown) {

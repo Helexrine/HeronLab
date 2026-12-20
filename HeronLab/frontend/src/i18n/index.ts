@@ -11,6 +11,7 @@ const zh = {
   "nav.switchToLeft": "切换为左标签页",
   "tab.syllabus": "考纲拆解",
   "tab.textbook": "教材解构",
+  "tab.quiz": "记忆测验",
   "tab.sessions": "会话管理",
   "tab.modules": "模块管理",
   "nav.expandAllTabs": "展开全部功能名称",
@@ -659,6 +660,19 @@ const zh = {
   "modules.purge.confirmMsgWithSessions": "将永久删除该归档目录及其全部关联对话会话，操作不可撤销。",
   "modules.purge.confirmMsgKeepSessions": "将永久删除该归档目录（关联对话会话将予以保留），操作不可撤销。",
   "modules.purge.confirmDetailSessions": "删除会话数：",
+
+  // Memory Quiz
+  "quiz.title": "记忆测验",
+  "quiz.create.titleLabel": "卡组名称",
+  "quiz.create.titlePlaceholder": "输入新卡组名称...",
+  "quiz.create.descLabel": "简介",
+  "quiz.create.descPlaceholder": "可选简介",
+  "quiz.create.submit": "新建卡组",
+  "quiz.empty": "暂无卡组，可先新建一个卡组。",
+  "quiz.itemsUnit": "题",
+  "quiz.archiveBtn": "归档",
+  "quiz.archiveConfirmTitle": "归档卡组",
+  "quiz.archiveConfirmMsg": "确定将以下卡组移入归档目录？可在模块管理页恢复：",
 } as const;
 
 export type TranslationKey = keyof typeof zh;
@@ -673,6 +687,7 @@ const en: Record<TranslationKey, string> = {
   "nav.switchToLeft": "Switch to Left Tabs",
   "tab.syllabus": "Syllabus Deconstruction",
   "tab.textbook": "Textbook Deconstruction",
+  "tab.quiz": "Memory Quiz",
   "tab.sessions": "Sessions",
   "tab.modules": "Modules",
   "nav.expandAllTabs": "Expand all tab labels",
@@ -1321,6 +1336,19 @@ const en: Record<TranslationKey, string> = {
   "modules.purge.confirmMsgWithSessions": "The archive directory and all linked chat sessions will be permanently deleted. This cannot be undone.",
   "modules.purge.confirmMsgKeepSessions": "The archive directory will be permanently deleted (linked chat sessions will be preserved). This cannot be undone.",
   "modules.purge.confirmDetailSessions": "Sessions to delete:",
+
+  // Memory Quiz
+  "quiz.title": "Memory Quiz",
+  "quiz.create.titleLabel": "Deck Title",
+  "quiz.create.titlePlaceholder": "Enter deck title...",
+  "quiz.create.descLabel": "Description",
+  "quiz.create.descPlaceholder": "Optional description",
+  "quiz.create.submit": "New Deck",
+  "quiz.empty": "No decks yet. Create one to get started.",
+  "quiz.itemsUnit": "items",
+  "quiz.archiveBtn": "Archive",
+  "quiz.archiveConfirmTitle": "Archive Deck",
+  "quiz.archiveConfirmMsg": "Move this deck to archive? You can restore it from Module Manager:",
 };
 
 const DICTS: Record<AppLanguage, Record<TranslationKey, string>> = { zh, en };

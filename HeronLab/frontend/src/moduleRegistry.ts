@@ -5,6 +5,7 @@ import type {
 } from "./components/framework/types";
 import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
+import { QuizToolPage } from "./modules/quiz/QuizToolPage";
 import { SessionManagerPage } from "./modules/sessions/SessionManagerPage";
 import { SyllabusSettingsPanel } from "./modules/syllabus/SyllabusSettingsPanel";
 import { SyllabusToolPage } from "./modules/syllabus/SyllabusToolPage";
@@ -14,7 +15,7 @@ import type { AppSettings } from "./settings/appSettings";
 
 export type HeronModuleRole = "framework" | "source" | "target" | "tool";
 
-export type HeronTabIcon = "syllabus" | "textbook" | "sessions" | "modules";
+export type HeronTabIcon = "syllabus" | "textbook" | "quiz" | "sessions" | "modules";
 
 export interface HeronModuleProps {
   settings: AppSettings;
@@ -68,6 +69,16 @@ export const HERON_TABS: HeronTabModule[] = [
     togglable: true,
     component: TextbookToolPage,
     settingsComponent: TextbookSettingsPanel,
+  },
+  {
+    id: "quiz",
+    labelKey: "tab.quiz",
+    icon: "quiz",
+    role: "tool",
+    usesDirectorySidebar: false,
+    usesAgentDock: true,
+    togglable: true,
+    component: QuizToolPage,
   },
   {
     id: "sessions",
