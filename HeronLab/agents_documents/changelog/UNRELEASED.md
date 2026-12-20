@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-12-20
 
 ### Added
+- 落地 Memory Quiz 统一入库闸门、私有小卡与受控领域 MCP（M3-2）：冻结 `backend/modules/quiz/schema.py`（`QuizImportPayload` v1 与防路径穿越校验），实现 `cards.py`（UUID 主键、多义消歧、结构化字段与 JSON/Markdown 导入导出）、`ingestion.py` 与 `drafts.py`（`create_new|new_version|reject` 冲突保护禁止静默覆盖、SQLite+磁盘双回滚、跨 Deck 同词自动共用 `card_id`、草案 CRUD 与 `quiz_import_audits` 审计），以及 `mcp_service.py` / `mcp_router.py`（`/api/mcp/quiz`）与 `scripts/heron_quiz_mcp_stdio.py`（直连 SQLite WAL 的零依赖 JSON-RPC 2.0 stdio 服务）。
 - 落地 Memory Quiz 底座契约（M3-1）：`db.py` 幂等新增 8 张表（`quiz_decks`/`quiz_items`/`quiz_cards`/`quiz_card_aliases`/`quiz_attempts`/`review_cards`/`quiz_drafts`/`quiz_import_audits`），`config.py` 初始化 `workspaces/quiz/` 与 `assets/quiz/`，实现 `backend/modules/quiz/{storage,repository,router}.py`（Deck 创建即写 `deck.json`、只读探测、归档回滚与 4 选 1 恢复）、前端 `quiz` 模块注册与 `QuizToolPage.tsx` 占位页，并扩展 `test_data_contract_invariants.py` 与新增 `test_quiz_foundation.py`。
 - 新增教材工作区安全改名接口 `PUT /api/modules/textbook/workspaces/{workspace_id}`（归一化标题唯一性校验 409、同步重命名目录与 `state.json`，异常完整回滚）及前端通用 `RenameModal`（考纲与教材顶部主标题旁统一重命名入口），并在考纲顶部「⋯ 更多」菜单新增「查看解析日志」集中弹窗。
 - 落地考纲考点引用查询与安全删除/合并迁移 API（M1-5）：新增 `GET /api/modules/syllabus/{id}/points/{point_id}/references`（纯只读不建目录）与 `DELETE /api/modules/syllabus/{id}/points/{point_id}`（支持 `unbind` 解绑删除与 `migrate` 跨已绑定教材去重合并迁移，同步刷新 `mapping.json`、`syllabus_kp_links`、`parsed/syllabus.json`、`syllabus.json` v2 与 `Syllabus_Points.md`，中途异常完整回滚，保留 legacy 兼容路由）。
@@ -15,6 +16,7 @@
 - 教材页顶部新增红色“删除”按钮与二次确认，删除即将工作区目录归档到 `workspaces/textbook/ARCHIVED/<名称>_<时间戳>` 并从列表移除（保留绑定考纲与 Agent 会话）。
 
 ### Changed
+- 扩展 `backend/core/agent_tools.py` 与 `backend/core/agent_harness.py`（M3-2）：支持按 `module_type == "quiz"` 向侧边栏 AgentDock 注入 3 个白名单 Memory Quiz 工具并补齐 `get_workspace_summary` 的 Deck 元数据读取。
 - 泛化模块管理与恢复引擎（M3-1）：在 `backend/core/module_registry.py` 引入 `ModuleRestoreHandler` 抽象并彻底消除 `backend/routers/module_manager.py` 的 `textbook`/`syllabus` 硬编码，新增通用归档端点 `DELETE /api/modules-manager/modules/{module_id}/items/{item_id}`，同步泛化前端 `ModuleManagerPage.tsx` 与 `RestoreConflictModal.tsx`。
 - 重构考纲前端 `SyllabusToolPage` 并拆分子组件（M1-5）：解析就绪后默认全宽浏览态（隐藏 Step 1~3，顶部仅在任务运行/失败时显示紧凑状态条），顶部降噪为「刷新 + 维护开关 + ⋯更多菜单」；新增选修路线切换/管理弹窗与非阻断校验提示条、按 Part 分组跨书覆盖率；维护态保留原 `SnapBoard` 布局 ID 并升级 `step2`（Stage 1 Part 草案编辑表与锚定 `pdf_page` 只读单页预览弹窗）、`step3`（单 Part 局部重跑与 `extract_warnings` 告警）及考点编辑表删除迁移弹窗。
 - 前端 `api.ts` 考纲库接口统一切换至扁平化 `/api/modules/syllabus*` 前缀，后端保留 `/api/modules/textbook/syllabi*` 兼容路由与 `backend/modules/textbook/{syllabus_library,syllabus_parser}.py` 薄 re-export shim，同步清理废弃组件 `SyllabusLibraryModal.tsx`（M1-3）。
