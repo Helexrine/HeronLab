@@ -1,0 +1,733 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  api,
+  type ArchiveRestoreCheckResult,
+  type ArchiveRestoreRequest,
+  type ManagedModuleSummary,
+  type ModuleActiveItem,
+  type ModuleArchivedItem,
+  type ModuleRole,
+} from "../../api";
+import { ConfirmModal } from "../../components/ConfirmModal";
+import { useI18n, type TranslationKey } from "../../i18n";
+import { HERON_TABS, type HeronModuleProps } from "../../moduleRegistry";
+import { ArchivePurgeModal } from "./ArchivePurgeModal";
+import { RestoreConflictModal } from "./RestoreConflictModal";
+import "./moduleManager.css";
+
+type DetailTab = "active" | "archived" | "settings";
+
+const ROLE_LABEL_KEYS: Record<ModuleRole, TranslationKey> = {
+  framework: "modules.role.framework",
+  source: "modules.role.source",
+  target: "modules.role.target",
+  tool: "modules.role.tool",
+};
+
+function formatDateTime(raw: string): string {
+  if (!raw) return "-";
+  return raw.replace("T", " ").slice(0, 19);
+}
+
+export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
+  settings,
+  onUpdateSettings,
+  onNavigateTab,
+  reloadToken,
+}) => {
+  const { t } = useI18n();
+  const [modules, setModules] = useState<ManagedModuleSummary[]>([]);
+  const [loadingModules, setLoadingModules] = useState(false);
+  const [pageMsg, setPageMsg] = useState("");
+  const [pageErr, setPageErr] = useState("");
+
+  const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<DetailTab>("active");
+
+  const [activeItems, setActiveItems] = useState<ModuleActiveItem[]>([]);
+  const [archivedItems, setArchivedItems] = useState<ModuleArchivedItem[]>([]);
+  const [loadingItems, setLoadingItems] = useState(false);
+
+  // Archive active item confirm
+  const [archiveTarget, setArchiveTarget] = useState<ModuleActiveItem | null>(null);
+
+  // Restore conflict state
+  const [restoreCheckingName, setRestoreCheckingName] = useState<string | null>(null);
+  const [conflictTarget, setConflictTarget] = useState<ModuleArchivedItem | null>(null);
+  const [conflictCheck, setConflictCheck] = useState<ArchiveRestoreCheckResult | null>(null);
+  const [restoreSubmitting, setRestoreSubmitting] = useState(false);
+  const [restoreError, setRestoreError] = useState("");
+
+  // Purge archived item state
+  const [purgeTarget, setPurgeTarget] = useState<ModuleArchivedItem | null>(null);
+
+  const registryById = useMemo(
+    () => new Map(HERON_TABS.map((tab) => [tab.id, tab])),
+    []
+  );
+
+  const hiddenSet = useMemo(
+    () => new Set(settings.hiddenModules),
+    [settings.hiddenModules]
+  );
+
+  const loadModules = useCallback(async () => {
+    setLoadingModules(true);
+    setPageErr("");
+    try {
+      const list = await api.listManagedModules();
+      setModules(list);
+    } catch (err: unknown) {
+      setPageErr(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingModules(false);
+    }
+  }, []);
+
+  const loadModuleItems = useCallback(async (moduleId: string) => {
+    setLoadingItems(true);
+    setPageErr("");
+    try {
+      const data = await api.listModuleItems(moduleId);
+      setActiveItems(data.active || []);
+      setArchivedItems(data.archived || []);
+    } catch (err: unknown) {
+      setActiveItems([]);
+      setArchivedItems([]);
+      setPageErr(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingItems(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadModules();
+  }, [loadModules, reloadToken]);
+
+  const selectedModule = useMemo(
+    () => modules.find((m) => m.id === selectedModuleId) || null,
+    [modules, selectedModuleId]
+  );
+
+  const selectedRegistry = selectedModule
+    ? registryById.get(selectedModule.id)
+    : undefined;
+  const SelectedSettingsComponent = selectedRegistry?.settingsComponent;
+
+  useEffect(() => {
+    if (!selectedModule) return;
+    if (selectedModule.supports_workspaces) {
+      void loadModuleItems(selectedModule.id);
+    } else {
+      setActiveItems([]);
+      setArchivedItems([]);
+    }
+  }, [selectedModule, loadModuleItems, reloadToken]);
+
+  const getModuleTitle = useCallback(
+    (mod: ManagedModuleSummary) => {
+      const reg = registryById.get(mod.id);
+      if (reg) return t(reg.labelKey);
+      return mod.name || mod.id;
+    },
+    [registryById, t]
+  );
+
+  const isModuleTogglable = (mod: ManagedModuleSummary) =>
+    mod.role !== "framework" && mod.togglable;
+
+  const handleToggleVisibility = (mod: ManagedModuleSummary) => {
+    if (!isModuleTogglable(mod)) return;
+    const next = new Set(settings.hiddenModules);
+    if (next.has(mod.id)) {
+      next.delete(mod.id);
+    } else {
+      next.add(mod.id);
+    }
+    onUpdateSettings({ hiddenModules: Array.from(next) });
+  };
+
+  const handleOpenDetail = (mod: ManagedModuleSummary) => {
+    setPageMsg("");
+    setPageErr("");
+    setSelectedModuleId(mod.id);
+    const hasSettings = Boolean(registryById.get(mod.id)?.settingsComponent);
+    if (mod.supports_workspaces) {
+      setDetailTab("active");
+    } else if (hasSettings) {
+      setDetailTab("settings");
+    } else {
+      setDetailTab("active");
+    }
+  };
+
+  const handleRefresh = () => {
+    setPageMsg("");
+    void loadModules();
+    if (selectedModule && selectedModule.supports_workspaces) {
+      void loadModuleItems(selectedModule.id);
+    }
+  };
+
+  const handleQuickJumpOpen = (item: ModuleActiveItem) => {
+    if (!selectedModule) return;
+    if (isModuleTogglable(selectedModule) && hiddenSet.has(selectedModule.id)) {
+      onUpdateSettings({
+        hiddenModules: settings.hiddenModules.filter((id) => id !== selectedModule.id),
+      });
+    }
+    onNavigateTab?.(selectedModule.id, item.id);
+  };
+
+  const handleConfirmArchive = async () => {
+    if (!selectedModule || !archiveTarget) return;
+    const target = archiveTarget;
+    setArchiveTarget(null);
+    setPageMsg("");
+    setPageErr("");
+    try {
+      if (selectedModule.id === "textbook") {
+        await api.deleteWorkspace(target.id);
+      } else if (selectedModule.id === "syllabus") {
+        await api.deleteSyllabus(target.id);
+      } else {
+        throw new Error(`Archive action not supported for module '${selectedModule.id}'`);
+      }
+      setPageMsg(`${t("modules.active.archivedSuccess")} ${target.title}`);
+      await Promise.all([loadModuleItems(selectedModule.id), loadModules()]);
+    } catch (err: unknown) {
+      setPageErr(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRestoreClick = async (item: ModuleArchivedItem) => {
+    if (!selectedModule) return;
+    setRestoreCheckingName(item.archive_name);
+    setRestoreError("");
+    setPageMsg("");
+    setPageErr("");
+    try {
+      const check = await api.checkArchiveRestore(
+        selectedModule.id,
+        item.archive_name
+      );
+      if (check.has_conflict || !check.can_restore_directly) {
+        setConflictTarget(item);
+        setConflictCheck(check);
+      } else {
+        const res = await api.restoreArchive(
+          selectedModule.id,
+          item.archive_name,
+          { strategy: "direct" }
+        );
+        const parts = [`${t("modules.archived.restoredSuccess")} ${res.restored_item.title}`];
+        if (res.preserved_original_id) {
+          parts.push(t("modules.archived.restoredPreservedId"));
+        }
+        setPageMsg(parts.join(" "));
+        await Promise.all([loadModuleItems(selectedModule.id), loadModules()]);
+      }
+    } catch (err: unknown) {
+      setPageErr(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRestoreCheckingName(null);
+    }
+  };
+
+  const handleResolveConflict = async (request: ArchiveRestoreRequest) => {
+    if (!selectedModule || !conflictTarget) return;
+    setRestoreSubmitting(true);
+    setRestoreError("");
+    try {
+      const res = await api.restoreArchive(
+        selectedModule.id,
+        conflictTarget.archive_name,
+        request
+      );
+      const parts = [`${t("modules.archived.restoredSuccess")} ${res.restored_item.title}`];
+      if (res.preserved_original_id) {
+        parts.push(t("modules.archived.restoredPreservedId"));
+      }
+      if (res.displaced_archive_name) {
+        parts.push(`${t("modules.archived.restoredDisplaced")} ${res.displaced_archive_name}`);
+      }
+      setConflictTarget(null);
+      setConflictCheck(null);
+      setPageMsg(parts.join(" "));
+      await Promise.all([loadModuleItems(selectedModule.id), loadModules()]);
+    } catch (err: unknown) {
+      setRestoreError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRestoreSubmitting(false);
+    }
+  };
+
+  const handlePurged = async (archiveName: string, deletedSessionsCount: number) => {
+    setPurgeTarget(null);
+    const parts = [`${t("modules.archived.purgedSuccess")} ${archiveName}`];
+    if (deletedSessionsCount > 0) {
+      parts.push(`${t("modules.archived.purgedSessions")} ${deletedSessionsCount}`);
+    }
+    setPageMsg(parts.join(" · "));
+    if (selectedModule) {
+      await Promise.all([loadModuleItems(selectedModule.id), loadModules()]);
+    }
+  };
+
+  const businessModules = useMemo(
+    () => modules.filter((m) => m.role !== "framework"),
+    [modules]
+  );
+  const frameworkModules = useMemo(
+    () => modules.filter((m) => m.role === "framework"),
+    [modules]
+  );
+
+  const renderVisibilityControl = (mod: ManagedModuleSummary) => {
+    const togglable = isModuleTogglable(mod);
+    const isHidden = hiddenSet.has(mod.id);
+    const isVisible = !togglable || !isHidden;
+
+    return (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={isVisible}
+        aria-label={getModuleTitle(mod)}
+        disabled={!togglable}
+        className={`mm-switch${isVisible ? " is-on" : ""}${!togglable ? " is-locked" : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          handleToggleVisibility(mod);
+        }}
+      >
+        <span className="mm-switch-track" aria-hidden="true">
+          <span className="mm-switch-thumb" />
+        </span>
+        <span className="mm-switch-label">
+          {!togglable
+            ? t("modules.navLocked")
+            : isVisible
+              ? t("modules.navVisible")
+              : t("modules.navHidden")}
+        </span>
+      </button>
+    );
+  };
+
+  const renderModuleCard = (mod: ManagedModuleSummary) => {
+    const hasSettings = Boolean(registryById.get(mod.id)?.settingsComponent);
+    const caps: string[] = [];
+    if (mod.supports_workspaces) caps.push(t("modules.cap.workspaces"));
+    if (mod.supports_directory_sidebar) caps.push(t("modules.cap.directory"));
+    if (mod.supports_agent_dock) caps.push(t("modules.cap.agentDock"));
+    if (hasSettings || mod.has_module_settings) caps.push(t("modules.cap.settings"));
+
+    return (
+      <div
+        key={mod.id}
+        className="mm-module-card"
+        role="button"
+        tabIndex={0}
+        onClick={() => handleOpenDetail(mod)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            handleOpenDetail(mod);
+          }
+        }}
+      >
+        <div className="mm-module-card-top">
+          <div className="mm-module-title-group">
+            <h4 className="mm-module-name">{getModuleTitle(mod)}</h4>
+            <span className={`badge mm-role-badge mm-role--${mod.role}`}>
+              {t(ROLE_LABEL_KEYS[mod.role] || "modules.role.tool")}
+            </span>
+          </div>
+          {renderVisibilityControl(mod)}
+        </div>
+
+        <div className="mm-module-meta">
+          <span className="mm-mono-inline">{mod.api_prefix || mod.id}</span>
+          {mod.description && <span className="muted mm-ellipsis">{mod.description}</span>}
+        </div>
+
+        <div className="mm-module-card-bottom">
+          <div className="mm-module-stats">
+            {mod.supports_workspaces ? (
+              <>
+                <span className="mm-stat">
+                  <span className="muted">{t("modules.metric.active")}</span>
+                  <strong>{mod.active_count}</strong>
+                </span>
+                <span className="mm-stat">
+                  <span className="muted">{t("modules.metric.archived")}</span>
+                  <strong>{mod.archived_count}</strong>
+                </span>
+              </>
+            ) : (
+              <span className="muted mm-cap-inline">{caps.join(" · ")}</span>
+            )}
+          </div>
+          <span className="mm-open-link">{t("modules.openDetail")} →</span>
+        </div>
+      </div>
+    );
+  };
+
+  if (!selectedModule) {
+    return (
+      <div className="mm-page">
+        <div className="mm-header">
+          <div className="mm-header-left">
+            <h2 className="mm-title">{t("modules.title")}</h2>
+            <span className="badge">
+              {modules.length} {t("modules.summaryCount")}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={loadingModules}
+            onClick={handleRefresh}
+          >
+            {t("common.refresh")}
+          </button>
+        </div>
+
+        <div className="mm-scroll-body">
+          {pageErr && <div className="status-inline status-inline--error">{pageErr}</div>}
+          {pageMsg && <div className="status-inline status-inline--success">{pageMsg}</div>}
+
+          {loadingModules && modules.length === 0 ? (
+            <div className="muted mm-empty-box">{t("common.loading")}</div>
+          ) : modules.length === 0 ? (
+            <div className="muted mm-empty-box">{t("modules.empty")}</div>
+          ) : (
+            <>
+              <section className="mm-section">
+                <h3 className="mm-section-title">{t("modules.section.business")}</h3>
+                <div className="mm-card-grid">
+                  {businessModules.map(renderModuleCard)}
+                </div>
+              </section>
+
+              <section className="mm-section">
+                <h3 className="mm-section-title">{t("modules.section.framework")}</h3>
+                <div className="mm-card-grid">
+                  {frameworkModules.map(renderModuleCard)}
+                </div>
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const showWorkspaceTabs = selectedModule.supports_workspaces;
+  const showSettingsTab = Boolean(SelectedSettingsComponent);
+  const effectiveTab: DetailTab =
+    detailTab === "settings" && showSettingsTab
+      ? "settings"
+      : detailTab === "archived" && showWorkspaceTabs
+        ? "archived"
+        : showWorkspaceTabs
+          ? "active"
+          : showSettingsTab
+            ? "settings"
+            : "active";
+
+  const caps: string[] = [];
+  if (selectedModule.supports_workspaces) caps.push(t("modules.cap.workspaces"));
+  if (selectedModule.supports_directory_sidebar) caps.push(t("modules.cap.directory"));
+  if (selectedModule.supports_agent_dock) caps.push(t("modules.cap.agentDock"));
+  if (showSettingsTab || selectedModule.has_module_settings) {
+    caps.push(t("modules.cap.settings"));
+  }
+
+  return (
+    <div className="mm-page">
+      <div className="mm-header">
+        <div className="mm-header-left">
+          <button
+            type="button"
+            className="mm-back-btn"
+            onClick={() => {
+              setSelectedModuleId(null);
+              setPageMsg("");
+              setPageErr("");
+            }}
+          >
+            {t("modules.backOverview")}
+          </button>
+          <h2 className="mm-title">{getModuleTitle(selectedModule)}</h2>
+          <span className={`badge mm-role-badge mm-role--${selectedModule.role}`}>
+            {t(ROLE_LABEL_KEYS[selectedModule.role] || "modules.role.tool")}
+          </span>
+        </div>
+        <div className="mm-header-actions">
+          {renderVisibilityControl(selectedModule)}
+          <button type="button" onClick={handleRefresh}>
+            {t("common.refresh")}
+          </button>
+        </div>
+      </div>
+
+      {(showWorkspaceTabs || showSettingsTab) && (
+        <div className="mm-subtabs" role="tablist">
+          {showWorkspaceTabs && (
+            <>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === "active"}
+                className={`mm-subtab-btn${effectiveTab === "active" ? " active" : ""}`}
+                onClick={() => setDetailTab("active")}
+              >
+                {t("modules.tab.active")} ({activeItems.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === "archived"}
+                className={`mm-subtab-btn${effectiveTab === "archived" ? " active" : ""}`}
+                onClick={() => setDetailTab("archived")}
+              >
+                {t("modules.tab.archived")} ({archivedItems.length})
+              </button>
+            </>
+          )}
+          {showSettingsTab && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === "settings"}
+              className={`mm-subtab-btn${effectiveTab === "settings" ? " active" : ""}`}
+              onClick={() => setDetailTab("settings")}
+            >
+              {t("modules.tab.settings")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {(pageErr || pageMsg) && (
+        <div className="mm-notice-bar">
+          {pageErr && <div className="status-inline status-inline--error">{pageErr}</div>}
+          {pageMsg && <div className="status-inline status-inline--success">{pageMsg}</div>}
+        </div>
+      )}
+
+      <div className="mm-detail-body">
+        {!showWorkspaceTabs && !showSettingsTab ? (
+          <div className="mm-detail-scroll">
+            <div className="mm-meta-panel">
+              {selectedModule.description && (
+                <p className="muted" style={{ margin: 0 }}>
+                  {selectedModule.description}
+                </p>
+              )}
+              <div className="mm-kv-grid">
+                <div className="mm-kv-item">
+                  <span className="mm-kv-label">{t("modules.meta.id")}</span>
+                  <span className="mm-kv-value mm-mono-inline">{selectedModule.id}</span>
+                </div>
+                <div className="mm-kv-item">
+                  <span className="mm-kv-label">{t("modules.meta.apiPrefix")}</span>
+                  <span className="mm-kv-value mm-mono-inline">
+                    {selectedModule.api_prefix || "-"}
+                  </span>
+                </div>
+                <div className="mm-kv-item">
+                  <span className="mm-kv-label">{t("modules.meta.role")}</span>
+                  <span className="mm-kv-value">
+                    {t(ROLE_LABEL_KEYS[selectedModule.role] || "modules.role.tool")}
+                  </span>
+                </div>
+                <div className="mm-kv-item">
+                  <span className="mm-kv-label">{t("modules.meta.capabilities")}</span>
+                  <span className="mm-kv-value">{caps.join(" · ") || "-"}</span>
+                </div>
+              </div>
+              <div className="muted">{t("modules.meta.noWorkspaces")}</div>
+            </div>
+          </div>
+        ) : effectiveTab === "settings" && SelectedSettingsComponent ? (
+          <div className="mm-detail-scroll">
+            <SelectedSettingsComponent
+              settings={settings}
+              onUpdateSettings={onUpdateSettings}
+            />
+          </div>
+        ) : effectiveTab === "active" ? (
+          <div className="mm-detail-scroll">
+            {loadingItems ? (
+              <div className="muted mm-empty-box">{t("common.loading")}</div>
+            ) : activeItems.length === 0 ? (
+              <div className="muted mm-empty-box">{t("modules.active.empty")}</div>
+            ) : (
+              <table className="mm-table">
+                <thead>
+                  <tr>
+                    <th>{t("modules.col.title")}</th>
+                    <th style={{ width: 140 }}>{t("modules.col.subject")}</th>
+                    <th style={{ width: 100 }}>{t("modules.col.status")}</th>
+                    <th style={{ width: 72 }}>{t("modules.col.sessions")}</th>
+                    <th style={{ width: 160 }}>{t("modules.col.updatedAt")}</th>
+                    <th style={{ width: 160 }}>{t("modules.col.actions")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeItems.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <div className="mm-item-title-cell">
+                          <strong>{item.title || item.id}</strong>
+                          {item.slug && (
+                            <span className="mm-kv-sub mm-mono-inline">{item.slug}</span>
+                          )}
+                        </div>
+                      </td>
+                      <td>{item.subject || "-"}</td>
+                      <td>
+                        <span className={`badge ${item.status}`}>
+                          {item.status || "-"}
+                        </span>
+                      </td>
+                      <td>{item.session_count}</td>
+                      <td className="mm-mono-cell">
+                        {formatDateTime(item.updated_at)}
+                      </td>
+                      <td>
+                        <div className="mm-row-actions">
+                          <button
+                            type="button"
+                            className="primary"
+                            onClick={() => handleQuickJumpOpen(item)}
+                          >
+                            {t("modules.active.open")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setArchiveTarget(item)}
+                          >
+                            {t("modules.active.archive")}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ) : (
+          <div className="mm-detail-scroll">
+            {loadingItems ? (
+              <div className="muted mm-empty-box">{t("common.loading")}</div>
+            ) : archivedItems.length === 0 ? (
+              <div className="muted mm-empty-box">{t("modules.archived.empty")}</div>
+            ) : (
+              <table className="mm-table">
+                <thead>
+                  <tr>
+                    <th>{t("modules.col.title")}</th>
+                    <th style={{ width: 140 }}>{t("modules.col.subject")}</th>
+                    <th style={{ width: 72 }}>{t("modules.col.sessions")}</th>
+                    <th style={{ width: 160 }}>{t("modules.col.archivedAt")}</th>
+                    <th style={{ width: 196 }}>{t("modules.col.actions")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {archivedItems.map((item) => (
+                    <tr key={item.archive_name}>
+                      <td>
+                        <div className="mm-item-title-cell">
+                          <div className="mm-item-title-line">
+                            <strong>{item.title || item.archive_name}</strong>
+                            {!item.has_meta_file && (
+                              <span className="badge">
+                                {t("modules.archived.legacyBadge")}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className="mm-kv-sub path-ellipsis mm-mono-inline"
+                            title={item.archive_name}
+                          >
+                            {item.archive_name}
+                          </span>
+                        </div>
+                      </td>
+                      <td>{item.subject || "-"}</td>
+                      <td>{item.session_count}</td>
+                      <td className="mm-mono-cell">
+                        {formatDateTime(item.archived_at)}
+                      </td>
+                      <td>
+                        <div className="mm-row-actions">
+                          <button
+                            type="button"
+                            className="primary"
+                            disabled={restoreCheckingName === item.archive_name}
+                            onClick={() => void handleRestoreClick(item)}
+                          >
+                            {restoreCheckingName === item.archive_name
+                              ? t("common.loading")
+                              : t("modules.archived.restore")}
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => setPurgeTarget(item)}
+                          >
+                            {t("modules.archived.purge")}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </div>
+
+      <ConfirmModal
+        open={archiveTarget !== null}
+        title={t("modules.active.archiveConfirmTitle")}
+        message={t("modules.active.archiveConfirmMsg")}
+        detail={archiveTarget?.title || archiveTarget?.id}
+        confirmLabel={t("modules.active.archive")}
+        cancelLabel={t("common.cancel")}
+        danger={false}
+        onConfirm={() => void handleConfirmArchive()}
+        onCancel={() => setArchiveTarget(null)}
+      />
+
+      <RestoreConflictModal
+        open={conflictTarget !== null && conflictCheck !== null}
+        moduleId={selectedModule.id}
+        item={conflictTarget}
+        check={conflictCheck}
+        submitting={restoreSubmitting}
+        errorMsg={restoreError}
+        onResolve={(req) => void handleResolveConflict(req)}
+        onCancel={() => {
+          setConflictTarget(null);
+          setConflictCheck(null);
+          setRestoreError("");
+        }}
+      />
+
+      <ArchivePurgeModal
+        open={purgeTarget !== null}
+        moduleId={selectedModule.id}
+        item={purgeTarget}
+        onPurged={(name, count) => void handlePurged(name, count)}
+        onClose={() => setPurgeTarget(null)}
+      />
+    </div>
+  );
+};

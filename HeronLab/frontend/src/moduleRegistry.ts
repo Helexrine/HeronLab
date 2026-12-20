@@ -4,8 +4,11 @@ import type {
   DirectorySidebarRegistration,
 } from "./components/framework/types";
 import type { TranslationKey } from "./i18n";
+import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
 import { SessionManagerPage } from "./modules/sessions/SessionManagerPage";
+import { SyllabusSettingsPanel } from "./modules/syllabus/SyllabusSettingsPanel";
 import { SyllabusToolPage } from "./modules/syllabus/SyllabusToolPage";
+import { TextbookSettingsPanel } from "./modules/textbook/TextbookSettingsPanel";
 import { TextbookToolPage } from "./modules/textbook/TextbookToolPage";
 import type { AppSettings } from "./settings/appSettings";
 
@@ -16,10 +19,12 @@ export type HeronTabIcon = "syllabus" | "textbook" | "sessions" | "modules";
 export interface HeronModuleProps {
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onNavigateTab?: (tabId: string) => void;
+  onNavigateTab?: (tabId: string, workspaceId?: string) => void;
   registerDirectory?: (reg: DirectorySidebarRegistration | null) => void;
   onActiveWorkspaceChange?: (ref: ActiveWorkspaceRef | null) => void;
   reloadToken?: number;
+  initialWorkspaceId?: string;
+  onConsumeInitialWorkspace?: () => void;
 }
 
 export interface HeronModuleSettingsProps {
@@ -51,6 +56,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     component: SyllabusToolPage,
+    settingsComponent: SyllabusSettingsPanel,
   },
   {
     id: "textbook",
@@ -61,6 +67,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     component: TextbookToolPage,
+    settingsComponent: TextbookSettingsPanel,
   },
   {
     id: "sessions",
@@ -72,6 +79,17 @@ export const HERON_TABS: HeronTabModule[] = [
     togglable: false,
     workspaceContainerClass: "container--sessions",
     component: SessionManagerPage,
+  },
+  {
+    id: "modules",
+    labelKey: "tab.modules",
+    icon: "modules",
+    role: "framework",
+    usesDirectorySidebar: false,
+    usesAgentDock: false,
+    togglable: false,
+    workspaceContainerClass: "container--modules",
+    component: ModuleManagerPage,
   },
 ];
 
