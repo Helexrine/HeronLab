@@ -31,7 +31,7 @@
 
 > **归档侧车文件 `.heron_archive.json` 标准字段**：`module_type`、`original_id`、`title`、`slug`、`subject`、`archived_at`（以及模块附加字段如 `source_file`、`status`、`point_count`）。旧归档无此文件时由 `archive.py::read_archive_metadata` 降级推断。
 
-## 2. SQLite 核心表清单（`heron.db`，14 张表）
+## 2. SQLite 核心表清单（`heron.db`，17 张表）
 
 | 分类 | 表名 | 主键 / 关键关联 | 职责 |
 | --- | --- | --- | --- |
@@ -41,7 +41,10 @@
 | 教材工作区 | `workspaces` | `id`（`module_type`, `slug`, `workspace_path`, `syllabus_id`） | 业务工作区索引（目前承载 `textbook`） |
 | 教材产物 | `syllabus_points` / `knowledge_points` / `syllabus_kp_links` | `workspace_id` | 教材绑定的考纲物化点、知识点与映射关联 |
 | 教材产物 | `vault_documents` | `workspace_id` | Obsidian 发布记录 |
-| 考纲库 | `syllabi` | `id`（`title`, `subject`, `source_file`, `status`, `point_count`） | 全局共享考纲库（多本教材可绑定同一考纲） |
+| 考纲库 | `syllabi` | `id`（`title`, `subject`, `source_file`, `status`, `point_count`, `exam_board`, `spec_code`, `spec_version`, `route_rules_json`, `schema_version`） | 全局共享考纲库（多本教材可绑定同一考纲） |
+| 考纲三层模型 | `syllabus_parts` | `id`（`syllabus_id`, `part_code`, `paper_codes_json`, `requirement`, `option_group`, `requires_part_ids_json`, `page_ranges_json`, `extract_status`） | 考纲单元/试卷/选修组（支持多段不连续 `pdf_page` 与 `content`/`glossary`/`reference` 角色） |
+| 考纲三层模型 | `syllabus_library_points` | `point_id`（`syllabus_id`, `part_id`, `UNIQUE(part_id, code)`） | 全局不可变考纲考点权威表（单 Part 内隔离编号命名空间） |
+| 考纲三层模型 | `syllabus_routes` | `id`（`syllabus_id`, `name`, `part_ids_json`, `is_active`） | 用户个人选修路线配置与激活态（动态驱动覆盖率与物化） |
 | 通用壳层 | `folders` | `id`（`module_type`, `parent_id`, `sort_order`） | 左侧目录栏虚拟文件夹 |
 | Agent 会话 | `chat_sessions` / `chat_messages` | `chat_sessions(module_type, workspace_id)` | 跨工作区会话与消息（含 `usage_json`） |
 | 预留 | `question_items` | `id` | 真题模块预留表 |

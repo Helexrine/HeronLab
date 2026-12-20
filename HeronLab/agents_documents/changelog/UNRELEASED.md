@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-12-20
 
 ### Added
+- 落地考纲三层数据模型与两段式逐 Part 解析引擎（M1-4）：SQLite 幂等新增 `syllabus_parts`、`syllabus_library_points`（全局不可变 `point_id` + `UNIQUE(part_id, code)`）、`syllabus_routes` 及 `syllabi` 扩展列并同步 `syllabus.json` v2；实现锚定 `pdf_page` 的 Stage 1 混合 Part 识别、Stage 2 确定性表格纠错预处理器（去错位子表头 / 恢复 `rowspan` 左移 / 合并无编号续行）、Topic 边界分块、单 Part 内去重、PUA/裸 LaTeX 修复、单 Part 局部重跑、非阻断式选修路线校验、按激活路线覆盖率与 M1 兼容物化（多 Part `<part_code>:<code>` + 透传 `point_id`），通过 Edexcel 9FM0 离线回归测试。
 - 物理独立考纲后端模块 `backend/modules/syllabus/{library,parser,schemas,settings,router}.py`，暴露扁平化 `/api/modules/syllabus*` 路由与独立设置存储 `tool_settings['syllabus']`（首读为空平滑回退 `textbook` 默认值），并在前端实装可编辑 `SyllabusSettingsPanel` 与 `SyllabusToolPage` 默认配置读取（M1-3）。
 - 新增数据目录与数据库格式单源契约文档 `agents_documents/DATA_SCHEMA.md`（挂载至 `AGENTS.md` / `README.md` / `MAINTENANCE.md`）与跨模块自动化巡检测试 `tests/test_data_contract_invariants.py`，防回归校验只读接口不建目录、半成品工作区/考纲删除必归档及可恢复性。
 - 新增框架级「模块管理」页（`modules` / `ModuleManagerPage.tsx`），支持业务模块导航显隐开关、活跃工作区跳转与归档、归档 4 选 1 恢复冲突弹窗、彻底删除前关联 `chat_sessions` 预览（默认不勾选级联删除）与红色二次确认，以及详情页内嵌渲染模块自注册设置面板（抽离共享 `TextbookSettingsPanel` 并预留 `SyllabusSettingsPanel`）（M1-2）。
