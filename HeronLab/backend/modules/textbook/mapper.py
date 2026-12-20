@@ -12,7 +12,7 @@ from backend.core.llm_client import LLMClient
 from backend.core.vault_publisher import publish_workspace_output
 from backend.modules.textbook.book_ingestor import load_toc
 from backend.modules.textbook.state import load_state, save_state
-from backend.modules.textbook.syllabus_parser import load_syllabus
+from backend.modules.syllabus.parser import load_syllabus
 
 COARSE_MAPPING_PROMPT = """You are a curriculum alignment specialist.
 Map each Syllabus Point to the matching Textbook Chapters/Sections based on the textbook Table of Contents.

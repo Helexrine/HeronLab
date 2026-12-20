@@ -22,7 +22,7 @@ from backend.core.archive import ARCHIVE_META_FILENAME
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.module_registry import list_workspace_modules, resolve_module_workspace_dir
 from backend.main import create_app
-from backend.modules.textbook.syllabus_library import (
+from backend.modules.syllabus.library import (
     find_syllabus_dir,
     migrate_legacy_syllabi_dir,
     syllabus_dir,

@@ -21,9 +21,9 @@ from backend.core.jobs import JobRecord
 from backend.core.mineru_manager import MineruProcessManager
 from backend.core.ocr_providers import run_custom_http_ocr, run_local_cli_ocr, run_ocr_with_profile
 from backend.main import create_app
-from backend.modules.textbook import syllabus_library as syllabus_library_mod
+from backend.modules.syllabus import library as syllabus_library_mod
 from backend.modules.textbook.mapper import save_mapping
-from backend.modules.textbook.syllabus_library import (
+from backend.modules.syllabus.library import (
     bind_workspace,
     compute_cross_book_coverage,
     delete_library_syllabus,
@@ -337,8 +337,8 @@ def test_http_api_ocr_pool_and_syllabus_library() -> None:
 
 
 def test_three_step_syllabus_pipeline_slice_clean_and_readable_md(tmp_path: Path) -> None:
-    from backend.modules.textbook.syllabus_library import load_syllabus_artifacts, load_syllabus_markdown, syllabus_dir
-    from backend.modules.textbook.syllabus_parser import clean_and_extract_syllabus, slice_syllabus_sections
+    from backend.modules.syllabus.library import load_syllabus_artifacts, load_syllabus_markdown, syllabus_dir
+    from backend.modules.syllabus.parser import clean_and_extract_syllabus, slice_syllabus_sections
 
     db = _fresh_db("syllabus_3step")
     syl = db.create_syllabus("Edexcel 9MA0", "AL-Mathematics")
@@ -397,7 +397,7 @@ def test_three_step_syllabus_pipeline_slice_clean_and_readable_md(tmp_path: Path
 
 def test_mineru_4x_middle_json_and_fallback_and_recovery() -> None:
     from backend.core.ocr_providers import load_ocr_output_dir, render_middle_json_to_markdown
-    from backend.modules.textbook.syllabus_library import load_syllabus_artifacts, load_syllabus_markdown, syllabus_dir
+    from backend.modules.syllabus.library import load_syllabus_artifacts, load_syllabus_markdown, syllabus_dir
 
     # 1. MinerU 4.1.7 middle_json.json (pages + doc_title/paragraph_title/table/equation)
     middle_4x = {
