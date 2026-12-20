@@ -1078,6 +1078,8 @@ def test_archive_path_traversal_and_missing_archive_rejection() -> None:
         "../outside",
         "..\\outside",
         str(outside),
+        "C:foo",
+        "foo:bar",
         "x\x00y",
     ):
         try:
@@ -1133,5 +1135,474 @@ def test_archive_path_traversal_and_missing_archive_rejection() -> None:
                 "/api/modules-manager/modules/textbook/archives/nope_20250101-000000"
             )
             assert r_missing_del.status_code == 404
+
+    asyncio.run(_run_api())
+
+
+def test_check_restore_payload_and_auto_suffix_increment() -> None:
+    db = _fresh_db("mm_check_payload")
+
+    async def _run_api() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
+            ws = (
+                await c.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Calc", "subject": "Math"},
+                )
+            ).json()
+            arch_name = Path(
+                (await c.delete(f"/api/modules/textbook/workspaces/{ws['id']}")).json()[
+                    "archived_to"
+                ]
+            ).name
+
+            # Occupy both base title and first auto-suffix candidate
+            await c.post(
+                "/api/modules/textbook/workspaces",
+                json={"title": "Calc", "subject": "Math"},
+            )
+            await c.post(
+                "/api/modules/textbook/workspaces",
+                json={"title": "Calc (Restored)", "subject": "Math"},
+            )
+
+            chk_conflict = (
+                await c.post(
+                    f"/api/modules-manager/modules/textbook/archives/{arch_name}/check-restore",
+                    json={"new_title": "Calc"},
+                )
+            ).json()
+            assert chk_conflict["has_conflict"] is True
+            assert chk_conflict["can_restore_directly"] is False
+            assert chk_conflict["conflict_reason"] == "slug_exists"
+            assert chk_conflict["suggested_title"] == "Calc (Restored 2)"
+            assert chk_conflict["suggested_slug"] == "calc-restored-2"
+
+            chk_ok = (
+                await c.post(
+                    f"/api/modules-manager/modules/textbook/archives/{arch_name}/check-restore",
+                    json={"new_title": "Calc Fresh", "new_slug": "calc-fresh"},
+                )
+            ).json()
+            assert chk_ok["has_conflict"] is False
+            assert chk_ok["can_restore_directly"] is True
+
+            restored = (
+                await c.post(
+                    f"/api/modules-manager/modules/textbook/archives/{arch_name}/restore",
+                    json={"strategy": "auto_suffix"},
+                )
+            ).json()
+            assert restored["restored_item"]["title"] == "Calc (Restored 2)"
+            assert restored["restored_item"]["slug"] == "calc-restored-2"
+            assert restored["preserved_original_id"] is True
+
+    asyncio.run(_run_api())
+
+
+def test_textbook_overwrite_db_failure_restores_state_bytes_and_child_tables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = _fresh_db("mm_tb_overwrite_db_fail")
+    data_root = db.get_data_root()
+
+    async def _run_api() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
+            ws_old = (
+                await c.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Vector", "subject": "Physics"},
+                )
+            ).json()
+            old_state_bytes = (Path(ws_old["workspace_path"]) / "state.json").read_bytes()
+            arch_path = Path(
+                (
+                    await c.delete(f"/api/modules/textbook/workspaces/{ws_old['id']}")
+                ).json()["archived_to"]
+            )
+            arch_name = arch_path.name
+
+            ws_active = (
+                await c.post(
+                    "/api/modules/textbook/workspaces",
+                    json={"title": "Vector", "subject": "Physics"},
+                )
+            ).json()
+            aid = ws_active["id"]
+            db.replace_syllabus_points(
+                aid, "syl-v", "Physics", [{"code": "1.1", "title": "Dot Product"}]
+            )
+            db.replace_chapter_kps(
+                aid, "1", [{"id": "kp-v1", "title": "Inner Product", "pages": [1]}]
+            )
+            db.replace_syllabus_links(
+                aid,
+                [
+                    {
+                        "syllabus_point_id": f"sp-{aid}-1.1",
+                        "kp_id": "kp-v1",
+                        "chapter_no": "1",
+                        "match_level": "full",
+                        "note": "exact",
+                    }
+                ],
+            )
+            db.upsert_vault_document(
+                "doc-v1", aid, "textbook", "Physics", "Physics/vector.md", "hash-1"
+            )
+
+            orig_create = db.create_workspace
+
+            def _fail_create(*args: Any, **kwargs: Any) -> Any:
+                raise RuntimeError("simulated db insert failure")
+
+            monkeypatch.setattr(db, "create_workspace", _fail_create)
+
+            r = await c.post(
+                f"/api/modules-manager/modules/textbook/archives/{arch_name}/restore",
+                json={"strategy": "archive_and_overwrite"},
+            )
+            assert r.status_code == 500
+            monkeypatch.setattr(db, "create_workspace", orig_create)
+
+            # state.json bytes from the archived workspace were NOT left mutated
+            assert arch_path.is_dir()
+            assert (arch_path / "state.json").read_bytes() == old_state_bytes
+            assert (arch_path / ARCHIVE_META_FILENAME).is_file()
+
+            # Displaced active workspace and all 4 child tables are intact
+            assert db.get_workspace(aid) is not None
+            assert db.get_workspace(ws_old["id"]) is None
+            with db.connect() as conn:
+                assert (
+                    conn.execute(
+                        "SELECT COUNT(*) FROM syllabus_points WHERE workspace_id = ?", (aid,)
+                    ).fetchone()[0]
+                    == 1
+                )
+                assert (
+                    conn.execute(
+                        "SELECT COUNT(*) FROM knowledge_points WHERE workspace_id = ?", (aid,)
+                    ).fetchone()[0]
+                    == 1
+                )
+                assert (
+                    conn.execute(
+                        "SELECT COUNT(*) FROM syllabus_kp_links WHERE workspace_id = ?", (aid,)
+                    ).fetchone()[0]
+                    == 1
+                )
+                assert (
+                    conn.execute(
+                        "SELECT COUNT(*) FROM vault_documents WHERE workspace_id = ?", (aid,)
+                    ).fetchone()[0]
+                    == 1
+                )
+            assert [
+                p.name for p in (data_root / "workspaces" / "textbook" / "ARCHIVED").iterdir()
+            ] == [arch_name]
+
+    asyncio.run(_run_api())
+
+
+def test_syllabus_rename_overwrite_and_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = _fresh_db("mm_syl_overwrite_rollback")
+    data_root = db.get_data_root()
+
+    async def _run_api() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
+            syl_old = db.create_syllabus("Chem Syl", "Chemistry")
+            save_library_syllabus(
+                syl_old["id"],
+                "Chem Syl",
+                "Chemistry",
+                [{"code": "1", "title": "Atoms"}, {"code": "2", "title": "Bonds"}],
+                "chem-old.pdf",
+                "done",
+                db,
+            )
+            old_sess = db.create_chat_session("syllabus", syl_old["id"], "Old Chem Chat")
+            db.add_chat_message(old_sess["id"], "user", "old chem q")
+            arch_path = Path(
+                (
+                    await c.delete(f"/api/modules/textbook/syllabi/{syl_old['id']}")
+                ).json()["archived_to"]
+            )
+            arch_name = arch_path.name
+
+            syl_active = db.create_syllabus("Chem Syl", "Chemistry")
+            save_library_syllabus(
+                syl_active["id"],
+                "Chem Syl",
+                "Chemistry",
+                [{"code": "1", "title": "Active Atoms"}],
+                "chem-active.pdf",
+                "done",
+                db,
+            )
+            active_dir = syllabus_dir(syl_active["id"], db)
+            (active_dir / "marker.txt").write_text("active chem", encoding="utf-8")
+            active_sess = db.create_chat_session("syllabus", syl_active["id"], "Active Chem Chat")
+            db.add_chat_message(active_sess["id"], "user", "active chem q")
+
+            # Rename validation: blank -> 400, conflicting -> 409
+            assert (
+                await c.post(
+                    f"/api/modules-manager/modules/syllabus/archives/{arch_name}/restore",
+                    json={"strategy": "rename", "new_title": "   "},
+                )
+            ).status_code == 400
+            assert (
+                await c.post(
+                    f"/api/modules-manager/modules/syllabus/archives/{arch_name}/restore",
+                    json={"strategy": "rename", "new_title": "Chem Syl"},
+                )
+            ).status_code == 409
+
+            # Mid-restore failure during archive_and_overwrite rolls back cleanly
+            orig_create = db.create_syllabus
+
+            def _fail_create(*args: Any, **kwargs: Any) -> Any:
+                raise RuntimeError("simulated syllabus db failure")
+
+            monkeypatch.setattr(db, "create_syllabus", _fail_create)
+            r_fail = await c.post(
+                f"/api/modules-manager/modules/syllabus/archives/{arch_name}/restore",
+                json={"strategy": "archive_and_overwrite"},
+            )
+            assert r_fail.status_code == 500
+            monkeypatch.setattr(db, "create_syllabus", orig_create)
+
+            assert arch_path.is_dir()
+            assert (arch_path / ARCHIVE_META_FILENAME).is_file()
+            assert active_dir.is_dir()
+            assert (active_dir / "marker.txt").read_text(encoding="utf-8") == "active chem"
+            assert not (active_dir / ARCHIVE_META_FILENAME).exists()
+            assert db.get_syllabus(syl_active["id"]) is not None
+            assert db.get_syllabus(syl_old["id"]) is None
+            assert [
+                p.name for p in (data_root / "syllabi" / "ARCHIVED").iterdir()
+            ] == [arch_name]
+
+            # Successful archive_and_overwrite displaces active syllabus and reconnects old session
+            r_ok = await c.post(
+                f"/api/modules-manager/modules/syllabus/archives/{arch_name}/restore",
+                json={"strategy": "archive_and_overwrite"},
+            )
+            assert r_ok.status_code == 200
+            body = r_ok.json()
+            assert body["preserved_original_id"] is True
+            assert body["restored_item"]["id"] == syl_old["id"]
+            displaced_name = body["displaced_archive_name"]
+            assert displaced_name
+            displaced_dir = data_root / "syllabi" / "ARCHIVED" / displaced_name
+            assert (displaced_dir / "marker.txt").read_text(encoding="utf-8") == "active chem"
+            assert read_archive_metadata(displaced_dir, "syllabus")["original_id"] == syl_active["id"]
+            assert db.get_syllabus(syl_active["id"]) is None
+            restored_row = db.get_syllabus(syl_old["id"])
+            assert restored_row is not None and restored_row["point_count"] == 2
+            assert len(db.list_chat_sessions("syllabus", syl_old["id"], include_archived=True)) == 1
+            assert len(db.list_chat_sessions("syllabus", syl_active["id"], include_archived=True)) == 1
+
+            # Syllabus rename strategy succeeds on a second archive
+            syl_ren = db.create_syllabus("Bio Syl", "Biology")
+            save_library_syllabus(
+                syl_ren["id"], "Bio Syl", "Biology", [], "bio.pdf", "pending", db
+            )
+            ren_sess = db.create_chat_session("syllabus", syl_ren["id"], "Bio Chat")
+            db.add_chat_message(ren_sess["id"], "user", "bio q")
+            arch_bio = Path(
+                (await c.delete(f"/api/modules/textbook/syllabi/{syl_ren['id']}")).json()[
+                    "archived_to"
+                ]
+            ).name
+            db.create_syllabus("Bio Syl", "Biology")
+            r_ren = await c.post(
+                f"/api/modules-manager/modules/syllabus/archives/{arch_bio}/restore",
+                json={"strategy": "rename", "new_title": "Bio Syl Restored"},
+            )
+            assert r_ren.status_code == 200
+            ren_body = r_ren.json()
+            assert ren_body["preserved_original_id"] is True
+            assert ren_body["restored_item"]["id"] == syl_ren["id"]
+            assert ren_body["restored_item"]["title"] == "Bio Syl Restored"
+            assert (data_root / "syllabi" / "Bio Syl Restored" / "syllabus.json").is_file()
+            assert len(db.list_chat_sessions("syllabus", syl_ren["id"], include_archived=True)) == 1
+
+    asyncio.run(_run_api())
+
+
+def test_legacy_archive_restore_and_syllabus_session_purge() -> None:
+    db = _fresh_db("mm_legacy_restore_purge")
+    data_root = db.get_data_root()
+
+    # Legacy textbook archive (no .heron_archive.json, state.json present)
+    tb_arch_root = data_root / "workspaces" / "textbook" / "ARCHIVED"
+    tb_arch_root.mkdir(parents=True, exist_ok=True)
+    legacy_tb = tb_arch_root / "legacy-phys_20250110-120000"
+    legacy_tb.mkdir()
+    (legacy_tb / "state.json").write_text(
+        json.dumps(
+            {
+                "workspace_id": "ws-leg-tb",
+                "title": "Legacy Physics",
+                "slug": "legacy-phys",
+                "subject": "Physics",
+                "status": "parsed",
+                "meta": {"syllabus_id": "syl-x"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    leg_tb_sess = db.create_chat_session("textbook", "ws-leg-tb", "Legacy TB Chat")
+    db.add_chat_message(leg_tb_sess["id"], "user", "legacy tb q")
+
+    # Legacy syllabus archive (no .heron_archive.json, syllabus.json with points & no point_count)
+    syl_arch_root = data_root / "syllabi" / "ARCHIVED"
+    syl_arch_root.mkdir(parents=True, exist_ok=True)
+    legacy_syl = syl_arch_root / "Legacy Econ_20250111-120000"
+    legacy_syl.mkdir()
+    (legacy_syl / "syllabus.json").write_text(
+        json.dumps(
+            {
+                "syllabus_id": "syl-leg-1",
+                "title": "Legacy Econ",
+                "subject": "Economics",
+                "source_file": "econ.pdf",
+                "points": [{"code": "1", "title": "Supply"}, {"code": "2", "title": "Demand"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    leg_syl_sess = db.create_chat_session("syllabus", "syl-leg-1", "Legacy Syl Chat")
+    db.add_chat_message(leg_syl_sess["id"], "user", "legacy syl q")
+
+    # Bare legacy syllabus archive (no meta, no syllabus.json)
+    bare_syl = syl_arch_root / "Bare Topic_20250112-120000"
+    bare_syl.mkdir()
+
+    async def _run_api() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
+            # Restore legacy textbook archive -> preserves id, meta, status, reconnects session
+            r_tb = await c.post(
+                "/api/modules-manager/modules/textbook/archives/"
+                "legacy-phys_20250110-120000/restore",
+                json={"strategy": "direct"},
+            )
+            assert r_tb.status_code == 200
+            tb_body = r_tb.json()
+            assert tb_body["preserved_original_id"] is True
+            assert tb_body["restored_item"]["id"] == "ws-leg-tb"
+            assert tb_body["restored_item"]["status"] == "parsed"
+            tb_row = db.get_workspace("ws-leg-tb")
+            assert tb_row is not None and tb_row["meta"] == {"syllabus_id": "syl-x"}
+            assert len(db.list_chat_sessions("textbook", "ws-leg-tb", include_archived=True)) == 1
+
+            # Restore legacy syllabus archive -> infers point_count=2, preserves id, reconnects session
+            r_syl = await c.post(
+                "/api/modules-manager/modules/syllabus/archives/"
+                "Legacy Econ_20250111-120000/restore",
+                json={"strategy": "direct"},
+            )
+            assert r_syl.status_code == 200
+            syl_body = r_syl.json()
+            assert syl_body["preserved_original_id"] is True
+            assert syl_body["restored_item"]["id"] == "syl-leg-1"
+            assert syl_body["restored_item"]["status"] == "done"
+            syl_row = db.get_syllabus("syl-leg-1")
+            assert syl_row is not None and syl_row["point_count"] == 2
+            assert len(db.list_chat_sessions("syllabus", "syl-leg-1", include_archived=True)) == 1
+
+            # Restore bare legacy archive -> generates fresh id
+            r_bare = await c.post(
+                "/api/modules-manager/modules/syllabus/archives/"
+                "Bare Topic_20250112-120000/restore",
+                json={"strategy": "direct"},
+            )
+            assert r_bare.status_code == 200
+            bare_body = r_bare.json()
+            assert bare_body["preserved_original_id"] is False
+            assert bare_body["restored_item"]["title"] == "Bare Topic"
+            assert (data_root / "syllabi" / "Bare Topic" / "syllabus.json").is_file()
+
+            # Explicit delete_sessions=false vs true for syllabus archives
+            s_keep = db.create_syllabus("Syl Keep", "Math")
+            save_library_syllabus(s_keep["id"], "Syl Keep", "Math", [], "", "pending", db)
+            sk_ses = db.create_chat_session("syllabus", s_keep["id"], "Keep Syl Chat")
+            db.add_chat_message(sk_ses["id"], "user", "keep me")
+            arch_keep = Path(
+                (await c.delete(f"/api/modules/textbook/syllabi/{s_keep['id']}")).json()[
+                    "archived_to"
+                ]
+            ).name
+            r_keep = await c.delete(
+                f"/api/modules-manager/modules/syllabus/archives/{arch_keep}"
+                "?delete_sessions=false"
+            )
+            assert r_keep.status_code == 200
+            assert r_keep.json()["deleted_sessions_count"] == 0
+            assert db.get_chat_session(sk_ses["id"]) is not None
+            assert len(db.list_chat_messages(sk_ses["id"])) == 1
+
+            s_drop = db.create_syllabus("Syl Drop", "Math")
+            save_library_syllabus(s_drop["id"], "Syl Drop", "Math", [], "", "pending", db)
+            sd_ses = db.create_chat_session("syllabus", s_drop["id"], "Drop Syl Chat")
+            db.add_chat_message(sd_ses["id"], "user", "drop me")
+            arch_drop = Path(
+                (await c.delete(f"/api/modules/textbook/syllabi/{s_drop['id']}")).json()[
+                    "archived_to"
+                ]
+            ).name
+            r_drop = await c.delete(
+                f"/api/modules-manager/modules/syllabus/archives/{arch_drop}"
+                "?delete_sessions=true"
+            )
+            assert r_drop.status_code == 200
+            assert r_drop.json()["deleted_sessions_count"] == 1
+            assert db.get_chat_session(sd_ses["id"]) is None
+            assert db.list_chat_messages(sd_ses["id"]) == []
+
+    asyncio.run(_run_api())
+
+
+def test_legacy_syllabus_archive_rollback_without_meta_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = _fresh_db("mm_legacy_syl_rollback")
+    syl_arch_root = db.get_data_root() / "syllabi" / "ARCHIVED"
+    syl_arch_root.mkdir(parents=True, exist_ok=True)
+    bare_dir = syl_arch_root / "NoMeta_20250115-120000"
+    bare_dir.mkdir()
+    (bare_dir / "note.txt").write_text("keep note", encoding="utf-8")
+
+    async def _run_api() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
+            def _boom(*_args: Any, **_kwargs: Any) -> Any:
+                raise RuntimeError("boom")
+
+            monkeypatch.setattr(db, "create_syllabus", _boom)
+            r = await c.post(
+                "/api/modules-manager/modules/syllabus/archives/"
+                "NoMeta_20250115-120000/restore",
+                json={"strategy": "direct"},
+            )
+            assert r.status_code == 500
+            # Legacy archive restored cleanly without stray syllabus.json or .heron_archive.json
+            assert bare_dir.is_dir()
+            assert (bare_dir / "note.txt").read_text(encoding="utf-8") == "keep note"
+            assert not (bare_dir / "syllabus.json").exists()
+            assert not (bare_dir / ARCHIVE_META_FILENAME).exists()
 
     asyncio.run(_run_api())

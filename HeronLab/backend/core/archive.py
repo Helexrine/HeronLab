@@ -107,6 +107,7 @@ def safe_resolve_archive_dir(archive_root: Path, archive_name: str) -> Path:
         or raw in (".", "..")
         or "/" in raw
         or "\\" in raw
+        or ":" in raw
         or "\x00" in raw
         or Path(raw).is_absolute()
     ):
