@@ -417,11 +417,11 @@ const zh = {
 
   // Syllabus Settings Panel
   "syllabus.settings.title": "考纲模块设置",
-  "syllabus.settings.storageKey": "tool_settings['syllabus']",
-  "syllabus.settings.description": "当前考纲模块沿用默认 OCR 与 LLM 配置，独立参数面板将在此处提供。",
   "syllabus.settings.ocrLabel": "默认 OCR 模型",
-  "syllabus.settings.llmLabel": "分析 LLM 模型",
-  "syllabus.settings.inheritDefault": "沿用默认配置",
+  "syllabus.settings.llmLabel": "默认考点提取 LLM 模型",
+  "syllabus.settings.autoDefault": "自动 / 默认",
+  "syllabus.settings.save": "保存设置",
+  "syllabus.settings.saved": "考纲模块设置已保存。",
 
   // Module Manager
   "modules.title": "模块管理",
@@ -929,11 +929,11 @@ const en: Record<TranslationKey, string> = {
 
   // Syllabus Settings Panel
   "syllabus.settings.title": "Syllabus Module Settings",
-  "syllabus.settings.storageKey": "tool_settings['syllabus']",
-  "syllabus.settings.description": "Syllabus currently inherits default OCR and LLM settings. Dedicated overrides will appear here.",
   "syllabus.settings.ocrLabel": "Default OCR Model",
-  "syllabus.settings.llmLabel": "Analysis LLM Model",
-  "syllabus.settings.inheritDefault": "Inherits default",
+  "syllabus.settings.llmLabel": "Default Extraction LLM Model",
+  "syllabus.settings.autoDefault": "Auto / Default",
+  "syllabus.settings.save": "Save Settings",
+  "syllabus.settings.saved": "Syllabus module settings saved.",
 
   // Module Manager
   "modules.title": "Modules",
