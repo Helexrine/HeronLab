@@ -1,0 +1,53 @@
+# HeronLab 数据目录与数据库格式契约（DATA_SCHEMA）
+
+> **性质**：磁盘目录布局、SQLite 表结构与工作区生命周期的唯一权威参考（Single Source of Truth）。凡涉及数据库表、磁盘目录、工作区新建/改名/删除/归档/恢复或新增业务模块的任务，**动手前必读本文件**；改动表结构或目录约定时同步更新。
+
+## 1. 母数据目录布局（`<HERON_DATA_ROOT>`，默认 `heron_data/`）
+
+```text
+<HERON_DATA_ROOT>/
+├── heron.db                     # SQLite 主库（由 backend/core/db.py 维护）
+├── workspaces/
+│   ├── textbook/
+│   │   ├── <slug>/              # 教材工作区（必含 state.json，含 workspace_id 归属）
+│   │   └── ARCHIVED/            # 已归档教材：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
+│   │       └── <archive>/
+│   │           └── .heron_archive.json
+│   ├── past_papers/             # 预留（未开发）
+│   ├── video_notes/             # 预留（未开发）
+│   └── external/                # 预留（未开发）
+├── syllabi/                     # 【历史现状】独立于 workspaces/；M1-3 评估迁入 workspaces/syllabus/
+│   ├── <安全标题>[_<id后6位>]/   # 考纲目录（创建即写 syllabus.json 归属标记）
+│   └── ARCHIVED/                # 已归档考纲：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
+│       └── <archive>/
+│           └── .heron_archive.json
+├── presets/
+│   └── textbook/                # 模块级预设文件
+└── folders/
+    └── <folder_id>/Agents.md    # 虚拟文件夹级 Agent 提示词
+```
+
+> **归档侧车文件 `.heron_archive.json` 标准字段**：`module_type`、`original_id`、`title`、`slug`、`subject`、`archived_at`（以及模块附加字段如 `source_file`、`status`、`point_count`）。旧归档无此文件时由 `archive.py::read_archive_metadata` 降级推断。
+
+## 2. SQLite 核心表清单（`heron.db`，14 张表）
+
+| 分类 | 表名 | 主键 / 关键关联 | 职责 |
+| --- | --- | --- | --- |
+| 全局配置 | `global_settings` | `key` | 全局 KV 设置（如 Vault 路径） |
+| 全局配置 | `llm_profiles` / `ocr_profiles` | `id` | LLM 与 OCR 模型池 |
+| 全局配置 | `tool_settings` | `module_id` | 各模块专属 JSON 配置（`textbook`、`syllabus` 等） |
+| 教材工作区 | `workspaces` | `id`（`module_type`, `slug`, `workspace_path`, `syllabus_id`） | 业务工作区索引（目前承载 `textbook`） |
+| 教材产物 | `syllabus_points` / `knowledge_points` / `syllabus_kp_links` | `workspace_id` | 教材绑定的考纲物化点、知识点与映射关联 |
+| 教材产物 | `vault_documents` | `workspace_id` | Obsidian 发布记录 |
+| 考纲库 | `syllabi` | `id`（`title`, `subject`, `source_file`, `status`, `point_count`） | 全局共享考纲库（多本教材可绑定同一考纲） |
+| 通用壳层 | `folders` | `id`（`module_type`, `parent_id`, `sort_order`） | 左侧目录栏虚拟文件夹 |
+| Agent 会话 | `chat_sessions` / `chat_messages` | `chat_sessions(module_type, workspace_id)` | 跨工作区会话与消息（含 `usage_json`） |
+| 预留 | `question_items` | `id` | 真题模块预留表 |
+
+## 3. 新增或修改数据/模块时的 5 条铁律（防遗忘门禁）
+
+1. **目录归属即时落盘**：凡创建业务工作区/考纲目录（如 `syllabus_dir()`、`workspaces` 创建），**必须立即写入含唯一 ID 的归属文件**（`state.json` / `syllabus.json`），禁止等后续流水线步骤再补写，否则半成品在删除或改名时无法识别归属。
+2. **只读接口绝不建目录**：`GET` 查询、树遍历（`agent_chat.py::get_agent_tree`）及 `resolve_workspace_dir(..., create=False)` **严禁**调用会 `makedirs` 的写路径解析器。
+3. **删除即归档 + 失败回滚**：活跃工作区/考纲删除必须调用 `archive.py::move_to_archive(..., metadata=...)` 移入 `ARCHIVED/` 并写 `.heron_archive.json`；目录不存在时仅删 DB 行、不建空归档目录；后续 DB/解绑失败必须完整回滚目录与数据；默认保留 `chat_sessions`。
+4. **必须接入模块契约注册表**：新业务模块只要 `supports_workspaces=True`，必须在 `backend/core/module_registry.py` 注册 `list_workspaces`、`resolve_workspace_dir`、`get_archive_root`，并确保通过自动化契约测试 `HeronLab/tests/test_data_contract_invariants.py`。
+5. **表结构变更必须幂等迁移**：新增列/表统一在 `backend/core/db.py` 初始化时做幂等检查（`CREATE TABLE IF NOT EXISTS` / `PRAGMA table_info` 检查后 `ALTER TABLE`），禁止破坏老库启动。

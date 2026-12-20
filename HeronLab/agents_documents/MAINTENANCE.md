@@ -9,6 +9,7 @@
 | 模块内新增功能、修复已知坑点、完成待办 | `modules/<name>/state.md` + `changelog/UNRELEASED.md` | 顶层 `project_architecture.md` |
 | 模块内新增/调整 API 路由、入口文件或核心数据流 | `modules/<name>/architecture.md`（若入口变动同步 `modules/<name>/README.md`）+ `state.md` | 其他模块文档 |
 | 框架层（`backend/core` / `routers` / `components/framework` / `src-tauri`）架构或契约变动 | `project_architecture.md` + `project_state.md` + `changelog/UNRELEASED.md` | 未受影响的业务模块 |
+| 数据库表、磁盘目录布局或工作区归档/恢复契约变动 | `DATA_SCHEMA.md` + `project_state.md` + `changelog/UNRELEASED.md`（并运行 `test_data_contract_invariants.py`） | 无关前端文档 |
 | 做出重要且难逆的底层技术选型或架构权衡 | 新增 `decisions/ADR-NNN-*.md` 并在 `decisions/README.md` 加 1 行索引 | — |
 | 仅内部重构、变量重命名、注释/样式微调（无行为与契约变化） | 无需改动文档 | 全部 |
 

@@ -13,7 +13,7 @@
 在搜索或修改任何代码之前，**必须先阅读总地图**：
 - [HeronLab/agents_documents/README.md](HeronLab/agents_documents/README.md)
 
-按总地图的路由表只读取与当前任务相关的文档与模块入口，**禁止无目的全仓扫描**。
+按总地图的路由表只读取与当前任务相关的文档与模块入口，**禁止无目的全仓扫描**。凡涉及数据库表、磁盘目录布局、工作区/考纲新建改名删除归档或新增业务模块的任务，动手前**必须先阅读** [HeronLab/agents_documents/DATA_SCHEMA.md](HeronLab/agents_documents/DATA_SCHEMA.md) 并确保通过 `tests/test_data_contract_invariants.py`。
 
 ## 任务收尾门禁（Doc-Sync Closeout Gate）
 

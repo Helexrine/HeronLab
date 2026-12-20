@@ -19,6 +19,7 @@
 | 修改**考纲库与考纲解析**（导入/OCR/切分/提取/覆盖率） | `modules/syllabus/README.md` → `architecture.md` + `state.md` | `modules/textbook`（除共享路由声明）, `modules/sessions` |
 | 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` → `architecture.md` + `state.md` | `modules/textbook`, `modules/syllabus` |
 | 了解项目当前状态、已知坑点、待办或近期变更 | `project_state.md` → `changelog/UNRELEASED.md`（历史版本：`changelog/CHANGELOG.md` 索引 → 按需读取 `releases/<version>.md`） | 业务代码 |
+| 修改数据库表、磁盘目录布局、工作区/考纲新建改名删除归档或新增业务模块 | `DATA_SCHEMA.md` → 对应模块 `architecture.md` + `project_architecture.md` | 无关前端样式 |
 | 修改前端 UI 视觉、交互控件、滚动条、折叠三角或布局 | `ui_design.md` → 对应模块或 `project_architecture.md` | 无关后端代码 |
 | 发版、Changelog 归档、桌面打包或提交 GitHub Release | `RELEASE.md` | 业务代码 |
 | 新增业务模块、执行任务收尾、或发起 Swarm 拆单派发 | `MAINTENANCE.md` | 业务代码 |
@@ -39,6 +40,7 @@
 | `project_state.md` | 版本基线、模块客观现状、主线任务与跨模块坑点 | ≤ 120 行 |
 | `MAINTENANCE.md` | Agent 自维护、任务收尾门禁与 Swarm 协作手册 | ≤ 180 行 |
 | `RELEASE.md` | 发版、Changelog 归档、桌面打包与 GitHub Release | ≤ 120 行 |
+| `DATA_SCHEMA.md` | 磁盘母目录布局、SQLite 全表清单与数据/归档生命周期 5 条铁律（动 DB/目录必读） | ≤ 120 行 |
 | `ui_design.md` | 全局 UI 视觉与交互约束规范（修改 UI 必读） | ≤ 120 行 |
 | `decisions/README.md` | 架构决策记录（ADR）索引与模板（按需读取） | 索引 ≤ 60 / 单篇 ≤ 80 |
 | `roadmap/README.md` | 中长期演进路线图总索引与分里程碑规划（按需读取，不进日常冷启动） | 索引 ≤ 60 / 单篇 ≤ 120 |
