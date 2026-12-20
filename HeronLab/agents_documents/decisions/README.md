@@ -12,6 +12,7 @@
 | [ADR-004](ADR-004-sqlite-and-json-hybrid-state.md) | 全局 SQLite 索引 + 工作区本地 JSON/Markdown 文件混合存储 | Accepted | `backend/core/db.py`, `backend/core/config.py`, 模块工作区 |
 | [ADR-005](ADR-005-builtin-module-contract-and-archive-lifecycle.md) | 内置模块标准契约、专属设置与归档生命周期 | Accepted | `backend/core/{module_registry,archive,db}.py`, `frontend/src/{moduleRegistry,App}.tsx`, 模块管理页 |
 | [ADR-006](ADR-006-syllabus-three-layer-model-and-partwise-parsing.md) | 考纲三层数据模型、选修路线与两段式逐 Part 解析 | Accepted | `backend/core/db.py`, `backend/modules/syllabus/*`, `frontend/src/modules/syllabus/*` |
+| [ADR-007](ADR-007-knowledge-mappings-and-material-decoupling.md) | 独立共享映射层（`knowledge_mappings`）、教材解耦与映射入口反转 | Accepted | `backend/core/{db,mapping_store}.py`, `backend/modules/{textbook,syllabus}/*`, `frontend/src/modules/{textbook,syllabus}/*` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

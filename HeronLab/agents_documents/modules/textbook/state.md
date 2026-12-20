@@ -1,7 +1,7 @@
 # Textbook 模块 — 当前状态（State）
 
 - **当前状态（一句话客观描述）**：已完整实现工作区管理、考纲绑定、教材 OCR 与 TOC 切章、按章 Preset 子 Agent 精炼、渐进式考纲映射及 Obsidian 发布，并已接入 DirectorySidebar、SnapBoard 与 AgentDock。
-- **最后核对日期**：2026-12-19
+- **最后核对日期**：2026-12-20
 
 ## 已落地能力清单
 
@@ -24,9 +24,8 @@
 
 ## Pending
 
-（当前无待办）
+- [ ] **M2-2（Wave 2，与 `M2-3` 完全并行）— 教材精炼块中性化、稳定 `source_id` 与章节版本激活闭环**：依赖 `M2-1`。① `chapter_harness.py` 为精炼块生成全局稳定 `source_id`（`tbkp-{ws_id}-{ch_no}-{kp_code}`）与章节版本号 `vN`，移除静态 `is_beyond_syllabus` 标记，新版本落盘后调用 `mapping_store.mark_chapter_mappings_stale`；② `textbook/router.py` 新增 `POST /workspaces/{id}/chapters/{ch_no}/versions/{version}/activate`（归档原当前版、恢复指定历史版为当前版并触发该章映射 `stale`）与 `GET /workspaces/{id}/references`（只读引用摘要）；③ `TextbookToolPage.tsx` 版本预览弹窗补齐「设为当前版本（激活）」按钮及 `stale` 提示。*（分工：`Textbook BE Worker` → `Textbook FE Worker` 或单 Worker 闭环；Allowed Write Scope 仅限 `textbook` 前后端、相关单测与 `modules/textbook/*`，严禁触碰 `syllabus` 与顶层文档；验收：无考纲教材完整跑通导入/切章/多版本 Refine/激活/`stale` 单测）*
 
 ## 下一步待办（Next Up）
 
-- 待 `syllabus` 路由独立拆分时，清理 `router.py` 中的考纲库路由残留。
 - 视后续需求扩展更多学科内置 Preset（在 `settings.py` 注册）。

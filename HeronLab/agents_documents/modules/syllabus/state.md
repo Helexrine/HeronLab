@@ -30,8 +30,9 @@
 
 ## Pending
 
-（暂无待办）
+- [ ] **M2-3（Wave 2，与 `M2-2` 完全并行）— 考纲后端接管 Mapping 主场、逐书覆盖率与考纲侧 Obsidian 大纲发布**：依赖 `M2-1`。① `settings.py` & `schemas.py` 在 `tool_settings['syllabus']` 新增 `mapping_profile_id`（未填回退 `extract_profile_id`）；② 新建 `backend/modules/syllabus/mapper.py` 承接多选教材粗映射（TOC）、细映射（已精炼章 KPs）及 `stale` 增量重算（经 `mapping_store` 写入），并在考纲目录 `output/` 生成 `heron_managed: true` 映射大纲沿用 `ADR-002` 发布；③ `library.py` 重写 `compute_cross_book_coverage` 与考点删除/迁移改读改写 `knowledge_mappings`（按考点逐书独立返回证据与状态）；④ `router.py` 新增映射发起、增量重算 `stale`、可用教材列表、单条状态更新（`confirmed`/`rejected`）及大纲发布路由。*（分工：`Syllabus Mapper Worker` → `Syllabus Library & Router Worker`；Allowed Write Scope 仅限 `backend/modules/syllabus/*`、`tests/test_syllabus_*` 与 `modules/syllabus/*`；验收：新增 `tests/test_syllabus_mapping_v3.py` 全绿）*
+- [ ] **M2-4（Wave 3，依赖 `M2-3` API 冻结）— 考纲页前端 Mapping 主场与独立设置 UI**：① `SyllabusSettingsPanel.tsx` 新增「Mapping 模型（`mapping_profile_id`）」配置项；② `frontend/src/api.ts` 与 `i18n.tsx` 补齐 M2 映射、审核状态、重算 `stale` 与大纲发布接口；③ 新增「关联/映射教材」弹窗（多选 1~N 本教材、勾选粗/细映射与一键重算 `stale`），重构考点展开与覆盖率视图为逐书独立证据与状态徽标（支持单条 `confirm`/`reject`/重算），并新增「生成并发布映射大纲到 Obsidian」与 `stale` 汇总条。*（分工：`API & Settings Worker` → `Mapping UI Worker` 或单前端 Worker；Allowed Write Scope 仅限 `frontend/src/{api.ts,i18n.tsx}`、`frontend/src/modules/syllabus/*` 与 `modules/syllabus/state.md`；验收：`tsc --noEmit` 与 `vite build` 通过且符合 `ui_design.md`）*
 
 ## 下一步待办（Next Up）
 
-- M1 全部 5 条 `pending` 已清零并完成打包，下一步按 `roadmap/README.md` 启动 M2（教材去考纲强绑定与独立 `knowledge_mappings` 表）分析与拆单。
+- 按 `ADR-007` 与 `roadmap/M2-material-decouple-and-mapping.md` 推进 `M2-1`~`M2-5`。
