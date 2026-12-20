@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { api, type QuizPrivateCard } from "../../api";
+import { hostBridge } from "../../api/hostBridge";
 import { useI18n } from "../../i18n";
 
 interface SideCardDrawerProps {
   open: boolean;
   locked: boolean;
   cardId: string;
+  deckId?: string;
   onClose: () => void;
 }
 
@@ -24,16 +26,29 @@ interface CountryFact {
   source?: string;
 }
 
+function sanitizeAssetRelPath(raw: string): string {
+  const parts = raw
+    .replace(/\\/g, "/")
+    .replace(/^\.?\//, "")
+    .split("/")
+    .filter((seg) => seg && seg !== ".");
+  if (parts.length === 0 || parts.includes("..")) return "";
+  return parts.map(encodeURIComponent).join("/");
+}
+
 export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
   open,
   locked,
   cardId,
+  deckId,
   onClose,
 }) => {
   const { t } = useI18n();
   const [card, setCard] = useState<QuizPrivateCard | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [flagUrl, setFlagUrl] = useState("");
+  const [flagHidden, setFlagHidden] = useState(false);
 
   useEffect(() => {
     if (!open || locked || !cardId) {
@@ -75,6 +90,55 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
       ? (card.structured.facts as CountryFact[])
       : [];
 
+  const isoCode =
+    card && card.card_type === "country" && typeof card.structured?.iso_code === "string"
+      ? card.structured.iso_code.trim()
+      : "";
+
+  const flagAssetRef =
+    card && card.card_type === "country" && typeof card.structured?.flag_asset_ref === "string"
+      ? card.structured.flag_asset_ref.trim()
+      : "";
+
+  useEffect(() => {
+    setFlagHidden(false);
+    if (!flagAssetRef) {
+      setFlagUrl("");
+      return;
+    }
+    let cancelled = false;
+    hostBridge
+      .getBackendUrl()
+      .then((base) => {
+        if (cancelled) return;
+        if (flagAssetRef.startsWith("shared:")) {
+          const encoded = sanitizeAssetRelPath(flagAssetRef.slice("shared:".length));
+          setFlagUrl(encoded ? `${base}/api/modules/quiz/shared-assets/${encoded}` : "");
+          return;
+        }
+        if (/^(https?:\/\/|data:image\/)/i.test(flagAssetRef)) {
+          setFlagUrl(flagAssetRef);
+          return;
+        }
+        const encoded = sanitizeAssetRelPath(flagAssetRef);
+        if (!encoded) {
+          setFlagUrl("");
+          return;
+        }
+        if (deckId) {
+          setFlagUrl(`${base}/api/modules/quiz/decks/${encodeURIComponent(deckId)}/assets/${encoded}`);
+        } else {
+          setFlagUrl(`${base}/api/modules/quiz/shared-assets/${encoded}`);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFlagUrl("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [flagAssetRef, deckId]);
+
   return (
     <aside className="quiz-side-card-drawer">
       <div className="quiz-side-card-header">
@@ -106,8 +170,30 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <div>
               <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                {flagUrl && !flagHidden && (
+                  <img
+                    src={flagUrl}
+                    alt={`${card.canonical_name} flag`}
+                    onError={() => setFlagHidden(true)}
+                    style={{
+                      height: 22,
+                      width: "auto",
+                      maxWidth: 40,
+                      objectFit: "contain",
+                      borderRadius: 2,
+                      border: "1px solid var(--border, rgba(148, 163, 184, 0.35))",
+                      background: "var(--bg-subtle, transparent)",
+                      display: "block",
+                    }}
+                  />
+                )}
                 <h4 style={{ margin: 0 }}>{card.canonical_name}</h4>
                 <span className="badge">{card.card_type}</span>
+                {isoCode && (
+                  <span className="badge">
+                    {t("quiz.card.isoCode")}: {isoCode}
+                  </span>
+                )}
               </div>
               {card.disambiguation_hint && (
                 <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
@@ -161,28 +247,48 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
 
             {card.card_type === "country" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
-                <div className="row" style={{ gap: 8 }}>
-                  {Boolean(card.structured?.iso2) && (
-                    <span className="badge">ISO2: {String(card.structured.iso2)}</span>
-                  )}
-                  {Boolean(card.structured?.iso3) && (
-                    <span className="badge">ISO3: {String(card.structured.iso3)}</span>
-                  )}
-                </div>
-                {facts.map((fact, idx) => (
-                  <div key={idx} className="quiz-card-sense-block">
-                    <div>
-                      <strong>{fact.label}: </strong>
-                      {String(fact.value ?? "")}
-                    </div>
-                    {fact.as_of && (
-                      <div className="muted" style={{ fontSize: 11.5 }}>
-                        as of {fact.as_of}
-                        {fact.source ? ` · ${fact.source}` : ""}
-                      </div>
+                {(Boolean(card.structured?.iso2) || Boolean(card.structured?.iso3)) && (
+                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    {Boolean(card.structured?.iso2) && (
+                      <span className="badge">ISO2: {String(card.structured.iso2)}</span>
+                    )}
+                    {Boolean(card.structured?.iso3) && (
+                      <span className="badge">ISO3: {String(card.structured.iso3)}</span>
                     )}
                   </div>
-                ))}
+                )}
+                {facts.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
+                      {t("quiz.card.facts")}
+                    </div>
+                    {facts.map((fact, idx) => (
+                      <div key={idx} className="quiz-card-sense-block">
+                        <div>
+                          <strong>{fact.label}: </strong>
+                          {String(fact.value ?? "")}
+                        </div>
+                        {(fact.as_of || fact.source) && (
+                          <div
+                            className="row"
+                            style={{ gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 4 }}
+                          >
+                            {fact.as_of && (
+                              <span className="badge" style={{ fontSize: 11 }}>
+                                {t("quiz.card.asOf")} {fact.as_of}
+                              </span>
+                            )}
+                            {fact.source && (
+                              <span className="muted" style={{ fontSize: 11.5 }}>
+                                {t("quiz.card.source")}: {fact.source}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 

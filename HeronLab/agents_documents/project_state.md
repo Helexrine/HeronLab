@@ -13,14 +13,14 @@
 | `textbook`（教材解构） | 已彻底解除考纲强绑定并回归纯粹材料加工模块：支持无考纲工作区创建、PDF/本地教材导入与 TOC 切分、按章子 Agent 精炼、多版本自动归档预览与激活回滚、`stale` 传播、顶部极简只读引用摘要条及教材章节 Obsidian 发布；M2-5 已清理旧 `/workspaces/{id}/syllabus/*`、`/mapping/rebuild`、`syllabus_{library,parser}.py` shim 与 `stepA`/`stepD`。pending条目：(0) | `modules/textbook/README.md` |
 | `syllabus`（考纲库与解析） | 已物理独立为 `backend/modules/syllabus/`（扁平化 `/api/modules/syllabus*` 路由，M2-5 已移除旧 `legacy_router`）与独立设置 `tool_settings['syllabus']`（含 `mapping_profile_id`）；已完成 M1-4 三层考纲模型、M1-5 考点删除迁移与前端「浏览态 / 维护态」重构，以及 M2-3/M2-4 考纲前后端 Mapping 主场（多选教材粗/细映射与 `stale` 重算、逐书独立证据审核与考纲侧 Obsidian 大纲发布）。pending条目：(0) | `modules/syllabus/README.md` |
 | `sessions`（会话管理） | 已实现跨工作区会话树浏览、归档筛选、会话新建/重命名/归档/删除、统一尺寸的可展开会话卡片条（新建首格、收起态滚轮横向浏览）、独立滚动条流式对话与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑；会话树已改为贴边全高、可折叠（48px）/可调宽的左侧栏（实验性），切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(0) | `modules/sessions/README.md` |
-| `quiz`（Memory Quiz） | 已完成 `M3-1` 底座、`M3-2` 入库闸门/私有小卡/受控 MCP 与 `M3-3` 消费端闭环：落地 `QuestionTypePlugin`（`text_recall`）、纯 Python FSRS-5 排程与作答/复习 REST API，以及前端网格卡片入口、通用导入与草案校对弹窗、Quiz/Anki 双模式作答页、可恢复 `retired` 与防剧透侧边小卡抽屉；待并行推进 `M3-4` 与 `M3-5`。pending条目：(2) | `modules/quiz/README.md` |
+| `quiz`（Memory Quiz） | 已完成 `M3-1`~`M3-5` 全部开发与桌面打包：落地底座契约、统一入库闸门/私有小卡/受控 MCP、纯 Python FSRS-5 消费端闭环、`svg_map_click` 地图作答插件与本地编辑/只读素材服务、JetPunk 地图适配器（URL + 反爬回退本地 HTML）及单词书 OCR+LLM 适配器，全仓回归测试通过，待人工核验。pending条目：(0) | `modules/quiz/README.md` |
 | `past_papers` / `video_notes` / `knowledge_hub` | 仅在 `backend/core/config.py` 与 `db.py` 中预留了工作区目录骨架及 `question_items` / `vault_documents` 表，尚未开始业务代码开发。 | — |
 
 ## 当前主线任务（Active Workstreams）
 
 - 建立 `HeronLab/agents_documents/` 分层 Agent 引导库与自维护/Swarm 协作协议（已新增 `ui_design.md`、`pending` 工作流与按需 `roadmap/` 目录）。
 - M2（教材去考纲强绑定与共享 `knowledge_mappings` 层，`M2-1`~`M2-5`）已全部完成并通过全量回归测试、前端构建与桌面打包。
-- 已完成 `M3-1`（底座契约）、`M3-2`（入库闸门、私有小卡与受控领域 MCP）与 `M3-3`（消费端作答引擎、FSRS-5 与网格入口/作答/侧边小卡 UI），待并行推进 `M3-4` 与 `M3-5`。
+- 已完成 M3 Memory Quiz 全部 5 条子任务（`M3-1`~`M3-5`）开发、全仓回归测试与合并收口。
 - 规划后续将 `MAINTENANCE.md` 中的「任务收尾（Doc-Sync Closeout）」与「Swarm 派单/收口」抽离为独立可复用 Skill 包。
 
 ## Pending（框架与公共 UI）

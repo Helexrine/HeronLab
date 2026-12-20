@@ -8,6 +8,7 @@ import {
 } from "../../api";
 import { useI18n } from "../../i18n";
 import { SideCardDrawer } from "./SideCardDrawer";
+import { SvgMapPlayer } from "./plugins/SvgMapPlayer";
 import { TextRecallPlayer } from "./plugins/TextRecallPlayer";
 
 export type QuizPlayerMode = "quiz" | "anki" | "retired";
@@ -49,6 +50,9 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   // Side card drawer state (strictly anti-spoiler)
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeCardId, setActiveCardId] = useState("");
+  const [mapCardUnlocked, setMapCardUnlocked] = useState(false);
+
+  const isMapDeck = deck.question_type === "svg_map_click";
 
   // Normal Quiz mode state
   const [shuffleOrder, setShuffleOrder] = useState(false);
@@ -66,8 +70,8 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const [ankiRevealed, setAnkiRevealed] = useState(false);
   const [ankiBusy, setAnkiBusy] = useState(false);
 
-  const loadDeckItems = useCallback(async () => {
-    setLoading(true);
+  const loadDeckItems = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setErrorMsg("");
     try {
       const res = await api.listQuizDeckItems(deck.id);
@@ -79,16 +83,18 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         }
       }
       setEnrolledItemIds(enrolled);
-      setRoundItems(shuffleOrder ? shuffleArray(res.items) : res.items);
-      setCurrentIndex(0);
-      setCurrentResult(null);
-      setRoundRecords([]);
-      setRoundFinished(false);
-      roundStartRef.current = Date.now();
+      if (!silent) {
+        setRoundItems(shuffleOrder ? shuffleArray(res.items) : res.items);
+        setCurrentIndex(0);
+        setCurrentResult(null);
+        setRoundRecords([]);
+        setRoundFinished(false);
+        roundStartRef.current = Date.now();
+      }
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [deck.id, shuffleOrder]);
 
@@ -112,12 +118,17 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     setMode(initialMode);
   }, [initialMode]);
 
+  useEffect(() => {
+    setMapCardUnlocked(false);
+  }, [deck.id]);
+
   const currentQuizItem = roundItems[currentIndex] || null;
   const currentDueEntry = queueData?.due_cards[0] || null;
 
-  // Anti-spoiler lock: locked until current Quiz item is answered OR current Anki card is revealed
+  // Anti-spoiler lock: locked until current Quiz item is answered/revealed OR current Anki card is revealed
   const isCardLocked = useMemo(() => {
     if (mode === "quiz") {
+      if (isMapDeck) return !mapCardUnlocked;
       if (roundFinished) return false;
       return currentResult === null;
     }
@@ -126,16 +137,16 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       return !ankiRevealed;
     }
     return false;
-  }, [mode, roundFinished, currentResult, currentDueEntry, ankiRevealed]);
+  }, [isMapDeck, mapCardUnlocked, mode, roundFinished, currentResult, currentDueEntry, ankiRevealed]);
 
   // Sync activeCardId when switching current item
   useEffect(() => {
-    if (mode === "quiz" && !roundFinished && currentQuizItem) {
+    if (mode === "quiz" && !isMapDeck && !roundFinished && currentQuizItem) {
       setActiveCardId(currentQuizItem.card_id || "");
     } else if (mode === "anki" && currentDueEntry) {
       setActiveCardId(currentDueEntry.item.card_id || "");
     }
-  }, [mode, roundFinished, currentQuizItem, currentDueEntry]);
+  }, [mode, isMapDeck, roundFinished, currentQuizItem, currentDueEntry]);
 
   const handleStartNewRound = (nextShuffle: boolean) => {
     setShuffleOrder(nextShuffle);
@@ -224,7 +235,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   };
 
   const handleRateAnki = useCallback(
-    async (rating: "again" | "hard" | "good" | "easy") => {
+    async (rating: 1 | 2 | 3 | 4 | "again" | "hard" | "good" | "easy") => {
       if (!currentDueEntry || ankiBusy) return;
       setAnkiBusy(true);
       setErrorMsg("");
@@ -240,6 +251,36 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     },
     [currentDueEntry, ankiBusy, loadReviewQueue, onDeckStatsChanged]
   );
+
+  const handleRecordMapAttempt = useCallback(
+    async (
+      score: number,
+      total: number,
+      durationSec: number,
+      detail: Record<string, unknown>
+    ) => {
+      await api.createQuizAttempt(deck.id, {
+        mode: String(detail.sub_mode || "svg_map_click"),
+        score,
+        total,
+        duration_sec: durationSec,
+        detail,
+      });
+      onDeckStatsChanged();
+    },
+    [deck.id, onDeckStatsChanged]
+  );
+
+  const handleOpenCard = useCallback((cardId: string) => {
+    setActiveCardId(cardId);
+    setDrawerOpen(true);
+  }, []);
+
+  const handleMapItemsChanged = useCallback(() => {
+    void loadDeckItems(true);
+    void loadReviewQueue();
+    onDeckStatsChanged();
+  }, [loadDeckItems, loadReviewQueue, onDeckStatsChanged]);
 
   const handleRetireAnki = async (itemId: string) => {
     setAnkiBusy(true);
@@ -280,7 +321,12 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     if (mode !== "anki" || !currentDueEntry) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
         return;
       }
       if (!ankiRevealed && e.code === "Space") {
@@ -369,6 +415,18 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
               <div className="panel" style={{ padding: 24 }}>
                 <div className="muted">{t("quiz.player.noItems")}</div>
               </div>
+            ) : isMapDeck ? (
+              <SvgMapPlayer
+                deck={deck}
+                mode="quiz"
+                items={items}
+                enrolledItemIds={enrolledItemIds}
+                onEnrollItem={(itemId) => void handleEnqueueItems([itemId])}
+                onOpenCard={handleOpenCard}
+                onRecordAttempt={handleRecordMapAttempt}
+                onItemsChanged={handleMapItemsChanged}
+                onUnlockCard={setMapCardUnlocked}
+              />
             ) : roundFinished ? (
               <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                 <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
@@ -547,6 +605,26 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                     {t("quiz.anki.allDoneDesc")}
                   </div>
                 </div>
+              ) : isMapDeck ? (
+                <SvgMapPlayer
+                  deck={deck}
+                  mode="anki"
+                  items={items}
+                  enrolledItemIds={enrolledItemIds}
+                  currentDueEntry={currentDueEntry}
+                  ankiRevealed={ankiRevealed}
+                  ankiBusy={ankiBusy}
+                  onRevealAnki={() => setAnkiRevealed(true)}
+                  onRateAnki={(rating) =>
+                    void handleRateAnki(rating as 1 | 2 | 3 | 4)
+                  }
+                  onRetireAnki={() => void handleRetireAnki(currentDueEntry.item.id)}
+                  onEnrollItem={(itemId) => void handleEnqueueItems([itemId])}
+                  onOpenCard={handleOpenCard}
+                  onRecordAttempt={handleRecordMapAttempt}
+                  onItemsChanged={handleMapItemsChanged}
+                  onUnlockCard={setMapCardUnlocked}
+                />
               ) : (
                 <div className="quiz-question-card">
                   <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
@@ -671,6 +749,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
           open={drawerOpen}
           locked={isCardLocked}
           cardId={activeCardId}
+          deckId={deck.id}
           onClose={() => setDrawerOpen(false)}
         />
       </div>

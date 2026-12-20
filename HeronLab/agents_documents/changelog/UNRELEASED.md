@@ -8,9 +8,8 @@
 - 2026-12-20: 完成 M2-2（`textbook`）：精炼块中性化并赋予稳定 `source_id`（`tbkp-{ws_id}-{ch_no}-{kp_id}`）与章节版本号 `vN`，新增历史版本激活接口 `POST /workspaces/{id}/chapters/{ch_no}/versions/{version}/activate`、前端版本弹窗激活按钮与 `stale` 提示，以及只读引用摘要接口 `GET /workspaces/{id}/references`。
 - 2026-12-20: 完成 M2-3（`syllabus` 后端）：`tool_settings['syllabus']` 新增 `mapping_profile_id`（回退 `extract_profile_id`）；新建 `backend/modules/syllabus/mapper.py` 承接多选教材粗/细映射、`stale` 增量重算与考纲侧 `ADR-002` Obsidian 大纲发布；重写跨书覆盖率、考点删除/迁移与考纲删除全面切换至 `knowledge_mappings`，并新增 6 个 M2 映射路由。
 - 2026-12-20: 完成 M2-4（`syllabus` 前端）：`SyllabusSettingsPanel` 新增 `mapping_profile_id` 模型配置；新增「关联/映射教材」多选弹窗（支持粗/细映射与一键重算 `stale`）、考点展开逐书独立证据审核表格（单条 `confirm`/`reject`/`suggested` 与单章重算）、`stale` 汇总条及「发布映射大纲到 Obsidian」入口。
-
-### Changed
-- 2026-12-20: 完成 M2-5 教材解耦与旧链路收口：`TextbookToolPage` 移除 `stepA`/`stepD` 并替换为极简只读考纲引用摘要条与快捷跳转；`textbook/mapper.py` 精简为纯教材章节 Obsidian 发布；全量 136 项后端测试与前端构建通过。
+- 落地 Memory Quiz 单词书 OCR 生产适配器与 M3 全量打包验收（M3-5）：新增 `backend/modules/quiz/importers/wordbook_ocr.py`（PDF 复用全局 `ocr_providers.py` + `llm_client.py` 分块抽取词条与离线确定性 Markdown 回退解析，产出 `QuizImportPayload` 与 `assets/raw.md` 进通用草案流）及 `POST /api/modules/quiz/importers/wordbook/import-local`；前端落地 `importers/WordbookImportPanel.tsx`（通过 Tauri `pick_file` 选择 `.pdf`/`.md`/`.txt` 并支持 OCR/LLM Profile 与页数上限配置），新增 `tests/test_quiz_wordbook_importer.py` 验证跨词书同词共用 `card_id`、独立 FSRS-5 排程与可恢复 `retired`。
+- 落地 Memory Quiz `svg_map_click` 题型插件、本地编辑与 JetPunk 生产适配器（M3-4）：新增 `backend/modules/quiz/plugins/svg_map_click.py`（`type_to_fill` / `click_to_locate` / `region_recall`）、`deck_editor.py`（本地增删改题目、自由填名匹配与防路径穿越只读 Deck/共享素材服务）及 `importers/jetpunk.py`（仅 GET 抓取、遇反爬/人机验证返回 `ANTIBOT_BLOCKED` 引导本地 HTML 导入、SVG XSS 净化与多格式地图解析进通用草案流）；前端落地 `plugins/SvgMapPlayer.tsx`（缩放/平移、双子模式作答、Anki 单区高亮与内联条目编辑）、`importers/JetPunkImportPanel.tsx`（含本地 HTML 选择）并完善 `SideCardDrawer.tsx` 国家小卡渲染（ISO 徽章、国旗素材、带时间戳事实），新增 `tests/test_quiz_svg_map_plugin.py` 与 `tests/test_quiz_jetpunk_importer.py`。
 - 落地 Memory Quiz 消费端作答引擎、纯 Python FSRS-5 排程与网格入口/作答/侧边小卡 UI（M3-3）：实现 `backend/modules/quiz/plugins/{base,text_recall}.py`（`QuestionTypePlugin` 抽象注册表与宽容拼写/别名匹配）、`scheduler.py`（纯 Python 零依赖 19 参数 FSRS-5 排程与 4 档间隔预测）、`runtime.py`（作答判定、历史记录、单题/整套入队、到期队列、评分与可恢复 `retired`）及 `importers/{base,json_package}.py`（标准 JSON 导入导出）；前端实现统一尺寸网格卡片入口与筛选/分组栏（`QuizToolPage.tsx`）、通用导入与草案校对弹窗（`QuizImportModal.tsx`）、Quiz/Anki 双模式作答页（`QuizPlayerView.tsx` + `TextRecallPlayer.tsx`）与防剧透侧边小卡抽屉（`SideCardDrawer.tsx`），新增 `tests/test_quiz_runtime_fsrs.py` 并通过全量测试与前端构建。
 - 落地 Memory Quiz 统一入库闸门、私有小卡与受控领域 MCP（M3-2）：冻结 `backend/modules/quiz/schema.py`（`QuizImportPayload` v1 与防路径穿越校验），实现 `cards.py`（UUID 主键、多义消歧、结构化字段与 JSON/Markdown 导入导出）、`ingestion.py` 与 `drafts.py`（`create_new|new_version|reject` 冲突保护禁止静默覆盖、SQLite+磁盘双回滚、跨 Deck 同词自动共用 `card_id`、草案 CRUD 与 `quiz_import_audits` 审计），以及 `mcp_service.py` / `mcp_router.py`（`/api/mcp/quiz`）与 `scripts/heron_quiz_mcp_stdio.py`（直连 SQLite WAL 的零依赖 JSON-RPC 2.0 stdio 服务）。
 - 落地 Memory Quiz 底座契约（M3-1）：`db.py` 幂等新增 8 张表（`quiz_decks`/`quiz_items`/`quiz_cards`/`quiz_card_aliases`/`quiz_attempts`/`review_cards`/`quiz_drafts`/`quiz_import_audits`），`config.py` 初始化 `workspaces/quiz/` 与 `assets/quiz/`，实现 `backend/modules/quiz/{storage,repository,router}.py`（Deck 创建即写 `deck.json`、只读探测、归档回滚与 4 选 1 恢复）、前端 `quiz` 模块注册与 `QuizToolPage.tsx` 占位页，并扩展 `test_data_contract_invariants.py` 与新增 `test_quiz_foundation.py`。
@@ -23,6 +22,9 @@
 - 新增内置模块契约注册表 `backend/core/module_registry.py`（`ModuleManifest` 与只读/读写目录解析器）、归档侧车元数据 `.heron_archive.json`（兼容旧归档降级推断）以及 `/api/modules-manager/*` 归档列表、恢复冲突校验、4 选 1 安全恢复（含先归档覆盖与失败回滚）、关联会话预览与可选级联清理 API 及前端 `api.ts` 封装（M1-1）。
 - 新增 Tauri 原生 `pick_file` 文件选择命令与 `hostBridge.pickFile()` / `isDesktop()`；桌面端的考纲与教材“选择文件”改走原生对话框并回填本地路径，浏览器开发模式保留 HTML 文件框回退。
 - 教材页顶部新增红色“删除”按钮与二次确认，删除即将工作区目录归档到 `workspaces/textbook/ARCHIVED/<名称>_<时间戳>` 并从列表移除（保留绑定考纲与 Agent 会话）。
+
+### Changed
+- 2026-12-20: 完成 M2-5 教材解耦与旧链路收口：`TextbookToolPage` 移除 `stepA`/`stepD` 并替换为极简只读考纲引用摘要条与快捷跳转；`textbook/mapper.py` 精简为纯教材章节 Obsidian 发布；全量 136 项后端测试与前端构建通过。
 
 ### Changed
 - 扩展 `backend/core/agent_tools.py` 与 `backend/core/agent_harness.py`（M3-2）：支持按 `module_type == "quiz"` 向侧边栏 AgentDock 注入 3 个白名单 Memory Quiz 工具并补齐 `get_workspace_summary` 的 Deck 元数据读取。

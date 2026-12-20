@@ -1,4 +1,4 @@
-"""FastAPI router for Memory Quiz module (M3-1~M3-3 consumer core)."""
+"""FastAPI router for Memory Quiz module (M3-1~M3-5 consumer core + importers)."""
 from __future__ import annotations
 
 from typing import Any
@@ -10,8 +10,11 @@ from backend.core.db import get_db
 
 from . import plugins as _plugins  # noqa: F401 - register built-in QuestionTypePlugins
 from .cards import cards_router
+from .deck_editor import deck_editor_router
 from .drafts import drafts_router, ingest_router
+from .importers.jetpunk import jetpunk_router
 from .importers.json_package import export_deck_as_payload
+from .importers.wordbook_ocr import wordbook_router
 from .repository import (
     archive_deck,
     count_deck_items,
@@ -28,6 +31,9 @@ router.include_router(cards_router)
 router.include_router(drafts_router)
 router.include_router(ingest_router)
 router.include_router(runtime_router)
+router.include_router(deck_editor_router)
+router.include_router(jetpunk_router)
+router.include_router(wordbook_router)
 
 
 class CreateDeckPayload(BaseModel):

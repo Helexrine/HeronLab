@@ -1,0 +1,592 @@
+"""Local deck item editor, free-type matcher, and read-only asset server for Memory Quiz.
+
+Strictly consumer-side: never imports from ``backend.modules.quiz.importers``.
+Read-only asset routes obey DATA_SCHEMA.md invariant 2 (never create directories).
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import uuid
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, ValidationError
+
+from backend.core.db import get_db, utc_now
+
+from .plugins import get_question_type_plugin
+from .plugins.svg_map_click import (
+    SvgMapClickPlugin,
+    extract_item_region_ids,
+    match_free_type_input,
+)
+from .repository import get_deck
+from .runtime import list_deck_items
+from .schema import (
+    QuizError,
+    QuizItemInput,
+    QuizNotFoundError,
+    QuizValidationError,
+    ValidationIssue,
+    format_asset_ref,
+    validate_item_payload_for_type,
+    validate_relative_asset_ref,
+)
+from .storage import quiz_shared_assets_root, resolve_deck_dir
+
+if TYPE_CHECKING:
+    from backend.core.db import HeronDB
+
+_SAFE_MEDIA_TYPES: dict[str, str] = {
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".md": "text/markdown; charset=utf-8",
+    ".markdown": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".json": "application/json",
+}
+
+
+def _loads_list(raw: str | None) -> list[Any]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except json.JSONDecodeError:
+        return []
+
+
+def _loads_dict(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _row_to_item(row: Any, review_row: Any = None) -> dict[str, Any]:
+    d = dict(row)
+    d["aliases"] = _loads_list(d.pop("aliases_json", "[]"))
+    d["payload"] = _loads_dict(d.pop("payload_json", "{}"))
+    d["has_card"] = bool(str(d.get("card_id") or "").strip())
+    d["review_card"] = dict(review_row) if review_row is not None else None
+    return d
+
+
+def _validate_item_for_deck(
+    question_type: str, item_data: dict[str, Any]
+) -> QuizItemInput:
+    try:
+        item_input = QuizItemInput(**item_data)
+    except ValidationError as exc:
+        issues = [
+            ValidationIssue(
+                level="error",
+                path=".".join(str(p) for p in err.get("loc", ())),
+                code="SCHEMA_ERROR",
+                message=str(err.get("msg") or "Invalid item field"),
+            )
+            for err in exc.errors()
+        ]
+        raise QuizValidationError("Invalid quiz item fields", issues=issues) from exc
+
+    issues = validate_item_payload_for_type(question_type, item_input, 0)
+    errors = [i for i in issues if i.level == "error"]
+    if errors:
+        raise QuizValidationError(errors[0].message, issues=issues)
+    return item_input
+
+
+def _guess_media_type(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext in _SAFE_MEDIA_TYPES:
+        return _SAFE_MEDIA_TYPES[ext]
+    guessed, _ = mimetypes.guess_type(str(path))
+    return guessed or "application/octet-stream"
+
+
+def _resolve_safe_asset_file(
+    base_dir: Path,
+    asset_path: str,
+    *,
+    allowed_scope: str,
+) -> Path:
+    raw = str(asset_path or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Asset path must not be empty")
+
+    # Guard explicitly against explicit cross-scope prefixes on the wrong route.
+    if allowed_scope == "deck" and (
+        raw.startswith("shared:") or raw.startswith("shared/")
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Shared assets must be accessed via /shared-assets/",
+        )
+    if allowed_scope == "shared" and (
+        raw.startswith("deck:") or raw.startswith("assets/")
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Deck assets must be accessed via /decks/{deck_id}/assets/",
+        )
+
+    try:
+        scope, rel = validate_relative_asset_ref(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if allowed_scope == "deck" and scope != "deck":
+        raise HTTPException(status_code=400, detail="Invalid asset scope for deck route")
+
+    if not base_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Asset directory not found")
+
+    base_resolved = base_dir.resolve()
+    target = (base_resolved / rel).resolve()
+    if not target.is_relative_to(base_resolved):
+        raise HTTPException(status_code=400, detail="Asset path traversal rejected")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return target
+
+
+# ---------------------------------------------------------------------------
+# Service functions
+# ---------------------------------------------------------------------------
+
+
+def create_deck_item(
+    db: "HeronDB",
+    deck_id: str,
+    *,
+    prompt: str,
+    answer_canonical: str,
+    aliases: list[str] | None = None,
+    payload: dict[str, Any] | None = None,
+    section_title: str = "",
+    section_order: int = 0,
+    item_order: int | None = None,
+    asset_ref: str = "",
+    card_id: str = "",
+    item_id: str | None = None,
+) -> dict[str, Any]:
+    """Create a new quiz item locally inside an existing deck."""
+    deck = get_deck(db, deck_id)
+    if deck is None:
+        raise QuizNotFoundError(f"Quiz deck not found: {deck_id}")
+
+    with db.connect() as conn:
+        if item_order is None:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(item_order), -1) AS max_ord FROM quiz_items WHERE deck_id = ?",
+                (deck_id,),
+            ).fetchone()
+            resolved_order = int(row["max_ord"]) + 1 if row else 0
+        else:
+            resolved_order = int(item_order)
+
+    candidate = {
+        "id": (item_id or "").strip() or None,
+        "section_title": section_title,
+        "section_order": section_order,
+        "item_order": resolved_order,
+        "prompt": prompt,
+        "answer_canonical": answer_canonical,
+        "aliases": list(aliases or []),
+        "payload": dict(payload) if isinstance(payload, dict) else {},
+        "asset_ref": asset_ref,
+        "card_id": card_id,
+    }
+    validated = _validate_item_for_deck(deck["question_type"], candidate)
+
+    final_id = validated.id or f"item-{uuid.uuid4().hex[:10]}"
+    now = utc_now()
+    clean_aliases = [str(a).strip() for a in validated.aliases if str(a).strip()]
+
+    with db.connect() as conn:
+        existing = conn.execute(
+            "SELECT id FROM quiz_items WHERE id = ?", (final_id,)
+        ).fetchone()
+        if existing is not None:
+            raise QuizValidationError(f"Quiz item id already exists: {final_id}")
+
+        conn.execute(
+            """
+            INSERT INTO quiz_items (
+                id, deck_id, section_title, section_order, item_order,
+                prompt, answer_canonical, aliases_json, payload_json,
+                asset_ref, card_id, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                final_id,
+                deck_id,
+                validated.section_title,
+                int(validated.section_order),
+                int(validated.item_order),
+                validated.prompt,
+                validated.answer_canonical,
+                json.dumps(clean_aliases, ensure_ascii=False),
+                json.dumps(validated.payload, ensure_ascii=False),
+                validated.asset_ref,
+                validated.card_id,
+                now,
+                now,
+            ),
+        )
+        conn.execute(
+            "UPDATE quiz_decks SET updated_at = ? WHERE id = ?", (now, deck_id)
+        )
+        row = conn.execute(
+            "SELECT * FROM quiz_items WHERE id = ? AND deck_id = ?",
+            (final_id, deck_id),
+        ).fetchone()
+
+    return _row_to_item(row, None)
+
+
+def update_deck_item(
+    db: "HeronDB",
+    deck_id: str,
+    item_id: str,
+    updates: dict[str, Any],
+) -> dict[str, Any]:
+    """Edit fields on an existing quiz item locally after plugin payload validation."""
+    deck = get_deck(db, deck_id)
+    if deck is None:
+        raise QuizNotFoundError(f"Quiz deck not found: {deck_id}")
+
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM quiz_items WHERE id = ? AND deck_id = ?",
+            (item_id, deck_id),
+        ).fetchone()
+        if row is None:
+            raise QuizNotFoundError(f"Quiz item not found: {item_id}")
+        current = _row_to_item(row, None)
+
+    merged = {
+        "id": item_id,
+        "section_title": updates.get("section_title", current["section_title"]),
+        "section_order": updates.get("section_order", current["section_order"]),
+        "item_order": updates.get("item_order", current["item_order"]),
+        "prompt": updates.get("prompt", current["prompt"]),
+        "answer_canonical": updates.get("answer_canonical", current["answer_canonical"]),
+        "aliases": updates.get("aliases", current["aliases"]),
+        "payload": updates.get("payload", current["payload"]),
+        "asset_ref": updates.get("asset_ref", current["asset_ref"]),
+        "card_id": updates.get("card_id", current["card_id"]),
+    }
+
+    # Normalize explicit None values for optional fields to safe defaults
+    if merged["section_title"] is None:
+        merged["section_title"] = ""
+    if merged["aliases"] is None:
+        merged["aliases"] = []
+    if merged["payload"] is None:
+        merged["payload"] = {}
+    if merged["asset_ref"] is None:
+        merged["asset_ref"] = ""
+    if merged["card_id"] is None:
+        merged["card_id"] = ""
+
+    validated = _validate_item_for_deck(deck["question_type"], merged)
+    now = utc_now()
+    clean_aliases = [str(a).strip() for a in validated.aliases if str(a).strip()]
+
+    # Ensure asset_ref stays canonical even if caller passed deck: or assets/
+    final_asset_ref = validated.asset_ref
+    if final_asset_ref:
+        scope, rel = validate_relative_asset_ref(final_asset_ref)
+        final_asset_ref = format_asset_ref(scope, rel)
+
+    with db.connect() as conn:
+        conn.execute(
+            """
+            UPDATE quiz_items
+            SET section_title = ?,
+                section_order = ?,
+                item_order = ?,
+                prompt = ?,
+                answer_canonical = ?,
+                aliases_json = ?,
+                payload_json = ?,
+                asset_ref = ?,
+                card_id = ?,
+                updated_at = ?
+            WHERE id = ? AND deck_id = ?
+            """,
+            (
+                validated.section_title,
+                int(validated.section_order),
+                int(validated.item_order),
+                validated.prompt,
+                validated.answer_canonical,
+                json.dumps(clean_aliases, ensure_ascii=False),
+                json.dumps(validated.payload, ensure_ascii=False),
+                final_asset_ref,
+                validated.card_id,
+                now,
+                item_id,
+                deck_id,
+            ),
+        )
+        conn.execute(
+            "UPDATE quiz_decks SET updated_at = ? WHERE id = ?", (now, deck_id)
+        )
+        updated_row = conn.execute(
+            "SELECT * FROM quiz_items WHERE id = ? AND deck_id = ?",
+            (item_id, deck_id),
+        ).fetchone()
+        review_row = conn.execute(
+            "SELECT * FROM review_cards WHERE item_id = ?", (item_id,)
+        ).fetchone()
+
+    return _row_to_item(updated_row, review_row)
+
+
+def delete_deck_item(
+    db: "HeronDB", deck_id: str, item_id: str
+) -> dict[str, Any]:
+    """Delete a quiz item and any associated review_cards."""
+    deck = get_deck(db, deck_id)
+    if deck is None:
+        raise QuizNotFoundError(f"Quiz deck not found: {deck_id}")
+
+    now = utc_now()
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT id FROM quiz_items WHERE id = ? AND deck_id = ?",
+            (item_id, deck_id),
+        ).fetchone()
+        if row is None:
+            raise QuizNotFoundError(f"Quiz item not found: {item_id}")
+        conn.execute("DELETE FROM review_cards WHERE item_id = ?", (item_id,))
+        conn.execute(
+            "DELETE FROM quiz_items WHERE id = ? AND deck_id = ?",
+            (item_id, deck_id),
+        )
+        conn.execute(
+            "UPDATE quiz_decks SET updated_at = ? WHERE id = ?", (now, deck_id)
+        )
+
+    return {"deleted": True, "item_id": item_id, "deck_id": deck_id}
+
+
+def match_deck_input(
+    db: "HeronDB",
+    deck_id: str,
+    user_input: str,
+    answered_item_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Match free-typed input against unanswered items in a deck."""
+    deck = get_deck(db, deck_id)
+    if deck is None:
+        raise QuizNotFoundError(f"Quiz deck not found: {deck_id}")
+
+    items = list_deck_items(db, deck_id)
+    answered_set = {str(i).strip() for i in (answered_item_ids or []) if str(i).strip()}
+    qtype = str(deck["question_type"] or "")
+
+    no_match = {
+        "matched": False,
+        "item_id": "",
+        "answer_canonical": "",
+        "region_ids": [],
+        "card_id": "",
+        "match_type": "none",
+        "similarity": 0.0,
+    }
+
+    plugin = None
+    try:
+        plugin = get_question_type_plugin(qtype)
+    except KeyError:
+        if qtype == "svg_map_click":
+            plugin = SvgMapClickPlugin()
+        else:
+            raise QuizValidationError(
+                f"No QuestionTypePlugin registered for question_type={qtype!r}"
+            )
+
+    if isinstance(plugin, SvgMapClickPlugin):
+        hit = match_free_type_input(plugin, user_input, items, answered_set)
+        return hit if hit is not None else no_match
+
+    # Generic fallback for other question types (e.g., text_recall)
+    raw = str(user_input or "").strip()
+    if not raw:
+        return no_match
+    tier_priority = {"exact": 0, "alias": 1, "fuzzy": 2}
+    best: tuple[int, dict[str, Any]] | None = None
+    for item in items:
+        iid = str(item.get("id") or "")
+        if iid in answered_set:
+            continue
+        payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+        aliases = item.get("aliases") if isinstance(item.get("aliases"), list) else []
+        res = plugin.check_answer(
+            raw,
+            answer_canonical=str(item.get("answer_canonical") or ""),
+            aliases=[str(a) for a in aliases],
+            payload=payload,
+        )
+        if not res.correct:
+            continue
+        candidate = {
+            "matched": True,
+            "item_id": iid,
+            "answer_canonical": str(item.get("answer_canonical") or ""),
+            "region_ids": extract_item_region_ids(payload),
+            "card_id": str(item.get("card_id") or ""),
+            "match_type": res.match_type,
+            "similarity": res.similarity,
+        }
+        rank = tier_priority.get(res.match_type, 99)
+        if rank == 0:
+            return candidate
+        if best is None or rank < best[0]:
+            best = (rank, candidate)
+
+    return best[1] if best is not None else no_match
+
+
+# ---------------------------------------------------------------------------
+# FastAPI sub-router (mounted under /api/modules/quiz)
+# ---------------------------------------------------------------------------
+
+
+def _raise_http(exc: QuizError) -> None:
+    detail = {"code": exc.code, "message": str(exc), **exc.details}
+    if isinstance(exc, QuizNotFoundError):
+        raise HTTPException(status_code=404, detail=detail) from exc
+    if isinstance(exc, QuizValidationError):
+        raise HTTPException(status_code=422, detail=detail) from exc
+    raise HTTPException(status_code=400, detail=detail) from exc
+
+
+class CreateItemRequest(BaseModel):
+    id: str | None = None
+    prompt: str
+    answer_canonical: str
+    aliases: list[str] = Field(default_factory=list)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    section_title: str = ""
+    section_order: int = 0
+    item_order: int | None = None
+    asset_ref: str = ""
+    card_id: str = ""
+
+
+class UpdateItemRequest(BaseModel):
+    prompt: str | None = None
+    answer_canonical: str | None = None
+    aliases: list[str] | None = None
+    payload: dict[str, Any] | None = None
+    section_title: str | None = None
+    section_order: int | None = None
+    item_order: int | None = None
+    asset_ref: str | None = None
+    card_id: str | None = None
+
+
+class MatchInputRequest(BaseModel):
+    user_input: str
+    answered_item_ids: list[str] = Field(default_factory=list)
+
+
+deck_editor_router = APIRouter(tags=["quiz-deck-editor"])
+
+
+@deck_editor_router.patch("/decks/{deck_id}/items/{item_id}")
+def api_update_deck_item(
+    deck_id: str, item_id: str, body: UpdateItemRequest
+) -> dict[str, Any]:
+    updates = {k: getattr(body, k) for k in body.model_fields_set}
+    try:
+        return update_deck_item(get_db(), deck_id, item_id, updates)
+    except QuizError as exc:
+        _raise_http(exc)
+
+
+@deck_editor_router.post("/decks/{deck_id}/items")
+def api_create_deck_item(deck_id: str, body: CreateItemRequest) -> dict[str, Any]:
+    try:
+        return create_deck_item(
+            get_db(),
+            deck_id,
+            prompt=body.prompt,
+            answer_canonical=body.answer_canonical,
+            aliases=body.aliases,
+            payload=body.payload,
+            section_title=body.section_title,
+            section_order=body.section_order,
+            item_order=body.item_order,
+            asset_ref=body.asset_ref,
+            card_id=body.card_id,
+            item_id=body.id,
+        )
+    except QuizError as exc:
+        _raise_http(exc)
+
+
+@deck_editor_router.delete("/decks/{deck_id}/items/{item_id}")
+def api_delete_deck_item(deck_id: str, item_id: str) -> dict[str, Any]:
+    try:
+        return delete_deck_item(get_db(), deck_id, item_id)
+    except QuizError as exc:
+        _raise_http(exc)
+
+
+@deck_editor_router.post("/decks/{deck_id}/match-input")
+def api_match_deck_input(deck_id: str, body: MatchInputRequest) -> dict[str, Any]:
+    try:
+        return match_deck_input(
+            get_db(), deck_id, body.user_input, body.answered_item_ids
+        )
+    except QuizError as exc:
+        _raise_http(exc)
+
+
+@deck_editor_router.get("/decks/{deck_id}/assets/{asset_path:path}")
+def api_get_deck_asset(deck_id: str, asset_path: str) -> FileResponse:
+    db = get_db()
+    deck_dir = resolve_deck_dir(db, deck_id, create=False)
+    if deck_dir is None:
+        # Still validate traversal so callers get 400 rather than leaking existence.
+        _resolve_safe_asset_file(Path("__missing__"), asset_path, allowed_scope="deck")
+        raise HTTPException(status_code=404, detail="Deck workspace not found")
+    target = _resolve_safe_asset_file(
+        deck_dir / "assets", asset_path, allowed_scope="deck"
+    )
+    return FileResponse(
+        path=str(target),
+        media_type=_guess_media_type(target),
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@deck_editor_router.get("/shared-assets/{asset_path:path}")
+def api_get_shared_asset(asset_path: str) -> FileResponse:
+    db = get_db()
+    shared_root = quiz_shared_assets_root(db)
+    target = _resolve_safe_asset_file(
+        shared_root, asset_path, allowed_scope="shared"
+    )
+    return FileResponse(
+        path=str(target),
+        media_type=_guess_media_type(target),
+        headers={"X-Content-Type-Options": "nosniff"},
+    )

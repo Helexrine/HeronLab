@@ -5,10 +5,14 @@ import {
   type QuizValidationResult,
 } from "../../api";
 import { useI18n } from "../../i18n";
+import { JetPunkImportPanel } from "./importers/JetPunkImportPanel";
+import { WordbookImportPanel } from "./importers/WordbookImportPanel";
+
+export type QuizImportModalTab = "json" | "jetpunk" | "wordbook" | "drafts";
 
 interface QuizImportModalProps {
   open: boolean;
-  initialTab?: "json" | "drafts";
+  initialTab?: QuizImportModalTab;
   onClose: () => void;
   onCommitted: (deckId: string) => void;
   onDraftsChanged: () => void;
@@ -110,7 +114,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
   onDraftsChanged,
 }) => {
   const { t } = useI18n();
-  const [tab, setTab] = useState<"json" | "drafts">(initialTab);
+  const [tab, setTab] = useState<QuizImportModalTab>(initialTab);
   const [rawJson, setRawJson] = useState("");
   const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>("reject");
   const [validation, setValidation] = useState<QuizValidationResult | null>(null);
@@ -127,19 +131,32 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
   const [draftRawJson, setDraftRawJson] = useState("");
   const [draftPolicy, setDraftPolicy] = useState<ConflictPolicy>("reject");
 
-  const loadDrafts = useCallback(async () => {
+  const loadDrafts = useCallback(async (preferredDraftId?: string) => {
     try {
       const res = await api.listQuizDrafts("pending");
       setDrafts(res.drafts);
-      if (res.drafts.length > 0 && !res.drafts.some((d) => d.id === selectedDraftId)) {
-        setSelectedDraftId(res.drafts[0].id);
-      } else if (res.drafts.length === 0) {
-        setSelectedDraftId("");
-      }
+      setSelectedDraftId((prev) => {
+        if (preferredDraftId && res.drafts.some((d) => d.id === preferredDraftId)) {
+          return preferredDraftId;
+        }
+        if (prev && res.drafts.some((d) => d.id === prev)) {
+          return prev;
+        }
+        return res.drafts.length > 0 ? res.drafts[0].id : "";
+      });
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
-  }, [selectedDraftId]);
+  }, []);
+
+  const handleImporterDraftCreated = async (draftId: string) => {
+    setErrorMsg("");
+    setStatusMsg(`${t("quiz.import.savedDraft")}: ${draftId}`);
+    await loadDrafts(draftId);
+    setSelectedDraftId(draftId);
+    setTab("drafts");
+    onDraftsChanged();
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -382,6 +399,28 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
           </button>
           <button
             type="button"
+            className={tab === "jetpunk" ? "active" : ""}
+            onClick={() => {
+              setTab("jetpunk");
+              setErrorMsg("");
+              setStatusMsg("");
+            }}
+          >
+            {t("quiz.import.tabJetpunk")}
+          </button>
+          <button
+            type="button"
+            className={tab === "wordbook" ? "active" : ""}
+            onClick={() => {
+              setTab("wordbook");
+              setErrorMsg("");
+              setStatusMsg("");
+            }}
+          >
+            {t("quiz.import.tabWordbook")}
+          </button>
+          <button
+            type="button"
             className={tab === "drafts" ? "active" : ""}
             onClick={() => {
               setTab("drafts");
@@ -505,6 +544,18 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
                 {t("quiz.import.commitNowBtn")}
               </button>
             </div>
+          </div>
+        ) : tab === "jetpunk" ? (
+          <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+            <JetPunkImportPanel
+              onDraftCreated={(draftId) => void handleImporterDraftCreated(draftId)}
+            />
+          </div>
+        ) : tab === "wordbook" ? (
+          <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column" }}>
+            <WordbookImportPanel
+              onDraftCreated={(draftId) => void handleImporterDraftCreated(draftId)}
+            />
           </div>
         ) : (
           <div className="quiz-drafts-layout">
