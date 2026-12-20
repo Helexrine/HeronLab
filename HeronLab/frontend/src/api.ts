@@ -675,6 +675,173 @@ export interface ModuleItemsResponse {
   archived: ModuleArchivedItem[];
 }
 
+export interface QuizDeckSummary {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  question_type: string;
+  source_type: string;
+  source_ref: string;
+  version: number;
+  workspace_path: string;
+  tags: string[];
+  status: string;
+  item_count: number;
+  enrolled_count?: number;
+  active_review_count?: number;
+  due_count?: number;
+  retired_count?: number;
+  attempt_count?: number;
+  last_attempt_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuizReviewCard {
+  id: string;
+  item_id: string;
+  deck_id: string;
+  algorithm: string;
+  state: "new" | "learning" | "review" | "relearning";
+  status: "active" | "retired";
+  stability: number;
+  difficulty: number;
+  reps: number;
+  lapses: number;
+  last_review_at: string;
+  due_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuizItemRecord {
+  id: string;
+  deck_id: string;
+  section_title: string;
+  section_order: number;
+  item_order: number;
+  prompt: string;
+  answer_canonical: string;
+  aliases: string[];
+  payload: Record<string, unknown>;
+  asset_ref: string;
+  card_id: string;
+  has_card: boolean;
+  review_card?: QuizReviewCard | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface QuizAnswerCheckResult {
+  correct: boolean;
+  matched_answer: string;
+  normalized_input: string;
+  expected_canonical: string;
+  match_type: "exact" | "alias" | "fuzzy" | "none";
+  similarity: number;
+  feedback: string;
+  item_id: string;
+  deck_id: string;
+  aliases: string[];
+  card_id: string;
+  has_card: boolean;
+  explanation: string;
+  review_card: QuizReviewCard | null;
+}
+
+export interface QuizAttemptRecord {
+  id: string;
+  deck_id: string;
+  mode: string;
+  score: number;
+  total: number;
+  duration_sec: number;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface QuizRatingPreview {
+  rating: number;
+  state: string;
+  interval_days: number;
+  interval_label: string;
+  due_at: string;
+}
+
+export interface QuizReviewQueueEntry {
+  review_card: QuizReviewCard;
+  item: QuizItemRecord;
+  is_due: boolean;
+  rating_previews: Record<string, QuizRatingPreview>;
+}
+
+export interface QuizReviewQueueResponse {
+  deck_id: string;
+  stats: {
+    total_items: number;
+    enrolled_count: number;
+    active_count: number;
+    due_count: number;
+    new_count: number;
+    retired_count: number;
+  };
+  due_cards: QuizReviewQueueEntry[];
+  upcoming_cards: QuizReviewQueueEntry[];
+  retired_cards: QuizReviewQueueEntry[];
+}
+
+export interface QuizValidationIssue {
+  level: "error" | "warning";
+  path: string;
+  code: string;
+  message: string;
+}
+
+export interface QuizValidationResult {
+  valid: boolean;
+  errors: QuizValidationIssue[];
+  warnings: QuizValidationIssue[];
+  summary: Record<string, unknown>;
+}
+
+export interface QuizIngestionResult {
+  mode: "draft" | "commit";
+  status: string;
+  deck_id: string;
+  slug: string;
+  version: number;
+  draft_id: string;
+  audit_id: string;
+  items_imported: number;
+  cards_upserted: number;
+  cards_linked: number;
+  warnings: QuizValidationIssue[];
+}
+
+export interface QuizDraftRecord {
+  id: string;
+  source_type: string;
+  title: string;
+  payload: Record<string, unknown>;
+  warnings: QuizValidationIssue[];
+  status: "pending" | "committed" | "discarded";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuizPrivateCard {
+  id: string;
+  card_type: "word" | "country" | "generic";
+  canonical_name: string;
+  disambiguation_hint: string;
+  structured: Record<string, unknown>;
+  body_md: string;
+  aliases: Array<{ alias_raw: string; alias_norm: string; priority: number }>;
+  created_at: string;
+  updated_at: string;
+}
+
 export type RestoreConflictReason =
   | "slug_exists"
   | "title_exists"
@@ -838,6 +1005,171 @@ export const api = {
     req<ModuleItemsResponse>(
       `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/items`
     ),
+  archiveModuleItem: (moduleId: string, itemId: string) =>
+    req<{ deleted: boolean; id: string; archived_to: string }>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/items/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" }
+    ),
+
+  // Memory Quiz
+  listQuizDecks: () => req<QuizDeckSummary[]>("/api/modules/quiz/decks"),
+  getQuizDeck: (deckId: string) =>
+    req<QuizDeckSummary>(`/api/modules/quiz/decks/${encodeURIComponent(deckId)}`),
+  createQuizDeck: (body: {
+    title: string;
+    description?: string;
+    question_type?: string;
+    tags?: string[];
+  }) =>
+    req<QuizDeckSummary>("/api/modules/quiz/decks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteQuizDeck: (deckId: string) =>
+    req<{ deleted: boolean; id: string; archived_to: string }>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}`,
+      { method: "DELETE" }
+    ),
+  exportQuizDeck: (deckId: string, includeCards = true) =>
+    req<Record<string, unknown>>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/export?include_cards=${includeCards ? "true" : "false"}`
+    ),
+  listQuizDeckItems: (deckId: string) =>
+    req<{ deck_id: string; items: QuizItemRecord[] }>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items`
+    ),
+  checkQuizAnswer: (deckId: string, itemId: string, userInput: string) =>
+    req<QuizAnswerCheckResult>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/check-answer`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ item_id: itemId, user_input: userInput }),
+      }
+    ),
+  createQuizAttempt: (
+    deckId: string,
+    body: {
+      mode?: string;
+      score: number;
+      total: number;
+      duration_sec: number;
+      detail?: Record<string, unknown>;
+    }
+  ) =>
+    req<QuizAttemptRecord>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/attempts`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    ),
+  listQuizAttempts: (deckId: string, limit = 20) =>
+    req<{ attempts: QuizAttemptRecord[] }>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/attempts?limit=${limit}`
+    ),
+  enqueueQuizReviews: (
+    deckId: string,
+    body?: { item_ids?: string[] | null; reactivate_retired?: boolean }
+  ) =>
+    req<{
+      deck_id: string;
+      enrolled: number;
+      existing: number;
+      reactivated: number;
+      review_cards: QuizReviewCard[];
+    }>(`/api/modules/quiz/decks/${encodeURIComponent(deckId)}/reviews/enqueue`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    }),
+  getQuizReviewQueue: (deckId: string, includeAll = false) =>
+    req<QuizReviewQueueResponse>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/reviews/queue?include_all=${includeAll ? "true" : "false"}`
+    ),
+  rateQuizReview: (itemId: string, rating: 1 | 2 | 3 | 4 | "again" | "hard" | "good" | "easy") =>
+    req<{
+      review_card: QuizReviewCard;
+      schedule: Record<string, unknown>;
+      rating_previews: Record<string, QuizRatingPreview>;
+    }>(`/api/modules/quiz/reviews/${encodeURIComponent(itemId)}/rate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rating }),
+    }),
+  retireQuizReview: (itemId: string) =>
+    req<QuizReviewCard>(
+      `/api/modules/quiz/reviews/${encodeURIComponent(itemId)}/retire`,
+      { method: "POST" }
+    ),
+  restoreQuizReview: (itemId: string) =>
+    req<QuizReviewCard>(
+      `/api/modules/quiz/reviews/${encodeURIComponent(itemId)}/restore`,
+      { method: "POST" }
+    ),
+  validateQuizImport: (payload: Record<string, unknown>) =>
+    req<QuizValidationResult>("/api/modules/quiz/import/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ payload }),
+    }),
+  ingestQuizImport: (body: {
+    payload: Record<string, unknown>;
+    mode: "draft" | "commit";
+    conflict_policy?: "reject" | "create_new" | "new_version";
+  }) =>
+    req<QuizIngestionResult>("/api/modules/quiz/import/ingest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  listQuizDrafts: (status?: string) =>
+    req<{ drafts: QuizDraftRecord[] }>(
+      `/api/modules/quiz/drafts${status ? `?status=${encodeURIComponent(status)}` : ""}`
+    ),
+  updateQuizDraft: (
+    draftId: string,
+    body: { title?: string; payload?: Record<string, unknown> }
+  ) =>
+    req<QuizDraftRecord>(`/api/modules/quiz/drafts/${encodeURIComponent(draftId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  commitQuizDraft: (
+    draftId: string,
+    conflictPolicy: "reject" | "create_new" | "new_version" = "reject"
+  ) =>
+    req<QuizIngestionResult>(
+      `/api/modules/quiz/drafts/${encodeURIComponent(draftId)}/commit`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conflict_policy: conflictPolicy }),
+      }
+    ),
+  discardQuizDraft: (draftId: string) =>
+    req<QuizDraftRecord>(`/api/modules/quiz/drafts/${encodeURIComponent(draftId)}`, {
+      method: "DELETE",
+    }),
+  getQuizCard: (cardId: string) =>
+    req<QuizPrivateCard>(`/api/modules/quiz/cards/${encodeURIComponent(cardId)}`),
+  upsertQuizCard: (body: {
+    id?: string;
+    card_type?: "word" | "country" | "generic";
+    canonical_name: string;
+    disambiguation_hint?: string;
+    aliases?: string[];
+    structured?: Record<string, unknown>;
+    body_md?: string;
+  }) =>
+    req<QuizPrivateCard>("/api/modules/quiz/cards/upsert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   checkArchiveRestore: (
     moduleId: string,
     archiveName: string,

@@ -166,6 +166,32 @@ def read_archive_metadata(archive_dir: Path, module_type: str) -> dict[str, Any]
                     extra[key] = data[key]
             if not title:
                 title = _strip_timestamp_suffix(archive_name)
+        elif resolved_module_type == "quiz":
+            data = _read_json_dict(archive_path / "deck.json") or {}
+            original_id = str(data.get("deck_id") or data.get("id") or "")
+            title = str(data.get("title") or "")
+            slug = str(data.get("slug") or "")
+            subject = str(data.get("subject") or "")
+            for key in (
+                "description",
+                "question_type",
+                "source_type",
+                "source_ref",
+                "version",
+                "tags",
+                "status",
+                "meta",
+            ):
+                if key in data:
+                    extra[key] = data[key]
+            if not slug and not title:
+                stripped = _strip_timestamp_suffix(archive_name)
+                slug = stripped
+                title = stripped
+            elif not slug:
+                slug = _strip_timestamp_suffix(archive_name)
+            elif not title:
+                title = slug
         else:
             data = _read_json_dict(archive_path / "state.json") or {}
             original_id = str(data.get("workspace_id") or data.get("id") or "")

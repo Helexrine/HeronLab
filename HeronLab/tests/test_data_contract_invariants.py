@@ -22,6 +22,8 @@ from backend.core.archive import ARCHIVE_META_FILENAME
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.module_registry import list_workspace_modules, resolve_module_workspace_dir
 from backend.main import create_app
+from backend.modules.quiz.repository import create_deck as create_quiz_deck
+from backend.modules.quiz.repository import get_deck as get_quiz_deck
 from backend.modules.syllabus.library import (
     find_syllabus_dir,
     migrate_legacy_syllabi_dir,
@@ -61,9 +63,9 @@ def _non_archive_dirs(root: Path) -> list[Path]:
 def test_workspace_modules_declare_valid_contract_callables() -> None:
     db = _fresh_db("inv_contract_callables")
     modules = list_workspace_modules()
-    assert len(modules) >= 2
+    assert len(modules) >= 3
     module_ids = {m.id for m in modules}
-    assert {"textbook", "syllabus"} <= module_ids
+    assert {"textbook", "syllabus", "quiz"} <= module_ids
 
     for manifest in modules:
         assert manifest.supports_workspaces is True
@@ -73,6 +75,7 @@ def test_workspace_modules_declare_valid_contract_callables() -> None:
         assert callable(manifest.list_workspaces)
         assert callable(manifest.resolve_workspace_dir)
         assert callable(manifest.get_archive_root)
+        assert manifest.restore_handler is not None
 
         items = manifest.list_workspaces(db)
         assert isinstance(items, list)
@@ -98,15 +101,26 @@ def test_read_only_probes_never_create_directories() -> None:
         ws_dir / "output",
     )
     syl = db.create_syllabus("Phantom Syllabus", "AL-Mathematics")
+    quiz_dir = data_root / "workspaces" / "quiz" / "phantom-deck"
+    deck = create_quiz_deck(
+        db,
+        title="Phantom Deck",
+        slug="phantom-deck",
+        workspace_path=quiz_dir,
+        create_dir=False,
+    )
 
+    seeded_ids = {"textbook": ws["id"], "syllabus": syl["id"], "quiz": deck["id"]}
     for manifest in list_workspace_modules():
-        item_id = ws["id"] if manifest.id == "textbook" else syl["id"]
+        item_id = seeded_ids[manifest.id]
         resolved = resolve_module_workspace_dir(db, manifest.id, item_id, create=False)
         assert resolved is None
 
     assert not ws_dir.exists()
+    assert not quiz_dir.exists()
     assert not (data_root / "workspaces" / "syllabus" / "Phantom Syllabus").exists()
     assert _non_archive_dirs(data_root / "workspaces" / "syllabus") == []
+    assert _non_archive_dirs(data_root / "workspaces" / "quiz") == []
 
     async def _run() -> None:
         app = create_app()
@@ -129,13 +143,19 @@ def test_read_only_probes_never_create_directories() -> None:
             assert r_cov.status_code == 200
             assert r_cov.json()["total"] == 0
 
+            r_quiz = await c.get(f"/api/modules/quiz/decks/{deck['id']}")
+            assert r_quiz.status_code == 200
+            assert r_quiz.json()["workspace_exists"] is False
+
             r_tree = await c.get("/api/agent/tree?include_archived=false")
             assert r_tree.status_code == 200
 
     asyncio.run(_run())
     assert not ws_dir.exists()
+    assert not quiz_dir.exists()
     assert not (data_root / "workspaces" / "syllabus" / "Phantom Syllabus").exists()
     assert _non_archive_dirs(data_root / "workspaces" / "syllabus") == []
+    assert _non_archive_dirs(data_root / "workspaces" / "quiz") == []
 
 
 def test_syllabus_dir_writes_ownership_stub_and_prefers_exact_owner() -> None:
@@ -349,13 +369,84 @@ def test_delete_textbook_workspace_archives_and_restores() -> None:
     asyncio.run(_run())
 
 
+def test_delete_quiz_deck_archives_and_restores() -> None:
+    db = _fresh_db("inv_quiz_archive_restore")
+    data_root = db.get_data_root()
+    quiz_root = data_root / "workspaces" / "quiz"
+    archive_root = quiz_root / "ARCHIVED"
+
+    async def _run() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
+            r_create = await c.post(
+                "/api/modules/quiz/decks",
+                json={"title": "World Capitals", "description": "Map recall"},
+            )
+            assert r_create.status_code == 200
+            deck = r_create.json()
+            deck_dir = Path(deck["workspace_path"])
+            assert (deck_dir / "deck.json").is_file()
+            manifest_data = json.loads((deck_dir / "deck.json").read_text(encoding="utf-8"))
+            assert manifest_data["deck_id"] == deck["id"]
+            (deck_dir / "assets" / "map.svg").write_text("<svg/>", encoding="utf-8")
+
+            r_del = await c.delete(f"/api/modules/quiz/decks/{deck['id']}")
+            assert r_del.status_code == 200
+            del_body = r_del.json()
+            assert del_body["deleted"] is True
+            assert del_body["archived_to"]
+
+            archived = Path(del_body["archived_to"])
+            assert archived.is_dir()
+            assert archived.parent == archive_root
+            assert not deck_dir.exists()
+            assert _non_archive_dirs(quiz_root) == []
+            assert get_quiz_deck(db, deck["id"]) is None
+
+            meta_file = archived / ARCHIVE_META_FILENAME
+            assert meta_file.is_file()
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            assert meta["module_type"] == "quiz"
+            assert meta["original_id"] == deck["id"]
+            assert meta["title"] == "World Capitals"
+            assert meta["slug"] == deck["slug"]
+            assert (archived / "assets" / "map.svg").read_text(encoding="utf-8") == "<svg/>"
+
+            r_items = await c.get("/api/modules-manager/modules/quiz/items")
+            assert r_items.status_code == 200
+            items_body = r_items.json()
+            assert items_body["active"] == []
+            entry = next(a for a in items_body["archived"] if a["archive_name"] == archived.name)
+            assert entry["has_meta_file"] is True
+            assert entry["original_id"] == deck["id"]
+
+            r_restore = await c.post(
+                f"/api/modules-manager/modules/quiz/archives/{archived.name}/restore",
+                json={"strategy": "direct"},
+            )
+            assert r_restore.status_code == 200
+            restored = r_restore.json()
+            assert restored["ok"] is True
+            assert restored["preserved_original_id"] is True
+            assert restored["restored_item"]["id"] == deck["id"]
+            assert not archived.exists()
+            assert deck_dir.is_dir()
+            assert not (deck_dir / ARCHIVE_META_FILENAME).exists()
+            assert (deck_dir / "deck.json").is_file()
+            assert (deck_dir / "assets" / "map.svg").read_text(encoding="utf-8") == "<svg/>"
+
+    asyncio.run(_run())
+
+
 def test_all_workspace_modules_use_unified_workspaces_layout() -> None:
     db = _fresh_db("inv_unified_layout")
     data_root = db.get_data_root()
     modules = list_workspace_modules()
-    assert {"textbook", "syllabus"} <= {m.id for m in modules}
+    assert {"textbook", "syllabus", "quiz"} <= {m.id for m in modules}
 
     assert not (data_root / "syllabi").exists()
+    assert (data_root / "assets" / "quiz").is_dir()
     for manifest in modules:
         expected_root = data_root / "workspaces" / manifest.id
         expected_archive_root = expected_root / "ARCHIVED"
@@ -367,11 +458,14 @@ def test_all_workspace_modules_use_unified_workspaces_layout() -> None:
         "textbook", "layout-book", "Layout Book", "Math", ws_dir, ws_dir / "output"
     )
     syl = db.create_syllabus("Layout Syllabus", "Math")
+    deck = create_quiz_deck(db, title="Layout Deck", slug="layout-deck", create_dir=False)
+    seeded_ids = {"textbook": ws["id"], "syllabus": syl["id"], "quiz": deck["id"]}
     for manifest in modules:
-        item_id = ws["id"] if manifest.id == "textbook" else syl["id"]
+        item_id = seeded_ids[manifest.id]
         created_dir = resolve_module_workspace_dir(db, manifest.id, item_id, create=True)
         assert created_dir is not None
         assert created_dir.parent == data_root / "workspaces" / manifest.id
+    assert (data_root / "workspaces" / "quiz" / "layout-deck" / "deck.json").is_file()
 
 
 def test_migrate_legacy_syllabi_dir_is_safe_and_idempotent() -> None:

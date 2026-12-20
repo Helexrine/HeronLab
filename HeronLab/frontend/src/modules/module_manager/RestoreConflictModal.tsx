@@ -60,7 +60,7 @@ export const RestoreConflictModal: React.FC<RestoreConflictModalProps> = ({
 
   if (!open || !item || !check) return null;
 
-  const isTextbook = moduleId === "textbook";
+  const usesSlug = Boolean(check.suggested_slug || item.slug);
   const reasonLabel = check.conflict_reason
     ? t(REASON_KEY_MAP[check.conflict_reason])
     : "";
@@ -76,7 +76,7 @@ export const RestoreConflictModal: React.FC<RestoreConflictModalProps> = ({
       strategy: "rename",
       new_title: trimmedTitle,
     };
-    if (isTextbook && slugEdited && newSlug.trim()) {
+    if (usesSlug && slugEdited && newSlug.trim()) {
       req.new_slug = newSlug.trim();
     }
     onResolve(req);
@@ -165,7 +165,7 @@ export const RestoreConflictModal: React.FC<RestoreConflictModalProps> = ({
                     onChange={(e) => setNewTitle(e.target.value)}
                   />
                 </label>
-                {isTextbook && (
+                {usesSlug && (
                   <label className="field" style={{ flex: 1, minWidth: 140, marginBottom: 0 }}>
                     <span className="field-label">{t("modules.conflict.opt1.slugLabel")}</span>
                     <input
@@ -197,7 +197,7 @@ export const RestoreConflictModal: React.FC<RestoreConflictModalProps> = ({
                 <div className="muted mm-choice-desc">
                   {t("modules.conflict.opt2.desc")}{" "}
                   <span className="mm-mono-inline">{check.suggested_title}</span>
-                  {isTextbook && check.suggested_slug && (
+                  {usesSlug && check.suggested_slug && (
                     <span className="mm-mono-inline mm-slug-tag">
                       ({check.suggested_slug})
                     </span>

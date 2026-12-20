@@ -63,8 +63,8 @@ def _run(coro):
 def test_registry_metadata_health_modules_and_items() -> None:
     db = _fresh_db("mm_registry")
     # Registry order and metadata
-    assert [m.id for m in list_modules()] == ["textbook", "syllabus", "sessions", "modules"]
-    assert [m.id for m in list_workspace_modules()] == ["textbook", "syllabus"]
+    assert [m.id for m in list_modules()] == ["textbook", "syllabus", "quiz", "sessions", "modules"]
+    assert [m.id for m in list_workspace_modules()] == ["textbook", "syllabus", "quiz"]
     tb = get_module("textbook")
     assert tb is not None
     assert tb.name == "Textbook Deconstruction"
@@ -107,6 +107,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
             assert [m["id"] for m in body["modules"]] == [
                 "textbook",
                 "syllabus",
+                "quiz",
                 "sessions",
                 "modules",
             ]
@@ -114,7 +115,13 @@ def test_registry_metadata_health_modules_and_items() -> None:
             r_mods = await c.get("/api/modules-manager/modules")
             assert r_mods.status_code == 200
             mods = r_mods.json()
-            assert [m["id"] for m in mods] == ["textbook", "syllabus", "sessions", "modules"]
+            assert [m["id"] for m in mods] == [
+                "textbook",
+                "syllabus",
+                "quiz",
+                "sessions",
+                "modules",
+            ]
             by_id = {m["id"]: m for m in mods}
             assert by_id["textbook"]["active_count"] == 0
             assert by_id["textbook"]["archived_count"] == 0

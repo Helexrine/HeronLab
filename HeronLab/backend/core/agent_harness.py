@@ -396,7 +396,10 @@ async def run_agent_turn_stream(
         base_url=profile["base_url"],
         timeout=240.0,
     )
-    tools = get_openai_tools(include_run_command=(command_policy != "disabled"))
+    tools = get_openai_tools(
+        include_run_command=(command_policy != "disabled"),
+        module_type=session["module_type"],
+    )
 
     for _step in range(MAX_AGENT_STEPS):
         history = db.list_chat_messages(session_id)

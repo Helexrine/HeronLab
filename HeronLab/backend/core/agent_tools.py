@@ -260,6 +260,23 @@ def tool_get_workspace_summary(
             "workspace_root": str(ws_root),
             "has_agents_md": has_agents,
         }
+    elif module_type == "quiz":
+        from backend.modules.quiz.repository import count_deck_items, get_deck
+
+        deck = get_deck(db, workspace_id) or {}
+        summary = {
+            "module_type": "quiz",
+            "id": workspace_id,
+            "slug": deck.get("slug", ""),
+            "title": deck.get("title", ""),
+            "question_type": deck.get("question_type", ""),
+            "source_type": deck.get("source_type", ""),
+            "version": deck.get("version", 1),
+            "status": deck.get("status", ""),
+            "item_count": count_deck_items(db, workspace_id) if deck else 0,
+            "workspace_root": str(ws_root),
+            "has_agents_md": has_agents,
+        }
     else:
         ws = db.get_workspace(workspace_id) or {}
         summary = {
@@ -292,7 +309,10 @@ def tool_run_command(ws_root: Path, command: str, timeout_s: int = 30) -> str:
     return _truncate("\n".join(out), 8000)
 
 
-def get_openai_tools(include_run_command: bool = False) -> list[dict[str, Any]]:
+def get_openai_tools(
+    include_run_command: bool = False,
+    module_type: str = "",
+) -> list[dict[str, Any]]:
     tools: list[dict[str, Any]] = [
         {
             "type": "function",
@@ -397,6 +417,10 @@ def get_openai_tools(include_run_command: bool = False) -> list[dict[str, Any]]:
                 },
             }
         )
+    if module_type == "quiz":
+        from backend.modules.quiz.mcp_service import get_quiz_openai_tools
+
+        tools.extend(get_quiz_openai_tools())
     return tools
 
 
@@ -439,4 +463,11 @@ def execute_tool(
         return tool_get_workspace_summary(db, module_type, workspace_id, ws_root)
     if name == "run_command":
         return tool_run_command(ws_root, command=str(args["command"]))
+    if module_type == "quiz":
+        from backend.modules.quiz.mcp_service import execute_quiz_mcp_tool
+        from backend.modules.quiz.schema import MCP_WHITELIST_TOOLS
+
+        if name in MCP_WHITELIST_TOOLS:
+            result = execute_quiz_mcp_tool(db, name, args, channel="agent_dock")
+            return _truncate(json.dumps(result, ensure_ascii=False, indent=2), MAX_TOOL_OUTPUT_CHARS)
     raise ValueError(f"Unknown tool: {name}")

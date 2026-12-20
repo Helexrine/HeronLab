@@ -18,9 +18,16 @@
 │   │   └── ARCHIVED/            # 已归档考纲：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
 │   │       └── <archive>/
 │   │           └── .heron_archive.json
+│   ├── quiz/
+│   │   ├── <deck-slug>/         # Memory Quiz 卡组工作区（创建即写 deck.json 归属标记 + assets/）
+│   │   └── ARCHIVED/            # 已归档卡组：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
+│   │       └── <archive>/
+│   │           └── .heron_archive.json
 │   ├── past_papers/             # 预留（未开发）
 │   ├── video_notes/             # 预留（未开发）
 │   └── external/                # 预留（未开发）
+├── assets/
+│   └── quiz/                    # Memory Quiz 模块级共享素材（独立于 workspaces/quiz/）
 ├── presets/
 │   └── textbook/                # 模块级预设文件
 └── folders/
@@ -31,7 +38,7 @@
 
 > **归档侧车文件 `.heron_archive.json` 标准字段**：`module_type`、`original_id`、`title`、`slug`、`subject`、`archived_at`（以及模块附加字段如 `source_file`、`status`、`point_count`）。旧归档无此文件时由 `archive.py::read_archive_metadata` 降级推断。
 
-## 2. SQLite 核心表清单（`heron.db`，18 张表）
+## 2. SQLite 核心表清单（`heron.db`，26 张表）
 
 | 分类 | 表名 | 主键 / 关键关联 | 职责 |
 | --- | --- | --- | --- |
@@ -48,6 +55,10 @@
 | 跨模块映射 | `knowledge_mappings` | `id`（`UNIQUE(source_type, source_id, target_type, target_id)`，索引 `idx_km_target` / `idx_km_source` / `idx_km_status`） | 全局唯一权威映射层（`textbook_toc`/`textbook_kp`/`question_part` → `syllabus_point`/`kg_entry`），所有读写收口在 `backend/core/mapping_store.py`（`ADR-007`） |
 | 通用壳层 | `folders` | `id`（`module_type`, `parent_id`, `sort_order`） | 左侧目录栏虚拟文件夹 |
 | Agent 会话 | `chat_sessions` / `chat_messages` | `chat_sessions(module_type, workspace_id)` | 跨工作区会话与消息（含 `usage_json`） |
+| Memory Quiz | `quiz_decks` / `quiz_items` | `quiz_decks(slug UNIQUE)` / `quiz_items(deck_id, section_order, item_order)` | 卡组元数据与题目条目（`1 Deck = 1 Workspace`） |
+| Memory Quiz | `quiz_cards` / `quiz_card_aliases` | `quiz_cards(id UUID)` / `quiz_card_aliases(alias_norm, card_id)` | 私有知识拓展小卡与别名消歧索引（与 M4 彻底解耦） |
+| Memory Quiz | `quiz_attempts` / `review_cards` | `quiz_attempts(deck_id, created_at)` / `review_cards(item_id UNIQUE)` | 普通 Quiz 作答记录与按题独立的 FSRS-5 排程 |
+| Memory Quiz | `quiz_drafts` / `quiz_import_audits` | `id` | 通用导入待校对草案与入库/MCP 审计日志 |
 | 预留 | `question_items` | `id` | 真题模块预留表 |
 
 ## 3. 新增或修改数据/模块时的 5 条铁律（防遗忘门禁）
