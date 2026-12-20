@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
@@ -24,6 +23,10 @@ from backend.core.agent_tools import (
     write_folder_agents_md,
 )
 from backend.core.db import HeronDB, get_db
+from backend.core.module_registry import (
+    list_workspace_modules,
+    resolve_module_workspace_dir,
+)
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
@@ -76,7 +79,8 @@ def get_agent_tree(include_archived: bool = Query(default=False)) -> list[dict[s
     modules_out: list[dict[str, Any]] = []
     data_root = db.get_data_root()
 
-    for mod_type in ("textbook", "syllabus"):
+    for manifest in list_workspace_modules():
+        mod_type = manifest.id
         folders = db.list_folders(mod_type)
         folder_map: dict[str, dict[str, Any]] = {
             f["id"]: {
@@ -92,19 +96,13 @@ def get_agent_tree(include_archived: bool = Query(default=False)) -> list[dict[s
         }
         ungrouped: list[dict[str, Any]] = []
 
-        if mod_type == "textbook":
-            items = db.list_workspaces(module_type="textbook")
-        else:
-            items = db.list_syllabi()
+        items = manifest.list_workspaces(db) if manifest.list_workspaces else []
 
         for item in items:
             item_id = item["id"]
             fid = item.get("folder_id") or ""
-            if mod_type == "textbook":
-                ws_root = Path(item["workspace_path"])
-            else:
-                ws_root = data_root / "syllabi" / item_id
-            has_agents = (ws_root / "Agents.md").is_file()
+            ws_root = resolve_module_workspace_dir(db, mod_type, item_id, create=False)
+            has_agents = ws_root is not None and (ws_root / "Agents.md").is_file()
             ws_entry = {
                 "id": item_id,
                 "title": item.get("title", ""),

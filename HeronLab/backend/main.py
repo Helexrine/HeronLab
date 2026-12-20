@@ -7,27 +7,22 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.core.db import get_db
 from backend.core.mineru_manager import mineru_manager
+from backend.core.module_registry import list_public_modules
 from backend.modules.textbook.router import router as textbook_router
 from backend.modules.textbook.settings import ensure_builtin_presets
 from backend.routers.agent_chat import router as agent_chat_router
 from backend.routers.folders import router as folders_router
 from backend.routers.global_settings import router as global_router
 from backend.routers.jobs import router as jobs_router
+from backend.routers.module_manager import router as module_manager_router
 
 # Pluggable module metadata registry (new modules such as past_papers, video_notes, knowledge_hub plug in here)
-REGISTERED_MODULES: list[dict[str, Any]] = [
-    {
-        "id": "textbook",
-        "name": "Textbook Deconstruction",
-        "description": "Syllabus & textbook digitization, on-demand chapter sub-agent refinement, and progressive syllabus mapping.",
-        "api_prefix": "/api/modules/textbook",
-        "status": "active",
-    },
-]
+REGISTERED_MODULES: list[dict[str, Any]] = list_public_modules()
 
 
 @asynccontextmanager
@@ -55,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(folders_router)
     app.include_router(agent_chat_router)
     app.include_router(textbook_router)
+    app.include_router(module_manager_router)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -64,6 +60,13 @@ def create_app() -> FastAPI:
     dist_dir = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if dist_dir.is_dir():
         app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="frontend")
+    else:
+        dev_index = Path(__file__).resolve().parents[1] / "frontend" / "index.html"
+        if dev_index.is_file():
+
+            @app.get("/", include_in_schema=False)
+            def serve_dev_index() -> FileResponse:
+                return FileResponse(dev_index)
 
     return app
 

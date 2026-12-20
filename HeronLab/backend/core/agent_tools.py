@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .db import HeronDB
+from .module_registry import resolve_module_workspace_dir
 
 MAX_READ_CHARS = 24_000
 MAX_TOOL_OUTPUT_CHARS = 12_000
@@ -17,19 +18,9 @@ SEARCHABLE_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts"
 
 def resolve_workspace_root(db: HeronDB, module_type: str, workspace_id: str) -> Path:
     """Resolve the filesystem root for a given module_type and workspace_id."""
-    if module_type == "syllabus":
-        syl = db.get_syllabus(workspace_id)
-        if not syl:
-            raise ValueError(f"Syllabus '{workspace_id}' not found")
-        root = db.get_data_root() / "syllabi" / workspace_id
-        os.makedirs(root, exist_ok=True)
-        return root
-
-    ws = db.get_workspace(workspace_id)
-    if not ws:
-        raise ValueError(f"Workspace '{workspace_id}' not found")
-    root = Path(ws["workspace_path"])
-    os.makedirs(root, exist_ok=True)
+    root = resolve_module_workspace_dir(db, module_type, workspace_id, create=True)
+    if root is None:
+        raise ValueError(f"{module_type} '{workspace_id}' not found")
     return root
 
 
