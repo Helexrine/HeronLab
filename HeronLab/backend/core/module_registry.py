@@ -120,7 +120,7 @@ def _syllabus_resolve_workspace_dir(
 
 
 def _syllabus_archive_root(db: "HeronDB") -> Path:
-    return db.get_data_root() / "syllabi" / "ARCHIVED"
+    return db.get_data_root() / "workspaces" / "syllabus" / "ARCHIVED"
 
 
 def _register_builtin_modules() -> None:
