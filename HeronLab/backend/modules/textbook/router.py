@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from backend.core.archive import move_to_archive
+from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.ocr_providers import run_ocr_with_profile
@@ -176,8 +176,17 @@ def api_delete_workspace(workspace_id: str) -> dict[str, Any]:
     db = get_db()
     ws_dir = Path(ws["workspace_path"])
     archive_root = db.get_data_root() / "workspaces" / "textbook" / "ARCHIVED"
+    metadata = {
+        "module_type": "textbook",
+        "original_id": ws["id"],
+        "title": ws.get("title", ""),
+        "slug": ws.get("slug", ""),
+        "subject": ws.get("subject", ""),
+        "meta": ws.get("meta") or {},
+        "status": ws.get("status", ""),
+    }
     try:
-        archived = move_to_archive(ws_dir, archive_root)
+        archived = move_to_archive(ws_dir, archive_root, metadata=metadata)
     except Exception as exc:
         raise HTTPException(
             status_code=500, detail=f"Failed to archive workspace directory: {exc}"
@@ -189,6 +198,10 @@ def api_delete_workspace(workspace_id: str) -> dict[str, Any]:
             try:
                 ws_dir.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(archived), str(ws_dir))
+                try:
+                    (ws_dir / ARCHIVE_META_FILENAME).unlink(missing_ok=True)
+                except OSError:
+                    pass
                 try:
                     archived.parent.rmdir()
                 except OSError:

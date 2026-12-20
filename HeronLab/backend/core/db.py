@@ -497,14 +497,22 @@ class HeronDB:
             return deleted
 
     # ---- Syllabus Library ----
-    def create_syllabus(self, title: str, subject: str, source_file: str = "", status: str = "pending") -> dict[str, Any]:
-        sid = f"syl-{uuid.uuid4().hex[:8]}"
+    def create_syllabus(
+        self,
+        title: str,
+        subject: str,
+        source_file: str = "",
+        status: str = "pending",
+        syllabus_id: str | None = None,
+        point_count: int = 0,
+    ) -> dict[str, Any]:
+        sid = (syllabus_id or "").strip() or f"syl-{uuid.uuid4().hex[:8]}"
         now = utc_now()
         with self.connect() as conn:
             conn.execute(
                 "INSERT INTO syllabi (id, title, subject, source_file, status, point_count, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
-                (sid, title.strip(), subject.strip(), source_file, status, now, now),
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (sid, title.strip(), subject.strip(), source_file, status, int(point_count), now, now),
             )
         return self.get_syllabus(sid) or {}
 
@@ -555,14 +563,16 @@ class HeronDB:
         workspace_path: Path,
         output_path: Path,
         meta: dict[str, Any] | None = None,
+        workspace_id: str | None = None,
+        status: str = "created",
     ) -> dict[str, Any]:
-        wid = f"ws-{uuid.uuid4().hex[:8]}"
+        wid = (workspace_id or "").strip() or f"ws-{uuid.uuid4().hex[:8]}"
         now = utc_now()
         with self.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO workspaces (id, module_type, slug, title, subject, workspace_path, output_path, status, meta_json, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'created', ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     wid,
@@ -572,6 +582,7 @@ class HeronDB:
                     subject,
                     str(workspace_path),
                     str(output_path),
+                    (status or "created").strip() or "created",
                     json.dumps(meta or {}, ensure_ascii=False),
                     now,
                     now,
@@ -888,6 +899,54 @@ class HeronDB:
                 tuple(params),
             ).fetchall()
         return [self._session_row(r) for r in rows]
+
+    def list_chat_sessions_with_counts(
+        self, module_type: str, workspace_id: str, include_archived: bool = True
+    ) -> list[dict[str, Any]]:
+        """List sessions for a workspace with each session's message count."""
+        with self.connect() as conn:
+            archived_clause = "" if include_archived else " AND s.archived = 0"
+            rows = conn.execute(
+                f"""
+                SELECT s.*,
+                       (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id) AS message_count
+                FROM chat_sessions s
+                WHERE s.module_type = ? AND s.workspace_id = ?{archived_clause}
+                ORDER BY s.updated_at DESC
+                """,
+                (module_type, workspace_id),
+            ).fetchall()
+        items = [self._session_row(r) for r in rows]
+        for item in items:
+            item["message_count"] = int(item.get("message_count") or 0)
+        return items
+
+    def count_chat_sessions_for_workspace(self, module_type: str, workspace_id: str) -> int:
+        """Count all sessions (including archived) attached to a module workspace."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM chat_sessions WHERE module_type = ? AND workspace_id = ?",
+                (module_type, workspace_id),
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def delete_chat_sessions_by_workspace(self, module_type: str, workspace_id: str) -> int:
+        """Delete all sessions and messages for a module workspace in one transaction."""
+        with self.connect() as conn:
+            conn.execute(
+                """
+                DELETE FROM chat_messages
+                WHERE session_id IN (
+                    SELECT id FROM chat_sessions WHERE module_type = ? AND workspace_id = ?
+                )
+                """,
+                (module_type, workspace_id),
+            )
+            cur = conn.execute(
+                "DELETE FROM chat_sessions WHERE module_type = ? AND workspace_id = ?",
+                (module_type, workspace_id),
+            )
+            return int(cur.rowcount or 0)
 
     def get_chat_session(self, session_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:

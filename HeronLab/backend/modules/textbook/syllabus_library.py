@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from backend.core.archive import move_to_archive
+from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
 from backend.core.db import HeronDB, get_db
 from backend.core.ocr_providers import load_ocr_output_dir
 from backend.modules.textbook.mapper import load_mapping
@@ -512,13 +512,24 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
     """
     database = db or get_db()
     bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
+    row = database.get_syllabus(syllabus_id) or {}
     sdir = find_syllabus_dir(syllabus_id, database)
     archive_root = database.get_data_root() / "syllabi" / "ARCHIVED"
+    metadata = {
+        "module_type": "syllabus",
+        "original_id": syllabus_id,
+        "title": row.get("title", ""),
+        "slug": sdir.name if sdir is not None else "",
+        "subject": row.get("subject", ""),
+        "source_file": row.get("source_file", ""),
+        "status": row.get("status", ""),
+        "point_count": row.get("point_count", 0),
+    }
     archived: Path | None = None
     unbind_started = False
     try:
         if sdir is not None:
-            archived = move_to_archive(sdir, archive_root)
+            archived = move_to_archive(sdir, archive_root, metadata=metadata)
         unbind_started = True
         for ws in bound_workspaces:
             bind_workspace(ws, "", database)
@@ -528,6 +539,10 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
             try:
                 sdir.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(archived), str(sdir))
+                try:
+                    (sdir / ARCHIVE_META_FILENAME).unlink(missing_ok=True)
+                except OSError:
+                    pass
                 try:
                     archived.parent.rmdir()
                 except OSError:
