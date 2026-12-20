@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   FolderItem,
@@ -6,7 +6,10 @@ import {
   OCRProfile,
   SyllabusCoverage,
   SyllabusDetail,
+  SyllabusPart,
   SyllabusPoint,
+  SyllabusPointDeleteResult,
+  SyllabusRoute,
   SyllabusSection,
   SyllabusSummary,
 } from "../../api";
@@ -20,9 +23,19 @@ import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
+import { SyllabusBrowseView } from "./SyllabusBrowseView";
+import { SyllabusHeaderBar } from "./SyllabusHeaderBar";
+import { SyllabusPagePreviewModal } from "./SyllabusPagePreviewModal";
+import { SyllabusMetaDraft, SyllabusPartEditorPanel } from "./SyllabusPartEditorPanel";
+import { SyllabusPointDeleteModal } from "./SyllabusPointDeleteModal";
+import { SyllabusPointsEditor } from "./SyllabusPointsEditor";
+import { SyllabusRouteBar, SyllabusRouteManagerModal } from "./SyllabusRouteBar";
+import { CollapseHeading, formatPointCode, pointCoverageStatusClass } from "./SyllabusShared";
+import { SyllabusStep3Panel } from "./SyllabusStep3Panel";
 
 type ResultTab = "reader" | "points" | "coverage";
 type MdKind = "points" | "toc" | "raw";
+type ViewMode = "browse" | "maintain";
 
 const SYLLABUS_DEFAULT_ROWS: SnapRow[] = [
   { type: "split", left: "step1", right: "step3" },
@@ -30,18 +43,14 @@ const SYLLABUS_DEFAULT_ROWS: SnapRow[] = [
   { type: "full", id: "results" },
 ];
 
-const CollapseHeading: React.FC<{
-  collapsed: boolean;
-  title: string;
-  onToggle: () => void;
-}> = ({ collapsed, title, onToggle }) => (
-  <button type="button" className="panel-collapse-heading" aria-expanded={!collapsed} onClick={onToggle}>
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
-      {collapsed ? <polygon points="7,4 18,12 7,20" /> : <polygon points="4,7 20,7 12,18" />}
-    </svg>
-    <h3>{title}</h3>
-  </button>
-);
+function isReadyForBrowse(d: SyllabusDetail | null): boolean {
+  if (!d) return false;
+  return (d.status === "ready" || d.status === "done") && (d.points?.length ?? 0) > 0;
+}
+
+function emptyMetaDraft(): SyllabusMetaDraft {
+  return { exam_board: "", spec_code: "", spec_version: "", route_rules: {} };
+}
 
 export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   registerDirectory,
@@ -54,13 +63,17 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [activeId, setActiveId] = useState("");
   const [detail, setDetail] = useState<SyllabusDetail | null>(null);
   const [coverage, setCoverage] = useState<SyllabusCoverage | null>(null);
+  const [routes, setRoutes] = useState<SyllabusRoute[]>([]);
+  const [activeRouteId, setActiveRouteId] = useState("");
   const [msg, setMsg] = useState("");
   const [resetSignal, setResetSignal] = useState(0);
+  const [viewMode, setViewMode] = useState<ViewMode>("maintain");
+  const lastAutoModeIdRef = useRef<string>("");
 
-  // Create form
+  // Create & delete syllabus
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
-  const [newSubject, setNewSubject] = useState("AL-Mathematics");
+  const [newSubject] = useState("AL-Mathematics");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Models
@@ -75,21 +88,31 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [localPath, setLocalPath] = useState("");
   const [fileKey, setFileKey] = useState(0);
 
-  // Step 2: TOC sections draft
+  // Step 2: Part draft (v2) + TOC draft (legacy fallback)
+  const [metaDraft, setMetaDraft] = useState<SyllabusMetaDraft>(emptyMetaDraft());
+  const [partsDraft, setPartsDraft] = useState<SyllabusPart[]>([]);
+  const [partsDirty, setPartsDirty] = useState(false);
+  const [analyzingParts, setAnalyzingParts] = useState(false);
+  const [savingParts, setSavingParts] = useState(false);
+  const [useLlmAnalyze, setUseLlmAnalyze] = useState(true);
+  const [analysisWarnings, setAnalysisWarnings] = useState<string[]>([]);
+  const [excludedSections, setExcludedSections] = useState<Array<Record<string, unknown> | string>>([]);
   const [tocDraft, setTocDraft] = useState<SyllabusSection[]>([]);
 
-  // Collapsible tables (expanded by default)
-  const [tocTableCollapsed, setTocTableCollapsed] = useState(false);
-  const [pointsTableCollapsed, setPointsTableCollapsed] = useState(false);
-  const [coverageTableCollapsed, setCoverageTableCollapsed] = useState(false);
+  // Modals
+  const [routeModalOpen, setRouteModalOpen] = useState(false);
+  const [previewPage, setPreviewPage] = useState<number | null>(null);
+  const [deletePointTarget, setDeletePointTarget] = useState<SyllabusPoint | null>(null);
 
-  // Result tabs & Markdown reader
+  // Maintain results tabs & editor
   const [resultTab, setResultTab] = useState<ResultTab>("coverage");
   const [mdKind, setMdKind] = useState<MdKind>("points");
   const [mdContent, setMdContent] = useState("");
   const [editTitle, setEditTitle] = useState("");
   const [editSubject, setEditSubject] = useState("");
   const [editPoints, setEditPoints] = useState<SyllabusPoint[]>([]);
+  const [savingPoints, setSavingPoints] = useState(false);
+  const [coverageTableCollapsed, setCoverageTableCollapsed] = useState(false);
 
   const loadList = useCallback(async (keepId?: string) => {
     const [items, folderList, ocrs, llms, cfg] = await Promise.all([
@@ -125,12 +148,14 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       if (!target) {
         setDetail(null);
         setCoverage(null);
+        setRoutes([]);
+        setActiveRouteId("");
       }
       return target;
     });
   }, []);
 
-  const loadMarkdown = async (id: string, kind: MdKind) => {
+  const loadMarkdown = useCallback(async (id: string, kind: MdKind) => {
     if (!id) return;
     try {
       const res = await api.getSyllabusMarkdown(id, kind);
@@ -138,30 +163,74 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     } catch {
       setMdContent("");
     }
-  };
+  }, []);
 
-  const loadDetail = async (id: string) => {
-    if (!id) return;
-    const [d, cov] = await Promise.all([api.getSyllabus(id), api.syllabusCoverage(id)]);
-    setDetail(d);
-    setCoverage(cov);
-    setTocDraft(d.toc || []);
-    setEditTitle(d.title);
-    setEditSubject(d.subject);
-    setEditPoints(d.points || []);
-    const preferredKind: MdKind = d.has_points_md ? "points" : d.has_toc_md ? "toc" : "raw";
-    setMdKind((cur) => {
-      const next = (cur === "points" && !d.has_points_md) ? preferredKind : cur;
-      loadMarkdown(id, next);
-      return next;
-    });
-  };
+  const loadDetail = useCallback(
+    async (id: string, overrideRouteId?: string) => {
+      if (!id) return;
+      const d = await api.getSyllabus(id);
+      const nextRouteId =
+        overrideRouteId !== undefined
+          ? overrideRouteId
+          : d.active_route_id || d.active_route?.id || "";
+      const [cov, routeRes] = await Promise.all([
+        api.syllabusCoverage(id, nextRouteId || undefined),
+        (d.parts?.length ?? 0) > 0
+          ? api.listSyllabusRoutes(id).catch(() => ({
+              syllabus_id: id,
+              active_route_id: nextRouteId,
+              routes: d.routes || [],
+            }))
+          : Promise.resolve({
+              syllabus_id: id,
+              active_route_id: "",
+              routes: d.routes || [],
+            }),
+      ]);
+
+      setDetail(d);
+      setCoverage(cov);
+      setRoutes(routeRes.routes || d.routes || []);
+      setActiveRouteId(
+        overrideRouteId !== undefined
+          ? overrideRouteId
+          : routeRes.active_route_id || d.active_route_id || ""
+      );
+      setMetaDraft({
+        exam_board: d.exam_board || "",
+        spec_code: d.spec_code || "",
+        spec_version: d.spec_version || "",
+        route_rules: d.route_rules || {},
+      });
+      setPartsDraft(d.parts || []);
+      setPartsDirty(false);
+      setTocDraft(d.toc || []);
+      setEditTitle(d.title);
+      setEditSubject(d.subject);
+      setEditPoints(d.points || []);
+
+      if (lastAutoModeIdRef.current !== id) {
+        lastAutoModeIdRef.current = id;
+        setViewMode(isReadyForBrowse(d) ? "browse" : "maintain");
+        setAnalysisWarnings([]);
+        setExcludedSections([]);
+      }
+
+      const preferredKind: MdKind = d.has_points_md ? "points" : d.has_toc_md ? "toc" : "raw";
+      setMdKind((cur) => {
+        const next = cur === "points" && !d.has_points_md ? preferredKind : cur;
+        void loadMarkdown(id, next);
+        return next;
+      });
+    },
+    [loadMarkdown]
+  );
 
   const { jobs, reload: reloadJobs } = useJobs(activeId || undefined, {
     onFinished: () => {
       if (activeId) {
-        loadDetail(activeId);
-        loadList(activeId);
+        void loadDetail(activeId);
+        void loadList(activeId);
       }
     },
   });
@@ -171,18 +240,38 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   }, [loadList, reloadToken]);
 
   useEffect(() => {
-    if (activeId) loadDetail(activeId);
-  }, [activeId]);
+    if (activeId) void loadDetail(activeId);
+  }, [activeId, loadDetail]);
+
+  const handleSelectRoute = useCallback(
+    async (routeId: string) => {
+      if (!activeId || !routeId) return;
+      try {
+        await api.activateSyllabusRoute(activeId, routeId);
+        const target = routes.find((r) => r.id === routeId);
+        await loadDetail(activeId, routeId);
+        setMsg(`${t("syllabus.route.activated")}${target?.name || routeId}`);
+      } catch (err) {
+        setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [activeId, routes, loadDetail, t]
+  );
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
     try {
-      const created = await api.createSyllabus({ title: newTitle.trim(), subject: newSubject.trim() || "General" });
+      const created = await api.createSyllabus({
+        title: newTitle.trim(),
+        subject: newSubject.trim() || "General",
+      });
       setNewTitle("");
       setCreateOpen(false);
+      lastAutoModeIdRef.current = "";
       await loadList(created.id);
       setActiveId(created.id);
+      setViewMode("maintain");
       setMsg(`Created: ${created.title}`);
     } catch (err) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -204,6 +293,56 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       await reloadJobs();
     } catch (err) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleAnalyzeParts = async () => {
+    if (!activeId) return;
+    setAnalyzingParts(true);
+    try {
+      const res = await api.analyzeSyllabusParts(activeId, {
+        llm_profile_id: useLlmAnalyze ? llmProfileId : "",
+        use_llm: useLlmAnalyze,
+      });
+      setAnalysisWarnings(res.warnings || []);
+      setExcludedSections(res.excluded_sections || []);
+      await loadDetail(activeId);
+      setMsg(`${t("syllabus.part.analyzed")} (${res.parts.length})`);
+    } catch (err) {
+      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAnalyzingParts(false);
+    }
+  };
+
+  const handleSaveParts = async () => {
+    if (!activeId) return;
+    setSavingParts(true);
+    try {
+      await api.saveSyllabusParts(activeId, {
+        exam_board: metaDraft.exam_board,
+        spec_code: metaDraft.spec_code,
+        spec_version: metaDraft.spec_version,
+        route_rules: metaDraft.route_rules,
+        parts: partsDraft.map((p, idx) => ({
+          id: p.id.startsWith("tmp-") ? "" : p.id,
+          part_code: p.part_code.trim(),
+          title: p.title.trim() || p.part_code.trim(),
+          paper_codes: p.paper_codes || [],
+          requirement: p.requirement,
+          option_group: p.option_group || "",
+          requires_part_ids: (p.requires_part_ids || []).filter((rid) => !rid.startsWith("tmp-")),
+          page_ranges: p.page_ranges || [],
+          sort_order: idx,
+        })),
+      });
+      setPartsDirty(false);
+      setMsg(t("syllabus.part.saved"));
+      await loadDetail(activeId);
+    } catch (err) {
+      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSavingParts(false);
     }
   };
 
@@ -230,16 +369,50 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     }
   };
 
-  const handleSavePoints = async () => {
+  const handleExtractPart = async (part: SyllabusPart) => {
     if (!activeId) return;
     try {
-      await api.updateSyllabus(activeId, { title: editTitle, subject: editSubject, points: editPoints });
+      await api.extractSyllabusPart(activeId, part.id, llmProfileId);
+      setMsg(`${t("syllabus.step3.partStarted")}${part.part_code}`);
+      await reloadJobs();
+    } catch (err) {
+      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleSavePoints = async () => {
+    if (!activeId) return;
+    setSavingPoints(true);
+    try {
+      await api.updateSyllabus(activeId, {
+        title: editTitle,
+        subject: editSubject,
+        points: editPoints,
+      });
       setMsg(t("textbook.library.saved"));
       await loadList(activeId);
       await loadDetail(activeId);
     } catch (err) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSavingPoints(false);
     }
+  };
+
+  const handlePointDeleted = async (
+    result: SyllabusPointDeleteResult,
+    mode: "unbind" | "migrate"
+  ) => {
+    setDeletePointTarget(null);
+    const base =
+      mode === "migrate"
+        ? t("syllabus.pointDelete.doneMigrate")
+        : t("syllabus.pointDelete.doneUnbind");
+    setMsg(
+      `${base} (${t("syllabus.pointDelete.affectedMeta")}: ${result.affected_workspaces}, ${t("syllabus.pointDelete.updatedLinksMeta")}: ${result.updated_links})`
+    );
+    await loadList(activeId);
+    await loadDetail(activeId);
   };
 
   const handleDelete = async () => {
@@ -247,9 +420,12 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     setConfirmDelete(false);
     try {
       const res = await api.deleteSyllabus(activeId);
+      lastAutoModeIdRef.current = "";
       await loadList();
       setDetail(null);
       setCoverage(null);
+      setRoutes([]);
+      setActiveRouteId("");
       setMsg(res.archived_to ? "Syllabus archived." : "Syllabus deleted.");
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -258,14 +434,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   const switchMdKind = (kind: MdKind) => {
     setMdKind(kind);
-    if (activeId) loadMarkdown(activeId, kind);
+    if (activeId) void loadMarkdown(activeId, kind);
   };
-
-  const updateToc = (idx: number, patch: Partial<SyllabusSection>) =>
-    setTocDraft((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
-
-  const updatePoint = (idx: number, patch: Partial<SyllabusPoint>) =>
-    setEditPoints((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
 
   const statusLabel = (s: "refined" | "coarse" | "uncovered") =>
     s === "refined"
@@ -312,7 +482,12 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       folders,
       activeId,
       emptyText: t("syllabus.emptyList"),
-      onSelect: setActiveId,
+      onSelect: (id) => {
+        if (id !== activeId) {
+          lastAutoModeIdRef.current = "";
+        }
+        setActiveId(id);
+      },
       onCreateItemClick: () => setCreateOpen((o) => !o),
       createItemTitle: t("syllabus.newBtn"),
       createFormNode: createOpen ? (
@@ -335,7 +510,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           </div>
         </form>
       ) : null,
-      onFoldersChanged: () => loadList(),
+      onFoldersChanged: () => void loadList(),
     });
   }, [
     registerDirectory,
@@ -343,7 +518,6 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     folders,
     activeId,
     createOpen,
-    newSubject,
     newTitle,
     t,
     loadList,
@@ -354,6 +528,9 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       registerDirectory?.(null);
     };
   }, [registerDirectory]);
+
+  const parts = detail?.parts || [];
+  const multiPart = parts.length > 1;
 
   const snapBlocks: SnapBlockDef[] = useMemo(() => {
     if (!detail) return [];
@@ -368,7 +545,11 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                 <span className="field-label" title={t("textbook.stepB.pageOffset")}>
                   {t("textbook.stepB.pageOffset")}
                 </span>
-                <input type="number" value={pageOffset} onChange={(e) => setPageOffset(Number(e.target.value))} />
+                <input
+                  type="number"
+                  value={pageOffset}
+                  onChange={(e) => setPageOffset(Number(e.target.value))}
+                />
               </label>
               <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
                 <span className="field-label" title={t("textbook.stepB.ocrModel")}>
@@ -416,161 +597,65 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       {
         id: "step3",
         render: () => (
-          <div className="panel">
-            <h3>{t("syllabus.step3.title")}</h3>
-            <div className="muted" style={{ marginBottom: 10 }}>
-              {t("common.status")}: <span className={`badge ${detail.status}`}>{detail.status}</span> ·{" "}
-              {t("textbook.stepA.points")}: <strong>{detail.point_count}</strong>
-            </div>
-            <div className="row form-row-aligned">
-              <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                <span className="field-label" title={t("syllabus.step3.llmModel")}>
-                  {t("syllabus.step3.llmModel")}
-                </span>
-                <CustomSelect
-                  value={llmProfileId}
-                  placeholder={t("textbook.settings.selectProfile")}
-                  options={[
-                    { value: "", label: t("textbook.settings.selectProfile") },
-                    ...llmProfiles.map((p) => ({
-                      value: p.id,
-                      label: `${p.name} (${p.model})`,
-                    })),
-                  ]}
-                  onChange={(val) => setLlmProfileId(val)}
-                />
-              </label>
-              <button
-                type="button"
-                className="primary form-row-btn"
-                disabled={!detail.has_raw_md || !llmProfileId}
-                onClick={handleExtract}
-              >
-                {t("syllabus.step3.extractBtn")}
-              </button>
-            </div>
-            <InlineJobProgress jobs={jobs} kinds={["syllabus_extract"]} />
-          </div>
+          <SyllabusStep3Panel
+            detail={detail}
+            parts={parts}
+            llmProfiles={llmProfiles}
+            llmProfileId={llmProfileId}
+            jobs={jobs}
+            onChangeLlmProfile={setLlmProfileId}
+            onExtractAll={handleExtract}
+            onExtractPart={handleExtractPart}
+          />
         ),
       },
       {
         id: "step2",
         render: () => (
-          <div className="panel">
-            <div className="panel-header-bar" style={{ marginBottom: tocTableCollapsed ? 0 : 12 }}>
-              <CollapseHeading
-                collapsed={tocTableCollapsed}
-                title={t("syllabus.step2.title")}
-                onToggle={() => setTocTableCollapsed((v) => !v)}
-              />
-              <div className="action-bar-nowrap">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTocDraft([
-                      ...tocDraft,
-                      {
-                        section_no: String(tocDraft.length + 1),
-                        title: `Section ${tocDraft.length + 1}`,
-                        start_page: 1,
-                        end_page: 20,
-                        is_exam_content: true,
-                        reason: "",
-                      },
-                    ])
-                  }
-                >
-                  {t("syllabus.step2.addRow")}
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={!detail.has_raw_md || tocDraft.length === 0}
-                  onClick={handleSlice}
-                >
-                  {t("syllabus.step2.sliceBtn")}
-                </button>
-              </div>
-            </div>
-            {!tocTableCollapsed && (
-              <table>
-                <thead>
-                  <tr>
-                    <th style={{ width: 62 }}>{t("syllabus.step2.col.include")}</th>
-                    <th style={{ width: 62 }}>{t("syllabus.step2.col.no")}</th>
-                    <th>{t("syllabus.step2.col.title")}</th>
-                    <th style={{ width: 88 }}>{t("textbook.stepB2.col.start")}</th>
-                    <th style={{ width: 88 }}>{t("textbook.stepB2.col.end")}</th>
-                    <th style={{ width: 76 }}>{t("common.actions")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tocDraft.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="muted">
-                        {t("syllabus.step2.empty")}
-                      </td>
-                    </tr>
-                  ) : (
-                    tocDraft.map((sec, idx) => (
-                      <tr key={idx}>
-                        <td style={{ textAlign: "center" }}>
-                          <input
-                            type="checkbox"
-                            checked={!!sec.is_exam_content}
-                            onChange={(e) => updateToc(idx, { is_exam_content: e.target.checked })}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            value={sec.section_no}
-                            onChange={(e) => updateToc(idx, { section_no: e.target.value })}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            value={sec.title}
-                            onChange={(e) => updateToc(idx, { title: e.target.value })}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            value={sec.start_page}
-                            onChange={(e) => updateToc(idx, { start_page: Number(e.target.value) })}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            value={sec.end_page}
-                            onChange={(e) => updateToc(idx, { end_page: Number(e.target.value) })}
-                          />
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="danger"
-                            onClick={() => setTocDraft(tocDraft.filter((_, i) => i !== idx))}
-                          >
-                            {t("common.remove")}
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            )}
-          </div>
+          <SyllabusPartEditorPanel
+            hasRawMd={Boolean(detail.has_raw_md)}
+            metaDraft={metaDraft}
+            partsDraft={partsDraft}
+            partsDirty={partsDirty}
+            analyzing={analyzingParts}
+            saving={savingParts}
+            analysisWarnings={analysisWarnings}
+            excludedSections={excludedSections}
+            tocDraft={tocDraft}
+            useLlmAnalyze={useLlmAnalyze}
+            llmProfileId={llmProfileId}
+            onChangeUseLlm={setUseLlmAnalyze}
+            onChangeMeta={(next) => {
+              setMetaDraft(next);
+              setPartsDirty(true);
+            }}
+            onChangeParts={(next) => {
+              setPartsDraft(next);
+              setPartsDirty(true);
+            }}
+            onAnalyzeParts={handleAnalyzeParts}
+            onSaveParts={handleSaveParts}
+            onPreviewPage={(p) => setPreviewPage(p)}
+            onChangeToc={setTocDraft}
+            onSliceLegacy={handleSlice}
+          />
         ),
       },
       {
         id: "results",
         render: () => (
           <div className="panel">
+            {parts.length > 0 && (
+              <SyllabusRouteBar
+                routes={routes}
+                activeRouteId={activeRouteId}
+                validation={coverage?.route_validation ?? detail.route_validation ?? null}
+                routeRules={detail.route_rules}
+                onSelectRoute={handleSelectRoute}
+                onOpenManage={() => setRouteModalOpen(true)}
+              />
+            )}
+
             <div className="modal-tabs" role="tablist" style={{ marginBottom: 12 }}>
               {(["coverage", "reader", "points"] as ResultTab[]).map((tabId) => (
                 <button
@@ -610,86 +695,18 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
             )}
 
             {resultTab === "points" && (
-              <>
-                <div className="grid-2">
-                  <label className="field">
-                    {t("textbook.library.nameLabel")}
-                    <input type="text" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
-                  </label>
-                  <label className="field">
-                    {t("textbook.library.subjectLabel")}
-                    <input type="text" value={editSubject} onChange={(e) => setEditSubject(e.target.value)} />
-                  </label>
-                </div>
-                <div className="row" style={{ marginBottom: 8 }}>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditPoints([...editPoints, { code: "", title: "", description: "", parent_code: "" }])
-                    }
-                  >
-                    {t("textbook.library.addPoint")}
-                  </button>
-                  <button type="button" className="primary" onClick={handleSavePoints}>
-                    {t("textbook.library.saveBtn")}
-                  </button>
-                </div>
-                <div className="panel-header-bar" style={{ marginBottom: pointsTableCollapsed ? 0 : 12 }}>
-                  <CollapseHeading
-                    collapsed={pointsTableCollapsed}
-                    title={t("textbook.library.tab.points")}
-                    onToggle={() => setPointsTableCollapsed((v) => !v)}
-                  />
-                </div>
-                {!pointsTableCollapsed && (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th style={{ width: 90 }}>{t("textbook.library.col.code")}</th>
-                        <th>{t("textbook.library.col.title")}</th>
-                        <th>{t("textbook.library.col.desc")}</th>
-                        <th style={{ width: 80 }}>{t("common.actions")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {editPoints.map((p, idx) => (
-                        <tr key={idx}>
-                          <td>
-                            <input
-                              type="text"
-                              value={p.code}
-                              onChange={(e) => updatePoint(idx, { code: e.target.value })}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="text"
-                              value={p.title}
-                              onChange={(e) => updatePoint(idx, { title: e.target.value })}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="text"
-                              value={p.description || ""}
-                              onChange={(e) => updatePoint(idx, { description: e.target.value })}
-                            />
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="danger"
-                              onClick={() => setEditPoints(editPoints.filter((_, i) => i !== idx))}
-                            >
-                              {t("common.remove")}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </>
+              <SyllabusPointsEditor
+                editTitle={editTitle}
+                editSubject={editSubject}
+                editPoints={editPoints}
+                parts={parts}
+                saving={savingPoints}
+                onChangeTitle={setEditTitle}
+                onChangeSubject={setEditSubject}
+                onChangePoints={setEditPoints}
+                onSave={handleSavePoints}
+                onRequestDeleteExisting={(pt) => setDeletePointTarget(pt)}
+              />
             )}
 
             {resultTab === "coverage" && coverage && (
@@ -719,41 +736,43 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                   />
                 </div>
                 {!coverageTableCollapsed && (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th style={{ width: 70 }}>{t("textbook.library.col.code")}</th>
-                        <th>{t("textbook.library.col.title")}</th>
-                        <th style={{ width: 90 }}>{t("textbook.library.col.status")}</th>
-                        <th>{t("textbook.library.col.books")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {coverage.points.map((p) => (
-                        <tr key={p.code}>
-                          <td>{p.code}</td>
-                          <td>{p.title}</td>
-                          <td>
-                            <span
-                              className={`badge ${
-                                p.status === "refined" ? "done" : p.status === "coarse" ? "running" : ""
-                              }`}
-                            >
-                              {statusLabel(p.status)}
-                            </span>
-                          </td>
-                          <td className="muted">
-                            {p.covered_by
-                              .map(
-                                (h) =>
-                                  `${h.book_title} (Ch ${h.chapters.join(", ")}${h.kp_count ? ` · ${h.kp_count} KP` : ""})`
-                              )
-                              .join(" ; ") || "-"}
-                          </td>
+                  <div className="syl-table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th style={{ width: 92 }}>{t("textbook.library.col.code")}</th>
+                          <th>{t("textbook.library.col.title")}</th>
+                          <th style={{ width: 90 }}>{t("textbook.library.col.status")}</th>
+                          <th>{t("textbook.library.col.books")}</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {coverage.points.map((p) => (
+                          <tr key={p.point_id || `${p.part_code || ""}:${p.code}`}>
+                            <td className="syl-mono-code">
+                              {formatPointCode(p, multiPart)}
+                            </td>
+                            <td>{p.title}</td>
+                            <td>
+                              <span className={pointCoverageStatusClass(p.status)}>
+                                {statusLabel(p.status)}
+                              </span>
+                            </td>
+                            <td className="muted">
+                              {p.covered_by
+                                .map(
+                                  (h) =>
+                                    `${h.book_title} (Ch ${h.chapters.join(", ")}${
+                                      h.kp_count ? ` · ${h.kp_count} KP` : ""
+                                    })`
+                                )
+                                .join(" ; ") || "-"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </>
             )}
@@ -763,6 +782,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     ];
   }, [
     detail,
+    parts,
+    multiPart,
     pageOffset,
     ocrProfileId,
     ocrProfiles,
@@ -772,62 +793,63 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     jobs,
     llmProfileId,
     llmProfiles,
+    metaDraft,
+    partsDraft,
+    partsDirty,
+    analyzingParts,
+    savingParts,
+    analysisWarnings,
+    excludedSections,
     tocDraft,
+    useLlmAnalyze,
+    routes,
+    activeRouteId,
     resultTab,
     mdKind,
     mdContent,
     editTitle,
     editSubject,
     editPoints,
+    savingPoints,
     coverage,
-    tocTableCollapsed,
-    pointsTableCollapsed,
     coverageTableCollapsed,
+    handleSelectRoute,
     t,
   ]);
 
   return (
     <div className="workbench-main">
-      <div className="panel">
-        <div
-          className="panel-header-bar"
-          style={{ marginBottom: msg ? 8 : 0, paddingBottom: msg ? 10 : 0, borderBottom: msg ? undefined : "none" }}
-        >
-          <div style={{ minWidth: 0 }}>
-            <h2 style={{ border: "none", padding: 0, margin: 0 }}>
-              {detail ? detail.title : t("tab.syllabus")}
-            </h2>
-            {detail && (
-              <div className="path-ellipsis">
-                {detail.status} · {detail.point_count} {t("textbook.stepA.points")}
-              </div>
-            )}
-          </div>
-          {detail && (
-            <div className="action-bar-nowrap">
-              <button
-                type="button"
-                onClick={() => {
-                  resetSnapBoardLayout("syllabus");
-                  setResetSignal((n) => n + 1);
-                }}
-              >
-                {t("layout.reset")}
-              </button>
-              <button type="button" onClick={() => loadDetail(activeId)}>
-                {t("common.refresh")}
-              </button>
-              <button type="button" className="danger" onClick={() => setConfirmDelete(true)}>
-                {t("common.delete")}
-              </button>
-            </div>
-          )}
-        </div>
-        {msg && <div className="status-inline">{msg}</div>}
-      </div>
+      <SyllabusHeaderBar
+        detail={detail}
+        mode={viewMode}
+        jobs={jobs}
+        msg={msg}
+        onToggleMode={() => setViewMode((m) => (m === "browse" ? "maintain" : "browse"))}
+        onRefresh={() => {
+          if (activeId) void loadDetail(activeId, activeRouteId || undefined);
+        }}
+        onResetLayout={() => {
+          resetSnapBoardLayout("syllabus");
+          setResetSignal((n) => n + 1);
+        }}
+        onDeleteClick={() => setConfirmDelete(true)}
+        onEnterMaintain={() => setViewMode("maintain")}
+      />
 
       {!detail ? (
         <div className="panel muted">{t("syllabus.selectPrompt")}</div>
+      ) : viewMode === "browse" ? (
+        <SyllabusBrowseView
+          detail={detail}
+          coverage={coverage}
+          routes={routes}
+          activeRouteId={activeRouteId}
+          mdKind={mdKind}
+          mdContent={mdContent}
+          onSelectRoute={handleSelectRoute}
+          onOpenRouteManager={() => setRouteModalOpen(true)}
+          onSwitchMdKind={switchMdKind}
+        />
       ) : (
         <SnapBoard
           boardId="syllabus"
@@ -848,6 +870,40 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         onConfirm={handleDelete}
         onCancel={() => setConfirmDelete(false)}
       />
+
+      {detail && (
+        <>
+          <SyllabusRouteManagerModal
+            open={routeModalOpen}
+            syllabusId={detail.id}
+            parts={parts}
+            routes={routes}
+            routeRules={detail.route_rules}
+            onClose={() => setRouteModalOpen(false)}
+            onChanged={(nextActiveId, nextMsg) => {
+              if (nextMsg) setMsg(nextMsg);
+              void loadDetail(detail.id, nextActiveId);
+            }}
+          />
+
+          <SyllabusPagePreviewModal
+            open={previewPage !== null}
+            syllabusId={detail.id}
+            initialPdfPage={previewPage ?? 1}
+            onClose={() => setPreviewPage(null)}
+          />
+
+          <SyllabusPointDeleteModal
+            open={deletePointTarget !== null}
+            syllabusId={detail.id}
+            point={deletePointTarget}
+            allPoints={editPoints}
+            multiPart={multiPart}
+            onClose={() => setDeletePointTarget(null)}
+            onDeleted={handlePointDeleted}
+          />
+        </>
+      )}
     </div>
   );
 };
