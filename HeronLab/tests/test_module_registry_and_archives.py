@@ -1111,7 +1111,7 @@ def test_archive_path_traversal_and_missing_archive_rejection() -> None:
             )
             assert r_bs_sess.status_code == 400
 
-            # Dot-dot / encoded slash must never escape (400 or route-level 404)
+            # Dot-dot / encoded slash must never escape (400, or route-level 404/405 when StaticFiles is mounted)
             for encoded in ("..", "%2e%2e", "..%2Foutside", "a%2Fb"):
                 for path in (
                     f"/api/modules-manager/modules/textbook/archives/{encoded}/check-restore",
@@ -1121,7 +1121,7 @@ def test_archive_path_traversal_and_missing_archive_rejection() -> None:
                         path,
                         json={"strategy": "direct"} if path.endswith("/restore") else None,
                     )
-                    assert resp.status_code in (400, 404)
+                    assert resp.status_code in (400, 404, 405)
             assert (outside / "precious.txt").read_text(encoding="utf-8") == "safe"
 
             # Missing archive valid name -> 404
