@@ -2,7 +2,7 @@
 
 > **性质**：实时客观快照（可随时覆写保持精短）。历史变更见 `changelog/CHANGELOG.md`（索引）与 `changelog/releases/`；模块内部细节见各 `modules/<name>/state.md`。
 
-- **当前发布基线**：`v0.6.9`（同步于 `pyproject.toml`、`backend/main.py`、`src-tauri/tauri.conf.json`）
+- **当前发布基线**：`v0.7.0`（同步于 `pyproject.toml`、`backend/main.py`、`src-tauri/tauri.conf.json`）
 - **最后核对日期**：2026-12-20
 
 ## 各模块当前状态（客观事实）
