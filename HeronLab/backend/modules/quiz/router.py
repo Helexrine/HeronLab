@@ -1,15 +1,17 @@
-"""FastAPI router for Memory Quiz module (M3-1 deck workspace foundation)."""
+"""FastAPI router for Memory Quiz module (M3-1~M3-3 consumer core)."""
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.db import get_db
 
+from . import plugins as _plugins  # noqa: F401 - register built-in QuestionTypePlugins
 from .cards import cards_router
 from .drafts import drafts_router, ingest_router
+from .importers.json_package import export_deck_as_payload
 from .repository import (
     archive_deck,
     count_deck_items,
@@ -17,12 +19,15 @@ from .repository import (
     get_deck,
     list_decks,
 )
+from .runtime import get_deck_stats_map, runtime_router
+from .schema import QuizNotFoundError
 from .storage import resolve_deck_dir
 
 router = APIRouter(prefix="/api/modules/quiz", tags=["quiz"])
 router.include_router(cards_router)
 router.include_router(drafts_router)
 router.include_router(ingest_router)
+router.include_router(runtime_router)
 
 
 class CreateDeckPayload(BaseModel):
@@ -39,8 +44,16 @@ class CreateDeckPayload(BaseModel):
 def api_list_decks() -> list[dict[str, Any]]:
     db = get_db()
     decks = list_decks(db)
+    stats_map = get_deck_stats_map(db, [d["id"] for d in decks])
     for deck in decks:
-        deck["item_count"] = count_deck_items(db, deck["id"])
+        stats = stats_map.get(deck["id"], {})
+        deck["item_count"] = stats.get("item_count", 0)
+        deck["enrolled_count"] = stats.get("enrolled_count", 0)
+        deck["active_review_count"] = stats.get("active_review_count", 0)
+        deck["due_count"] = stats.get("due_count", 0)
+        deck["retired_count"] = stats.get("retired_count", 0)
+        deck["attempt_count"] = stats.get("attempt_count", 0)
+        deck["last_attempt_at"] = stats.get("last_attempt_at", "")
     return decks
 
 
@@ -63,6 +76,12 @@ def api_create_deck(payload: CreateDeckPayload) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     deck["item_count"] = 0
+    deck["enrolled_count"] = 0
+    deck["active_review_count"] = 0
+    deck["due_count"] = 0
+    deck["retired_count"] = 0
+    deck["attempt_count"] = 0
+    deck["last_attempt_at"] = ""
     return deck
 
 
@@ -74,9 +93,27 @@ def api_get_deck(deck_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Quiz deck not found")
     # Read-only probe: never creates directories on disk.
     deck_dir = resolve_deck_dir(db, deck_id, create=False)
+    stats = get_deck_stats_map(db, [deck_id]).get(deck_id, {})
     deck["workspace_exists"] = deck_dir is not None
-    deck["item_count"] = count_deck_items(db, deck_id)
+    deck["item_count"] = stats.get("item_count", count_deck_items(db, deck_id))
+    deck["enrolled_count"] = stats.get("enrolled_count", 0)
+    deck["active_review_count"] = stats.get("active_review_count", 0)
+    deck["due_count"] = stats.get("due_count", 0)
+    deck["retired_count"] = stats.get("retired_count", 0)
+    deck["attempt_count"] = stats.get("attempt_count", 0)
+    deck["last_attempt_at"] = stats.get("last_attempt_at", "")
     return deck
+
+
+@router.get("/decks/{deck_id}/export")
+def api_export_deck(
+    deck_id: str, include_cards: bool = Query(default=True)
+) -> dict[str, Any]:
+    db = get_db()
+    try:
+        return export_deck_as_payload(db, deck_id, include_cards=include_cards)
+    except QuizNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.delete("/decks/{deck_id}")
