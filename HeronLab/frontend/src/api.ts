@@ -42,11 +42,146 @@ export interface SyllabusBookRef {
   slug: string;
 }
 
+export interface SyllabusPageRange {
+  start_pdf_page: number;
+  end_pdf_page: number;
+  role: "content" | "glossary" | "reference";
+}
+
+export interface SyllabusPart {
+  id: string;
+  syllabus_id?: string;
+  part_code: string;
+  title: string;
+  paper_codes: string[];
+  requirement: "compulsory" | "optional" | "shared_meta";
+  option_group: string;
+  requires_part_ids: string[];
+  page_ranges: SyllabusPageRange[];
+  sort_order?: number;
+  extract_status?: "pending" | "running" | "done" | "failed" | string;
+  extract_warnings?: string[];
+  preview_text?: string;
+}
+
+export interface SyllabusRouteRules {
+  min_optional?: number;
+  max_recommended_optional?: number | null;
+  recommended_optional?: number | null;
+  max_optional?: number | null;
+  allow_extra_optional?: boolean;
+  allow_extra?: boolean;
+  [key: string]: unknown;
+}
+
+export interface SyllabusRouteValidationWarning {
+  code: string;
+  severity: "warning" | "info" | string;
+  message: string;
+  part_id?: string;
+  part_code?: string;
+  requires_part_id?: string;
+  requires_part_code?: string;
+  optional_count?: number;
+  min_optional?: number;
+  max_recommended_optional?: number;
+  allow_extra_optional?: boolean;
+}
+
+export interface SyllabusRouteValidation {
+  valid: boolean;
+  warnings: SyllabusRouteValidationWarning[];
+  selected_part_ids: string[];
+  missing_compulsory: string[];
+  missing_prerequisites: Array<{
+    part_id: string;
+    part_code: string;
+    requires_part_id: string;
+    requires_part_code: string;
+  }>;
+  optional_count: number;
+  is_over_selected: boolean;
+  allow_extra_optional: boolean;
+}
+
+export interface SyllabusRoute {
+  id: string;
+  syllabus_id?: string;
+  name: string;
+  part_ids: string[];
+  is_active: boolean;
+  validation?: SyllabusRouteValidation;
+}
+
+export interface SyllabusMeta {
+  exam_board: string;
+  spec_code: string;
+  spec_version: string;
+  route_rules: SyllabusRouteRules;
+  schema_version: number;
+}
+
+export interface SyllabusAnalyzePartsResponse {
+  syllabus_id: string;
+  meta: SyllabusMeta;
+  parts: SyllabusPart[];
+  routes: SyllabusRoute[];
+  excluded_sections: Array<Record<string, unknown> | string>;
+  warnings: string[];
+}
+
+export interface SyllabusPartsResponse {
+  syllabus_id: string;
+  meta: SyllabusMeta;
+  parts: SyllabusPart[];
+}
+
+export interface SyllabusPagePreview {
+  pdf_page: number;
+  exists: boolean;
+  text: string;
+}
+
+export interface SyllabusPointReferenceWorkspace {
+  workspace_id: string;
+  title: string;
+  mapping_chapter_count: number;
+  kp_link_count: number;
+  chapter_titles: string[];
+}
+
+export interface SyllabusPointReferences {
+  syllabus_id: string;
+  point_id: string;
+  part_id: string;
+  part_code: string;
+  code: string;
+  title: string;
+  total_references: number;
+  workspaces: SyllabusPointReferenceWorkspace[];
+}
+
+export interface SyllabusPointDeleteResult {
+  deleted: boolean;
+  mode: string;
+  point_id: string;
+  target_point_id: string;
+  affected_workspaces: number;
+  updated_links: number;
+}
+
 export interface SyllabusPoint {
+  point_id?: string;
+  part_id?: string;
+  part_code?: string;
+  topic_code?: string;
+  topic_title?: string;
   code: string;
   parent_code?: string;
   title: string;
   description?: string;
+  guidance?: string;
+  pdf_pages?: number[];
 }
 
 export interface SyllabusSection {
@@ -66,16 +201,30 @@ export interface SyllabusSummary {
   title: string;
   subject: string;
   source_file: string;
-  status: "pending" | "ocr_done" | "sliced" | "done" | "failed";
+  status: "pending" | "ocr_done" | "sliced" | "done" | "ready" | "failed";
   point_count: number;
   books: SyllabusBookRef[];
   folder_id?: string;
   sort_order?: number;
   updated_at: string;
+  schema_version?: number;
+  exam_board?: string;
+  spec_code?: string;
+  spec_version?: string;
 }
 
 export interface SyllabusDetail extends SyllabusSummary {
   points: SyllabusPoint[];
+  schema_version?: number;
+  exam_board?: string;
+  spec_code?: string;
+  spec_version?: string;
+  route_rules?: SyllabusRouteRules;
+  parts?: SyllabusPart[];
+  routes?: SyllabusRoute[];
+  active_route?: SyllabusRoute | null;
+  active_route_id?: string;
+  route_validation?: SyllabusRouteValidation | null;
   has_raw_md?: boolean;
   has_toc_md?: boolean;
   has_points_md?: boolean;
@@ -91,14 +240,40 @@ export interface CoverageHit {
   kp_count: number;
 }
 
+export interface SyllabusCoveragePoint extends SyllabusPoint {
+  status: "refined" | "coarse" | "uncovered";
+  covered_by: CoverageHit[];
+}
+
+export interface SyllabusCoveragePart {
+  id: string;
+  part_code: string;
+  title: string;
+  paper_codes: string[];
+  requirement: string;
+  option_group: string;
+  extract_status: string;
+  total: number;
+  covered: number;
+  refined: number;
+  coarse: number;
+  uncovered: number;
+  points: SyllabusCoveragePoint[];
+}
+
 export interface SyllabusCoverage {
   syllabus_id: string;
   books: SyllabusBookRef[];
   total: number;
   covered: number;
   refined: number;
+  coarse?: number;
   uncovered: number;
-  points: (SyllabusPoint & { status: "refined" | "coarse" | "uncovered"; covered_by: CoverageHit[] })[];
+  route_id?: string;
+  route_name?: string;
+  route_validation?: SyllabusRouteValidation | null;
+  parts?: SyllabusCoveragePart[];
+  points: SyllabusCoveragePoint[];
 }
 
 export interface SyllabusToolSettings {
@@ -646,8 +821,128 @@ export const api = {
     req<{ deleted: boolean; archived_to?: string }>(`/api/modules/syllabus/${id}`, {
       method: "DELETE",
     }),
-  syllabusCoverage: (id: string) =>
-    req<SyllabusCoverage>(`/api/modules/syllabus/${id}/coverage`),
+  analyzeSyllabusParts: (id: string, body: { llm_profile_id?: string; use_llm?: boolean } = {}) =>
+    req<SyllabusAnalyzePartsResponse>(`/api/modules/syllabus/${id}/analyze-parts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ llm_profile_id: body.llm_profile_id ?? "", use_llm: body.use_llm ?? true }),
+    }),
+  getSyllabusParts: (id: string) =>
+    req<SyllabusPartsResponse>(`/api/modules/syllabus/${id}/parts`),
+  saveSyllabusParts: (
+    id: string,
+    body: {
+      exam_board?: string;
+      spec_code?: string;
+      spec_version?: string;
+      route_rules?: SyllabusRouteRules;
+      parts: Array<{
+        id?: string;
+        part_code: string;
+        title: string;
+        paper_codes: string[];
+        requirement: "compulsory" | "optional" | "shared_meta";
+        option_group: string;
+        requires_part_ids: string[];
+        page_ranges: SyllabusPageRange[];
+        sort_order: number;
+      }>;
+    }
+  ) =>
+    req<SyllabusPartsResponse>(`/api/modules/syllabus/${id}/parts`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        exam_board: body.exam_board ?? "",
+        spec_code: body.spec_code ?? "",
+        spec_version: body.spec_version ?? "",
+        route_rules: body.route_rules ?? {},
+        parts: body.parts,
+      }),
+    }),
+  extractSyllabusPart: (id: string, partId: string, llmProfileId = "") =>
+    req<JobRecord>(
+      `/api/modules/syllabus/${id}/parts/${encodeURIComponent(partId)}/extract`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ llm_profile_id: llmProfileId }),
+      }
+    ),
+  getSyllabusPagePreview: (id: string, pdfPage: number, maxChars = 1200) =>
+    req<SyllabusPagePreview>(
+      `/api/modules/syllabus/${id}/page-preview?pdf_page=${encodeURIComponent(String(pdfPage))}&max_chars=${encodeURIComponent(String(maxChars))}`
+    ),
+  listSyllabusRoutes: (id: string) =>
+    req<{ syllabus_id: string; active_route_id: string; routes: SyllabusRoute[] }>(
+      `/api/modules/syllabus/${id}/routes`
+    ),
+  createSyllabusRoute: (
+    id: string,
+    body: { name: string; part_ids: string[]; is_active?: boolean }
+  ) =>
+    req<{ route: SyllabusRoute; validation: SyllabusRouteValidation }>(
+      `/api/modules/syllabus/${id}/routes`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: body.name,
+          part_ids: body.part_ids,
+          is_active: body.is_active ?? false,
+        }),
+      }
+    ),
+  updateSyllabusRoute: (
+    id: string,
+    routeId: string,
+    body: { name: string; part_ids: string[]; is_active?: boolean }
+  ) =>
+    req<{ route: SyllabusRoute; validation: SyllabusRouteValidation }>(
+      `/api/modules/syllabus/${id}/routes/${encodeURIComponent(routeId)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: body.name,
+          part_ids: body.part_ids,
+          is_active: body.is_active ?? false,
+        }),
+      }
+    ),
+  deleteSyllabusRoute: (id: string, routeId: string) =>
+    req<{ deleted: boolean; route_id: string }>(
+      `/api/modules/syllabus/${id}/routes/${encodeURIComponent(routeId)}`,
+      { method: "DELETE" }
+    ),
+  activateSyllabusRoute: (id: string, routeId: string) =>
+    req<{ route: SyllabusRoute; validation: SyllabusRouteValidation }>(
+      `/api/modules/syllabus/${id}/routes/${encodeURIComponent(routeId)}/activate`,
+      { method: "POST" }
+    ),
+  getSyllabusPointReferences: (id: string, pointId: string) =>
+    req<SyllabusPointReferences>(
+      `/api/modules/syllabus/${id}/points/${encodeURIComponent(pointId)}/references`
+    ),
+  deleteSyllabusPoint: (
+    id: string,
+    pointId: string,
+    body: { mode: "unbind" | "migrate"; target_point_id?: string }
+  ) =>
+    req<SyllabusPointDeleteResult>(
+      `/api/modules/syllabus/${id}/points/${encodeURIComponent(pointId)}`,
+      {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    ),
+  syllabusCoverage: (id: string, routeId?: string) =>
+    req<SyllabusCoverage>(
+      routeId
+        ? `/api/modules/syllabus/${id}/coverage?route_id=${encodeURIComponent(routeId)}`
+        : `/api/modules/syllabus/${id}/coverage`
+    ),
   bindSyllabus: (workspaceId: string, syllabusId: string) =>
     req<{ syllabus_id: string; point_count: number }>(
       `/api/modules/textbook/workspaces/${workspaceId}/syllabus/bind`,
