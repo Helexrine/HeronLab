@@ -36,6 +36,46 @@ export interface OCRServiceStatus {
   recent_output: string[];
 }
 
+export interface ChapterVersionActivateResult {
+  chapter_no: string;
+  active_version: number;
+  source_version: string;
+  kp_count: number;
+  stale_mappings_count: number;
+  info: Record<string, any>;
+}
+
+export interface WorkspaceReferenceItem {
+  target_type: string;
+  target_scope_id: string;
+  target_title: string;
+  target_subject: string;
+  total_mappings: number;
+  distinct_targets: number;
+  chapters: string[];
+  status_counts: {
+    suggested: number;
+    confirmed: number;
+    stale: number;
+    rejected: number;
+  };
+  match_level_counts: {
+    coarse: number;
+    refined: number;
+    direct: number;
+  };
+  stale_count: number;
+  latest_updated_at: string;
+}
+
+export interface WorkspaceReferencesSummary {
+  source_workspace_id: string;
+  total_mappings: number;
+  stale_count: number;
+  reference_count: number;
+  references: WorkspaceReferenceItem[];
+}
+
 export interface SyllabusBookRef {
   id: string;
   title: string;
@@ -1053,6 +1093,15 @@ export const api = {
       `/api/modules/textbook/workspaces/${id}/chapters/${chapterNo}/markdown${
         version !== undefined ? `?version=${version}` : ""
       }`
+    ),
+  activateChapterVersion: (id: string, chapterNo: string, version: number) =>
+    req<ChapterVersionActivateResult>(
+      `/api/modules/textbook/workspaces/${id}/chapters/${encodeURIComponent(chapterNo)}/versions/${version}/activate`,
+      { method: "POST" }
+    ),
+  getWorkspaceReferences: (id: string) =>
+    req<WorkspaceReferencesSummary>(
+      `/api/modules/textbook/workspaces/${id}/references`
     ),
   rebuildMapping: (id: string) =>
     req<JobRecord>(`/api/modules/textbook/workspaces/${id}/mapping/rebuild`, {

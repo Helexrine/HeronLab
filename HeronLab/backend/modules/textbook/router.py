@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from backend.core import mapping_store
 from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
@@ -24,7 +25,10 @@ from backend.modules.textbook.book_ingestor import (
     load_toc,
     slice_book_by_toc,
 )
-from backend.modules.textbook.chapter_harness import run_chapter_refinement
+from backend.modules.textbook.chapter_harness import (
+    activate_chapter_version,
+    run_chapter_refinement,
+)
 from backend.modules.textbook.mapper import (
     generate_coarse_mapping,
     rebuild_manifest_and_publish,
@@ -668,6 +672,32 @@ def api_get_chapter_markdown(workspace_id: str, chapter_no: str, version: int | 
         "file_path": str(md_path),
         "info": target_info,
     }
+
+
+@router.post("/workspaces/{workspace_id}/chapters/{chapter_no}/versions/{version}/activate")
+def api_activate_chapter_version(
+    workspace_id: str,
+    chapter_no: str,
+    version: int,
+) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    try:
+        return activate_chapter_version(ws, chapter_no, version)
+    except (LookupError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/workspaces/{workspace_id}/references")
+def api_get_workspace_references(workspace_id: str) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    return mapping_store.summarize_source_references(
+        get_db(),
+        ws["id"],
+        target_type="syllabus_point",
+        include_rejected=False,
+    )
 
 
 # ---- Step D: Manual Mapping Refresh & Obsidian Sync ----

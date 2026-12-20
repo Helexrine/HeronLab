@@ -97,6 +97,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       isCurrent?: boolean;
     }>;
   } | null>(null);
+  const [activatingVersion, setActivatingVersion] = useState<number | null>(null);
 
   const loadList = useCallback(async (resetOcrDefault = false) => {
     const [wsList, folderList, prs, syls, ocrs, cfg] = await Promise.all([
@@ -277,6 +278,31 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       });
     } else {
       void handlePreviewChapter(cno, undefined, String(ch.title || ""));
+    }
+  };
+
+  const handleActivateVersion = async (chNo: string, chTitle: string, version: number) => {
+    if (!activeId || activatingVersion !== null) return;
+    setActivatingVersion(version);
+    try {
+      const res = await api.activateChapterVersion(activeId, chNo, version);
+      await loadDetail(activeId);
+      setVersionModalChapter(null);
+      if (previewMd && previewTitle.startsWith(`Chapter ${chNo}:`)) {
+        void handlePreviewChapter(chNo, undefined, chTitle);
+      }
+      const baseMsg = t("textbook.version.activated")
+        .replace("{ch}", chNo)
+        .replace("{ver}", String(res.active_version));
+      const staleMsg =
+        res.stale_mappings_count > 0
+          ? ` ${t("textbook.version.staleNotice").replace("{count}", String(res.stale_mappings_count))}`
+          : "";
+      setMsg(`${baseMsg}${staleMsg}`);
+    } catch (err: unknown) {
+      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setActivatingVersion(null);
     }
   };
 
@@ -995,48 +1021,80 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       {versionModalChapter && (
         <div
           className="modal-backdrop"
-          onClick={() => setVersionModalChapter(null)}
+          onClick={() => {
+            if (activatingVersion === null) setVersionModalChapter(null);
+          }}
         >
-          <div className="modal-card" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h3 style={{ margin: 0 }}>
                 Ch {versionModalChapter.chapterNo}: {versionModalChapter.title}
               </h3>
-              <button type="button" onClick={() => setVersionModalChapter(null)}>
+              <button
+                type="button"
+                disabled={activatingVersion !== null}
+                onClick={() => setVersionModalChapter(null)}
+              >
                 {t("common.close")}
               </button>
             </div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+              {t("textbook.version.previewHint")}
+            </div>
             <div className="tb-version-list">
               {versionModalChapter.versions.map((ver) => (
-                <button
+                <div
                   key={`${ver.version}-${ver.isCurrent ? "cur" : "arc"}`}
-                  type="button"
-                  className="tb-version-item"
-                  onClick={() => {
-                    const chNo = versionModalChapter.chapterNo;
-                    const chTitle = versionModalChapter.title;
-                    setVersionModalChapter(null);
-                    void handlePreviewChapter(
-                      chNo,
-                      ver.isCurrent ? undefined : ver.version,
-                      chTitle
-                    );
-                  }}
+                  className={`tb-version-row${ver.isCurrent ? " tb-version-row--active" : ""}`}
                 >
-                  <div className="tb-version-item-top">
-                    <strong>
-                      v{ver.version}
-                      {ver.isCurrent ? (lang === "zh" ? "（最新）" : " (Latest)") : ""}
-                    </strong>
-                    <span className="muted">
-                      {ver.kp_count ?? 0} KP
-                    </span>
-                  </div>
-                  <div className="tb-version-item-meta muted">
-                    <span>{ver.preset_id || "-"}</span>
-                    <span>{ver.updated_at ? ver.updated_at.replace("T", " ").slice(0, 19) : ""}</span>
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    className="tb-version-item"
+                    onClick={() => {
+                      const chNo = versionModalChapter.chapterNo;
+                      const chTitle = versionModalChapter.title;
+                      setVersionModalChapter(null);
+                      void handlePreviewChapter(
+                        chNo,
+                        ver.isCurrent ? undefined : ver.version,
+                        chTitle
+                      );
+                    }}
+                  >
+                    <div className="tb-version-item-top">
+                      <span className="tb-version-title-wrap">
+                        <strong>v{ver.version}</strong>
+                        {ver.isCurrent && (
+                          <span className="badge done">{t("textbook.version.currentBadge")}</span>
+                        )}
+                      </span>
+                      <span className="muted">{ver.kp_count ?? 0} KP</span>
+                    </div>
+                    <div className="tb-version-item-meta muted">
+                      <span>{ver.preset_id || "-"}</span>
+                      <span>{ver.updated_at ? ver.updated_at.replace("T", " ").slice(0, 19) : ""}</span>
+                    </div>
+                  </button>
+                  {!ver.isCurrent && (
+                    <button
+                      type="button"
+                      className="primary tb-version-activate-btn"
+                      disabled={activatingVersion !== null}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleActivateVersion(
+                          versionModalChapter.chapterNo,
+                          versionModalChapter.title,
+                          ver.version
+                        );
+                      }}
+                    >
+                      {activatingVersion === ver.version
+                        ? t("textbook.version.activating")
+                        : t("textbook.version.activateBtn")}
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
           </div>
