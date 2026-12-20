@@ -683,6 +683,34 @@ export interface QuizDraftRecord {
   updated_at: string;
 }
 
+export interface QuizMatchInputResult {
+  item_id?: string;
+  item?: QuizItemRecord | null;
+  item_ids?: string[];
+  matched_item_ids?: string[];
+  matched_items?: Array<QuizItemRecord | { id?: string; item_id?: string } | string>;
+  matches?: Array<{ id?: string; item_id?: string; [key: string]: unknown }>;
+  [key: string]: unknown;
+}
+
+export interface QuizImporterDraftResult {
+  draft_id: string;
+  status?: string;
+  title?: string;
+  item_count?: number;
+  items_imported?: number;
+  items_count?: number;
+  cards_upserted?: number;
+  cards_linked?: number;
+  cards_count?: number;
+  pages_processed?: number;
+  ocr_used?: boolean;
+  parser?: string;
+  has_svg?: boolean;
+  warnings?: Array<string | QuizValidationIssue | { path?: string; message?: string }>;
+  summary?: Record<string, unknown>;
+}
+
 export interface QuizPrivateCard {
   id: string;
   card_type: "word" | "country" | "generic";
@@ -892,6 +920,105 @@ export const api = {
     req<{ deck_id: string; items: QuizItemRecord[] }>(
       `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items`
     ),
+  createQuizDeckItem: (
+    deckId: string,
+    body: {
+      section_title?: string;
+      section_order?: number;
+      item_order?: number;
+      prompt: string;
+      answer_canonical: string;
+      aliases?: string[];
+      payload?: Record<string, unknown>;
+      asset_ref?: string;
+      card_id?: string;
+    }
+  ) =>
+    req<QuizItemRecord>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    ),
+  updateQuizDeckItem: (
+    deckId: string,
+    itemId: string,
+    body: {
+      section_title?: string;
+      section_order?: number;
+      item_order?: number;
+      prompt?: string;
+      answer_canonical?: string;
+      aliases?: string[];
+      payload?: Record<string, unknown>;
+      asset_ref?: string;
+      card_id?: string;
+    }
+  ) =>
+    req<QuizItemRecord>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items/${encodeURIComponent(itemId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    ),
+  deleteQuizDeckItem: (deckId: string, itemId: string) =>
+    req<{ deleted: boolean; item_id?: string; id?: string }>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" }
+    ),
+  matchQuizDeckInput: (
+    deckId: string,
+    userInput: string,
+    answeredItemIds?: string[]
+  ) =>
+    req<QuizMatchInputResult>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/match-input`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          answeredItemIds
+            ? { user_input: userInput, answered_item_ids: answeredItemIds }
+            : { user_input: userInput }
+        ),
+      }
+    ),
+  fetchJetPunkUrl: (body: { url: string; title?: string; tags?: string[] }) =>
+    req<QuizImporterDraftResult>("/api/modules/quiz/importers/jetpunk/fetch-url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  importJetPunkLocal: (body: {
+    file_path?: string;
+    html_content?: string;
+    filename?: string;
+    source_url?: string;
+    title?: string;
+    tags?: string[];
+  }) =>
+    req<QuizImporterDraftResult>("/api/modules/quiz/importers/jetpunk/import-local", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  importWordbookLocal: (body: {
+    file_path: string;
+    title?: string | null;
+    tags?: string[];
+    ocr_profile_id?: string;
+    llm_profile_id?: string;
+    max_pages?: number | null;
+  }) =>
+    req<QuizImporterDraftResult>("/api/modules/quiz/importers/wordbook/import-local", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   checkQuizAnswer: (deckId: string, itemId: string, userInput: string) =>
     req<QuizAnswerCheckResult>(
       `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/check-answer`,

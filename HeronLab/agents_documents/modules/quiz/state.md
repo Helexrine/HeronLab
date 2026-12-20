@@ -1,6 +1,6 @@
 # Memory Quiz 模块状态（State）
 
-- **一句话现状**：已完成 `M3-1`（框架恢复泛化与底座契约）、`M3-2`（统一入库闸门、私有知识拓展小卡与受控领域 MCP 双通道）与 `M3-3`（消费端作答引擎、纯 Python FSRS-5 排程与网格入口/导入草案/双模式作答与防剧透侧边小卡 UI），全量单测、集成测试与前端构建通过，待并行推进 `M3-4` 与 `M3-5`。
+- **一句话现状**：已完成 `M3-1`~`M3-5` 全部开发与回归验收（底座契约、统一入库闸门/私有小卡/受控 MCP、FSRS-5 消费端闭环、`svg_map_click` + JetPunk 生产适配器、单词书 OCR 生产适配器与桌面打包），全仓 181 项后端测试与前端构建全绿通过。
 
 ## 已落地能力清单
 
@@ -18,19 +18,17 @@
   - 落地 `backend/modules/quiz/plugins/{base,text_recall}.py`（`QuestionTypePlugin` 抽象注册表与 `text_recall` 插件：大小写/重音/标点宽容、别名与编辑距离拼写容错，自动挂接 `schema.py` 校验钩子）与纯 Python 零依赖 FSRS-5 排程 `backend/modules/quiz/scheduler.py`（19 参数、`Again/Hard/Good/Easy` 预测与状态流转）。
   - 落地 `backend/modules/quiz/runtime.py` 与 `importers/{base,json_package}.py`（作答判定、历史记录、单题一键入队/整套入队、`review_cards` 队列查询、FSRS-5 评分、可恢复 `retired` 移出/恢复、Deck 统计聚合与标准 JSON 导出，严守消费核心不依赖 `importers/` 的单向边界）。
   - 前端落地统一尺寸网格卡片入口与筛选/分组栏（`QuizToolPage.tsx`）、通用「导入与草案校对」弹窗（`QuizImportModal.tsx`，支持标准 JSON 校验/存草案/直接入库与待校对草案表格编辑）、双模式作答主视图（`QuizPlayerView.tsx` + `plugins/TextRecallPlayer.tsx`，Quiz ↔ Anki 切换、键盘快捷键、错题一键入 Anki 与 `retired` 恢复）及防剧透侧边小卡抽屉（`SideCardDrawer.tsx`）；新增 `tests/test_quiz_runtime_fsrs.py` 与前端构建全绿通过。
+- **M3-4 `svg_map_click` 插件、本地编辑与 JetPunk 生产适配器**：
+  - 落地 `backend/modules/quiz/plugins/svg_map_click.py`（支持 `type_to_fill` / `click_to_locate` 与 Anki `region_recall`）与 `deck_editor.py`（本地增删改题目、`match-input` 自由填名匹配与防路径穿越的只读 Deck/共享素材服务）。
+  - 落地 `backend/modules/quiz/importers/jetpunk.py`（仅 GET 抓取、反爬/人机验证立即返回 `ANTIBOT_BLOCKED` 引导本地 HTML 导入、SVG XSS 净化与多格式地图解析进通用草案流）。
+  - 前端落地 `plugins/SvgMapPlayer.tsx`（缩放/平移、双子模式作答、Anki 单区高亮、内联条目编辑）、`importers/JetPunkImportPanel.tsx`（含 `FilePickerInput` 本地 HTML 导入）及 `SideCardDrawer.tsx` 国家小卡（ISO 徽章、国旗素材、带时间戳事实）；新增 `tests/test_quiz_svg_map_plugin.py` 与 `tests/test_quiz_jetpunk_importer.py` 全绿通过。
+- **M3-5 单词书 OCR 生产适配器与 M3 全量验收**：
+  - 落地 `backend/modules/quiz/importers/wordbook_ocr.py`（PDF 复用全局 `ocr_providers.py` + `llm_client.py` 分块抽取词条与离线确定性 Markdown 回退解析，产出 `QuizImportPayload` 与 `assets/raw.md` 进通用草案流）。
+  - 前端落地 `importers/WordbookImportPanel.tsx`（走 Tauri `pick_file` 选择 `.pdf`/`.md`/`.txt`，可选 OCR/LLM Profile 与页数上限并自动跳转草案校对）；新增 `tests/test_quiz_wordbook_importer.py` 验证跨词书同词共用 `card_id`、独立 FSRS-5 排程与可恢复 `retired`。
 
 ## Pending
 
-> **并行编排提示**：严格按 `MAINTENANCE.md` 第 3 节划分 Worker 正交写入范围；`M3-3` 已冻结消费端，**`M3-4` 与 `M3-5` 可跨分支完全并行**，最后统一合并打包。
-
-1. **`M3-4` `svg_map_click` 插件与 JetPunk 生产适配器**（可与 `M3-5` 并行；启动前由用户提供 1~2 个 JetPunk 地图 URL）
-   - 范围：消费端新增 `svg_map_click` 插件（Quiz 自由填名高亮 + 点选定位切换 + Anki 单区高亮回忆 + 本地编辑）；`importers/jetpunk.py` 实现 URL 抓取（遇反爬/人机验证提示并回退本地 HTML 导入）→ 产出 `QuizImportPayload` 进通用草案流；国家小卡渲染。
-   - 多 Agent 分工：3 并行 Worker（`map-plugin-be` / `jetpunk-importer` / `map-player-ui`）→ Coordinator 闭环验证。
-   - 验收：真实 JetPunk 样例（及本地 HTML 回退）跑通「抓取 → 草案校对 → 入库 → 填名/点选作答 → 国家小卡 → 单项入 Anki → 本地编辑」。
-2. **`M3-5` 单词书 OCR 生产适配器与 M3 打包验收**（可与 `M3-4` 并行；启动前由用户提供单词书 PDF 路径）
-   - 范围：`importers/wordbook_ocr.py` 实现 PDF → 复用全局 OCR 池 → LLM 结构化抽取 → 产出 `QuizImportPayload` 进通用草案流；前端挂载 Tauri `pick_file` 导入与词条草案校对；验证跨词书同词自动共用 `card_id`、独立 `review_cards` 与 `retired`；全量回归并按 `RELEASE.md` 完成桌面打包。
-   - 多 Agent 分工：2 并行 Worker（`wordbook-importer` / `wordbook-ui`）→ Coordinator 合并 `M3-4`/`M3-5`、全量测试与 Tauri 打包收口。
-   - 验收：真实单词书 PDF 跑通闭环；全量 `pytest` + `npm run build` + `build_sidecar.py` + `tauri build` 通过并产出安装包。
+（暂无待办）
 
 ## 已知坑点与约束（Gotchas）
 
