@@ -1,7 +1,7 @@
 """Pydantic schemas for the Syllabus Library module."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -36,4 +36,45 @@ class SyllabusSlicePayload(BaseModel):
 
 
 class SyllabusExtractPayload(BaseModel):
+    llm_profile_id: str = ""
+
+
+class PageRangeSchema(BaseModel):
+    start_pdf_page: int
+    end_pdf_page: int
+    role: Literal["content", "glossary", "reference"] = "content"
+
+
+class SyllabusPartInput(BaseModel):
+    id: str = ""
+    part_code: str
+    title: str
+    paper_codes: list[str] = Field(default_factory=list)
+    requirement: Literal["compulsory", "optional", "shared_meta"] = "compulsory"
+    option_group: str = ""
+    requires_part_ids: list[str] = Field(default_factory=list)
+    page_ranges: list[PageRangeSchema] = Field(default_factory=list)
+    sort_order: int = 0
+
+
+class SyllabusPartsSavePayload(BaseModel):
+    exam_board: str = ""
+    spec_code: str = ""
+    spec_version: str = ""
+    route_rules: dict[str, Any] = Field(default_factory=dict)
+    parts: list[SyllabusPartInput]
+
+
+class SyllabusAnalyzePartsPayload(BaseModel):
+    llm_profile_id: str = ""
+    use_llm: bool = True
+
+
+class SyllabusRoutePayload(BaseModel):
+    name: str
+    part_ids: list[str]
+    is_active: bool = False
+
+
+class SyllabusExtractPartPayload(BaseModel):
     llm_profile_id: str = ""
