@@ -6,7 +6,7 @@
 
 | 层级 | 路径 | 职责 |
 | --- | --- | --- |
-| 前端页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx` | 考纲库主页面（注册为 `HERON_TABS` 的 `syllabus`） |
+| 前端页面与子组件 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx` 及 `Syllabus{HeaderBar,RouteBar,BrowseView,PartEditorPanel,PagePreviewModal,Step3Panel,PointsEditor,PointDeleteModal,Shared}.tsx` | 考纲库主页面（默认浏览态/显式维护态分离、路线管理、Stage 1 Part 草案与单页预览、单 Part 重跑、考点删除/迁移弹窗） |
 | 后端考纲库 | `backend/modules/syllabus/library.py` | 全局考纲目录管理、`syllabus.json` v2 同步/加载、非阻断路线校验、按路线覆盖率聚合、M1 兼容物化与旧目录迁移 |
 | 后端解析器 | `backend/modules/syllabus/parser.py` | 两段式逐 Part 解析引擎（Stage 1 Part 识别、Stage 2 逐 Part 提取、单页预览与 `Syllabus_Points.md` v2 渲染；兼容旧版切分提取） |
 | 后端预处理 | `backend/modules/syllabus/preprocessor.py` | Stage 2 确定性表格纠错预处理、页骨架切分与 PUA/裸 LaTeX 清洗（锚定 `pdf_page`） |
@@ -15,7 +15,7 @@
 | 后端 Schema | `backend/modules/syllabus/schemas.py` | 考纲模块专属 Pydantic 请求体定义（含 v2 Part/路线/单 Part 提取） |
 | 后端路由 | `backend/modules/syllabus/router.py` | 扁平主路由 `/api/modules/syllabus*`（含 v2 Part/路线/局部重跑/页预览路由）及向后兼容别名 `legacy_router`（`/api/modules/textbook/syllabi*`） |
 | 兼容导出层 | `backend/modules/textbook/{syllabus_library,syllabus_parser}.py` | 薄 re-export shim，保障历史导入零破坏 |
-| 自动化测试 | `tests/test_syllabus_library_and_ocr.py`、`tests/test_syllabus_module_extraction.py`、`tests/test_syllabus_v2_schema_db.py`、`tests/test_syllabus_v2_routes_coverage.py` | 考纲库/OCR/兼容路由、三层 Schema/DB 与 v2 路线/覆盖率/物化/API 回归测试 |
+| 自动化测试 | `tests/test_syllabus_library_and_ocr.py`、`tests/test_syllabus_module_extraction.py`、`tests/test_syllabus_v2_schema_db.py`、`tests/test_syllabus_v2_routes_coverage.py`、`tests/test_syllabus_v2_point_delete.py` | 考纲库/OCR/兼容路由、三层 Schema/DB、v2 路线/覆盖率/物化/API 及考点删除迁移回滚测试 |
 
 ## 跨模块交互边界
 

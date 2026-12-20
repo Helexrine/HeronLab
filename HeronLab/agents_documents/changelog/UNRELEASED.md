@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-12-20
 
 ### Added
+- 落地考纲考点引用查询与安全删除/合并迁移 API（M1-5）：新增 `GET /api/modules/syllabus/{id}/points/{point_id}/references`（纯只读不建目录）与 `DELETE /api/modules/syllabus/{id}/points/{point_id}`（支持 `unbind` 解绑删除与 `migrate` 跨已绑定教材去重合并迁移，同步刷新 `mapping.json`、`syllabus_kp_links`、`parsed/syllabus.json`、`syllabus.json` v2 与 `Syllabus_Points.md`，中途异常完整回滚，保留 legacy 兼容路由）。
 - 落地考纲三层数据模型与两段式逐 Part 解析引擎（M1-4）：SQLite 幂等新增 `syllabus_parts`、`syllabus_library_points`（全局不可变 `point_id` + `UNIQUE(part_id, code)`）、`syllabus_routes` 及 `syllabi` 扩展列并同步 `syllabus.json` v2；实现锚定 `pdf_page` 的 Stage 1 混合 Part 识别、Stage 2 确定性表格纠错预处理器（去错位子表头 / 恢复 `rowspan` 左移 / 合并无编号续行）、Topic 边界分块、单 Part 内去重、PUA/裸 LaTeX 修复、单 Part 局部重跑、非阻断式选修路线校验、按激活路线覆盖率与 M1 兼容物化（多 Part `<part_code>:<code>` + 透传 `point_id`），通过 Edexcel 9FM0 离线回归测试。
 - 物理独立考纲后端模块 `backend/modules/syllabus/{library,parser,schemas,settings,router}.py`，暴露扁平化 `/api/modules/syllabus*` 路由与独立设置存储 `tool_settings['syllabus']`（首读为空平滑回退 `textbook` 默认值），并在前端实装可编辑 `SyllabusSettingsPanel` 与 `SyllabusToolPage` 默认配置读取（M1-3）。
 - 新增数据目录与数据库格式单源契约文档 `agents_documents/DATA_SCHEMA.md`（挂载至 `AGENTS.md` / `README.md` / `MAINTENANCE.md`）与跨模块自动化巡检测试 `tests/test_data_contract_invariants.py`，防回归校验只读接口不建目录、半成品工作区/考纲删除必归档及可恢复性。
@@ -12,6 +13,7 @@
 - 教材页顶部新增红色“删除”按钮与二次确认，删除即将工作区目录归档到 `workspaces/textbook/ARCHIVED/<名称>_<时间戳>` 并从列表移除（保留绑定考纲与 Agent 会话）。
 
 ### Changed
+- 重构考纲前端 `SyllabusToolPage` 并拆分子组件（M1-5）：解析就绪后默认全宽浏览态（隐藏 Step 1~3，顶部仅在任务运行/失败时显示紧凑状态条），顶部降噪为「刷新 + 维护开关 + ⋯更多菜单」；新增选修路线切换/管理弹窗与非阻断校验提示条、按 Part 分组跨书覆盖率；维护态保留原 `SnapBoard` 布局 ID 并升级 `step2`（Stage 1 Part 草案编辑表与锚定 `pdf_page` 只读单页预览弹窗）、`step3`（单 Part 局部重跑与 `extract_warnings` 告警）及考点编辑表删除迁移弹窗。
 - 前端 `api.ts` 考纲库接口统一切换至扁平化 `/api/modules/syllabus*` 前缀，后端保留 `/api/modules/textbook/syllabi*` 兼容路由与 `backend/modules/textbook/{syllabus_library,syllabus_parser}.py` 薄 re-export shim，同步清理废弃组件 `SyllabusLibraryModal.tsx`（M1-3）。
 - 统一考纲库磁盘目录至 `workspaces/syllabus/`（归档于 `workspaces/syllabus/ARCHIVED/`），并在应用启动与数据目录迁移时自动幂等迁移历史 `syllabi/` 目录（含 `ARCHIVED/` 合并与 `source_file` / 绑定教材 `state.json` 路径重写）。
 - 扩展前端 `moduleRegistry.ts`（`role`、`usesDirectorySidebar`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）与 `appSettings.ts`（`hiddenModules`），消除 `App.tsx` 中全部 4 处 `"sessions"` 硬编码，改为由模块契约声明驱动壳层布局与显隐。

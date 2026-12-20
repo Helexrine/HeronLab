@@ -11,14 +11,14 @@
 | --- | --- | --- |
 | `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽与展开/收起过渡、顶部标签长按排序、SnapBoard 分栏、AgentDock 流式 Harness（Token 用量真实采集并随消息持久化）、OCR/LLM 池、存储迁移与桌面端原生 `pick_file` 均已实现；已完成 M1-1 内置模块契约（`module_registry.py` / `moduleRegistry.ts` / `hiddenModules`、消除 `App.tsx` 硬编码）及归档元数据、恢复冲突校验/4 选 1 恢复与会话级联清理 API；已完成 M1-2 独立「模块管理」框架页（`modules` / `ModuleManagerPage.tsx`），支持导航显隐开关、活跃工作区跳转与归档、4 选 1 冲突恢复弹窗、删归档关联会话预览与红色二次确认及模块设置内嵌渲染（`TextbookSettingsPanel` / `SyllabusSettingsPanel`）。pending条目：(0) | `project_architecture.md` |
 | `textbook`（教材解构） | 已实现工作区创建、考纲绑定、PDF/本地教材导入与 TOC 切分、按章子 Agent 精炼（预设开关生效、公式表格无反引号、旧版本自动归档与多版本弹窗预览）、渐进式考纲映射与 Obsidian `output/` 发布，接入 DirectorySidebar（禁用悬停展开）、SnapBoard 与 AgentDock；删除教材改为归档工作区目录（带时间戳）并从列表移除。pending条目：(0) | `modules/textbook/README.md` |
-| `syllabus`（考纲库与解析） | 已物理独立为 `backend/modules/syllabus/`（扁平化 `/api/modules/syllabus*` 路由 + `/api/modules/textbook/syllabi*` 兼容别名）与独立设置 `tool_settings['syllabus']`；已完成 M1-4 三层权威模型（`syllabus_parts`、`syllabus_library_points`、`syllabus_routes`、`syllabus.json` v2）、锚定 `pdf_page` 的两段式逐 Part 解析与表格纠错预处理器、非阻断式选修路线校验、按激活路线动态覆盖率及 M1 兼容物化（透传 `point_id`）；具备导入、OCR 数字化、三视图预览/编辑、标题唯一性校验与归档删除。pending条目：(1) | `modules/syllabus/README.md` |
+| `syllabus`（考纲库与解析） | 已物理独立为 `backend/modules/syllabus/`（扁平化 `/api/modules/syllabus*` 路由 + `/api/modules/textbook/syllabi*` 兼容别名）与独立设置 `tool_settings['syllabus']`；已完成 M1-4 三层权威模型（`syllabus_parts`、`syllabus_library_points`、`syllabus_routes`、`syllabus.json` v2）、两段式逐 Part 解析引擎、非阻断路线校验与按路线动态覆盖率，以及 M1-5 考点引用查询与删除/合并迁移 API（含完整回滚）和前端「浏览态 / 维护态」重构（顶部降噪、路线管理、Stage 1 Part 草案与单页预览、单 Part 局部重跑、考点删除迁移弹窗）。pending条目：(0) | `modules/syllabus/README.md` |
 | `sessions`（会话管理） | 已实现跨工作区会话树浏览、归档筛选、会话新建/重命名/归档/删除、统一尺寸的可展开会话卡片条（新建首格、收起态滚轮横向浏览）、独立滚动条流式对话与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑；会话树已改为贴边全高、可折叠（48px）/可调宽的左侧栏（实验性），切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(0) | `modules/sessions/README.md` |
 | `past_papers` / `video_notes` / `knowledge_hub` | 仅在 `backend/core/config.py` 与 `db.py` 中预留了工作区目录骨架及 `question_items` / `vault_documents` 表，尚未开始业务代码开发。 | — |
 
 ## 当前主线任务（Active Workstreams）
 
 - 建立 `HeronLab/agents_documents/` 分层 Agent 引导库与自维护/Swarm 协作协议（已新增 `ui_design.md`、`pending` 工作流与按需 `roadmap/` 目录）。
-- 已完成 M1 详细架构设计、落盘 `ADR-005`（内置模块契约与归档生命周期）与 `ADR-006`（考纲三层模型与逐 Part 解析），并将 M1 拆解为 5 条可单会话闭环执行的 `pending`（`M1-1` 采用 DSH `deepseek-flash`/`high` + GemLatch `Helium`，`M1-2`~`M1-5` 统一采用原生 `/swarm` 调用 `Gemini Helium (High)`）。
+- 已完成 M1 全部 5 条子任务（`M1-1`~`M1-5`）开发、回归测试与桌面打包，待人工核验后进入 M2（教材去考纲强绑定与独立 `knowledge_mappings` 表）。
 - 规划后续将 `MAINTENANCE.md` 中的「任务收尾（Doc-Sync Closeout）」与「Swarm 派单/收口」抽离为独立可复用 Skill 包。
 
 ## Pending（框架与公共 UI）

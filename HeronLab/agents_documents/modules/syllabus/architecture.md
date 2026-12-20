@@ -33,7 +33,9 @@
 4. **按路线覆盖率与 M1 物化桥**：
    - `compute_cross_book_coverage(syllabus_id, route_id=...)`：以指定路线或当前激活路线（无激活路线则取全部 Part）内的 `content` 考点为分母，按 Part 分组输出汇总；匹配教材 `mapping.json` 同时兼容 `point_id`、`<part_code>:<code>` 与单 Part 下的 `<code>`（多 Part 不匹配裸 `<code>` 以防撞号）。
    - `materialize_to_workspace(...)`：v2 考纲按激活路线筛选物化到 `<ws>/parsed/syllabus.json` 与 `syllabus_points` 表；单 Part 保留原始 `code`，多 Part 格式化为 `<part_code>:<code>`（含 `parent_code`），并透传 `point_id`、`part_id`、`part_code`；v1 考纲维持原逻辑。
-5. **Results 面板（三标签）**：`reader`（`points` / `toc` / `raw`）、`points`（在线编辑保存）、`coverage`（跨教材覆盖率展示）。
+5. **默认浏览态 / 显式维护态与顶部降噪**：
+   - 解析就绪（`ready`/`done` 且有考点）时默认进入全宽**浏览态**，隐藏 Step 1~3（仅在存在运行中/失败任务时于顶部显示紧凑状态条与重跑入口）；提供路线切换/管理弹窗与非阻断校验提示条、按 Part 分组跨书覆盖率、Markdown 阅读器（`points` / `toc` / `raw`）与只读考点清单。
+   - 点击顶部「编辑 / 维护」进入**维护态**（保留原 `SnapBoard` 布局 ID `step1`/`step2`/`step3`/`results`），升级 `step2` 为 Stage 1 Part 草案编辑表与锚定 `pdf_page` 只读单页预览弹窗（无 Part 旧考纲保留 TOC 回退）、`step3` 支持全量与单 Part 局部重跑及 `extract_warnings` 展示、考点编辑表删除已落库考点时弹出引用检查与「解绑 / 合并迁移」弹窗。顶部操作收敛为「刷新 + 维护开关 + ⋯更多菜单」。
 
 ## 4. 独立设置存储（`tool_settings['syllabus']`）
 
@@ -49,6 +51,7 @@
 - 列表与创建：`GET ""`、`POST ""`、`POST /upload`、`POST /import-local`（仅 `POST ""` 校验归一化标题唯一性，冲突返回 409；upload/import-local 等内部创建路径不校验）
 - 流水线：`POST /{syllabus_id}/digitize-upload`、`POST /{syllabus_id}/digitize-local`、`POST /{syllabus_id}/slice`（v1 兼容）、`POST /{syllabus_id}/analyze-parts`、`GET/PUT /{syllabus_id}/parts`、`POST /{syllabus_id}/parts/{part_id}/extract`、`POST /{syllabus_id}/extract`（v2 逐 Part / v1 兼容）、`GET /{syllabus_id}/page-preview?pdf_page=`
 - 选修路线：`GET /{syllabus_id}/routes`、`POST /{syllabus_id}/routes`、`PUT /{syllabus_id}/routes/{route_id}`、`DELETE /{syllabus_id}/routes/{route_id}`、`POST /{syllabus_id}/routes/{route_id}/activate`（均返回 `route` 与非阻断 `validation`）
+- 考点引用与安全删除/迁移：`GET /{syllabus_id}/points/{point_id}/references`（纯只读不建目录，统计已绑定教材 `mapping.json` 与 `syllabus_kp_links` 引用）、`DELETE /{syllabus_id}/points/{point_id}`（支持 `mode="unbind"` 解绑删除或 `mode="migrate"` 合并迁移至同考纲另一考点并同步物化与快照，异常完整回滚）
 - 详情、读写与覆盖率：`GET /{syllabus_id}`（返回 v2 元信息、`parts`、`routes`、`active_route`、`route_validation` 与 `points`）、`PUT /{syllabus_id}`、`DELETE /{syllabus_id}`、`GET /{syllabus_id}/markdown`、`GET /{syllabus_id}/coverage?route_id=`
   - `PUT /{syllabus_id}`：标题改为其他已存在标题（归一化后）返回 409；成功改名会同步重命名目录、修复 `source_file` 并刷新已绑定教材工作区；失败时回滚目录、DB 与工作区状态
   - `DELETE /{syllabus_id}`：目录归档至 `ARCHIVED`，解绑全部教材工作区并删除 DB 行，响应含 `archived_to`；目录不存在时仅删 DB 行（`archived_to` 为空、不建 `ARCHIVED`），后续步骤失败时恢复目录并重新绑定工作区
