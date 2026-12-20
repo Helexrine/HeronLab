@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
 
+from backend.core import mapping_store
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.ocr_providers import run_ocr_with_profile
@@ -45,12 +46,20 @@ from backend.modules.syllabus.schemas import (
     SyllabusImportPayload,
     SyllabusLibraryUpdate,
     SyllabusLocalDigitizePayload,
+    SyllabusMappingRunPayload,
+    SyllabusMappingStatusUpdatePayload,
     SyllabusPartsSavePayload,
     SyllabusPointDeletePayload,
+    SyllabusPublishOutlinePayload,
+    SyllabusRecomputeStalePayload,
     SyllabusRoutePayload,
     SyllabusSlicePayload,
 )
-from backend.modules.syllabus.settings import get_syllabus_settings, save_syllabus_settings
+from backend.modules.syllabus.settings import (
+    get_syllabus_settings,
+    resolve_mapping_profile_id,
+    save_syllabus_settings,
+)
 
 router = APIRouter(prefix="/api/modules/syllabus", tags=["syllabus"])
 legacy_router = APIRouter(prefix="/api/modules/textbook", tags=["syllabus-legacy"])
@@ -982,6 +991,232 @@ def api_delete_syllabus_point(
     except Exception as exc:
         raise HTTPException(
             status_code=500, detail=f"Failed to delete or migrate syllabus point: {exc}"
+        ) from exc
+
+
+# ---- M2 Mapping Hub & Obsidian Outline Publish routes ----
+def _resolve_mapping_llm_profile_or_400(llm_profile_id: str) -> dict[str, Any]:
+    llm_pid = resolve_mapping_profile_id(llm_profile_id)
+    if not llm_pid:
+        raise HTTPException(
+            status_code=400,
+            detail="Please select an LLM profile or bind a 'Mapping' / 'Extract & Parse' model in Syllabus Module Settings.",
+        )
+    profile = get_db().get_llm_profile(llm_pid)
+    if not profile:
+        raise HTTPException(status_code=400, detail=f"LLM profile '{llm_pid}' not found.")
+    return profile
+
+
+@router.get("/{syllabus_id}/available-books")
+def api_list_available_books(syllabus_id: str) -> list[dict[str, Any]]:
+    import backend.modules.syllabus.mapper as mapper_mod
+
+    require_syllabus(syllabus_id)
+    return mapper_mod.list_available_textbooks(syllabus_id)
+
+
+@router.get("/{syllabus_id}/mappings")
+def api_list_syllabus_mappings(
+    syllabus_id: str,
+    workspace_id: str = "",
+    point_id: str = "",
+    status: str = "",
+    match_level: str = "",
+    route_id: str = "",
+) -> dict[str, Any]:
+    require_syllabus(syllabus_id)
+    db = get_db()
+
+    statuses: list[str] | None = None
+    if status.strip():
+        st = status.strip()
+        if st not in mapping_store.VALID_STATUSES:
+            raise HTTPException(status_code=400, detail=f"Invalid mapping status: '{st}'")
+        statuses = [st]
+
+    clean_ml: str | None = None
+    if match_level.strip():
+        ml = match_level.strip()
+        if ml not in mapping_store.VALID_MATCH_LEVELS:
+            raise HTTPException(status_code=400, detail=f"Invalid match_level: '{ml}'")
+        clean_ml = ml
+
+    target_ids: list[str] | None = None
+    if route_id.strip():
+        route = db.get_syllabus_route(route_id.strip())
+        if not route or str(route.get("syllabus_id") or "") != syllabus_id:
+            raise HTTPException(status_code=404, detail="Syllabus route not found")
+        route_pts = db.list_syllabus_library_points(syllabus_id, part_ids=list(route.get("part_ids") or []))
+        target_ids = [str(p["point_id"]) for p in route_pts if p.get("point_id")]
+        if point_id.strip():
+            target_ids = [tid for tid in target_ids if tid == point_id.strip()]
+
+    rows = mapping_store.list_by_target(
+        db,
+        target_type="syllabus_point",
+        target_scope_id=syllabus_id,
+        target_id=(point_id.strip() or None) if target_ids is None else None,
+        target_ids=target_ids,
+        source_workspace_id=workspace_id.strip() or None,
+        match_level=clean_ml,
+        statuses=statuses,
+    )
+
+    ws_lookup = {str(ws["id"]): ws for ws in db.list_workspaces(module_type="textbook")}
+    parts = db.list_syllabus_parts(syllabus_id)
+    part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
+    pt_lookup: dict[str, dict[str, Any]] = {}
+    for p in db.list_syllabus_library_points(syllabus_id):
+        pid = str(p.get("point_id") or "")
+        if pid:
+            pt_lookup[pid] = {
+                "part_code": str(p.get("part_code") or part_code_by_id.get(str(p.get("part_id") or ""), "")),
+                "code": str(p.get("code") or ""),
+                "title": str(p.get("title") or ""),
+            }
+
+    enriched: list[dict[str, Any]] = []
+    stale_count = 0
+    for r in rows:
+        if r.get("status") == "stale":
+            stale_count += 1
+        ws = ws_lookup.get(str(r.get("source_workspace_id") or "")) or {}
+        pinfo = pt_lookup.get(str(r.get("target_id") or "")) or {}
+        enriched.append(
+            {
+                **r,
+                "book_title": str(ws.get("title") or (r.get("evidence") or {}).get("workspace_title") or r.get("source_workspace_id") or ""),
+                "part_code": pinfo.get("part_code", ""),
+                "point_code": pinfo.get("code", ""),
+                "point_title": pinfo.get("title", ""),
+            }
+        )
+
+    return {
+        "syllabus_id": syllabus_id,
+        "total": len(enriched),
+        "stale_count": stale_count,
+        "items": enriched,
+    }
+
+
+@router.post("/{syllabus_id}/mappings/run")
+async def api_run_syllabus_mappings(
+    syllabus_id: str, payload: SyllabusMappingRunPayload
+) -> dict[str, Any]:
+    row = require_syllabus(syllabus_id)
+    if payload.route_id.strip():
+        route = get_db().get_syllabus_route(payload.route_id.strip())
+        if not route or str(route.get("syllabus_id") or "") != syllabus_id:
+            raise HTTPException(status_code=404, detail="Syllabus route not found")
+    profile = _resolve_mapping_llm_profile_or_400(payload.llm_profile_id)
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        import backend.modules.syllabus.mapper as mapper_mod
+
+        report = _reporter(job)
+        return await mapper_mod.run_mappings_for_syllabus(
+            syllabus_id,
+            payload.workspace_ids,
+            mode=payload.mode,
+            chapter_nos_by_workspace=payload.chapter_nos_by_workspace,
+            profile_id=profile["id"],
+            route_id=payload.route_id.strip(),
+            db=get_db(),
+            on_progress=report,
+        )
+
+    job = job_manager.submit(
+        "syllabus_mapping",
+        syllabus_id,
+        f"Map Textbooks ({row['title']})",
+        _run,
+    )
+    return job.to_dict()
+
+
+@router.post("/{syllabus_id}/mappings/recompute-stale")
+async def api_recompute_stale_mappings(
+    syllabus_id: str, payload: SyllabusRecomputeStalePayload | None = Body(default=None)
+) -> dict[str, Any]:
+    row = require_syllabus(syllabus_id)
+    req = payload or SyllabusRecomputeStalePayload()
+    profile = _resolve_mapping_llm_profile_or_400(req.llm_profile_id)
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        import backend.modules.syllabus.mapper as mapper_mod
+
+        report = _reporter(job)
+        return await mapper_mod.recompute_stale_mappings(
+            syllabus_id,
+            workspace_ids=req.workspace_ids,
+            profile_id=profile["id"],
+            db=get_db(),
+            on_progress=report,
+        )
+
+    job = job_manager.submit(
+        "syllabus_mapping_stale",
+        syllabus_id,
+        f"Recompute Stale Mappings ({row['title']})",
+        _run,
+    )
+    return job.to_dict()
+
+
+@router.patch("/{syllabus_id}/mappings/{mapping_id}")
+def api_update_syllabus_mapping_status(
+    syllabus_id: str,
+    mapping_id: str,
+    payload: SyllabusMappingStatusUpdatePayload,
+) -> dict[str, Any]:
+    require_syllabus(syllabus_id)
+    db = get_db()
+    existing = mapping_store.get_mapping(db, mapping_id)
+    if (
+        not existing
+        or str(existing.get("target_type") or "") != "syllabus_point"
+        or str(existing.get("target_scope_id") or "") != syllabus_id
+    ):
+        raise HTTPException(status_code=404, detail="Mapping not found for this syllabus")
+    updated = mapping_store.update_status(
+        db,
+        mapping_id,
+        payload.status,
+        role=payload.role,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Mapping not found for this syllabus")
+    return updated
+
+
+@router.post("/{syllabus_id}/publish-outline")
+def api_publish_syllabus_outline(
+    syllabus_id: str,
+    payload: SyllabusPublishOutlinePayload | None = Body(default=None),
+) -> dict[str, Any]:
+    import backend.modules.syllabus.mapper as mapper_mod
+
+    require_syllabus(syllabus_id)
+    req = payload or SyllabusPublishOutlinePayload()
+    if req.route_id.strip():
+        route = get_db().get_syllabus_route(req.route_id.strip())
+        if not route or str(route.get("syllabus_id") or "") != syllabus_id:
+            raise HTTPException(status_code=404, detail="Syllabus route not found")
+    try:
+        return mapper_mod.generate_and_publish_syllabus_outline(
+            syllabus_id,
+            route_id=req.route_id.strip(),
+            workspace_ids=req.workspace_ids,
+            include_unconfirmed=req.include_unconfirmed,
+            db=get_db(),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to generate or publish syllabus outline: {exc}"
         ) from exc
 
 

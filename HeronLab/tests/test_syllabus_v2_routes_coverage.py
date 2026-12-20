@@ -11,13 +11,13 @@ from typing import Any
 import httpx
 import pytest
 
+from backend.core import mapping_store
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.jobs import job_manager
 from backend.main import create_app
 from backend.modules.syllabus import library as syl_library
 from backend.modules.syllabus import parser as syl_parser
 from backend.modules.syllabus.settings import save_syllabus_settings
-from backend.modules.textbook.mapper import save_mapping
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 
@@ -324,23 +324,68 @@ def test_dynamic_route_coverage_and_m1_materialization() -> None:
     assert by_code_local["FP1:1.1"]["part_id"] == fp1_id
     assert by_code_local["FP1:1.1"]["part_code"] == "FP1"
 
-    # Match via point_id (CP:1.1), <part_code>:<code> (FP1:1.1), and bare "1.1" (must NOT match D1:1.1 or CP:1.1 in multi-part)
-    save_mapping(
-        Path(ws["workspace_path"]),
-        {
-            "coarse_by_syllabus": {
-                "FP1:1.1": [{"chapter_no": "3"}],
-                "1.1": [{"chapter_no": "9"}],  # bare code ignored in multi-part
+    # Record authoritative knowledge_mappings using immutable point_id (ADR-007)
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_toc",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbtoc-{ws['id']}-3",
+                "source_version": "",
+                "source_chapter_no": "3",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": fp1_pts[0]["point_id"],
+                "match_level": "coarse",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"workspace_title": ws["title"], "chapter_no": "3"},
             },
-            "refined_by_chapter": {
-                "1": {
-                    "alignments": [
-                        {"point_id": cp_pts[1]["point_id"], "kp_id": "kp-1"},
-                        {"syllabus_code": f"D1:1.1", "kp_id": "kp-d1"},
-                    ]
-                }
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbkp-{ws['id']}-1-kp-1",
+                "source_version": "v1",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": cp_pts[1]["point_id"],
+                "match_level": "refined",
+                "role": "primary",
+                "status": "confirmed",
+                "evidence": {"workspace_title": ws["title"], "chapter_no": "1", "kp_id": "kp-1"},
             },
-        },
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbkp-{ws['id']}-1-kp-d1",
+                "source_version": "v1",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": d1_pts[0]["point_id"],
+                "match_level": "refined",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"workspace_title": ws["title"], "chapter_no": "1", "kp_id": "kp-d1"},
+            },
+            # Legacy bare code must NOT match multi-part points
+            {
+                "source_type": "textbook_toc",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbtoc-{ws['id']}-9",
+                "source_version": "",
+                "source_chapter_no": "9",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": "1.1",
+                "match_level": "coarse",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"workspace_title": ws["title"], "chapter_no": "9"},
+            },
+        ],
     )
 
     cov_fp1 = syl_library.compute_cross_book_coverage(sid, db)
@@ -369,7 +414,7 @@ def test_dynamic_route_coverage_and_m1_materialization() -> None:
         single["id"],
         [{"part_code": "P1", "title": "Paper 1", "requirement": "compulsory", "sort_order": 0}],
     )
-    db.replace_part_library_points(
+    single_pts = db.replace_part_library_points(
         single["id"], sp_parts[0]["id"], [{"code": "1.1", "title": "Kinematics"}]
     )
     syl_library.sync_syllabus_json_v2(single["id"], db)
@@ -381,9 +426,24 @@ def test_dynamic_route_coverage_and_m1_materialization() -> None:
     assert single_local["points"][0]["code"] == "1.1"
     assert single_local["points"][0]["point_id"].startswith("spt-")
 
-    save_mapping(
-        Path(ws_single["workspace_path"]),
-        {"coarse_by_syllabus": {"1.1": [{"chapter_no": "1"}]}, "refined_by_chapter": {}},
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_toc",
+                "source_workspace_id": ws_single["id"],
+                "source_id": f"tbtoc-{ws_single['id']}-1",
+                "source_version": "",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": single["id"],
+                "target_id": single_pts[0]["point_id"],
+                "match_level": "coarse",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"workspace_title": ws_single["title"], "chapter_no": "1"},
+            }
+        ],
     )
     single_cov = syl_library.compute_cross_book_coverage(single["id"], db)
     assert single_cov["total"] == 1
