@@ -168,6 +168,30 @@ CREATE TABLE IF NOT EXISTS syllabus_kp_links (
     note TEXT NOT NULL DEFAULT ''
 );
 
+-- Shared cross-module mapping layer (ADR-007): authoritative source for material -> target mappings
+CREATE TABLE IF NOT EXISTS knowledge_mappings (
+    id TEXT PRIMARY KEY,
+    source_type TEXT NOT NULL,
+    source_workspace_id TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    source_version TEXT NOT NULL DEFAULT '',
+    source_chapter_no TEXT NOT NULL DEFAULT '',
+    target_type TEXT NOT NULL,
+    target_scope_id TEXT NOT NULL DEFAULT '',
+    target_id TEXT NOT NULL,
+    match_level TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'primary',
+    status TEXT NOT NULL DEFAULT 'suggested',
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(source_type, source_id, target_type, target_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_km_target ON knowledge_mappings(target_type, target_scope_id, target_id);
+CREATE INDEX IF NOT EXISTS idx_km_source ON knowledge_mappings(source_type, source_workspace_id, source_chapter_no);
+CREATE INDEX IF NOT EXISTS idx_km_status ON knowledge_mappings(status);
+
 -- Reserved for Round 2: Past Paper Question Bank module
 CREATE TABLE IF NOT EXISTS question_items (
     id TEXT PRIMARY KEY,
