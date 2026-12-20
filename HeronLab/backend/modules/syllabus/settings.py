@@ -11,6 +11,7 @@ MODULE_ID = "syllabus"
 DEFAULT_SYLLABUS_SETTINGS: dict[str, Any] = {
     "default_ocr_profile_id": "",
     "extract_profile_id": "",
+    "mapping_profile_id": "",
 }
 
 
@@ -24,6 +25,7 @@ def _fallback_from_textbook(database: HeronDB) -> dict[str, Any]:
     return {
         "default_ocr_profile_id": default_ocr,
         "extract_profile_id": extract_pid,
+        "mapping_profile_id": "",
     }
 
 
@@ -57,3 +59,15 @@ def save_syllabus_settings(patch: dict[str, Any], db: HeronDB | None = None) -> 
         if key in patch:
             current[key] = str(patch.get(key) or "").strip()
     return database.save_tool_settings(MODULE_ID, current)
+
+
+def resolve_mapping_profile_id(explicit_profile_id: str = "", db: HeronDB | None = None) -> str:
+    """Resolve LLM profile ID for mapping: explicit -> mapping_profile_id -> extract_profile_id."""
+    explicit = str(explicit_profile_id or "").strip()
+    if explicit:
+        return explicit
+    cfg = get_syllabus_settings(db)
+    mapping_pid = str(cfg.get("mapping_profile_id") or "").strip()
+    if mapping_pid:
+        return mapping_pid
+    return str(cfg.get("extract_profile_id") or "").strip()

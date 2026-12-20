@@ -1,4 +1,4 @@
-"""Tests for M1-5a: syllabus point reference lookup, unbind delete, migrate with dedup, and rollback."""
+"""Tests for M1-5a / M2-3: syllabus point reference lookup, unbind delete, migrate with dedup, and rollback via knowledge_mappings."""
 from __future__ import annotations
 
 import asyncio
@@ -11,10 +11,10 @@ from typing import Any
 import httpx
 import pytest
 
+from backend.core import mapping_store
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
 from backend.modules.syllabus import library as syl_library
-from backend.modules.textbook.mapper import load_mapping, save_mapping
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 
@@ -86,16 +86,6 @@ def _setup_multipart_syllabus(db: HeronDB, title: str = "Edexcel 9FM0") -> tuple
     return db.get_syllabus(sid) or syl, parts_by_code, pts_map
 
 
-def _get_kp_links(db: HeronDB, ws_id: str) -> list[dict[str, Any]]:
-    with db.connect() as conn:
-        return [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM syllabus_kp_links WHERE workspace_id = ? ORDER BY rowid ASC", (ws_id,)
-            ).fetchall()
-        ]
-
-
 def _get_ws_syllabus_points(db: HeronDB, ws_id: str) -> list[dict[str, Any]]:
     with db.connect() as conn:
         return [
@@ -104,6 +94,12 @@ def _get_ws_syllabus_points(db: HeronDB, ws_id: str) -> list[dict[str, Any]]:
                 "SELECT * FROM syllabus_points WHERE workspace_id = ? ORDER BY sort_order ASC", (ws_id,)
             ).fetchall()
         ]
+
+
+def _get_km_rows(db: HeronDB, syllabus_id: str) -> list[dict[str, Any]]:
+    return mapping_store.list_by_target(
+        db, target_type="syllabus_point", target_scope_id=syllabus_id
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -208,43 +204,65 @@ def test_references_and_unbind_multipart_no_collision() -> None:
     syl_library.bind_workspace(ws, sid, db)
     ws_dir = Path(ws["workspace_path"])
 
-    save_mapping(
-        ws_dir,
-        {
-            "coarse_by_syllabus": {
-                "CP:1.1": [
-                    {"chapter_no": "1", "section_label": "§1.1 Induction", "note": "Intro"},
-                    {"chapter_no": "2", "section_label": "§2.3 Review", "note": "Extra"},
-                ],
-                "FP1:1.1": [{"chapter_no": "3", "section_label": "§3.1 Triple", "note": "FP1 only"}],
-                "1.1": [{"chapter_no": "3", "section_label": "Legacy bare", "note": "Should not match multi-part"}],
-            },
-            "refined_by_chapter": {
-                "1": {
-                    "alignments": [
-                        {
-                            "syllabus_code": "CP:1.1",
-                            "point_id": cp11["point_id"],
-                            "kp_id": "KP-1",
-                            "title": "Induction principle",
-                        },
-                        {
-                            "syllabus_code": "FP1:1.1",
-                            "point_id": fp11["point_id"],
-                            "kp_id": "KP-FP1",
-                            "title": "Vector product",
-                        },
-                    ],
-                    "beyond_syllabus": [],
-                }
-            },
-        },
-    )
-    db.replace_syllabus_links(
-        ws["id"],
+    mapping_store.upsert_mappings(
+        db,
         [
-            {"syllabus_point_id": f"sp-{ws['id']}-CP:1.1", "kp_id": "KP-1", "chapter_no": "1", "match_level": "refined_kp", "note": ""},
-            {"syllabus_point_id": f"sp-{ws['id']}-FP1:1.1", "kp_id": "KP-FP1", "chapter_no": "3", "match_level": "coarse_toc", "note": ""},
+            {
+                "source_type": "textbook_toc",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbtoc-{ws['id']}-1",
+                "source_version": "",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": cp11["point_id"],
+                "match_level": "coarse",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"section_label": "§1.1 Induction", "note": "Intro"},
+            },
+            {
+                "source_type": "textbook_toc",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbtoc-{ws['id']}-2",
+                "source_version": "",
+                "source_chapter_no": "2",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": cp11["point_id"],
+                "match_level": "coarse",
+                "role": "secondary",
+                "status": "stale",
+                "evidence": {"section_label": "§2.3 Review", "note": "Extra"},
+            },
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbkp-{ws['id']}-1-KP-1",
+                "source_version": "v1",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": cp11["point_id"],
+                "match_level": "refined",
+                "role": "primary",
+                "status": "confirmed",
+                "evidence": {"kp_id": "KP-1", "kp_title": "Induction principle"},
+            },
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbkp-{ws['id']}-1-KP-FP1",
+                "source_version": "v1",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": fp11["point_id"],
+                "match_level": "refined",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"kp_id": "KP-FP1", "kp_title": "Vector product"},
+            },
         ],
     )
 
@@ -262,8 +280,10 @@ def test_references_and_unbind_multipart_no_collision() -> None:
                 {
                     "workspace_id": ws["id"],
                     "title": "Edexcel Core Pure 1",
+                    "mapping_count": 3,
                     "mapping_chapter_count": 2,
                     "kp_link_count": 1,
+                    "stale_count": 1,
                     "chapter_titles": ["Chapter 1: Proof", "Chapter 2: Complex Numbers"],
                 }
             ]
@@ -280,24 +300,16 @@ def test_references_and_unbind_multipart_no_collision() -> None:
             assert res["point_id"] == cp11["point_id"]
             assert res["target_point_id"] == ""
             assert res["affected_workspaces"] == 1
-            assert res["updated_links"] >= 1
+            assert res["updated_links"] == 3
 
     asyncio.run(_run())
 
-    # Verify DB & disk cleaned for CP:1.1, while FP1:1.1 and bare 1.1 remain untouched
     rem_ids = {p["point_id"] for p in db.list_syllabus_library_points(sid)}
     assert cp11["point_id"] not in rem_ids
     assert fp11["point_id"] in rem_ids
 
-    updated_map = load_mapping(ws_dir)
-    assert "CP:1.1" not in updated_map["coarse_by_syllabus"]
-    assert "FP1:1.1" in updated_map["coarse_by_syllabus"]
-    assert "1.1" in updated_map["coarse_by_syllabus"]
-    ch1_als = updated_map["refined_by_chapter"]["1"]["alignments"]
-    assert [a["syllabus_code"] for a in ch1_als] == ["FP1:1.1"]
-
-    links = _get_kp_links(db, ws["id"])
-    assert [lk["syllabus_point_id"] for lk in links] == [f"sp-{ws['id']}-FP1:1.1"]
+    km_rows = _get_km_rows(db, sid)
+    assert [r["target_id"] for r in km_rows] == [fp11["point_id"]]
 
     ws_syl_json = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
     assert all(p["point_id"] != cp11["point_id"] for p in ws_syl_json["points"])
@@ -321,52 +333,66 @@ def test_migrate_across_workspaces_with_dedup() -> None:
     syl_library.bind_workspace(ws1, sid, db)
     syl_library.bind_workspace(ws2, sid, db)
 
-    # ws1 has overlapping coarse + refined + kp_link references for both src and tgt
-    save_mapping(
-        Path(ws1["workspace_path"]),
-        {
-            "coarse_by_syllabus": {
-                "CP:1.1": [
-                    {"chapter_no": "1", "section_label": "§1.1", "note": "from src"},
-                    {"chapter_no": "2", "section_label": "§2.1", "note": "unique from src"},
-                ],
-                "CP:1.2": [{"chapter_no": "1", "section_label": "§1.1", "note": ""}],
-            },
-            "refined_by_chapter": {
-                "1": {
-                    "alignments": [
-                        {"syllabus_code": "CP:1.2", "point_id": tgt["point_id"], "kp_id": "KP-SHARED", "title": "Shared", "note": ""},
-                        {"syllabus_code": "CP:1.1", "point_id": src["point_id"], "kp_id": "KP-SHARED", "title": "Shared", "note": "src note"},
-                        {"syllabus_code": "CP:1.1", "point_id": src["point_id"], "kp_id": "KP-ONLY-SRC", "title": "Only src", "note": "moved"},
-                    ],
-                    "beyond_syllabus": [],
-                }
-            },
-        },
-    )
-    db.replace_syllabus_links(
-        ws1["id"],
+    mapping_store.upsert_mappings(
+        db,
         [
-            {"syllabus_point_id": f"sp-{ws1['id']}-CP:1.2", "kp_id": "KP-SHARED", "chapter_no": "1", "match_level": "refined_kp", "note": ""},
-            {"syllabus_point_id": f"sp-{ws1['id']}-CP:1.1", "kp_id": "KP-SHARED", "chapter_no": "1", "match_level": "refined_kp", "note": "merged note"},
-            {"syllabus_point_id": f"sp-{ws1['id']}-CP:1.1", "kp_id": "KP-ONLY-SRC", "chapter_no": "1", "match_level": "refined_kp", "note": ""},
-        ],
-    )
-
-    # ws2 references src via point_id only
-    save_mapping(
-        Path(ws2["workspace_path"]),
-        {
-            "coarse_by_syllabus": {
-                src["point_id"]: [{"chapter_no": "4", "section_label": "§4.2", "note": "by id"}],
+            # ws1 shared KP -> confirmed on src, suggested on tgt -> surviving row keeps confirmed!
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws1["id"],
+                "source_id": f"tbkp-{ws1['id']}-1-KP-SHARED",
+                "source_version": "v1",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": tgt["point_id"],
+                "match_level": "refined",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"kp_id": "KP-SHARED"},
             },
-            "refined_by_chapter": {},
-        },
-    )
-    db.replace_syllabus_links(
-        ws2["id"],
-        [
-            {"syllabus_point_id": src["point_id"], "kp_id": "", "chapter_no": "4", "match_level": "coarse_toc", "note": "by id"},
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws1["id"],
+                "source_id": f"tbkp-{ws1['id']}-1-KP-SHARED",
+                "source_version": "v1",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": src["point_id"],
+                "match_level": "refined",
+                "role": "primary",
+                "status": "confirmed",
+                "evidence": {"kp_id": "KP-SHARED", "note": "src note"},
+            },
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws1["id"],
+                "source_id": f"tbkp-{ws1['id']}-1-KP-ONLY-SRC",
+                "source_version": "v1",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": src["point_id"],
+                "match_level": "refined",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"kp_id": "KP-ONLY-SRC"},
+            },
+            {
+                "source_type": "textbook_toc",
+                "source_workspace_id": ws2["id"],
+                "source_id": f"tbtoc-{ws2['id']}-4",
+                "source_version": "",
+                "source_chapter_no": "4",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": src["point_id"],
+                "match_level": "coarse",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"section_label": "§4.2"},
+            },
         ],
     )
 
@@ -386,41 +412,17 @@ def test_migrate_across_workspaces_with_dedup() -> None:
             assert body["point_id"] == src["point_id"]
             assert body["target_point_id"] == tgt["point_id"]
             assert body["affected_workspaces"] == 2
-            assert body["updated_links"] >= 4
+            assert body["updated_links"] == 3
 
     asyncio.run(_run())
 
-    # Check ws1 deduplication
-    m1 = load_mapping(Path(ws1["workspace_path"]))
-    assert "CP:1.1" not in m1["coarse_by_syllabus"]
-    c12 = m1["coarse_by_syllabus"]["CP:1.2"]
-    assert len(c12) == 2
-    assert c12[0]["chapter_no"] == "1" and c12[0]["note"] == "from src"
-    assert c12[1]["chapter_no"] == "2"
-
-    als1 = m1["refined_by_chapter"]["1"]["alignments"]
-    assert len(als1) == 2
-    by_kp = {a["kp_id"]: a for a in als1}
-    assert by_kp["KP-SHARED"]["syllabus_code"] == "CP:1.2"
-    assert by_kp["KP-SHARED"]["point_id"] == tgt["point_id"]
-    assert by_kp["KP-SHARED"]["note"] == "src note"
-    assert by_kp["KP-ONLY-SRC"]["syllabus_code"] == "CP:1.2"
-    assert by_kp["KP-ONLY-SRC"]["point_id"] == tgt["point_id"]
-
-    lks1 = _get_kp_links(db, ws1["id"])
-    assert len(lks1) == 2
-    lk_by_kp = {l["kp_id"]: l for l in lks1}
-    assert lk_by_kp["KP-SHARED"]["syllabus_point_id"] == f"sp-{ws1['id']}-CP:1.2"
-    assert lk_by_kp["KP-SHARED"]["note"] == "merged note"
-    assert lk_by_kp["KP-ONLY-SRC"]["syllabus_point_id"] == f"sp-{ws1['id']}-CP:1.2"
-
-    # Check ws2 migrated to display code CP:1.2
-    m2 = load_mapping(Path(ws2["workspace_path"]))
-    assert src["point_id"] not in m2["coarse_by_syllabus"]
-    assert m2["coarse_by_syllabus"]["CP:1.2"] == [{"chapter_no": "4", "section_label": "§4.2", "note": "by id"}]
-    lks2 = _get_kp_links(db, ws2["id"])
-    assert len(lks2) == 1
-    assert lks2[0]["syllabus_point_id"] == f"sp-{ws2['id']}-CP:1.2"
+    rows = _get_km_rows(db, sid)
+    assert len(rows) == 3
+    assert all(r["target_id"] == tgt["point_id"] for r in rows)
+    by_src = {r["source_id"]: r for r in rows}
+    assert by_src[f"tbkp-{ws1['id']}-1-KP-SHARED"]["status"] == "confirmed"
+    assert f"tbkp-{ws1['id']}-1-KP-ONLY-SRC" in by_src
+    assert f"tbtoc-{ws2['id']}-4" in by_src
 
 
 def test_migrate_validation_400_cases() -> None:
@@ -446,7 +448,6 @@ def test_migrate_validation_400_cases() -> None:
                 assert r.status_code == 400, f"Expected 400 for target={bad_target!r}, got {r.status_code}"
 
     asyncio.run(_run())
-    # Source point remains intact
     assert any(p["point_id"] == src_pid for p in db.list_syllabus_library_points(sid))
 
 
@@ -459,50 +460,52 @@ def test_rollback_on_materialize_and_sync_failures(monkeypatch: pytest.MonkeyPat
     ws = _make_ws(db, "rb-book", "Rollback Book", chapters=[{"chapter_no": "1", "title": "Proof"}])
     syl_library.bind_workspace(ws, sid, db)
     ws_dir = Path(ws["workspace_path"])
-    save_mapping(
-        ws_dir,
-        {
-            "coarse_by_syllabus": {"CP:1.1": [{"chapter_no": "1", "section_label": "§1.1", "note": "orig"}]},
-            "refined_by_chapter": {
-                "1": {
-                    "alignments": [{"syllabus_code": "CP:1.1", "point_id": src["point_id"], "kp_id": "KP-1", "title": "T"}],
-                    "beyond_syllabus": [],
-                }
-            },
-        },
-    )
-    db.replace_syllabus_links(
-        ws["id"],
-        [{"syllabus_point_id": f"sp-{ws['id']}-CP:1.1", "kp_id": "KP-1", "chapter_no": "1", "match_level": "refined_kp", "note": "orig"}],
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbkp-{ws['id']}-1-KP-1",
+                "source_version": "v1",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": src["point_id"],
+                "match_level": "refined",
+                "role": "primary",
+                "status": "confirmed",
+                "evidence": {"kp_id": "KP-1", "note": "orig"},
+            }
+        ],
     )
 
     sdir = syl_library.syllabus_dir(sid, db)
     orig_syl_json = (sdir / "syllabus.json").read_bytes()
     orig_syl_md = (sdir / "Syllabus_Points.md").read_bytes()
-    orig_map = (ws_dir / "parsed" / "mapping.json").read_bytes()
     orig_ws_syl = (ws_dir / "parsed" / "syllabus.json").read_bytes()
     orig_state = (ws_dir / "state.json").read_bytes()
     orig_lib_pts = db.list_syllabus_library_points(sid)
-    orig_links = _get_kp_links(db, ws["id"])
+    orig_km = _get_km_rows(db, sid)
     orig_ws_sp = _get_ws_syllabus_points(db, ws["id"])
 
     def _assert_all_restored() -> None:
         assert db.list_syllabus_library_points(sid) == orig_lib_pts
         assert (db.get_syllabus(sid) or {})["point_count"] == len(orig_lib_pts)
-        assert _get_kp_links(db, ws["id"]) == orig_links
+        assert _get_km_rows(db, sid) == orig_km
         assert _get_ws_syllabus_points(db, ws["id"]) == orig_ws_sp
         assert (sdir / "syllabus.json").read_bytes() == orig_syl_json
         assert (sdir / "Syllabus_Points.md").read_bytes() == orig_syl_md
-        assert (ws_dir / "parsed" / "mapping.json").read_bytes() == orig_map
         assert (ws_dir / "parsed" / "syllabus.json").read_bytes() == orig_ws_syl
         assert (ws_dir / "state.json").read_bytes() == orig_state
 
-    # Case 1: materialize_to_workspace fails after DB delete, mapping.json rewrite & kp_links rewrite
+    # Case 1: materialize_to_workspace fails after DB delete and knowledge_mappings delete
     def _boom_mat(*_a: Any, **_kw: Any) -> None:
         raise RuntimeError("materialize failed")
 
     with monkeypatch.context() as m:
         m.setattr(syl_library, "materialize_to_workspace", _boom_mat)
+
         async def _call_mat() -> None:
             app = create_app()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
@@ -512,15 +515,17 @@ def test_rollback_on_materialize_and_sync_failures(monkeypatch: pytest.MonkeyPat
                     json={"mode": "unbind"},
                 )
                 assert r.status_code == 500
+
         asyncio.run(_call_mat())
     _assert_all_restored()
 
-    # Case 2: sync_syllabus_json_v2 fails after materialize & Syllabus_Points.md write
+    # Case 2: sync_syllabus_json_v2 fails after migrate & materialize
     def _boom_sync(*_a: Any, **_kw: Any) -> None:
         raise RuntimeError("sync failed")
 
     with monkeypatch.context() as m:
         m.setattr(syl_library, "sync_syllabus_json_v2", _boom_sync)
+
         async def _call_sync() -> None:
             app = create_app()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
@@ -530,6 +535,7 @@ def test_rollback_on_materialize_and_sync_failures(monkeypatch: pytest.MonkeyPat
                     json={"mode": "migrate", "target_point_id": pts["CP:1.2"]["point_id"]},
                 )
                 assert r.status_code == 500
+
         asyncio.run(_call_sync())
     _assert_all_restored()
 
@@ -543,9 +549,24 @@ def test_legacy_router_compatibility() -> None:
 
     ws = _make_ws(db, "leg-book", "Legacy Route Book", chapters=[{"chapter_no": "1", "title": "Intro"}])
     syl_library.bind_workspace(ws, sid, db)
-    save_mapping(
-        Path(ws["workspace_path"]),
-        {"coarse_by_syllabus": {"CP:1.1": [{"chapter_no": "1", "section_label": "§1.1", "note": ""}]}, "refined_by_chapter": {}},
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_toc",
+                "source_workspace_id": ws["id"],
+                "source_id": f"tbtoc-{ws['id']}-1",
+                "source_version": "",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": sid,
+                "target_id": src_pid,
+                "match_level": "coarse",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"section_label": "§1.1"},
+            }
+        ],
     )
 
     async def _run() -> None:
@@ -566,6 +587,5 @@ def test_legacy_router_compatibility() -> None:
             assert r_del.json()["target_point_id"] == tgt_pid
 
     asyncio.run(_run())
-    m = load_mapping(Path(ws["workspace_path"]))
-    assert "CP:1.1" not in m["coarse_by_syllabus"]
-    assert "CP:1.2" in m["coarse_by_syllabus"]
+    rows = _get_km_rows(db, sid)
+    assert [r["target_id"] for r in rows] == [tgt_pid]

@@ -16,13 +16,13 @@ import httpx
 import pytest
 
 from backend.core import archive as archive_mod
+from backend.core import mapping_store
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.jobs import JobRecord
 from backend.core.mineru_manager import MineruProcessManager
 from backend.core.ocr_providers import run_custom_http_ocr, run_local_cli_ocr, run_ocr_with_profile
 from backend.main import create_app
 from backend.modules.syllabus import library as syllabus_library_mod
-from backend.modules.textbook.mapper import save_mapping
 from backend.modules.syllabus.library import (
     bind_workspace,
     compute_cross_book_coverage,
@@ -129,21 +129,53 @@ def test_shared_syllabus_binding_and_cross_book_coverage() -> None:
     assert local["points"][0]["id"] == f"sp-{ws1['id']}-1"  # workspace-scoped IDs stay compatible with mapper
     assert {w["id"] for w in db.list_workspaces_by_syllabus(syl["id"])} == {ws1["id"], ws2["id"]}
 
-    # Book 1: coarse for 1.1 and 2.1 (ch 1, 2); Chapter 2 later refined with KP for 2.1
-    save_mapping(
-        Path(ws1["workspace_path"]),
-        {
-            "coarse_by_syllabus": {
-                "1.1": [{"chapter_no": "1", "section_label": "", "note": ""}],
-                "2.1": [{"chapter_no": "2", "section_label": "", "note": ""}],
+    # Book 1: coarse for 1.1 (ch 1) + refined KP for 2.1 (ch 2); Book 2: coarse for 1.1 (ch 4)
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_toc",
+                "source_workspace_id": ws1["id"],
+                "source_id": f"tbtoc-{ws1['id']}-1",
+                "source_version": "",
+                "source_chapter_no": "1",
+                "target_type": "syllabus_point",
+                "target_scope_id": syl["id"],
+                "target_id": "1.1",
+                "match_level": "coarse",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"workspace_title": ws1["title"], "chapter_no": "1"},
             },
-            "refined_by_chapter": {"2": {"alignments": [{"syllabus_code": "2.1", "kp_id": "k1"}], "beyond_syllabus": []}},
-        },
-    )
-    # Book 2: coarse for 1.1 only
-    save_mapping(
-        Path(ws2["workspace_path"]),
-        {"coarse_by_syllabus": {"1.1": [{"chapter_no": "4", "section_label": "", "note": ""}]}, "refined_by_chapter": {}},
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws1["id"],
+                "source_id": f"tbkp-{ws1['id']}-2-k1",
+                "source_version": "v1",
+                "source_chapter_no": "2",
+                "target_type": "syllabus_point",
+                "target_scope_id": syl["id"],
+                "target_id": "2.1",
+                "match_level": "refined",
+                "role": "primary",
+                "status": "confirmed",
+                "evidence": {"workspace_title": ws1["title"], "chapter_no": "2", "kp_id": "k1"},
+            },
+            {
+                "source_type": "textbook_toc",
+                "source_workspace_id": ws2["id"],
+                "source_id": f"tbtoc-{ws2['id']}-4",
+                "source_version": "",
+                "source_chapter_no": "4",
+                "target_type": "syllabus_point",
+                "target_scope_id": syl["id"],
+                "target_id": "1.1",
+                "match_level": "coarse",
+                "role": "primary",
+                "status": "suggested",
+                "evidence": {"workspace_title": ws2["title"], "chapter_no": "4"},
+            },
+        ],
     )
 
     cov = compute_cross_book_coverage(syl["id"], db)
@@ -159,7 +191,7 @@ def test_shared_syllabus_binding_and_cross_book_coverage() -> None:
         pts = json.loads((Path(ws["workspace_path"]) / "parsed" / "syllabus.json").read_text(encoding="utf-8"))["points"]
         assert len(pts) == 5
 
-    # Deleting the syllabus archives its folder, unbinds the books, and keeps them intact
+    # Deleting the syllabus archives its folder, cleans knowledge_mappings, unbinds the books, and keeps them intact
     deleted = delete_library_syllabus(syl["id"], db)
     assert deleted["deleted"] is True
     archived = Path(deleted["archived_to"])
@@ -167,6 +199,7 @@ def test_shared_syllabus_binding_and_cross_book_coverage() -> None:
     assert archived.parent == db.get_data_root() / "workspaces" / "syllabus" / "ARCHIVED"
     assert not (db.get_data_root() / "workspaces" / "syllabus" / "Edexcel 9MA0").exists()
     assert db.get_syllabus(syl["id"]) is None
+    assert mapping_store.list_by_target(db, target_type="syllabus_point", target_scope_id=syl["id"]) == []
     assert not (Path(ws1["workspace_path"]) / "parsed" / "syllabus.json").exists()
     assert (db.get_workspace(ws1["id"])["meta"].get("syllabus_id") or "") == ""
 

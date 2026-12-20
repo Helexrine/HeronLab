@@ -9,10 +9,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from backend.core import mapping_store
 from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
 from backend.core.db import HeronDB, get_db
 from backend.core.ocr_providers import load_ocr_output_dir
-from backend.modules.textbook.mapper import load_mapping
 from backend.modules.textbook.state import load_state, save_state
 
 
@@ -1171,18 +1171,46 @@ def migrate_legacy_syllabi_dir(db: HeronDB | None = None) -> dict[str, int]:
     }
 
 
+def _snapshot_syllabus_mappings(database: HeronDB, syllabus_id: str) -> list[dict[str, Any]]:
+    with database.connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM knowledge_mappings WHERE target_type = 'syllabus_point' AND target_scope_id = ?",
+            (syllabus_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _restore_syllabus_mappings(
+    database: HeronDB, syllabus_id: str, old_rows: list[dict[str, Any]]
+) -> None:
+    with database.connect() as conn:
+        conn.execute(
+            "DELETE FROM knowledge_mappings WHERE target_type = 'syllabus_point' AND target_scope_id = ?",
+            (syllabus_id,),
+        )
+        if old_rows:
+            cols = list(old_rows[0].keys())
+            placeholders = ", ".join("?" for _ in cols)
+            col_sql = ", ".join(cols)
+            conn.executemany(
+                f"INSERT INTO knowledge_mappings ({col_sql}) VALUES ({placeholders})",
+                [tuple(r[c] for c in cols) for r in old_rows],
+            )
+
+
 def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
-    """Archive the syllabus folder, unbind its workspaces, then delete the DB row.
+    """Archive the syllabus folder, unbind its workspaces, clean up knowledge_mappings, then delete the DB row.
 
     Returns ``{"deleted": bool, "archived_to": str}``. If archiving fails nothing
     is unbound or deleted; if a later step fails the archived folder is moved
-    back, the snapshotted bound workspaces are re-bound on a best-effort basis,
+    back, mappings and bound workspaces are restored on a best-effort basis,
     and the original exception is re-raised.
     """
     database = db or get_db()
     bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
     row = database.get_syllabus(syllabus_id) or {}
     sdir = find_syllabus_dir(syllabus_id, database)
+    old_km_rows = _snapshot_syllabus_mappings(database, syllabus_id)
     archive_root = database.get_data_root() / "workspaces" / "syllabus" / "ARCHIVED"
     metadata = {
         "module_type": "syllabus",
@@ -1196,14 +1224,22 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
     }
     archived: Path | None = None
     unbind_started = False
+    mappings_deleted = False
     try:
         if sdir is not None:
             archived = move_to_archive(sdir, archive_root, metadata=metadata)
         unbind_started = True
         for ws in bound_workspaces:
             bind_workspace(ws, "", database)
+        mappings_deleted = True
+        mapping_store.delete_by_target(database, "syllabus_point", target_scope_id=syllabus_id)
         ok = database.delete_syllabus(syllabus_id)
     except Exception:
+        if mappings_deleted:
+            try:
+                _restore_syllabus_mappings(database, syllabus_id, old_km_rows)
+            except Exception:
+                pass
         if archived is not None and sdir is not None:
             try:
                 sdir.parent.mkdir(parents=True, exist_ok=True)
@@ -1231,105 +1267,157 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
     return {"deleted": bool(ok), "archived_to": str(archived) if archived is not None else ""}
 
 
-def _collect_book_mapping_hits(books: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, dict[str, Any]]]]:
-    """Load each bound book's mapping keyed by point_id or syllabus code."""
-    collected: list[tuple[dict[str, Any], dict[str, dict[str, Any]]]] = []
-    for ws in books:
-        mapping = load_mapping(Path(ws["workspace_path"]))
-        refined_by_ch: dict[str, Any] = mapping.get("refined_by_chapter") or {}
-        refined_chapters = set(refined_by_ch.keys())
-        per_key: dict[str, dict[str, Any]] = {}
-
-        for ch_no, ch_data in refined_by_ch.items():
-            for al in ch_data.get("alignments") or []:
-                keys: list[str] = []
-                if al.get("point_id"):
-                    keys.append(str(al["point_id"]).strip())
-                if al.get("syllabus_code"):
-                    keys.append(str(al["syllabus_code"]).strip())
-                for key in dict.fromkeys(k for k in keys if k):
-                    entry = per_key.setdefault(key, {"level": "refined", "chapters": set(), "kp_count": 0})
-                    entry["level"] = "refined"
-                    entry["chapters"].add(str(ch_no))
-                    entry["kp_count"] += 1
-        for key, hits in (mapping.get("coarse_by_syllabus") or {}).items():
-            skey = str(key).strip()
-            if not skey:
-                continue
-            for hit in hits:
-                ch_no = str(hit.get("chapter_no"))
-                if ch_no in refined_chapters:
-                    continue
-                entry = per_key.setdefault(skey, {"level": "coarse", "chapters": set(), "kp_count": 0})
-                entry["chapters"].add(ch_no)
-        collected.append((ws, per_key))
-    return collected
+def _empty_status_counts() -> dict[str, int]:
+    return {
+        "suggested": 0,
+        "confirmed": 0,
+        "stale": 0,
+        "rejected": 0,
+    }
 
 
-def _match_point_coverage(
+def _build_mapping_evidence_entry(
+    m: dict[str, Any], ws_lookup: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    ws_id = str(m.get("source_workspace_id") or "")
+    ws = ws_lookup.get(ws_id) or {}
+    ev = m.get("evidence") if isinstance(m.get("evidence"), dict) else {}
+    ch_no = str(m.get("source_chapter_no") or ev.get("chapter_no") or "")
+    ml = str(m.get("match_level") or "coarse")
+    book_title = str(ws.get("title") or ev.get("workspace_title") or ws_id)
+    slug = str(ws.get("slug") or "")
+    return {
+        "mapping_id": str(m.get("id") or ""),
+        "workspace_id": ws_id,
+        "book_title": book_title,
+        "slug": slug,
+        "chapter_no": ch_no,
+        "source_type": str(m.get("source_type") or ""),
+        "source_id": str(m.get("source_id") or ""),
+        "source_version": str(m.get("source_version") or ""),
+        "match_level": ml,
+        "level": ml,
+        "role": str(m.get("role") or "primary"),
+        "status": str(m.get("status") or "suggested"),
+        "evidence": ev,
+        "chapters": [ch_no] if ch_no else [],
+        "kp_count": 1 if m.get("source_type") == "textbook_kp" else 0,
+    }
+
+
+def _evaluate_point_coverage(
     pt: dict[str, Any],
-    book_maps: list[tuple[dict[str, Any], dict[str, dict[str, Any]]]],
+    mappings_by_target: dict[str, list[dict[str, Any]]],
+    ws_lookup: dict[str, dict[str, Any]],
     *,
-    allow_bare_code: bool,
-) -> tuple[str, list[dict[str, Any]]]:
-    """Compute status and covered_by list for a single syllabus point."""
-    candidates: list[str] = []
+    allow_code_fallback: bool,
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+    """Compute per-point coverage status, active covered_by, full books_evidence, and status_counts."""
+    keys: list[str] = []
     point_id = str(pt.get("point_id") or "").strip()
-    part_code = str(pt.get("part_code") or "").strip()
     code = str(pt.get("code") or "").strip()
     if point_id:
-        candidates.append(point_id)
-    if part_code and code:
-        candidates.append(f"{part_code}:{code}")
-    if allow_bare_code and code:
-        candidates.append(code)
-    unique_keys = list(dict.fromkeys(candidates))
+        keys.append(point_id)
+    if allow_code_fallback and code:
+        keys.append(code)
+    matched_rows: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for k in dict.fromkeys(keys):
+        for m in mappings_by_target.get(k, []):
+            mid = str(m.get("id") or "")
+            if mid and mid in seen_ids:
+                continue
+            if mid:
+                seen_ids.add(mid)
+            matched_rows.append(m)
 
-    hits_out: list[dict[str, Any]] = []
-    for ws, per_key in book_maps:
-        matched = [per_key[k] for k in unique_keys if k in per_key]
-        if not matched:
-            continue
-        level = "refined" if any(m["level"] == "refined" for m in matched) else "coarse"
-        chapters: set[str] = set()
-        kp_count = 0
-        for m in matched:
-            chapters.update(m["chapters"])
-            kp_count = max(kp_count, int(m["kp_count"]))
-        hits_out.append(
-            {
-                "workspace_id": ws["id"],
-                "book_title": ws["title"],
-                "slug": ws["slug"],
-                "level": level,
-                "chapters": sorted(chapters, key=lambda c: (0, int(c)) if c.isdigit() else (1, c)),
-                "kp_count": kp_count,
-            }
+    status_counts = _empty_status_counts()
+    books_evidence: list[dict[str, Any]] = []
+    active_evidence: list[dict[str, Any]] = []
+    for m in matched_rows:
+        st = str(m.get("status") or "suggested")
+        if st in status_counts:
+            status_counts[st] += 1
+        entry = _build_mapping_evidence_entry(m, ws_lookup)
+        books_evidence.append(entry)
+        if st != "rejected":
+            active_evidence.append(entry)
+
+    books_evidence.sort(
+        key=lambda e: (
+            e["book_title"].casefold(),
+            _chapter_sort_key(e["chapter_no"]),
+            0 if e["match_level"] == "refined" else 1,
+            e["mapping_id"],
         )
+    )
+    active_evidence.sort(
+        key=lambda e: (
+            e["book_title"].casefold(),
+            _chapter_sort_key(e["chapter_no"]),
+            0 if e["match_level"] == "refined" else 1,
+            e["mapping_id"],
+        )
+    )
 
-    if any(h["level"] == "refined" for h in hits_out):
-        status = "refined"
-    elif hits_out:
-        status = "coarse"
+    if any(e["match_level"] in ("refined", "direct") for e in active_evidence):
+        cov_status = "refined"
+    elif active_evidence:
+        cov_status = "coarse"
     else:
-        status = "uncovered"
-    return status, hits_out
+        cov_status = "uncovered"
+    return cov_status, active_evidence, books_evidence, status_counts
 
 
 def compute_cross_book_coverage(
     syllabus_id: str, db: HeronDB | None = None, route_id: str | None = None
 ) -> dict[str, Any]:
-    """Aggregate, per syllabus point, which bound books cover it (refined KP vs coarse TOC match).
+    """Aggregate per-book coverage and independent evidence from ``knowledge_mappings`` (ADR-007).
 
+    Strictly read-only: never creates directories or touches legacy mapping files.
     For v2 syllabi with parts, scopes coverage denominator to the specified *route_id*
     (or active route, falling back to all parts when no route is active).
+    ``rejected`` mappings are excluded from covered counts but included in ``books_evidence``
+    and ``status_counts``.
     """
     database = db or get_db()
     row = database.get_syllabus(syllabus_id) or {}
     parts = database.list_syllabus_parts(syllabus_id)
-    books = database.list_workspaces_by_syllabus(syllabus_id)
-    books_summary = [{"id": b["id"], "title": b["title"], "slug": b["slug"]} for b in books]
-    book_maps = _collect_book_mapping_hits(books)
+
+    all_mappings = mapping_store.list_by_target(
+        database,
+        target_type="syllabus_point",
+        target_scope_id=syllabus_id,
+    )
+    mappings_by_target: dict[str, list[dict[str, Any]]] = {}
+    referenced_ws_ids: set[str] = set()
+    for m in all_mappings:
+        tid = str(m.get("target_id") or "").strip()
+        if tid:
+            mappings_by_target.setdefault(tid, []).append(m)
+        ws_id = str(m.get("source_workspace_id") or "").strip()
+        if ws_id:
+            referenced_ws_ids.add(ws_id)
+    for b in database.list_workspaces_by_syllabus(syllabus_id):
+        referenced_ws_ids.add(str(b["id"]))
+
+    ws_lookup = {
+        str(ws["id"]): ws for ws in database.list_workspaces(module_type="textbook")
+    }
+    books_summary = []
+    for ws_id in referenced_ws_ids:
+        ws = ws_lookup.get(ws_id)
+        if ws:
+            books_summary.append(
+                {
+                    "id": ws_id,
+                    "title": str(ws.get("title") or ws.get("slug") or ws_id),
+                    "slug": str(ws.get("slug") or ""),
+                }
+            )
+        else:
+            books_summary.append({"id": ws_id, "title": ws_id, "slug": ""})
+    books_summary.sort(key=lambda b: (b["title"].casefold(), b["id"]))
 
     if parts:
         target_route: dict[str, Any] | None = None
@@ -1347,7 +1435,6 @@ def compute_cross_book_coverage(
         selected_id_set = set(selected_part_ids)
         route_validation = validate_syllabus_route(row, parts, selected_part_ids)
 
-        is_multi_part = len(parts) > 1
         part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
         all_v2_points = _format_v2_points(
             database.list_syllabus_library_points(syllabus_id, part_ids=selected_part_ids),
@@ -1360,21 +1447,38 @@ def compute_cross_book_coverage(
         points_out: list[dict[str, Any]] = []
         parts_out: list[dict[str, Any]] = []
         refined_n = coarse_n = 0
+        total_status_counts = _empty_status_counts()
         for p in parts:
             pid = str(p["id"])
             if pid not in selected_id_set:
                 continue
             p_points_out: list[dict[str, Any]] = []
             p_refined = p_coarse = 0
+            p_status_counts = _empty_status_counts()
             for pt in pts_by_part.get(pid, []):
-                status, hits = _match_point_coverage(pt, book_maps, allow_bare_code=not is_multi_part)
-                if status == "refined":
+                cov_status, active_hits, all_hits, pt_sc = _evaluate_point_coverage(
+                    pt,
+                    mappings_by_target,
+                    ws_lookup,
+                    allow_code_fallback=False,
+                )
+                if cov_status == "refined":
                     p_refined += 1
                     refined_n += 1
-                elif status == "coarse":
+                elif cov_status == "coarse":
                     p_coarse += 1
                     coarse_n += 1
-                item = {**pt, "status": status, "covered_by": hits}
+                for k, v in pt_sc.items():
+                    p_status_counts[k] += v
+                    total_status_counts[k] += v
+                item = {
+                    **pt,
+                    "status": cov_status,
+                    "covered_by": active_hits,
+                    "books_evidence": all_hits,
+                    "stale_count": pt_sc["stale"],
+                    "status_counts": pt_sc,
+                }
                 p_points_out.append(item)
                 points_out.append(item)
             p_total = len(p_points_out)
@@ -1393,6 +1497,8 @@ def compute_cross_book_coverage(
                     "refined": p_refined,
                     "coarse": p_coarse,
                     "uncovered": p_total - p_covered,
+                    "stale_count": p_status_counts["stale"],
+                    "status_counts": p_status_counts,
                     "points": p_points_out,
                 }
             )
@@ -1407,6 +1513,8 @@ def compute_cross_book_coverage(
             "refined": refined_n,
             "coarse": coarse_n,
             "uncovered": total - covered_n,
+            "stale_count": total_status_counts["stale"],
+            "status_counts": total_status_counts,
             "route_id": str(target_route["id"]) if target_route else "",
             "route_name": str(target_route["name"]) if target_route else "",
             "route_validation": route_validation,
@@ -1417,13 +1525,30 @@ def compute_cross_book_coverage(
     library = load_library_syllabus(syllabus_id, database) or {"points": []}
     points_out = []
     refined_n = coarse_n = 0
+    total_status_counts = _empty_status_counts()
     for pt in library.get("points") or []:
-        status, hits = _match_point_coverage(pt, book_maps, allow_bare_code=True)
-        if status == "refined":
+        cov_status, active_hits, all_hits, pt_sc = _evaluate_point_coverage(
+            pt,
+            mappings_by_target,
+            ws_lookup,
+            allow_code_fallback=True,
+        )
+        if cov_status == "refined":
             refined_n += 1
-        elif status == "coarse":
+        elif cov_status == "coarse":
             coarse_n += 1
-        points_out.append({**pt, "status": status, "covered_by": hits})
+        for k, v in pt_sc.items():
+            total_status_counts[k] += v
+        points_out.append(
+            {
+                **pt,
+                "status": cov_status,
+                "covered_by": active_hits,
+                "books_evidence": all_hits,
+                "stale_count": pt_sc["stale"],
+                "status_counts": pt_sc,
+            }
+        )
 
     total = len(points_out)
     covered_n = refined_n + coarse_n
@@ -1435,69 +1560,14 @@ def compute_cross_book_coverage(
         "refined": refined_n,
         "coarse": coarse_n,
         "uncovered": total - covered_n,
+        "stale_count": total_status_counts["stale"],
+        "status_counts": total_status_counts,
         "route_id": "",
         "route_name": "",
         "route_validation": None,
         "parts": [],
         "points": points_out,
     }
-
-
-def _point_match_keys(pt: dict[str, Any], *, allow_bare_code: bool) -> list[str]:
-    """Return ordered lookup keys for a syllabus point (avoiding bare codes in multi-part syllabi)."""
-    keys: list[str] = []
-    point_id = str(pt.get("point_id") or "").strip()
-    part_code = str(pt.get("part_code") or "").strip()
-    code = str(pt.get("code") or "").strip()
-    if point_id:
-        keys.append(point_id)
-    if part_code and code:
-        keys.append(f"{part_code}:{code}")
-    if allow_bare_code and code:
-        keys.append(code)
-    return list(dict.fromkeys(keys))
-
-
-def _point_display_code(pt: dict[str, Any], *, is_multi_part: bool) -> str:
-    """Return the workspace-facing code for a syllabus point."""
-    part_code = str(pt.get("part_code") or "").strip()
-    code = str(pt.get("code") or "").strip()
-    if is_multi_part and part_code and code:
-        return code if code.startswith(f"{part_code}:") else f"{part_code}:{code}"
-    return code
-
-
-def _alignment_matches_point(al: dict[str, Any], point_id: str, match_keys: set[str]) -> bool:
-    al_pid = str(al.get("point_id") or "").strip()
-    if al_pid:
-        return al_pid == point_id
-    al_code = str(al.get("syllabus_code") or "").strip()
-    return bool(al_code and al_code in match_keys)
-
-
-def _kp_link_matches_point(
-    syllabus_point_id: str, ws_id: str, match_keys: set[str]
-) -> bool:
-    raw = str(syllabus_point_id or "").strip()
-    if not raw:
-        return False
-    if raw in match_keys:
-        return True
-    prefix = f"sp-{ws_id}-"
-    if raw.startswith(prefix):
-        return raw[len(prefix) :] in match_keys
-    return False
-
-
-def _load_mapping_readonly(ws_dir: Path) -> dict[str, Any] | None:
-    path = ws_dir / "parsed" / "mapping.json"
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return data if isinstance(data, dict) else None
 
 
 def _load_ws_toc_titles_readonly(ws_dir: Path) -> dict[str, str]:
@@ -1543,75 +1613,62 @@ def _get_syllabus_point_context(
     return row, parts, target
 
 
-def _list_workspace_kp_links(database: HeronDB, ws_id: str) -> list[dict[str, Any]]:
-    with database.connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM syllabus_kp_links WHERE workspace_id = ? ORDER BY rowid ASC",
-            (ws_id,),
-        ).fetchall()
-    return [dict(r) for r in rows]
-
-
 def get_syllabus_point_references(
     syllabus_id: str, point_id: str, db: HeronDB | None = None
 ) -> dict[str, Any]:
-    """Return read-only cross-workspace reference statistics for a single syllabus library point.
+    """Return read-only cross-workspace reference statistics from ``knowledge_mappings`` (ADR-007).
 
     Never creates directories or modifies files/DB.
     """
     database = db or get_db()
-    _row, parts, point = _get_syllabus_point_context(database, syllabus_id, point_id)
-    is_multi_part = len(parts) > 1
-    match_keys = set(_point_match_keys(point, allow_bare_code=not is_multi_part))
+    _row, _parts, point = _get_syllabus_point_context(database, syllabus_id, point_id)
+    rows = mapping_store.list_by_target(
+        database,
+        target_type="syllabus_point",
+        target_scope_id=syllabus_id,
+        target_id=point_id,
+    )
+    ws_lookup = {
+        str(ws["id"]): ws for ws in database.list_workspaces(module_type="textbook")
+    }
+    by_ws: dict[str, list[dict[str, Any]]] = {}
+    for m in rows:
+        ws_id = str(m.get("source_workspace_id") or "").strip()
+        if ws_id:
+            by_ws.setdefault(ws_id, []).append(m)
 
     workspaces_out: list[dict[str, Any]] = []
     total_references = 0
-    for ws in database.list_workspaces_by_syllabus(syllabus_id):
-        ws_id = str(ws["id"])
-        ws_dir = Path(ws["workspace_path"])
-        mapping = _load_mapping_readonly(ws_dir)
-        matched_chapters: set[str] = set()
-        if mapping is not None:
-            refined_by_ch = mapping.get("refined_by_chapter") or {}
-            refined_chapters = {str(k) for k in refined_by_ch.keys()}
-            for ch_no, ch_data in refined_by_ch.items():
-                if not isinstance(ch_data, dict):
-                    continue
-                for al in ch_data.get("alignments") or []:
-                    if isinstance(al, dict) and _alignment_matches_point(al, point_id, match_keys):
-                        matched_chapters.add(str(ch_no))
-            for key, hits in (mapping.get("coarse_by_syllabus") or {}).items():
-                if str(key).strip() not in match_keys or not isinstance(hits, list):
-                    continue
-                for hit in hits:
-                    if not isinstance(hit, dict):
-                        continue
-                    ch_no = str(hit.get("chapter_no") or "").strip()
-                    if ch_no and ch_no not in refined_chapters:
-                        matched_chapters.add(ch_no)
-
-        kp_links = _list_workspace_kp_links(database, ws_id)
-        kp_link_count = sum(
-            1
-            for lk in kp_links
-            if _kp_link_matches_point(str(lk.get("syllabus_point_id") or ""), ws_id, match_keys)
-        )
-        mapping_chapter_count = len(matched_chapters)
-        if mapping_chapter_count == 0 and kp_link_count == 0:
-            continue
-
-        toc_titles = _load_ws_toc_titles_readonly(ws_dir)
+    for ws_id, ws_rows in sorted(
+        by_ws.items(),
+        key=lambda kv: (
+            str((ws_lookup.get(kv[0]) or {}).get("title") or kv[0]).casefold(),
+            kv[0],
+        ),
+    ):
+        ws = ws_lookup.get(ws_id) or {}
+        ws_dir = Path(str(ws.get("workspace_path") or "")) if ws.get("workspace_path") else None
+        toc_titles = _load_ws_toc_titles_readonly(ws_dir) if ws_dir else {}
+        chapters = {
+            str(m.get("source_chapter_no") or "").strip()
+            for m in ws_rows
+            if str(m.get("source_chapter_no") or "").strip()
+        }
+        kp_count = sum(1 for m in ws_rows if m.get("source_type") == "textbook_kp")
+        stale_count = sum(1 for m in ws_rows if m.get("status") == "stale")
         chapter_titles = [
             toc_titles.get(ch_no) or f"Chapter {ch_no}"
-            for ch_no in sorted(matched_chapters, key=_chapter_sort_key)
+            for ch_no in sorted(chapters, key=_chapter_sort_key)
         ]
-        total_references += mapping_chapter_count + kp_link_count
+        total_references += len(ws_rows)
         workspaces_out.append(
             {
                 "workspace_id": ws_id,
                 "title": str(ws.get("title") or ws.get("slug") or ws_id),
-                "mapping_chapter_count": mapping_chapter_count,
-                "kp_link_count": kp_link_count,
+                "mapping_count": len(ws_rows),
+                "mapping_chapter_count": len(chapters),
+                "kp_link_count": kp_count,
+                "stale_count": stale_count,
                 "chapter_titles": chapter_titles,
             }
         )
@@ -1626,177 +1683,6 @@ def get_syllabus_point_references(
         "total_references": total_references,
         "workspaces": workspaces_out,
     }
-
-
-def _rewrite_mapping_for_point(
-    mapping: dict[str, Any],
-    *,
-    mode: str,
-    src_point_id: str,
-    src_keys: set[str],
-    tgt_point: dict[str, Any] | None,
-    tgt_keys: set[str],
-    tgt_display_code: str,
-) -> tuple[bool, int]:
-    """Mutate *mapping* in place to unbind or migrate a syllabus point. Returns (changed, entries_changed)."""
-    changed = False
-    entries_changed = 0
-    tgt_pid = str((tgt_point or {}).get("point_id") or "").strip()
-
-    # 1. coarse_by_syllabus
-    coarse = mapping.get("coarse_by_syllabus")
-    if isinstance(coarse, dict):
-        matched_coarse_keys = [k for k in list(coarse.keys()) if str(k).strip() in src_keys]
-        if matched_coarse_keys:
-            changed = True
-            moved_hits: list[dict[str, Any]] = []
-            for k in matched_coarse_keys:
-                hits = coarse.pop(k, None)
-                if isinstance(hits, list):
-                    entries_changed += len(hits)
-                    moved_hits.extend(h for h in hits if isinstance(h, dict))
-            if mode == "migrate" and tgt_display_code:
-                existing_target_keys = [k for k in list(coarse.keys()) if str(k).strip() in tgt_keys]
-                base_hits: list[dict[str, Any]] = []
-                for tk in existing_target_keys:
-                    hits = coarse.pop(tk, None)
-                    if isinstance(hits, list):
-                        base_hits.extend(h for h in hits if isinstance(h, dict))
-                merged: list[dict[str, Any]] = []
-                seen_idx: dict[tuple[str, str], int] = {}
-                for h in [*base_hits, *moved_hits]:
-                    dedup_key = (
-                        str(h.get("chapter_no") or "").strip(),
-                        str(h.get("section_label") or "").strip(),
-                    )
-                    if dedup_key in seen_idx:
-                        prev = merged[seen_idx[dedup_key]]
-                        if not str(prev.get("note") or "").strip() and str(h.get("note") or "").strip():
-                            prev["note"] = h["note"]
-                        continue
-                    seen_idx[dedup_key] = len(merged)
-                    merged.append(dict(h))
-                coarse[tgt_display_code] = merged
-
-    # 2. refined_by_chapter
-    refined = mapping.get("refined_by_chapter")
-    if isinstance(refined, dict):
-        for _ch_no, ch_data in refined.items():
-            if not isinstance(ch_data, dict):
-                continue
-            alignments = ch_data.get("alignments")
-            if not isinstance(alignments, list):
-                continue
-            if mode == "unbind":
-                new_als = [
-                    al
-                    for al in alignments
-                    if not (isinstance(al, dict) and _alignment_matches_point(al, src_point_id, src_keys))
-                ]
-                removed = len(alignments) - len(new_als)
-                if removed > 0:
-                    ch_data["alignments"] = new_als
-                    changed = True
-                    entries_changed += removed
-            else:
-                ch_changed = False
-                deduped: list[dict[str, Any]] = []
-                seen_als: dict[tuple[str, str], int] = {}
-                for al in alignments:
-                    if not isinstance(al, dict):
-                        deduped.append(al)
-                        continue
-                    is_src = _alignment_matches_point(al, src_point_id, src_keys)
-                    is_tgt = (not is_src) and _alignment_matches_point(al, tgt_pid, tgt_keys)
-                    item = dict(al)
-                    if is_src:
-                        ch_changed = True
-                        entries_changed += 1
-                        item["syllabus_code"] = tgt_display_code
-                        item["point_id"] = tgt_pid
-                        if "part_id" in item and tgt_point is not None:
-                            item["part_id"] = str(tgt_point.get("part_id") or "")
-                        if "part_code" in item and tgt_point is not None:
-                            item["part_code"] = str(tgt_point.get("part_code") or "")
-                    if is_src or is_tgt:
-                        kp_id = str(item.get("kp_id") or "").strip()
-                        dedup_key = (kp_id, f"target:{tgt_pid}")
-                        if dedup_key in seen_als:
-                            prev = deduped[seen_als[dedup_key]]
-                            if not str(prev.get("note") or "").strip() and str(item.get("note") or "").strip():
-                                prev["note"] = item["note"]
-                            if not str(prev.get("point_id") or "").strip():
-                                prev["point_id"] = tgt_pid
-                            continue
-                        seen_als[dedup_key] = len(deduped)
-                        deduped.append(item)
-                    else:
-                        kp_id = str(item.get("kp_id") or "").strip()
-                        ref_key = str(item.get("point_id") or "").strip() or str(item.get("syllabus_code") or "").strip()
-                        dedup_key = (kp_id, ref_key)
-                        if dedup_key in seen_als:
-                            prev = deduped[seen_als[dedup_key]]
-                            if not str(prev.get("note") or "").strip() and str(item.get("note") or "").strip():
-                                prev["note"] = item["note"]
-                            continue
-                        seen_als[dedup_key] = len(deduped)
-                        deduped.append(item)
-                if ch_changed:
-                    ch_data["alignments"] = deduped
-                    changed = True
-
-    return changed, entries_changed
-
-
-def _rewrite_kp_links_for_point(
-    links: list[dict[str, Any]],
-    *,
-    ws_id: str,
-    mode: str,
-    src_keys: set[str],
-    tgt_keys: set[str],
-    tgt_display_code: str,
-) -> tuple[bool, int, list[dict[str, Any]]]:
-    """Return (changed, rows_changed, new_links) for a workspace's syllabus_kp_links."""
-    tgt_sp_id = f"sp-{ws_id}-{tgt_display_code}"
-    changed = False
-    rows_changed = 0
-    if mode == "unbind":
-        kept: list[dict[str, Any]] = []
-        for lk in links:
-            if _kp_link_matches_point(str(lk.get("syllabus_point_id") or ""), ws_id, src_keys):
-                changed = True
-                rows_changed += 1
-            else:
-                kept.append(lk)
-        return changed, rows_changed, kept
-
-    deduped: list[dict[str, Any]] = []
-    seen: dict[tuple[str, str, str, str], int] = {}
-    for lk in links:
-        sp_id = str(lk.get("syllabus_point_id") or "")
-        is_src = _kp_link_matches_point(sp_id, ws_id, src_keys)
-        is_tgt = (not is_src) and _kp_link_matches_point(sp_id, ws_id, tgt_keys)
-        item = dict(lk)
-        if is_src:
-            item["syllabus_point_id"] = tgt_sp_id
-            changed = True
-            rows_changed += 1
-        canonical_sp = tgt_sp_id if (is_src or is_tgt) else str(item.get("syllabus_point_id") or "")
-        dedup_key = (
-            canonical_sp,
-            str(item.get("kp_id") or "").strip(),
-            str(item.get("chapter_no") or "").strip(),
-            str(item.get("match_level") or "").strip(),
-        )
-        if dedup_key in seen:
-            prev = deduped[seen[dedup_key]]
-            if not str(prev.get("note") or "").strip() and str(item.get("note") or "").strip():
-                prev["note"] = item["note"]
-            continue
-        seen[dedup_key] = len(deduped)
-        deduped.append(item)
-    return changed, rows_changed, deduped
 
 
 def _load_part_markdown_cache_readonly(sdir: Path | None) -> dict[str, dict[str, str]]:
@@ -1844,19 +1730,14 @@ def delete_or_migrate_syllabus_point(
     target_point_id: str = "",
     db: HeronDB | None = None,
 ) -> dict[str, Any]:
-    """Delete a syllabus library point (unbinding or migrating textbook references) with full rollback."""
+    """Delete a syllabus library point (unbinding or migrating ``knowledge_mappings``) with full rollback."""
     if mode not in ("unbind", "migrate"):
         raise ValueError(f"Invalid delete mode: '{mode}'")
 
     database = db or get_db()
-    row, parts, src_point = _get_syllabus_point_context(database, syllabus_id, point_id)
-    is_multi_part = len(parts) > 1
-    src_keys = set(_point_match_keys(src_point, allow_bare_code=not is_multi_part))
+    row, parts, _src_point = _get_syllabus_point_context(database, syllabus_id, point_id)
 
     clean_target_id = (target_point_id or "").strip() if mode == "migrate" else ""
-    tgt_point: dict[str, Any] | None = None
-    tgt_keys: set[str] = set()
-    tgt_display_code = ""
     if mode == "migrate":
         if not clean_target_id:
             raise ValueError("target_point_id is required when mode='migrate'.")
@@ -1869,14 +1750,16 @@ def delete_or_migrate_syllabus_point(
             ).fetchone()
         if not trow:
             raise ValueError(f"Target point '{clean_target_id}' not found in this syllabus.")
-        part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
-        tgt_point = _format_v2_points([database._syllabus_library_point_row(trow)], part_code_by_id)[0]
-        tgt_keys = set(_point_match_keys(tgt_point, allow_bare_code=not is_multi_part))
-        tgt_display_code = _point_display_code(tgt_point, is_multi_part=is_multi_part)
 
     bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
 
     # ---- Snapshot DB state ----
+    old_km_rows = _snapshot_syllabus_mappings(database, syllabus_id)
+    src_affected_ws_ids = {
+        str(r.get("source_workspace_id") or "").strip()
+        for r in old_km_rows
+        if str(r.get("target_id") or "") == point_id and str(r.get("source_workspace_id") or "").strip()
+    }
     with database.connect() as conn:
         old_syl_row = conn.execute("SELECT * FROM syllabi WHERE id = ?", (syllabus_id,)).fetchone()
         old_lib_rows = [
@@ -1885,40 +1768,30 @@ def delete_or_migrate_syllabus_point(
                 "SELECT * FROM syllabus_library_points WHERE syllabus_id = ?", (syllabus_id,)
             ).fetchall()
         ]
-        ws_db_snapshots: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
+        ws_sp_snapshots: dict[str, list[dict[str, Any]]] = {}
         for ws in bound_workspaces:
             wid = str(ws["id"])
-            old_links = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT * FROM syllabus_kp_links WHERE workspace_id = ?", (wid,)
-                ).fetchall()
-            ]
-            old_sp = [
+            ws_sp_snapshots[wid] = [
                 dict(r)
                 for r in conn.execute(
                     "SELECT * FROM syllabus_points WHERE workspace_id = ?", (wid,)
                 ).fetchall()
             ]
-            ws_db_snapshots[wid] = (old_links, old_sp)
 
     # ---- Snapshot disk files ----
     existing_sdir = find_syllabus_dir(syllabus_id, database)
     file_snapshots: list[tuple[Path, bytes | None]] = []
-    syl_json_path: Path | None = None
-    syl_md_path: Path | None = None
     if existing_sdir is not None:
-        syl_json_path = existing_sdir / "syllabus.json"
-        syl_md_path = existing_sdir / "Syllabus_Points.md"
-        file_snapshots.append((syl_json_path, _snapshot_file_bytes(syl_json_path)))
-        file_snapshots.append((syl_md_path, _snapshot_file_bytes(syl_md_path)))
+        for rel in ("syllabus.json", "Syllabus_Points.md"):
+            fpath = existing_sdir / rel
+            file_snapshots.append((fpath, _snapshot_file_bytes(fpath)))
     for ws in bound_workspaces:
         ws_dir = Path(ws["workspace_path"])
-        for rel in ("parsed/mapping.json", "parsed/syllabus.json", "state.json"):
+        for rel in ("parsed/syllabus.json", "state.json"):
             fpath = ws_dir / rel
             file_snapshots.append((fpath, _snapshot_file_bytes(fpath)))
 
-    affected_workspaces = 0
+    affected_workspaces = len(src_affected_ws_ids)
     updated_links = 0
     target_sdir: Path | None = existing_sdir
 
@@ -1940,7 +1813,26 @@ def delete_or_migrate_syllabus_point(
                 (remaining_count, _now(), syllabus_id),
             )
 
-        # 2. Clean or migrate references in each bound textbook workspace and re-materialize
+        # 2. Clean or migrate references in knowledge_mappings via mapping_store
+        if mode == "unbind":
+            updated_links = mapping_store.delete_by_target(
+                database,
+                "syllabus_point",
+                point_id,
+                target_scope_id=syllabus_id,
+            )
+        else:
+            mig_res = mapping_store.migrate_target(
+                database,
+                "syllabus_point",
+                point_id,
+                clean_target_id,
+                from_target_scope_id=syllabus_id,
+                to_target_scope_id=syllabus_id,
+            )
+            updated_links = int(mig_res.get("total") or 0)
+
+        # 3. Re-materialize bound workspaces (M1 compat until M2-5 cleanup)
         part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
         remaining_lib_points = _format_v2_points(
             database.list_syllabus_library_points(syllabus_id), part_code_by_id
@@ -1954,46 +1846,9 @@ def delete_or_migrate_syllabus_point(
         }
         updated_library["points"] = remaining_lib_points
         for ws in bound_workspaces:
-            ws_id = str(ws["id"])
-            ws_dir = Path(ws["workspace_path"])
-            ws_touched = False
-
-            mapping = _load_mapping_readonly(ws_dir)
-            if mapping is not None:
-                map_changed, map_entries = _rewrite_mapping_for_point(
-                    mapping,
-                    mode=mode,
-                    src_point_id=point_id,
-                    src_keys=src_keys,
-                    tgt_point=tgt_point,
-                    tgt_keys=tgt_keys,
-                    tgt_display_code=tgt_display_code,
-                )
-                if map_changed:
-                    _write_json_atomic(ws_dir / "parsed" / "mapping.json", mapping)
-                    ws_touched = True
-                    updated_links += map_entries
-
-            old_links = ws_db_snapshots[ws_id][0]
-            lk_changed, lk_rows, new_links = _rewrite_kp_links_for_point(
-                old_links,
-                ws_id=ws_id,
-                mode=mode,
-                src_keys=src_keys,
-                tgt_keys=tgt_keys,
-                tgt_display_code=tgt_display_code,
-            )
-            if lk_changed:
-                database.replace_syllabus_links(ws_id, new_links)
-                ws_touched = True
-                updated_links += lk_rows
-
-            if ws_touched:
-                affected_workspaces += 1
-
             materialize_to_workspace(ws, updated_library, database)
 
-        # 3. Refresh Syllabus_Points.md and syllabus.json v2
+        # 4. Refresh Syllabus_Points.md and syllabus.json v2
         target_sdir = syllabus_dir(syllabus_id, database)
         if existing_sdir is None:
             for p in (target_sdir / "syllabus.json", target_sdir / "Syllabus_Points.md"):
@@ -2010,8 +1865,9 @@ def delete_or_migrate_syllabus_point(
         (target_sdir / "Syllabus_Points.md").write_text(rendered_md, encoding="utf-8")
         sync_syllabus_json_v2(syllabus_id, database)
     except Exception:
-        # Roll back DB rows
+        # Roll back DB rows (including knowledge_mappings verbatim snapshot)
         try:
+            _restore_syllabus_mappings(database, syllabus_id, old_km_rows)
             with database.connect() as conn:
                 conn.execute(
                     "DELETE FROM syllabus_library_points WHERE syllabus_id = ?", (syllabus_id,)
@@ -2029,15 +1885,7 @@ def delete_or_migrate_syllabus_point(
                         "UPDATE syllabi SET point_count = ?, updated_at = ? WHERE id = ?",
                         (int(old_syl_row["point_count"]), str(old_syl_row["updated_at"]), syllabus_id),
                     )
-                for wid, (old_links, old_sp) in ws_db_snapshots.items():
-                    conn.execute("DELETE FROM syllabus_kp_links WHERE workspace_id = ?", (wid,))
-                    if old_links:
-                        lcols = list(old_links[0].keys())
-                        lph = ", ".join("?" for _ in lcols)
-                        conn.executemany(
-                            f"INSERT INTO syllabus_kp_links ({', '.join(lcols)}) VALUES ({lph})",
-                            [tuple(r[c] for c in lcols) for r in old_links],
-                        )
+                for wid, old_sp in ws_sp_snapshots.items():
                     conn.execute("DELETE FROM syllabus_points WHERE workspace_id = ?", (wid,))
                     if old_sp:
                         scols = list(old_sp[0].keys())
