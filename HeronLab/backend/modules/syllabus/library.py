@@ -144,14 +144,318 @@ def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
     return legacy
 
 
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    """Atomically write JSON to *path* using a sibling temp file + os.replace."""
+    os.makedirs(path.parent, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
+def _format_v2_points(
+    raw_points: list[dict[str, Any]], part_code_by_id: dict[str, str]
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for pt in raw_points:
+        pid = str(pt.get("part_id") or "")
+        out.append(
+            {
+                "point_id": str(pt.get("point_id") or ""),
+                "part_id": pid,
+                "part_code": str(pt.get("part_code") or part_code_by_id.get(pid, "")),
+                "topic_code": str(pt.get("topic_code") or ""),
+                "topic_title": str(pt.get("topic_title") or ""),
+                "code": str(pt.get("code") or ""),
+                "parent_code": str(pt.get("parent_code") or ""),
+                "title": str(pt.get("title") or ""),
+                "description": str(pt.get("description") or ""),
+                "guidance": str(pt.get("guidance") or ""),
+                "pdf_pages": list(pt.get("pdf_pages") or []),
+            }
+        )
+    return out
+
+
+def validate_syllabus_route(
+    syllabus: dict[str, Any], parts: list[dict[str, Any]], part_ids: list[str]
+) -> dict[str, Any]:
+    """Perform non-blocking validation of a syllabus route selection."""
+    parts_by_id = {str(p["id"]): p for p in parts if p.get("id")}
+    selected_part_ids: list[str] = []
+    seen: set[str] = set()
+    for pid in part_ids or []:
+        spid = str(pid or "").strip()
+        if spid and spid not in seen:
+            seen.add(spid)
+            selected_part_ids.append(spid)
+    selected_set = set(selected_part_ids)
+
+    warnings: list[dict[str, Any]] = []
+    unknown_ids = [pid for pid in selected_part_ids if pid not in parts_by_id]
+    for uid in unknown_ids:
+        warnings.append(
+            {
+                "code": "unknown_part",
+                "severity": "warning",
+                "part_id": uid,
+                "message": f"Selected part '{uid}' does not exist in this syllabus.",
+            }
+        )
+
+    missing_compulsory: list[str] = []
+    for p in parts:
+        if p.get("requirement") == "compulsory" and str(p["id"]) not in selected_set:
+            label = str(p.get("part_code") or p["id"])
+            missing_compulsory.append(label)
+            warnings.append(
+                {
+                    "code": "missing_compulsory",
+                    "severity": "warning",
+                    "part_id": str(p["id"]),
+                    "part_code": str(p.get("part_code") or ""),
+                    "message": f"Missing compulsory part: {label} ({p.get('title') or label}).",
+                }
+            )
+
+    missing_prerequisites: list[dict[str, str]] = []
+    for pid in selected_part_ids:
+        part = parts_by_id.get(pid)
+        if not part:
+            continue
+        pcode = str(part.get("part_code") or pid)
+        for req_id in part.get("requires_part_ids") or []:
+            sreq = str(req_id or "").strip()
+            if not sreq or sreq in selected_set:
+                continue
+            req_part = parts_by_id.get(sreq)
+            req_code = str(req_part.get("part_code") if req_part else sreq)
+            missing_prerequisites.append(
+                {
+                    "part_id": pid,
+                    "part_code": pcode,
+                    "requires_part_id": sreq,
+                    "requires_part_code": req_code,
+                }
+            )
+            warnings.append(
+                {
+                    "code": "missing_prerequisite",
+                    "severity": "warning",
+                    "part_id": pid,
+                    "part_code": pcode,
+                    "requires_part_id": sreq,
+                    "requires_part_code": req_code,
+                    "message": f"Part {pcode} requires prerequisite part {req_code}.",
+                }
+            )
+
+    rules = syllabus.get("route_rules") if isinstance(syllabus.get("route_rules"), dict) else {}
+    optional_parts = [p for p in parts if p.get("requirement") == "optional"]
+    selected_optional = [
+        parts_by_id[pid]
+        for pid in selected_part_ids
+        if pid in parts_by_id and parts_by_id[pid].get("requirement") == "optional"
+    ]
+    optional_count = len(selected_optional)
+
+    min_opt_raw = rules.get("min_optional")
+    try:
+        min_optional = int(min_opt_raw) if min_opt_raw is not None else 0
+    except (TypeError, ValueError):
+        min_optional = 0
+
+    max_rec_raw = rules.get("max_recommended_optional")
+    if max_rec_raw is None:
+        max_rec_raw = rules.get("recommended_optional")
+    if max_rec_raw is None:
+        max_rec_raw = rules.get("max_optional")
+    max_recommended_optional: int | None
+    if max_rec_raw is not None:
+        try:
+            max_recommended_optional = int(max_rec_raw)
+        except (TypeError, ValueError):
+            max_recommended_optional = None
+    else:
+        max_recommended_optional = 2 if len(optional_parts) > 2 else None
+
+    if "allow_extra_optional" in rules:
+        allow_extra_optional = bool(rules.get("allow_extra_optional"))
+    elif "allow_extra" in rules:
+        allow_extra_optional = bool(rules.get("allow_extra"))
+    else:
+        allow_extra_optional = True
+
+    below_min = min_optional > 0 and optional_count < min_optional
+    if below_min:
+        warnings.append(
+            {
+                "code": "below_min_optional",
+                "severity": "warning",
+                "optional_count": optional_count,
+                "min_optional": min_optional,
+                "message": f"Selected {optional_count} optional part(s); recommended minimum is {min_optional}.",
+            }
+        )
+
+    is_over_selected = bool(
+        max_recommended_optional is not None and optional_count > max_recommended_optional
+    )
+    if is_over_selected:
+        warnings.append(
+            {
+                "code": "over_selected",
+                "severity": "info" if allow_extra_optional else "warning",
+                "allow_extra_optional": allow_extra_optional,
+                "optional_count": optional_count,
+                "max_recommended_optional": max_recommended_optional,
+                "message": (
+                    f"Selected {optional_count} optional parts (more than the recommended "
+                    f"{max_recommended_optional}); extra optional parts are "
+                    f"{'allowed' if allow_extra_optional else 'discouraged'}."
+                ),
+            }
+        )
+
+    valid = (
+        not unknown_ids
+        and not missing_compulsory
+        and not missing_prerequisites
+        and not below_min
+        and (allow_extra_optional or not is_over_selected)
+    )
+    return {
+        "valid": valid,
+        "warnings": warnings,
+        "selected_part_ids": selected_part_ids,
+        "missing_compulsory": missing_compulsory,
+        "missing_prerequisites": missing_prerequisites,
+        "optional_count": optional_count,
+        "is_over_selected": is_over_selected,
+        "allow_extra_optional": allow_extra_optional,
+    }
+
+
+def sync_syllabus_json_v2(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
+    """Assemble authoritative v2 syllabus data from SQLite and atomically write syllabus.json."""
+    database = db or get_db()
+    row = database.get_syllabus(syllabus_id)
+    if not row:
+        raise FileNotFoundError(f"Syllabus '{syllabus_id}' not found.")
+    parts = database.list_syllabus_parts(syllabus_id)
+    routes = database.list_syllabus_routes(syllabus_id)
+    raw_points = database.list_syllabus_library_points(syllabus_id)
+    part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
+    points_out = _format_v2_points(raw_points, part_code_by_id)
+    active_route = next((r for r in routes if r.get("is_active")), None)
+
+    payload: dict[str, Any] = {
+        "schema_version": 2,
+        "syllabus_id": syllabus_id,
+        "syllabus_title": str(row.get("title") or "").strip(),
+        "subject": str(row.get("subject") or ""),
+        "exam_board": str(row.get("exam_board") or ""),
+        "spec_code": str(row.get("spec_code") or ""),
+        "spec_version": str(row.get("spec_version") or ""),
+        "route_rules": row.get("route_rules") if isinstance(row.get("route_rules"), dict) else {},
+        "parts": parts,
+        "routes": routes,
+        "active_route_id": str(active_route["id"]) if active_route else "",
+        "points": points_out,
+    }
+    sdir = syllabus_dir(syllabus_id, database)
+    _write_json_atomic(sdir / "syllabus.json", payload)
+    return payload
+
+
 def load_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any] | None:
-    sdir = find_syllabus_dir(syllabus_id, db)
-    if sdir is None:
+    """Load syllabus metadata, parts, routes, and points (DB-authoritative for v2; legacy v1 compatible).
+
+    Strictly read-only: never creates directories on disk.
+    """
+    database = db or get_db()
+    row = database.get_syllabus(syllabus_id)
+    parts = database.list_syllabus_parts(syllabus_id) if row else []
+    routes = database.list_syllabus_routes(syllabus_id) if row else []
+    db_points = database.list_syllabus_library_points(syllabus_id) if row else []
+
+    sdir = find_syllabus_dir(syllabus_id, database)
+    disk_data: dict[str, Any] | None = None
+    if sdir is not None:
+        path = sdir / "syllabus.json"
+        if path.exists():
+            try:
+                parsed = json.loads(path.read_text(encoding="utf-8"))
+                disk_data = parsed if isinstance(parsed, dict) else None
+            except (OSError, json.JSONDecodeError):
+                disk_data = None
+
+    is_v2 = bool(
+        parts
+        or db_points
+        or (row and int(row.get("schema_version") or 1) >= 2)
+        or (disk_data and int(disk_data.get("schema_version") or 1) >= 2)
+    )
+
+    if is_v2 and row is not None:
+        part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
+        if db_points or parts:
+            points_out = _format_v2_points(db_points, part_code_by_id)
+        else:
+            points_out = list((disk_data or {}).get("points") or [])
+        active_route = next((r for r in routes if r.get("is_active")), None)
+        route_validation = None
+        if parts:
+            selected_ids = (
+                list(active_route.get("part_ids") or [])
+                if active_route
+                else [str(p["id"]) for p in parts]
+            )
+            route_validation = validate_syllabus_route(row, parts, selected_ids)
+        return {
+            "schema_version": max(2, int(row.get("schema_version") or 2)),
+            "syllabus_id": syllabus_id,
+            "syllabus_title": str(row.get("title") or (disk_data or {}).get("syllabus_title") or "").strip(),
+            "subject": str(row.get("subject") or (disk_data or {}).get("subject") or ""),
+            "exam_board": str(row.get("exam_board") or (disk_data or {}).get("exam_board") or ""),
+            "spec_code": str(row.get("spec_code") or (disk_data or {}).get("spec_code") or ""),
+            "spec_version": str(row.get("spec_version") or (disk_data or {}).get("spec_version") or ""),
+            "route_rules": (
+                row.get("route_rules")
+                if isinstance(row.get("route_rules"), dict)
+                else ((disk_data or {}).get("route_rules") or {})
+            ),
+            "parts": parts,
+            "routes": routes,
+            "active_route": active_route,
+            "active_route_id": str(active_route["id"]) if active_route else "",
+            "route_validation": route_validation,
+            "points": points_out,
+        }
+
+    if disk_data is None:
         return None
-    path = sdir / "syllabus.json"
-    if not path.exists():
-        return None
-    return json.loads(path.read_text(encoding="utf-8"))
+
+    return {
+        **disk_data,
+        "schema_version": int(disk_data.get("schema_version") or (row or {}).get("schema_version") or 1),
+        "syllabus_id": str(disk_data.get("syllabus_id") or syllabus_id),
+        "syllabus_title": str(disk_data.get("syllabus_title") or (row or {}).get("title") or ""),
+        "subject": str(disk_data.get("subject") or (row or {}).get("subject") or ""),
+        "exam_board": str(disk_data.get("exam_board") or (row or {}).get("exam_board") or ""),
+        "spec_code": str(disk_data.get("spec_code") or (row or {}).get("spec_code") or ""),
+        "spec_version": str(disk_data.get("spec_version") or (row or {}).get("spec_version") or ""),
+        "route_rules": (
+            disk_data.get("route_rules")
+            if isinstance(disk_data.get("route_rules"), dict)
+            else ((row or {}).get("route_rules") or {})
+        ),
+        "parts": list(disk_data.get("parts") or []),
+        "routes": list(disk_data.get("routes") or []),
+        "active_route": disk_data.get("active_route"),
+        "active_route_id": str(disk_data.get("active_route_id") or ""),
+        "route_validation": disk_data.get("route_validation"),
+        "points": list(disk_data.get("points") or []),
+    }
 
 
 def recover_raw_md_from_ocr(sdir: Path) -> str:
@@ -373,12 +677,90 @@ def save_library_syllabus(
     effective_source = (
         source_file if source_file is not None else str(existing.get("source_file") or "")
     )
-    result = {
-        "syllabus_id": syllabus_id,
-        "syllabus_title": final_title,
-        "subject": final_subject,
-        "points": normalized,
-    }
+    existing_parts = database.list_syllabus_parts(syllabus_id) if existing else []
+    is_v2_save = bool(
+        existing_parts
+        or (existing and int(existing.get("schema_version") or 1) >= 2)
+    )
+    if is_v2_save and existing_parts:
+        parts_by_id = {str(p["id"]): p for p in existing_parts}
+        parts_by_code = {str(p.get("part_code") or ""): p for p in existing_parts if p.get("part_code")}
+        existing_db_pts = database.list_syllabus_library_points(syllabus_id)
+        existing_by_pid = {str(p["point_id"]): p for p in existing_db_pts if p.get("point_id")}
+        existing_by_key = {
+            (str(p["part_id"]), str(p["code"])): p for p in existing_db_pts
+        }
+        v2_rows: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str, str]] = set()
+        for idx, pt in enumerate(points):
+            raw_code = str(pt.get("raw_code") or pt.get("code") or "").strip()
+            title_val = str(pt.get("title") or "").strip()
+            if not raw_code or not title_val:
+                continue
+            part_id = str(pt.get("part_id") or "").strip()
+            if part_id not in parts_by_id:
+                incoming_pid = str(pt.get("point_id") or "").strip()
+                if incoming_pid in existing_by_pid:
+                    part_id = str(existing_by_pid[incoming_pid]["part_id"])
+                elif ":" in raw_code:
+                    prefix, rest = raw_code.split(":", 1)
+                    if prefix in parts_by_code and rest.strip():
+                        part_id = str(parts_by_code[prefix]["id"])
+                        raw_code = rest.strip()
+                elif len(existing_parts) == 1:
+                    part_id = str(existing_parts[0]["id"])
+            if part_id not in parts_by_id:
+                continue
+            key = (part_id, raw_code)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            prev = existing_by_pid.get(str(pt.get("point_id") or "")) or existing_by_key.get(key) or {}
+            v2_rows.append(
+                {
+                    "point_id": str(pt.get("point_id") or prev.get("point_id") or ""),
+                    "part_id": part_id,
+                    "topic_code": str(pt.get("topic_code") if "topic_code" in pt else prev.get("topic_code") or ""),
+                    "topic_title": str(pt.get("topic_title") if "topic_title" in pt else prev.get("topic_title") or ""),
+                    "code": raw_code,
+                    "parent_code": str(pt.get("parent_code") if "parent_code" in pt else prev.get("parent_code") or ""),
+                    "title": title_val,
+                    "description": str(pt.get("description") if "description" in pt else prev.get("description") or ""),
+                    "guidance": str(pt.get("guidance") if "guidance" in pt else prev.get("guidance") or ""),
+                    "pdf_pages": list(pt["pdf_pages"]) if "pdf_pages" in pt and isinstance(pt["pdf_pages"], list) else list(prev.get("pdf_pages") or []),
+                    "sort_order": idx,
+                }
+            )
+        part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in existing_parts}
+        routes = database.list_syllabus_routes(syllabus_id)
+        active_route = next((r for r in routes if r.get("is_active")), None)
+        result = {
+            "schema_version": max(2, int(existing.get("schema_version") or 2)),
+            "syllabus_id": syllabus_id,
+            "syllabus_title": final_title,
+            "subject": final_subject,
+            "exam_board": str(existing.get("exam_board") or ""),
+            "spec_code": str(existing.get("spec_code") or ""),
+            "spec_version": str(existing.get("spec_version") or ""),
+            "route_rules": existing.get("route_rules") if isinstance(existing.get("route_rules"), dict) else {},
+            "parts": existing_parts,
+            "routes": routes,
+            "active_route": active_route,
+            "active_route_id": str(active_route["id"]) if active_route else "",
+            "points": _format_v2_points(v2_rows, part_code_by_id),
+        }
+        point_count_to_save = len(v2_rows)
+        disk_result = {k: v for k, v in result.items() if k != "active_route"}
+    else:
+        v2_rows = None
+        result = {
+            "syllabus_id": syllabus_id,
+            "syllabus_title": final_title,
+            "subject": final_subject,
+            "points": normalized,
+        }
+        point_count_to_save = len(normalized)
+        disk_result = result
     # Snapshot everything needed to undo this save before touching disk or DB.
     old_dir = syllabus_dir(syllabus_id, database)
     old_meta_path = old_dir / "syllabus.json"
@@ -413,16 +795,20 @@ def save_library_syllabus(
             renamed = True
             effective_source = _rewrite_path_prefix(effective_source, old_dir, target_dir)
             cur_dir = target_dir
-        (cur_dir / "syllabus.json").write_text(
-            json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        if v2_rows is not None:
+            saved_db_pts = database.replace_syllabus_library_points(syllabus_id, v2_rows)
+            part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in existing_parts}
+            result["points"] = _format_v2_points(saved_db_pts, part_code_by_id)
+            disk_result["points"] = result["points"]
+            point_count_to_save = len(saved_db_pts)
+        _write_json_atomic(cur_dir / "syllabus.json", disk_result)
         database.update_syllabus(
             syllabus_id,
             title=final_title,
             subject=final_subject,
             source_file=effective_source,
             status=status,
-            point_count=len(normalized),
+            point_count=point_count_to_save,
         )
         for ws in bound_workspaces:
             materialize_to_workspace(ws, result, database)
@@ -445,15 +831,89 @@ def save_library_syllabus(
     return result
 
 
-def _write_workspace_materialization(ws: dict[str, Any], library: dict[str, Any], db: HeronDB) -> None:
+def _select_materialized_points(
+    library: dict[str, Any], ws_id: str, db: HeronDB
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Build workspace-scoped points list (handling v2 route filtering, prefixing, and point_id passthrough)."""
+    syllabus_id = str(library.get("syllabus_id") or "")
+    parts = list(library.get("parts") or [])
+    if not parts and syllabus_id:
+        parts = db.list_syllabus_parts(syllabus_id)
+
+    if not parts:
+        points = [{**p, "id": f"sp-{ws_id}-{p['code']}"} for p in library.get("points") or []]
+        return points, {}
+
+    part_by_id = {str(p["id"]): p for p in parts}
+    part_order = {str(p["id"]): idx for idx, p in enumerate(parts)}
+    active_route = library.get("active_route")
+    if not isinstance(active_route, dict) and syllabus_id:
+        active_route = db.get_active_syllabus_route(syllabus_id)
+    if isinstance(active_route, dict):
+        selected_part_ids = {str(pid) for pid in (active_route.get("part_ids") or [])}
+    else:
+        selected_part_ids = set(part_by_id.keys())
+
+    is_multi_part = len(parts) > 1
+    raw_points = list(library.get("points") or [])
+    if not raw_points and syllabus_id:
+        raw_points = db.list_syllabus_library_points(syllabus_id)
+
+    filtered = [p for p in raw_points if str(p.get("part_id") or "") in selected_part_ids]
+    filtered.sort(key=lambda p: part_order.get(str(p.get("part_id") or ""), 999999))
+
+    points: list[dict[str, Any]] = []
+    for p in filtered:
+        pid = str(p.get("part_id") or "")
+        part = part_by_id.get(pid) or {}
+        part_code = str(p.get("part_code") or part.get("part_code") or "").strip()
+        raw_code = str(p.get("raw_code") or p.get("code") or "").strip()
+        raw_parent = str(p.get("parent_code") or "").strip()
+        if is_multi_part and part_code:
+            mat_code = raw_code if raw_code.startswith(f"{part_code}:") else f"{part_code}:{raw_code}"
+            if raw_parent:
+                mat_parent = (
+                    raw_parent
+                    if raw_parent.startswith(f"{part_code}:")
+                    else f"{part_code}:{raw_parent}"
+                )
+            else:
+                mat_parent = ""
+        else:
+            mat_code = raw_code
+            mat_parent = raw_parent
+
+        points.append(
+            {
+                **p,
+                "id": f"sp-{ws_id}-{mat_code}",
+                "code": mat_code,
+                "parent_code": mat_parent,
+                "raw_code": raw_code,
+                "point_id": str(p.get("point_id") or ""),
+                "part_id": pid,
+                "part_code": part_code,
+            }
+        )
+
+    extra_meta: dict[str, Any] = {
+        "schema_version": 2,
+        "route_id": str(active_route.get("id") or "") if isinstance(active_route, dict) else "",
+        "route_name": str(active_route.get("name") or "") if isinstance(active_route, dict) else "",
+    }
+    return points, extra_meta
+
+
+def _write_workspace_materialization(ws: dict[str, Any], library: dict[str, Any], db: HeronDB) -> int:
     """Write parsed/syllabus.json, SQLite points, and state.json for a bound workspace."""
     ws_dir = Path(ws["workspace_path"])
     os.makedirs(ws_dir / "parsed", exist_ok=True)
-    points = [{**p, "id": f"sp-{ws['id']}-{p['code']}"} for p in library["points"]]
-    local = {
+    points, extra_meta = _select_materialized_points(library, ws["id"], db)
+    local: dict[str, Any] = {
         "syllabus_id": library["syllabus_id"],
         "syllabus_title": library["syllabus_title"],
         "subject": library.get("subject") or ws["subject"],
+        **extra_meta,
         "points": points,
     }
     (ws_dir / "parsed" / "syllabus.json").write_text(
@@ -470,6 +930,7 @@ def _write_workspace_materialization(ws: dict[str, Any], library: dict[str, Any]
         "updated_at": _now(),
     }
     save_state(ws_dir, state)
+    return len(points)
 
 
 def materialize_to_workspace(ws: dict[str, Any], library: dict[str, Any], db: HeronDB) -> None:
@@ -503,7 +964,8 @@ def _bind_workspace_impl(ws: dict[str, Any], syllabus_id: str, database: HeronDB
     database.update_workspace_status(ws["id"], ws.get("status", "created"), {"syllabus_id": syllabus_id})
     refreshed = database.get_workspace(ws["id"]) or ws
     materialize_to_workspace(refreshed, library, database)
-    return {"syllabus_id": syllabus_id, "point_count": len(library["points"])}
+    mat_points, _ = _select_materialized_points(library, refreshed["id"], database)
+    return {"syllabus_id": syllabus_id, "point_count": len(mat_points)}
 
 
 def bind_workspace(ws: dict[str, Any], syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
@@ -769,69 +1231,213 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
     return {"deleted": bool(ok), "archived_to": str(archived) if archived is not None else ""}
 
 
-def compute_cross_book_coverage(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
-    """Aggregate, per syllabus point, which bound books cover it (refined KP vs coarse TOC match)."""
-    database = db or get_db()
-    library = load_library_syllabus(syllabus_id, database) or {"points": []}
-    books = database.list_workspaces_by_syllabus(syllabus_id)
-
-    coverage: dict[str, list[dict[str, Any]]] = {}
+def _collect_book_mapping_hits(books: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, dict[str, Any]]]]:
+    """Load each bound book's mapping keyed by point_id or syllabus code."""
+    collected: list[tuple[dict[str, Any], dict[str, dict[str, Any]]]] = []
     for ws in books:
         mapping = load_mapping(Path(ws["workspace_path"]))
         refined_by_ch: dict[str, Any] = mapping.get("refined_by_chapter") or {}
         refined_chapters = set(refined_by_ch.keys())
-        per_code: dict[str, dict[str, Any]] = {}
+        per_key: dict[str, dict[str, Any]] = {}
 
         for ch_no, ch_data in refined_by_ch.items():
             for al in ch_data.get("alignments") or []:
-                entry = per_code.setdefault(
-                    str(al["syllabus_code"]), {"level": "refined", "chapters": set(), "kp_count": 0}
-                )
-                entry["level"] = "refined"
-                entry["chapters"].add(str(ch_no))
-                entry["kp_count"] += 1
-        for code, hits in (mapping.get("coarse_by_syllabus") or {}).items():
+                keys: list[str] = []
+                if al.get("point_id"):
+                    keys.append(str(al["point_id"]).strip())
+                if al.get("syllabus_code"):
+                    keys.append(str(al["syllabus_code"]).strip())
+                for key in dict.fromkeys(k for k in keys if k):
+                    entry = per_key.setdefault(key, {"level": "refined", "chapters": set(), "kp_count": 0})
+                    entry["level"] = "refined"
+                    entry["chapters"].add(str(ch_no))
+                    entry["kp_count"] += 1
+        for key, hits in (mapping.get("coarse_by_syllabus") or {}).items():
+            skey = str(key).strip()
+            if not skey:
+                continue
             for hit in hits:
                 ch_no = str(hit.get("chapter_no"))
                 if ch_no in refined_chapters:
                     continue
-                entry = per_code.setdefault(str(code), {"level": "coarse", "chapters": set(), "kp_count": 0})
+                entry = per_key.setdefault(skey, {"level": "coarse", "chapters": set(), "kp_count": 0})
                 entry["chapters"].add(ch_no)
+        collected.append((ws, per_key))
+    return collected
 
-        for code, entry in per_code.items():
-            coverage.setdefault(code, []).append(
+
+def _match_point_coverage(
+    pt: dict[str, Any],
+    book_maps: list[tuple[dict[str, Any], dict[str, dict[str, Any]]]],
+    *,
+    allow_bare_code: bool,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Compute status and covered_by list for a single syllabus point."""
+    candidates: list[str] = []
+    point_id = str(pt.get("point_id") or "").strip()
+    part_code = str(pt.get("part_code") or "").strip()
+    code = str(pt.get("code") or "").strip()
+    if point_id:
+        candidates.append(point_id)
+    if part_code and code:
+        candidates.append(f"{part_code}:{code}")
+    if allow_bare_code and code:
+        candidates.append(code)
+    unique_keys = list(dict.fromkeys(candidates))
+
+    hits_out: list[dict[str, Any]] = []
+    for ws, per_key in book_maps:
+        matched = [per_key[k] for k in unique_keys if k in per_key]
+        if not matched:
+            continue
+        level = "refined" if any(m["level"] == "refined" for m in matched) else "coarse"
+        chapters: set[str] = set()
+        kp_count = 0
+        for m in matched:
+            chapters.update(m["chapters"])
+            kp_count = max(kp_count, int(m["kp_count"]))
+        hits_out.append(
+            {
+                "workspace_id": ws["id"],
+                "book_title": ws["title"],
+                "slug": ws["slug"],
+                "level": level,
+                "chapters": sorted(chapters, key=lambda c: (0, int(c)) if c.isdigit() else (1, c)),
+                "kp_count": kp_count,
+            }
+        )
+
+    if any(h["level"] == "refined" for h in hits_out):
+        status = "refined"
+    elif hits_out:
+        status = "coarse"
+    else:
+        status = "uncovered"
+    return status, hits_out
+
+
+def compute_cross_book_coverage(
+    syllabus_id: str, db: HeronDB | None = None, route_id: str | None = None
+) -> dict[str, Any]:
+    """Aggregate, per syllabus point, which bound books cover it (refined KP vs coarse TOC match).
+
+    For v2 syllabi with parts, scopes coverage denominator to the specified *route_id*
+    (or active route, falling back to all parts when no route is active).
+    """
+    database = db or get_db()
+    row = database.get_syllabus(syllabus_id) or {}
+    parts = database.list_syllabus_parts(syllabus_id)
+    books = database.list_workspaces_by_syllabus(syllabus_id)
+    books_summary = [{"id": b["id"], "title": b["title"], "slug": b["slug"]} for b in books]
+    book_maps = _collect_book_mapping_hits(books)
+
+    if parts:
+        target_route: dict[str, Any] | None = None
+        if route_id:
+            cand = database.get_syllabus_route(route_id)
+            if cand and str(cand.get("syllabus_id") or "") == syllabus_id:
+                target_route = cand
+        else:
+            target_route = database.get_active_syllabus_route(syllabus_id)
+
+        if target_route is not None:
+            selected_part_ids = list(target_route.get("part_ids") or [])
+        else:
+            selected_part_ids = [str(p["id"]) for p in parts]
+        selected_id_set = set(selected_part_ids)
+        route_validation = validate_syllabus_route(row, parts, selected_part_ids)
+
+        is_multi_part = len(parts) > 1
+        part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
+        all_v2_points = _format_v2_points(
+            database.list_syllabus_library_points(syllabus_id, part_ids=selected_part_ids),
+            part_code_by_id,
+        )
+        pts_by_part: dict[str, list[dict[str, Any]]] = {}
+        for pt in all_v2_points:
+            pts_by_part.setdefault(str(pt.get("part_id") or ""), []).append(pt)
+
+        points_out: list[dict[str, Any]] = []
+        parts_out: list[dict[str, Any]] = []
+        refined_n = coarse_n = 0
+        for p in parts:
+            pid = str(p["id"])
+            if pid not in selected_id_set:
+                continue
+            p_points_out: list[dict[str, Any]] = []
+            p_refined = p_coarse = 0
+            for pt in pts_by_part.get(pid, []):
+                status, hits = _match_point_coverage(pt, book_maps, allow_bare_code=not is_multi_part)
+                if status == "refined":
+                    p_refined += 1
+                    refined_n += 1
+                elif status == "coarse":
+                    p_coarse += 1
+                    coarse_n += 1
+                item = {**pt, "status": status, "covered_by": hits}
+                p_points_out.append(item)
+                points_out.append(item)
+            p_total = len(p_points_out)
+            p_covered = p_refined + p_coarse
+            parts_out.append(
                 {
-                    "workspace_id": ws["id"],
-                    "book_title": ws["title"],
-                    "slug": ws["slug"],
-                    "level": entry["level"],
-                    "chapters": sorted(entry["chapters"], key=lambda c: (0, int(c)) if c.isdigit() else (1, c)),
-                    "kp_count": entry["kp_count"],
+                    "id": pid,
+                    "part_code": str(p.get("part_code") or ""),
+                    "title": str(p.get("title") or ""),
+                    "paper_codes": list(p.get("paper_codes") or []),
+                    "requirement": str(p.get("requirement") or "compulsory"),
+                    "option_group": str(p.get("option_group") or ""),
+                    "extract_status": str(p.get("extract_status") or "pending"),
+                    "total": p_total,
+                    "covered": p_covered,
+                    "refined": p_refined,
+                    "coarse": p_coarse,
+                    "uncovered": p_total - p_covered,
+                    "points": p_points_out,
                 }
             )
 
-    points_out: list[dict[str, Any]] = []
-    refined_n = covered_n = 0
+        total = len(points_out)
+        covered_n = refined_n + coarse_n
+        return {
+            "syllabus_id": syllabus_id,
+            "books": books_summary,
+            "total": total,
+            "covered": covered_n,
+            "refined": refined_n,
+            "coarse": coarse_n,
+            "uncovered": total - covered_n,
+            "route_id": str(target_route["id"]) if target_route else "",
+            "route_name": str(target_route["name"]) if target_route else "",
+            "route_validation": route_validation,
+            "parts": parts_out,
+            "points": points_out,
+        }
+
+    library = load_library_syllabus(syllabus_id, database) or {"points": []}
+    points_out = []
+    refined_n = coarse_n = 0
     for pt in library.get("points") or []:
-        hits = coverage.get(pt["code"], [])
-        if any(h["level"] == "refined" for h in hits):
-            status = "refined"
+        status, hits = _match_point_coverage(pt, book_maps, allow_bare_code=True)
+        if status == "refined":
             refined_n += 1
-            covered_n += 1
-        elif hits:
-            status = "coarse"
-            covered_n += 1
-        else:
-            status = "uncovered"
+        elif status == "coarse":
+            coarse_n += 1
         points_out.append({**pt, "status": status, "covered_by": hits})
 
     total = len(points_out)
+    covered_n = refined_n + coarse_n
     return {
         "syllabus_id": syllabus_id,
-        "books": [{"id": b["id"], "title": b["title"], "slug": b["slug"]} for b in books],
+        "books": books_summary,
         "total": total,
         "covered": covered_n,
         "refined": refined_n,
+        "coarse": coarse_n,
         "uncovered": total - covered_n,
+        "route_id": "",
+        "route_name": "",
+        "route_validation": None,
+        "parts": [],
         "points": points_out,
     }
