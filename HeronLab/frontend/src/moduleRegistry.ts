@@ -9,7 +9,9 @@ import { SyllabusToolPage } from "./modules/syllabus/SyllabusToolPage";
 import { TextbookToolPage } from "./modules/textbook/TextbookToolPage";
 import type { AppSettings } from "./settings/appSettings";
 
-export type HeronTabIcon = "syllabus" | "textbook" | "sessions";
+export type HeronModuleRole = "framework" | "source" | "target" | "tool";
+
+export type HeronTabIcon = "syllabus" | "textbook" | "sessions" | "modules";
 
 export interface HeronModuleProps {
   settings: AppSettings;
@@ -20,11 +22,22 @@ export interface HeronModuleProps {
   reloadToken?: number;
 }
 
+export interface HeronModuleSettingsProps {
+  settings: AppSettings;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+}
+
 export interface HeronTabModule {
   id: string;
   labelKey: TranslationKey;
   icon: HeronTabIcon;
+  role: HeronModuleRole;
+  usesDirectorySidebar: boolean;
+  usesAgentDock: boolean;
+  togglable: boolean;
+  workspaceContainerClass?: string;
   component: React.FC<HeronModuleProps>;
+  settingsComponent?: React.FC<HeronModuleSettingsProps>;
 }
 
 // Pluggable frontend module registry: future modules register here.
@@ -33,18 +46,41 @@ export const HERON_TABS: HeronTabModule[] = [
     id: "syllabus",
     labelKey: "tab.syllabus",
     icon: "syllabus",
+    role: "target",
+    usesDirectorySidebar: true,
+    usesAgentDock: true,
+    togglable: true,
     component: SyllabusToolPage,
   },
   {
     id: "textbook",
     labelKey: "tab.textbook",
     icon: "textbook",
+    role: "source",
+    usesDirectorySidebar: true,
+    usesAgentDock: true,
+    togglable: true,
     component: TextbookToolPage,
   },
   {
     id: "sessions",
     labelKey: "tab.sessions",
     icon: "sessions",
+    role: "framework",
+    usesDirectorySidebar: false,
+    usesAgentDock: false,
+    togglable: false,
+    workspaceContainerClass: "container--sessions",
     component: SessionManagerPage,
   },
 ];
+
+export function getVisibleTabs(
+  tabs: HeronTabModule[],
+  hiddenModules: string[]
+): HeronTabModule[] {
+  const hidden = new Set(hiddenModules);
+  return tabs.filter(
+    (tab) => tab.role === "framework" || !tab.togglable || !hidden.has(tab.id)
+  );
+}

@@ -34,6 +34,7 @@ export interface AppSettings {
   agentDockWidth: number;
   agentDefaultModelId: string;
   agentCommandPolicy: AgentCommandPolicySetting;
+  hiddenModules: string[];
 }
 
 export interface FontPresetOption {
@@ -106,6 +107,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   agentDockWidth: 420,
   agentDefaultModelId: "",
   agentCommandPolicy: "ask",
+  hiddenModules: [],
 };
 
 const SETTINGS_STORAGE_KEY = "heron.appSettings.v1";
@@ -181,6 +183,16 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     obj.agentCommandPolicy === "disabled"
       ? obj.agentCommandPolicy
       : DEFAULT_APP_SETTINGS.agentCommandPolicy;
+  const hiddenModules = Array.isArray(obj.hiddenModules)
+    ? Array.from(
+        new Set(
+          obj.hiddenModules
+            .filter((item): item is string => typeof item === "string")
+            .map((item) => item.trim())
+            .filter(Boolean)
+        )
+      )
+    : [];
 
   return {
     theme,
@@ -198,6 +210,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     agentDockWidth: clampAgentDockWidth(Number(obj.agentDockWidth)),
     agentDefaultModelId,
     agentCommandPolicy,
+    hiddenModules,
   };
 }
 
