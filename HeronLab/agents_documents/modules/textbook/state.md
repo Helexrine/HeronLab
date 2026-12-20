@@ -10,7 +10,9 @@
 - [x] 教材 PDF 上传/本地导入、`page_offset` 校正与可编辑 TOC 切章
 - [x] 内置与自定义提取 Preset 管理（`TextbookSettingsPanel.tsx`）
 - [x] 按章多选子 Agent 精炼 + 自定义反馈 + 单章 Markdown 预览（Preset 开关真正控制 Prompt 与渲染输出）
-- [x] 章节重新精炼旧版本自动归档（`output/chapters/chNN/archive/` 与 `parsed/kp/archive/`，并在 `state.json` 记录 `versions` 列表）及多版本弹窗选择预览
+- [x] 章节重新精炼旧版本自动归档（`output/chapters/chNN/archive/` 与 `parsed/kp/archive/`，并在 `state.json` 记录 `versions` 列表及 `kp_archive_rel_path`）、多版本弹窗选择预览与「设为当前版本」激活回滚（`POST /workspaces/{id}/chapters/{ch_no}/versions/{version}/activate`）
+- [x] 精炼块中性化（移除静态 `is_beyond_syllabus` 与未绑定考纲时的伪造 `syllabus_id`）、稳定 `source_id`（`tbkp-{ws_id}-{ch_no}-{kp_id}`）与 `source_version`（`vN`），并在重精炼/版本激活后按章调用 `mapping_store.mark_chapter_mappings_stale`
+- [x] 只读跨模块引用摘要接口（`GET /workspaces/{id}/references`）
 - [x] 渐进式考纲-知识点映射重建与 `output/manifest.json` Obsidian 发布
 - [x] 工作区级 AgentDock 预设目标（`tb-summary-md`、`tb-coverage-gaps`）
 - [x] 删除工作区改为归档目录（`workspaces/textbook/ARCHIVED/<slug>_<时间戳>`），保留聊天记录与考纲库
@@ -24,7 +26,7 @@
 
 ## Pending
 
-- [ ] **M2-2（Wave 2，与 `M2-3` 完全并行）— 教材精炼块中性化、稳定 `source_id` 与章节版本激活闭环**：依赖 `M2-1`。① `chapter_harness.py` 为精炼块生成全局稳定 `source_id`（`tbkp-{ws_id}-{ch_no}-{kp_code}`）与章节版本号 `vN`，移除静态 `is_beyond_syllabus` 标记，新版本落盘后调用 `mapping_store.mark_chapter_mappings_stale`；② `textbook/router.py` 新增 `POST /workspaces/{id}/chapters/{ch_no}/versions/{version}/activate`（归档原当前版、恢复指定历史版为当前版并触发该章映射 `stale`）与 `GET /workspaces/{id}/references`（只读引用摘要）；③ `TextbookToolPage.tsx` 版本预览弹窗补齐「设为当前版本（激活）」按钮及 `stale` 提示。*（分工：`Textbook BE Worker` → `Textbook FE Worker` 或单 Worker 闭环；Allowed Write Scope 仅限 `textbook` 前后端、相关单测与 `modules/textbook/*`，严禁触碰 `syllabus` 与顶层文档；验收：无考纲教材完整跑通导入/切章/多版本 Refine/激活/`stale` 单测）*
+- *暂无待办（M2-2 已完成）。*
 
 ## 下一步待办（Next Up）
 

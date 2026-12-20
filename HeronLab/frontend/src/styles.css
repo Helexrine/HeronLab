@@ -4757,11 +4757,36 @@ tbody tr:hover {
   overflow-y: auto;
 }
 
+.tb-version-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.tb-version-row--active .tb-version-item {
+  border-color: var(--color-accent);
+  background: var(--bg-select-selected);
+}
+
+.tb-version-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tb-version-activate-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
 .tb-version-item {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 10px 12px;
   text-align: left;
   background: var(--bg-surface-alt);
