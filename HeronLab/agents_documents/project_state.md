@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽与展开/收起过渡、顶部标签长按排序、SnapBoard 分栏、AgentDock 流式 Harness（Token 用量真实采集并随消息持久化）、OCR/LLM 池、存储迁移与桌面端原生 `pick_file` 均已实现；已完成 M1-1 内置模块契约（`module_registry.py` / `moduleRegistry.ts` / `hiddenModules`、消除 `App.tsx` 硬编码）及归档元数据、恢复冲突校验/4 选 1 恢复与会话级联清理 API；已完成 M1-2 独立「模块管理」框架页（`modules` / `ModuleManagerPage.tsx`），支持导航显隐开关、活跃工作区跳转与归档、4 选 1 冲突恢复弹窗、删归档关联会话预览与红色二次确认及模块设置内嵌渲染（`TextbookSettingsPanel` / `SyllabusSettingsPanel`）。pending条目：(0) | `project_architecture.md` |
 | `textbook`（教材解构） | 已实现工作区创建、考纲绑定、PDF/本地教材导入与 TOC 切分、按章子 Agent 精炼（预设开关生效、公式表格无反引号、旧版本自动归档与多版本弹窗预览）、渐进式考纲映射与 Obsidian `output/` 发布，接入 DirectorySidebar（禁用悬停展开）、SnapBoard 与 AgentDock；删除教材改为归档工作区目录（带时间戳）并从列表移除。pending条目：(0) | `modules/textbook/README.md` |
-| `syllabus`（考纲库与解析） | 已实现独立考纲库导入、OCR 数字化、TOC 切分与考点提取、Markdown 预览、手工编辑与跨教材覆盖率查看（默认跨书覆盖页且目录名按考纲名称命名，覆盖条按已精炼/目录级着色）；页码表、考点编辑表与跨书覆盖表支持折叠；显式新建接口（`POST /syllabi`）与改名（`PUT /syllabi/{id}`）增加标题唯一性校验，改名同步重命名目录并修复绑定路径，删除改为归档；后端路由目前仍寄宿于 `backend/modules/textbook/router.py`。pending条目：(3) | `modules/syllabus/README.md` |
+| `syllabus`（考纲库与解析） | 已物理独立为 `backend/modules/syllabus/`（扁平化 `/api/modules/syllabus*` 路由 + `/api/modules/textbook/syllabi*` 兼容别名）与独立设置 `tool_settings['syllabus']`（可编辑 `SyllabusSettingsPanel`、首读回退 `textbook` 默认值）；实现导入、OCR 数字化、TOC 切分与考点提取、Markdown 预览、手工编辑与跨教材覆盖率查看（默认跨书覆盖页且目录名按考纲名称命名，覆盖条按已精炼/目录级着色）；显式新建与改名校验标题唯一性，改名同步重命名目录并修复绑定路径，删除改为归档。pending条目：(2) | `modules/syllabus/README.md` |
 | `sessions`（会话管理） | 已实现跨工作区会话树浏览、归档筛选、会话新建/重命名/归档/删除、统一尺寸的可展开会话卡片条（新建首格、收起态滚轮横向浏览）、独立滚动条流式对话与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑；会话树已改为贴边全高、可折叠（48px）/可调宽的左侧栏（实验性），切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(0) | `modules/sessions/README.md` |
 | `past_papers` / `video_notes` / `knowledge_hub` | 仅在 `backend/core/config.py` 与 `db.py` 中预留了工作区目录骨架及 `question_items` / `vault_documents` 表，尚未开始业务代码开发。 | — |
 
@@ -27,13 +27,12 @@
 
 ## 跨模块已知坑点与技术债（Gotchas & Tech Debt）
 
-1. **物理路由耦合**：`syllabus` 模块的 `/api/modules/textbook/syllabi*` 路由目前仍写在 `backend/modules/textbook/router.py` 中；Swarm 并发修改 `textbook` 与 `syllabus` 后端路由时需避免同时编辑该文件。
-2. **Sidecar 路径解析**：`backend/core/config.py` 依赖 `sys.frozen` 区分源码运行与 PyInstaller 打包态，修改路径逻辑时务必保证两种模式与 `src-tauri/src/lib.rs` 的 `data_root_pointer.json` 约定一致。
-3. **Obsidian 覆盖保护**：`vault_publisher.py` 仅覆盖文件头前 600 字符含 `heron_managed: true` 的目标文件，新模块生成待发布 Markdown 时必须包含该 frontmatter 标记。
-4. **版本号与发版同步**：发版按 `RELEASE.md` 执行；同步 `pyproject.toml`、`backend/main.py`、`frontend/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`（及锁文件），并运行 `scripts/release_changelog.py <version>` 归档 `changelog/UNRELEASED.md` 到 `changelog/releases/<version>.md`。
-5. **工作区响应式边界**：工作区内部断点跟随停靠栏/目录栏挤压后的实际宽度，不跟随视口宽度；改布局时不要在工作区祖先上启用 CSS size containment 或容器查询，否则工作区内 `position: fixed` 弹窗会改以工作区为定位基准。
-6. **管理员模式文件选择**：打包版常以管理员权限运行，WebView2 的 HTML `<input type=file>` 无法弹出对话框；桌面端新增文件选择必须走 Tauri `pick_file` 并接后端 `import-local`，`FilePickerInput` 中的 HTML input 仅作浏览器开发回退。
-7. **删除即归档**：`DELETE /workspaces/{id}` 与 `/syllabi/{id}` 将目录移入各自 `ARCHIVED`（目录名带 `YYYYMMDD-HHMMSS`，冲突追加 `-2`）并写入 `.heron_archive.json`，不物理删除；聊天会话不删；归档或后续删除失败时回滚目录/DB/绑定工作区状态，目录不存在时仅删 DB 记录（不创建空归档目录）。
+1. **Sidecar 路径解析**：`backend/core/config.py` 依赖 `sys.frozen` 区分源码运行与 PyInstaller 打包态，修改路径逻辑时务必保证两种模式与 `src-tauri/src/lib.rs` 的 `data_root_pointer.json` 约定一致。
+2. **Obsidian 覆盖保护**：`vault_publisher.py` 仅覆盖文件头前 600 字符含 `heron_managed: true` 的目标文件，新模块生成待发布 Markdown 时必须包含该 frontmatter 标记。
+3. **版本号与发版同步**：发版按 `RELEASE.md` 执行；同步 `pyproject.toml`、`backend/main.py`、`frontend/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`（及锁文件），并运行 `scripts/release_changelog.py <version>` 归档 `changelog/UNRELEASED.md` 到 `changelog/releases/<version>.md`。
+4. **工作区响应式边界**：工作区内部断点跟随停靠栏/目录栏挤压后的实际宽度，不跟随视口宽度；改布局时不要在工作区祖先上启用 CSS size containment 或容器查询，否则工作区内 `position: fixed` 弹窗会改以工作区为定位基准。
+5. **管理员模式文件选择**：打包版常以管理员权限运行，WebView2 的 HTML `<input type=file>` 无法弹出对话框；桌面端新增文件选择必须走 Tauri `pick_file` 并接后端 `import-local`，`FilePickerInput` 中的 HTML input 仅作浏览器开发回退。
+6. **删除即归档**：`DELETE /workspaces/{id}` 与 `DELETE /api/modules/syllabus/{id}` 将目录移入各自 `ARCHIVED`（目录名带 `YYYYMMDD-HHMMSS`，冲突追加 `-2`）并写入 `.heron_archive.json`，不物理删除；聊天会话不删；归档或后续删除失败时回滚目录/DB/绑定工作区状态，目录不存在时仅删 DB 记录（不创建空归档目录）。
 
 ## 已冻结跨模块契约（修改前需先评估影响面）
 

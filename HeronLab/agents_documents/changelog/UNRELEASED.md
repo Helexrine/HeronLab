@@ -3,6 +3,7 @@
 ## [Unreleased] - 2026-12-20
 
 ### Added
+- 物理独立考纲后端模块 `backend/modules/syllabus/{library,parser,schemas,settings,router}.py`，暴露扁平化 `/api/modules/syllabus*` 路由与独立设置存储 `tool_settings['syllabus']`（首读为空平滑回退 `textbook` 默认值），并在前端实装可编辑 `SyllabusSettingsPanel` 与 `SyllabusToolPage` 默认配置读取（M1-3）。
 - 新增数据目录与数据库格式单源契约文档 `agents_documents/DATA_SCHEMA.md`（挂载至 `AGENTS.md` / `README.md` / `MAINTENANCE.md`）与跨模块自动化巡检测试 `tests/test_data_contract_invariants.py`，防回归校验只读接口不建目录、半成品工作区/考纲删除必归档及可恢复性。
 - 新增框架级「模块管理」页（`modules` / `ModuleManagerPage.tsx`），支持业务模块导航显隐开关、活跃工作区跳转与归档、归档 4 选 1 恢复冲突弹窗、彻底删除前关联 `chat_sessions` 预览（默认不勾选级联删除）与红色二次确认，以及详情页内嵌渲染模块自注册设置面板（抽离共享 `TextbookSettingsPanel` 并预留 `SyllabusSettingsPanel`）（M1-2）。
 - 新增内置模块契约注册表 `backend/core/module_registry.py`（`ModuleManifest` 与只读/读写目录解析器）、归档侧车元数据 `.heron_archive.json`（兼容旧归档降级推断）以及 `/api/modules-manager/*` 归档列表、恢复冲突校验、4 选 1 安全恢复（含先归档覆盖与失败回滚）、关联会话预览与可选级联清理 API 及前端 `api.ts` 封装（M1-1）。
@@ -10,6 +11,7 @@
 - 教材页顶部新增红色“删除”按钮与二次确认，删除即将工作区目录归档到 `workspaces/textbook/ARCHIVED/<名称>_<时间戳>` 并从列表移除（保留绑定考纲与 Agent 会话）。
 
 ### Changed
+- 前端 `api.ts` 考纲库接口统一切换至扁平化 `/api/modules/syllabus*` 前缀，后端保留 `/api/modules/textbook/syllabi*` 兼容路由与 `backend/modules/textbook/{syllabus_library,syllabus_parser}.py` 薄 re-export shim，同步清理废弃组件 `SyllabusLibraryModal.tsx`（M1-3）。
 - 统一考纲库磁盘目录至 `workspaces/syllabus/`（归档于 `workspaces/syllabus/ARCHIVED/`），并在应用启动与数据目录迁移时自动幂等迁移历史 `syllabi/` 目录（含 `ARCHIVED/` 合并与 `source_file` / 绑定教材 `state.json` 路径重写）。
 - 扩展前端 `moduleRegistry.ts`（`role`、`usesDirectorySidebar`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）与 `appSettings.ts`（`hiddenModules`），消除 `App.tsx` 中全部 4 处 `"sessions"` 硬编码，改为由模块契约声明驱动壳层布局与显隐。
 - 考纲删除改为归档到 `syllabi/ARCHIVED/<名称>_<时间戳>`（不再物理删除），随后解绑已绑定教材并删除 DB 记录；确认框同步说明归档语义。

@@ -32,4 +32,4 @@
 
 ## 下一步待办（Next Up）
 
-- 待前端 M1-3 收口与 M1 全部 5 条 `pending` 验收打包清零后，按 `roadmap/README.md` 启动 M2（教材去考纲强绑定与独立 `knowledge_mappings` 表）分析与拆单。
+- M1 剩余 2 条 `pending`（M1-4、M1-5）验收打包清零后，按 `roadmap/README.md` 启动 M2（教材去考纲强绑定与独立 `knowledge_mappings` 表）分析与拆单。

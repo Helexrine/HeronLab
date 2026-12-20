@@ -147,7 +147,7 @@ def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
     db.rebind_data_root(target_resolved)
 
     # 4b. Unify any legacy <target>/syllabi/ contents and paths into workspaces/syllabus/
-    from backend.modules.textbook.syllabus_library import migrate_legacy_syllabi_dir
+    from backend.modules.syllabus.library import migrate_legacy_syllabi_dir
 
     migrate_legacy_syllabi_dir(db)
 
