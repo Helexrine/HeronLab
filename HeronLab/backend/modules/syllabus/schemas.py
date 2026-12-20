@@ -83,3 +83,27 @@ class SyllabusExtractPartPayload(BaseModel):
 class SyllabusPointDeletePayload(BaseModel):
     mode: Literal["unbind", "migrate"] = "unbind"
     target_point_id: str = ""
+
+
+class SyllabusMappingRunPayload(BaseModel):
+    workspace_ids: list[str]
+    mode: Literal["coarse", "refined", "both", "stale_only"] = "both"
+    chapter_nos_by_workspace: dict[str, list[str]] = Field(default_factory=dict)
+    llm_profile_id: str = ""
+    route_id: str = ""
+
+
+class SyllabusRecomputeStalePayload(BaseModel):
+    workspace_ids: list[str] = Field(default_factory=list)
+    llm_profile_id: str = ""
+
+
+class SyllabusMappingStatusUpdatePayload(BaseModel):
+    status: Literal["suggested", "confirmed", "stale", "rejected"]
+    role: Literal["primary", "secondary", "example", "prerequisite"] | None = None
+
+
+class SyllabusPublishOutlinePayload(BaseModel):
+    route_id: str = ""
+    workspace_ids: list[str] = Field(default_factory=list)
+    include_unconfirmed: bool = True

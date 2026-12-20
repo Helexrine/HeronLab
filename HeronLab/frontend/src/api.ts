@@ -36,6 +36,46 @@ export interface OCRServiceStatus {
   recent_output: string[];
 }
 
+export interface ChapterVersionActivateResult {
+  chapter_no: string;
+  active_version: number;
+  source_version: string;
+  kp_count: number;
+  stale_mappings_count: number;
+  info: Record<string, any>;
+}
+
+export interface WorkspaceReferenceItem {
+  target_type: string;
+  target_scope_id: string;
+  target_title: string;
+  target_subject: string;
+  total_mappings: number;
+  distinct_targets: number;
+  chapters: string[];
+  status_counts: {
+    suggested: number;
+    confirmed: number;
+    stale: number;
+    rejected: number;
+  };
+  match_level_counts: {
+    coarse: number;
+    refined: number;
+    direct: number;
+  };
+  stale_count: number;
+  latest_updated_at: string;
+}
+
+export interface WorkspaceReferencesSummary {
+  source_workspace_id: string;
+  total_mappings: number;
+  stale_count: number;
+  reference_count: number;
+  references: WorkspaceReferenceItem[];
+}
+
 export interface SyllabusBookRef {
   id: string;
   title: string;
@@ -231,11 +271,31 @@ export interface SyllabusDetail extends SyllabusSummary {
   toc?: SyllabusSection[];
 }
 
+export type MappingStatus = "suggested" | "confirmed" | "stale" | "rejected";
+export type MappingRole = "primary" | "secondary" | "example" | "prerequisite";
+export type MappingMatchLevel = "coarse" | "refined" | "direct";
+
+export interface MappingStatusCounts {
+  suggested: number;
+  confirmed: number;
+  stale: number;
+  rejected: number;
+}
+
 export interface CoverageHit {
+  mapping_id?: string;
   workspace_id: string;
   book_title: string;
   slug: string;
-  level: "refined" | "coarse";
+  chapter_no?: string;
+  source_type?: string;
+  source_id?: string;
+  source_version?: string;
+  match_level?: MappingMatchLevel;
+  level: "refined" | "coarse" | "direct";
+  role?: MappingRole;
+  status?: MappingStatus;
+  evidence?: Record<string, any>;
   chapters: string[];
   kp_count: number;
 }
@@ -243,6 +303,9 @@ export interface CoverageHit {
 export interface SyllabusCoveragePoint extends SyllabusPoint {
   status: "refined" | "coarse" | "uncovered";
   covered_by: CoverageHit[];
+  books_evidence?: CoverageHit[];
+  stale_count?: number;
+  status_counts?: MappingStatusCounts;
 }
 
 export interface SyllabusCoveragePart {
@@ -258,6 +321,8 @@ export interface SyllabusCoveragePart {
   refined: number;
   coarse: number;
   uncovered: number;
+  stale_count?: number;
+  status_counts?: MappingStatusCounts;
   points: SyllabusCoveragePoint[];
 }
 
@@ -269,6 +334,8 @@ export interface SyllabusCoverage {
   refined: number;
   coarse?: number;
   uncovered: number;
+  stale_count?: number;
+  status_counts?: MappingStatusCounts;
   route_id?: string;
   route_name?: string;
   route_validation?: SyllabusRouteValidation | null;
@@ -276,9 +343,89 @@ export interface SyllabusCoverage {
   points: SyllabusCoveragePoint[];
 }
 
+export interface AvailableTextbookChapter {
+  chapter_no: string;
+  title: string;
+  version: number;
+  source_version: string;
+  kp_count: number;
+}
+
+export interface AvailableTextbookForMapping {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  title: string;
+  subject: string;
+  book_code: string;
+  has_toc: boolean;
+  toc_ready: boolean;
+  chapter_count: number;
+  refined_chapter_count: number;
+  refined_chapters: AvailableTextbookChapter[];
+  total_mappings: number;
+  stale_count: number;
+  coarse_count: number;
+  refined_count: number;
+}
+
+export interface SyllabusMappingItem {
+  id: string;
+  source_type: string;
+  source_workspace_id: string;
+  source_id: string;
+  source_version: string;
+  source_chapter_no: string;
+  target_type: string;
+  target_scope_id: string;
+  target_id: string;
+  match_level: MappingMatchLevel;
+  role: MappingRole;
+  status: MappingStatus;
+  evidence: Record<string, any>;
+  created_at: string;
+  updated_at: string;
+  book_title?: string;
+  part_code?: string;
+  point_code?: string;
+  point_title?: string;
+}
+
+export interface SyllabusMappingListResponse {
+  syllabus_id: string;
+  total: number;
+  stale_count: number;
+  items: SyllabusMappingItem[];
+}
+
+export interface SyllabusPublishOutlineResult {
+  syllabus_id: string;
+  output_path: string;
+  manifest_path: string;
+  manifest: Record<string, any>;
+  stats: {
+    total_points: number;
+    covered_points: number;
+    refined_points: number;
+    coarse_points: number;
+    uncovered_points: number;
+    mapping_count: number;
+    route_id: string;
+    route_name: string;
+  };
+  publish: {
+    published?: number;
+    skipped?: number;
+    warnings?: string[];
+    vault_path?: string;
+    [key: string]: any;
+  };
+}
+
 export interface SyllabusToolSettings {
   default_ocr_profile_id: string;
   extract_profile_id: string;
+  mapping_profile_id: string;
 }
 
 export interface TextbookToolSettings {
@@ -943,13 +1090,98 @@ export const api = {
         ? `/api/modules/syllabus/${id}/coverage?route_id=${encodeURIComponent(routeId)}`
         : `/api/modules/syllabus/${id}/coverage`
     ),
-  bindSyllabus: (workspaceId: string, syllabusId: string) =>
-    req<{ syllabus_id: string; point_count: number }>(
-      `/api/modules/textbook/workspaces/${workspaceId}/syllabus/bind`,
+  listSyllabusAvailableBooks: (id: string) =>
+    req<AvailableTextbookForMapping[]>(
+      `/api/modules/syllabus/${encodeURIComponent(id)}/available-books`
+    ),
+  listSyllabusMappings: (
+    id: string,
+    params?: {
+      workspace_id?: string;
+      point_id?: string;
+      status?: MappingStatus | "";
+      match_level?: MappingMatchLevel | "";
+      route_id?: string;
+    }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.workspace_id) qs.set("workspace_id", params.workspace_id);
+    if (params?.point_id) qs.set("point_id", params.point_id);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.match_level) qs.set("match_level", params.match_level);
+    if (params?.route_id) qs.set("route_id", params.route_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<SyllabusMappingListResponse>(
+      `/api/modules/syllabus/${encodeURIComponent(id)}/mappings${suffix}`
+    );
+  },
+  runSyllabusMappings: (
+    id: string,
+    body: {
+      workspace_ids: string[];
+      mode: "coarse" | "refined" | "both" | "stale_only";
+      chapter_nos_by_workspace?: Record<string, string[]>;
+      llm_profile_id?: string;
+      route_id?: string;
+    }
+  ) =>
+    req<JobRecord>(`/api/modules/syllabus/${encodeURIComponent(id)}/mappings/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        workspace_ids: body.workspace_ids,
+        mode: body.mode,
+        chapter_nos_by_workspace: body.chapter_nos_by_workspace ?? {},
+        llm_profile_id: body.llm_profile_id ?? "",
+        route_id: body.route_id ?? "",
+      }),
+    }),
+  recomputeStaleMappings: (
+    id: string,
+    body?: { workspace_ids?: string[]; llm_profile_id?: string }
+  ) =>
+    req<JobRecord>(
+      `/api/modules/syllabus/${encodeURIComponent(id)}/mappings/recompute-stale`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ syllabus_id: syllabusId }),
+        body: JSON.stringify({
+          workspace_ids: body?.workspace_ids ?? [],
+          llm_profile_id: body?.llm_profile_id ?? "",
+        }),
+      }
+    ),
+  updateSyllabusMappingStatus: (
+    id: string,
+    mappingId: string,
+    body: { status: MappingStatus; role?: MappingRole }
+  ) =>
+    req<SyllabusMappingItem>(
+      `/api/modules/syllabus/${encodeURIComponent(id)}/mappings/${encodeURIComponent(mappingId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    ),
+  publishSyllabusOutline: (
+    id: string,
+    body?: {
+      route_id?: string;
+      workspace_ids?: string[];
+      include_unconfirmed?: boolean;
+    }
+  ) =>
+    req<SyllabusPublishOutlineResult>(
+      `/api/modules/syllabus/${encodeURIComponent(id)}/publish-outline`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          route_id: body?.route_id ?? "",
+          workspace_ids: body?.workspace_ids ?? [],
+          include_unconfirmed: body?.include_unconfirmed ?? true,
+        }),
       }
     ),
   createSyllabusFromFile: (
@@ -995,20 +1227,6 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getWorkspace: (id: string) => req<any>(`/api/modules/textbook/workspaces/${id}`),
-  uploadSyllabus: (id: string, file: File) => {
-    const fd = new FormData();
-    fd.append("file", file);
-    return req<JobRecord>(`/api/modules/textbook/workspaces/${id}/syllabus/upload`, {
-      method: "POST",
-      body: fd,
-    });
-  },
-  importLocalSyllabus: (id: string, filePath: string) =>
-    req<JobRecord>(`/api/modules/textbook/workspaces/${id}/syllabus/import-local`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file_path: filePath }),
-    }),
   uploadBook: (id: string, file: File, pageOffset: number, ocrProfileId: string) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -1054,10 +1272,15 @@ export const api = {
         version !== undefined ? `?version=${version}` : ""
       }`
     ),
-  rebuildMapping: (id: string) =>
-    req<JobRecord>(`/api/modules/textbook/workspaces/${id}/mapping/rebuild`, {
-      method: "POST",
-    }),
+  activateChapterVersion: (id: string, chapterNo: string, version: number) =>
+    req<ChapterVersionActivateResult>(
+      `/api/modules/textbook/workspaces/${id}/chapters/${encodeURIComponent(chapterNo)}/versions/${version}/activate`,
+      { method: "POST" }
+    ),
+  getWorkspaceReferences: (id: string) =>
+    req<WorkspaceReferencesSummary>(
+      `/api/modules/textbook/workspaces/${id}/references`
+    ),
   publishToObsidian: (id: string) =>
     req<any>(`/api/modules/textbook/workspaces/${id}/publish`, { method: "POST" }),
   renameWorkspace: (id: string, body: { title: string; subject?: string }) =>

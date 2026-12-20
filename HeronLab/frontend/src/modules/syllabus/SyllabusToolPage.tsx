@@ -3,6 +3,7 @@ import {
   api,
   FolderItem,
   LLMProfile,
+  MappingStatus,
   OCRProfile,
   SyllabusCoverage,
   SyllabusDetail,
@@ -25,14 +26,16 @@ import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter"
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { SyllabusBrowseView } from "./SyllabusBrowseView";
+import { SyllabusCoverageEvidenceTable } from "./SyllabusCoverageEvidenceTable";
 import { SyllabusHeaderBar } from "./SyllabusHeaderBar";
 import { SyllabusLogsModal } from "./SyllabusLogsModal";
+import { SyllabusMappingModal } from "./SyllabusMappingModal";
 import { SyllabusPagePreviewModal } from "./SyllabusPagePreviewModal";
 import { SyllabusMetaDraft, SyllabusPartEditorPanel } from "./SyllabusPartEditorPanel";
 import { SyllabusPointDeleteModal } from "./SyllabusPointDeleteModal";
 import { SyllabusPointsEditor } from "./SyllabusPointsEditor";
 import { SyllabusRouteBar, SyllabusRouteManagerModal } from "./SyllabusRouteBar";
-import { CollapseHeading, formatPointCode, pointCoverageStatusClass } from "./SyllabusShared";
+import { CollapseHeading } from "./SyllabusShared";
 import { SyllabusStep3Panel } from "./SyllabusStep3Panel";
 
 type ResultTab = "reader" | "points" | "coverage";
@@ -83,6 +86,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
   const [ocrProfileId, setOcrProfileId] = useState("");
   const [llmProfileId, setLlmProfileId] = useState("");
+  const [defaultMappingProfileId, setDefaultMappingProfileId] = useState("");
 
   // Step 1: Digitize inputs
   const [pageOffset, setPageOffset] = useState(0);
@@ -101,12 +105,15 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [excludedSections, setExcludedSections] = useState<Array<Record<string, unknown> | string>>([]);
   const [tocDraft, setTocDraft] = useState<SyllabusSection[]>([]);
 
-  // Modals
+  // Modals & Mapping state
   const [routeModalOpen, setRouteModalOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [logsModalOpen, setLogsModalOpen] = useState(false);
+  const [mappingModalOpen, setMappingModalOpen] = useState(false);
   const [previewPage, setPreviewPage] = useState<number | null>(null);
   const [deletePointTarget, setDeletePointTarget] = useState<SyllabusPoint | null>(null);
+  const [busyMappingId, setBusyMappingId] = useState("");
+  const [publishingOutline, setPublishingOutline] = useState(false);
 
   // Isolate status banner per syllabus and auto-dismiss non-error messages
   useEffect(() => {
@@ -152,6 +159,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     const prefLlm =
       llms.find((l) => l.id === cfg.extract_profile_id)?.id || llms[0]?.id || "";
     setLlmProfileId((prev) => (llms.some((l) => l.id === prev) ? prev : prefLlm));
+    setDefaultMappingProfileId(cfg.mapping_profile_id || "");
 
     setActiveId((prev) => {
       const target =
@@ -452,12 +460,75 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     if (activeId) void loadMarkdown(activeId, kind);
   };
 
-  const statusLabel = (s: "refined" | "coarse" | "uncovered") =>
-    s === "refined"
-      ? t("textbook.library.refined")
-      : s === "coarse"
-        ? t("textbook.library.coarse")
-        : t("textbook.library.uncovered");
+  const handleRecomputeStale = useCallback(async () => {
+    if (!activeId) return;
+    try {
+      await api.recomputeStaleMappings(activeId, {
+        llm_profile_id: defaultMappingProfileId,
+      });
+      setMsg(t("syllabus.mapping.recomputeStarted"));
+      await reloadJobs();
+    } catch (err) {
+      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [activeId, defaultMappingProfileId, reloadJobs, t]);
+
+  const handleUpdateMappingStatus = useCallback(
+    async (mappingId: string, status: MappingStatus) => {
+      if (!activeId || !mappingId) return;
+      setBusyMappingId(mappingId);
+      try {
+        await api.updateSyllabusMappingStatus(activeId, mappingId, { status });
+        await loadDetail(activeId, activeRouteId || undefined);
+        setMsg(t("syllabus.mapping.statusUpdated"));
+      } catch (err) {
+        setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setBusyMappingId("");
+      }
+    },
+    [activeId, activeRouteId, loadDetail, t]
+  );
+
+  const handleRecomputeChapter = useCallback(
+    async (workspaceId: string, chapterNo: string) => {
+      if (!activeId || !workspaceId || !chapterNo) return;
+      try {
+        await api.runSyllabusMappings(activeId, {
+          workspace_ids: [workspaceId],
+          mode: "refined",
+          chapter_nos_by_workspace: { [workspaceId]: [chapterNo] },
+          llm_profile_id: defaultMappingProfileId,
+          route_id: activeRouteId,
+        });
+        setMsg(t("syllabus.mapping.runStarted"));
+        await reloadJobs();
+      } catch (err) {
+        setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [activeId, activeRouteId, defaultMappingProfileId, reloadJobs, t]
+  );
+
+  const handlePublishOutline = useCallback(async () => {
+    if (!activeId) return;
+    setPublishingOutline(true);
+    try {
+      const res = await api.publishSyllabusOutline(activeId, {
+        route_id: activeRouteId,
+        include_unconfirmed: true,
+      });
+      const warnCount = res.publish?.warnings?.length ?? 0;
+      const warnSuffix = warnCount > 0 ? ` (${warnCount} warnings)` : "";
+      setMsg(
+        `${t("syllabus.mapping.publishDone")} (${res.stats.covered_points}/${res.stats.total_points})${warnSuffix}`
+      );
+    } catch (err) {
+      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPublishingOutline(false);
+    }
+  }, [activeId, activeRouteId, t]);
 
   const activeSyllabus = list.find((s) => s.id === activeId);
 
@@ -726,24 +797,64 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
             {resultTab === "coverage" && coverage && (
               <>
+                <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="muted">{t("textbook.library.books")}:</span>
+                    {coverage.books.length === 0 ? (
+                      <span className="muted">{t("textbook.library.noBooks")}</span>
+                    ) : (
+                      coverage.books.map((b) => (
+                        <span key={b.id} className="badge">
+                          {b.title}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => setMappingModalOpen(true)}
+                    >
+                      {t("syllabus.mapping.openBtn")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={publishingOutline}
+                      onClick={() => void handlePublishOutline()}
+                    >
+                      {publishingOutline
+                        ? t("syllabus.mapping.publishing")
+                        : t("syllabus.mapping.publishOutlineBtn")}
+                    </button>
+                  </div>
+                </div>
                 <CoverageProgress
                   total={coverage.total}
                   covered={coverage.covered}
                   refined={coverage.refined}
                 />
-                <div className="row" style={{ margin: "10px 0" }}>
-                  <span className="muted">{t("textbook.library.books")}:</span>
-                  {coverage.books.length === 0 ? (
-                    <span className="muted">{t("textbook.library.noBooks")}</span>
-                  ) : (
-                    coverage.books.map((b) => (
-                      <span key={b.id} className="badge">
-                        {b.title}
+                <InlineJobProgress jobs={jobs} kinds={["syllabus_mapping", "syllabus_mapping_stale"]} />
+                {(coverage.stale_count ?? 0) > 0 && (
+                  <div className="syl-stale-banner" style={{ marginTop: 10 }}>
+                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <span className="badge syl-badge-stale">
+                        {t("syllabus.mapping.status.stale")} · {coverage.stale_count}
                       </span>
-                    ))
-                  )}
-                </div>
-                <div className="panel-header-bar" style={{ marginBottom: coverageTableCollapsed ? 0 : 12 }}>
+                      <span>
+                        {coverage.stale_count} {t("syllabus.mapping.staleBanner")}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="syl-range-btn"
+                      onClick={() => void handleRecomputeStale()}
+                    >
+                      {t("syllabus.mapping.recomputeStaleBtn")}
+                    </button>
+                  </div>
+                )}
+                <div className="panel-header-bar" style={{ marginTop: 10, marginBottom: coverageTableCollapsed ? 0 : 12 }}>
                   <CollapseHeading
                     collapsed={coverageTableCollapsed}
                     title={t("textbook.library.tab.coverage")}
@@ -751,43 +862,13 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                   />
                 </div>
                 {!coverageTableCollapsed && (
-                  <div className="syl-table-scroll">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th style={{ width: 92 }}>{t("textbook.library.col.code")}</th>
-                          <th>{t("textbook.library.col.title")}</th>
-                          <th style={{ width: 90 }}>{t("textbook.library.col.status")}</th>
-                          <th>{t("textbook.library.col.books")}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {coverage.points.map((p) => (
-                          <tr key={p.point_id || `${p.part_code || ""}:${p.code}`}>
-                            <td className="syl-mono-code">
-                              {formatPointCode(p, multiPart)}
-                            </td>
-                            <td>{p.title}</td>
-                            <td>
-                              <span className={pointCoverageStatusClass(p.status)}>
-                                {statusLabel(p.status)}
-                              </span>
-                            </td>
-                            <td className="muted">
-                              {p.covered_by
-                                .map(
-                                  (h) =>
-                                    `${h.book_title} (Ch ${h.chapters.join(", ")}${
-                                      h.kp_count ? ` · ${h.kp_count} KP` : ""
-                                    })`
-                                )
-                                .join(" ; ") || "-"}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SyllabusCoverageEvidenceTable
+                    points={coverage.points}
+                    multiPart={multiPart}
+                    busyMappingId={busyMappingId}
+                    onUpdateStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
+                    onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
+                  />
                 )}
               </>
             )}
@@ -828,7 +909,13 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     savingPoints,
     coverage,
     coverageTableCollapsed,
+    busyMappingId,
+    publishingOutline,
     handleSelectRoute,
+    handleRecomputeStale,
+    handleUpdateMappingStatus,
+    handleRecomputeChapter,
+    handlePublishOutline,
     t,
   ]);
 
@@ -863,9 +950,17 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           activeRouteId={activeRouteId}
           mdKind={mdKind}
           mdContent={mdContent}
+          jobs={jobs}
+          busyMappingId={busyMappingId}
+          publishingOutline={publishingOutline}
           onSelectRoute={handleSelectRoute}
           onOpenRouteManager={() => setRouteModalOpen(true)}
           onSwitchMdKind={switchMdKind}
+          onOpenMappingModal={() => setMappingModalOpen(true)}
+          onRecomputeStale={() => void handleRecomputeStale()}
+          onPublishOutline={() => void handlePublishOutline()}
+          onUpdateMappingStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
+          onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
         />
       ) : (
         <SnapBoard
@@ -943,6 +1038,20 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
             jobs={jobs}
             parts={parts}
             onClose={() => setLogsModalOpen(false)}
+          />
+
+          <SyllabusMappingModal
+            open={mappingModalOpen}
+            syllabusId={detail.id}
+            routeId={activeRouteId}
+            routeName={routes.find((r) => r.id === activeRouteId)?.name}
+            llmProfiles={llmProfiles}
+            defaultMappingProfileId={defaultMappingProfileId}
+            onClose={() => setMappingModalOpen(false)}
+            onJobStarted={(startedMsg) => {
+              setMsg(startedMsg);
+              void reloadJobs();
+            }}
           />
         </>
       )}

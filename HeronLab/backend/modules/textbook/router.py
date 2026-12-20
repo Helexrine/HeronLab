@@ -1,4 +1,4 @@
-"""Textbook Deconstruction & Syllabus Mapping FastAPI Router."""
+"""Textbook Deconstruction & Chapter Refinement FastAPI Router."""
 from __future__ import annotations
 
 import asyncio
@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from backend.core import mapping_store
 from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
@@ -24,12 +25,11 @@ from backend.modules.textbook.book_ingestor import (
     load_toc,
     slice_book_by_toc,
 )
-from backend.modules.textbook.chapter_harness import run_chapter_refinement
-from backend.modules.textbook.mapper import (
-    generate_coarse_mapping,
-    rebuild_manifest_and_publish,
-    update_mapping_for_chapter,
+from backend.modules.textbook.chapter_harness import (
+    activate_chapter_version,
+    run_chapter_refinement,
 )
+from backend.modules.textbook.mapper import rebuild_manifest_and_publish
 from backend.modules.textbook.settings import (
     get_textbook_settings,
     list_presets,
@@ -37,17 +37,6 @@ from backend.modules.textbook.settings import (
     save_textbook_settings,
 )
 from backend.modules.textbook.state import load_state, save_state
-from backend.modules.syllabus.library import (
-    bind_workspace,
-    migrate_legacy_workspace,
-    save_library_syllabus,
-)
-from backend.modules.syllabus.parser import load_syllabus
-from backend.modules.syllabus.router import (
-    api_upload_syllabus_to_library,
-    require_syllabus,
-    start_syllabus_from_path,
-)
 
 router = APIRouter(prefix="/api/modules/textbook", tags=["textbook"])
 
@@ -139,28 +128,14 @@ def api_create_workspace(payload: WorkspaceCreate) -> dict[str, Any]:
 @router.get("/workspaces/{workspace_id}")
 def api_get_workspace_detail(workspace_id: str) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
-    if migrate_legacy_workspace(ws):
-        ws = _require_workspace(workspace_id)
     ws_dir = Path(ws["workspace_path"])
     state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
-    syllabus = load_syllabus(ws_dir)
     toc = load_toc(ws_dir)
-    outline_path = ws_dir / "output" / "Syllabus_Mapping_Outline.md"
-    outline_md = outline_path.read_text(encoding="utf-8") if outline_path.exists() else ""
-
-    vault_raw = get_db().get_global_settings().get("obsidian_vault_path", "").strip()
-    obsidian_map_uri = ""
-    if vault_raw and outline_path.exists():
-        rel = f"{ws['subject']}/00_Syllabus_Maps/{ws['slug'].upper()} - Syllabus Mapping Outline.md"
-        obsidian_map_uri = build_obsidian_uri(Path(vault_raw), rel)
 
     return {
         **ws,
         "state": state,
-        "syllabus": syllabus,
         "toc": toc,
-        "outline_md": outline_md,
-        "obsidian_map_uri": obsidian_map_uri,
     }
 
 
@@ -323,15 +298,11 @@ def api_delete_workspace(workspace_id: str) -> dict[str, Any]:
     return {"deleted": True, "archived_to": str(archived) if archived is not None else ""}
 
 
-# ---- Step A: Syllabus Library & Binding ----
+# ---- Shared ingestion helpers ----
 class LocalImportPayload(BaseModel):
     file_path: str = Field(..., min_length=1)
     page_offset: int = 0
     ocr_profile_id: str = ""
-
-
-class SyllabusBindPayload(BaseModel):
-    syllabus_id: str = ""
 
 
 def _reporter(job: JobRecord):
@@ -360,62 +331,6 @@ def _resolve_ocr_profile(ocr_profile_id: str, cfg: dict[str, Any]) -> dict[str, 
             status_code=400, detail="No OCR model configured. Add one in Settings \u2192 OCR Models first."
         )
     return prof
-
-
-@router.post("/workspaces/{workspace_id}/syllabus/bind")
-def api_bind_syllabus(workspace_id: str, payload: SyllabusBindPayload) -> dict[str, Any]:
-    ws = _require_workspace(workspace_id)
-    if payload.syllabus_id:
-        row = require_syllabus(payload.syllabus_id)
-        if row["status"] != "done":
-            raise HTTPException(status_code=400, detail="This syllabus has not finished digitization.")
-    return bind_workspace(ws, payload.syllabus_id)
-
-
-# Legacy per-workspace endpoints (compat): create a library syllabus bound to the workspace.
-@router.post("/workspaces/{workspace_id}/syllabus/upload")
-async def api_upload_syllabus(
-    workspace_id: str,
-    file: UploadFile = File(...),
-    ocr_profile_id: str = Form(""),
-) -> dict[str, Any]:
-    ws = _require_workspace(workspace_id)
-    return await api_upload_syllabus_to_library(
-        file=file,
-        title=f"{ws['title']} Syllabus",
-        subject=ws["subject"],
-        ocr_profile_id=ocr_profile_id,
-        bind_workspace_id=ws["id"],
-    )
-
-
-@router.post("/workspaces/{workspace_id}/syllabus/import-local")
-async def api_import_local_syllabus(workspace_id: str, payload: LocalImportPayload) -> dict[str, Any]:
-    ws = _require_workspace(workspace_id)
-    src = Path(payload.file_path.strip().strip('"'))
-    if not src.exists():
-        raise HTTPException(status_code=400, detail=f"File not found: {src}")
-    return start_syllabus_from_path(
-        src, f"{ws['title']} Syllabus", ws["subject"], payload.ocr_profile_id, ws["id"]
-    )
-
-
-class SyllabusManualUpdate(BaseModel):
-    syllabus_title: str = ""
-    points: list[dict[str, Any]]
-
-
-@router.put("/workspaces/{workspace_id}/syllabus")
-def api_save_syllabus_manual(workspace_id: str, payload: SyllabusManualUpdate) -> dict[str, Any]:
-    ws = _require_workspace(workspace_id)
-    sid = (ws.get("meta") or {}).get("syllabus_id") or ""
-    if not sid:
-        sid = get_db().create_syllabus(
-            title=payload.syllabus_title or f"{ws['title']} Syllabus", subject=ws["subject"], status="done"
-        )["id"]
-    result = save_library_syllabus(sid, payload.syllabus_title, ws["subject"], payload.points, None, "done")
-    bind_workspace(ws, sid)
-    return result
 
 
 async def _ocr_any_file(
@@ -519,7 +434,7 @@ def _submit_book_ingest_job(
 
 class TocConfirmPayload(BaseModel):
     chapters: list[dict[str, Any]]
-    trigger_coarse_mapping: bool = True
+    trigger_coarse_mapping: bool = False
 
 
 @router.post("/workspaces/{workspace_id}/book/slice-toc")
@@ -545,20 +460,7 @@ async def api_confirm_and_slice_toc(
             state["chapters"][cno] = {"status": "pending", "version": 0, "kp_count": 0}
     save_state(ws_dir, state)
 
-    mapping_job: dict[str, Any] | None = None
-    cfg = get_textbook_settings()
-    map_pid = str(cfg.get("mapping_profile_id") or cfg.get("toc_profile_id") or "").strip()
-    if payload.trigger_coarse_mapping and map_pid and load_syllabus(ws_dir):
-        async def _map_job(job: JobRecord) -> dict[str, Any]:
-            job_manager.log(job, "Generating Stage-1 coarse TOC-to-Syllabus mapping skeleton...", 0.4)
-            res = await generate_coarse_mapping(ws, profile_id=map_pid)
-            return res["stats"]
-
-        mapping_job = job_manager.submit(
-            "coarse_mapping", ws["id"], f"Coarse Syllabus Mapping ({ws['title']})", _map_job
-        ).to_dict()
-
-    return {"chapters": sliced, "mapping_job": mapping_job}
+    return {"chapters": sliced, "mapping_job": None}
 
 
 # ---- Step C: On-demand Chapter Sub-agent Refinement ----
@@ -566,7 +468,7 @@ class RefineChaptersPayload(BaseModel):
     chapter_nos: list[str] = Field(..., min_length=1)
     preset_id: str = "pure_math_derivation"
     custom_feedback: str = ""
-    auto_update_mapping: bool = True
+    auto_update_mapping: bool = False
 
 
 @router.post("/workspaces/{workspace_id}/chapters/refine")
@@ -583,7 +485,6 @@ async def api_refine_chapters(
             status_code=400,
             detail="Please bind a 'Chapter Sub-agent Refinement' LLM profile in Textbook Tool Settings first.",
         )
-    map_pid = str(cfg.get("mapping_profile_id") or ch_pid).strip()
     toc_map = {str(c["chapter_no"]): c for c in load_toc(ws_dir)}
     targets = [toc_map[cno] for cno in payload.chapter_nos if str(cno) in toc_map]
     if not targets:
@@ -614,14 +515,7 @@ async def api_refine_chapters(
 
         results = await asyncio.gather(*(_one(t) for t in targets))
         completed.extend(results)
-
-        if payload.auto_update_mapping and load_syllabus(ws_dir):
-            for res in completed:
-                cno = str(res["chapter_no"])
-                job_manager.log(job, f"Incrementally updating Syllabus Mapping Outline for Chapter {cno}...", 0.85)
-                await update_mapping_for_chapter(ws, chapter_no=cno, profile_id=map_pid)
-        else:
-            rebuild_manifest_and_publish(ws)
+        rebuild_manifest_and_publish(ws)
 
         return {"refined": completed}
 
@@ -670,35 +564,33 @@ def api_get_chapter_markdown(workspace_id: str, chapter_no: str, version: int | 
     }
 
 
-# ---- Step D: Manual Mapping Refresh & Obsidian Sync ----
-@router.post("/workspaces/{workspace_id}/mapping/rebuild")
-async def api_rebuild_mapping(workspace_id: str) -> dict[str, Any]:
+@router.post("/workspaces/{workspace_id}/chapters/{chapter_no}/versions/{version}/activate")
+def api_activate_chapter_version(
+    workspace_id: str,
+    chapter_no: str,
+    version: int,
+) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
-    cfg = get_textbook_settings()
-    map_pid = str(cfg.get("mapping_profile_id") or cfg.get("toc_profile_id") or "").strip()
-    if not map_pid:
-        raise HTTPException(
-            status_code=400,
-            detail="Please bind a 'Syllabus Mapping' LLM profile in Textbook Tool Settings first.",
-        )
-
-    async def _run(job: JobRecord) -> dict[str, Any]:
-        ws_dir = Path(ws["workspace_path"])
-        job_manager.log(job, "Running coarse TOC-to-Syllabus alignment...", 0.3)
-        res = await generate_coarse_mapping(ws, profile_id=map_pid)
-        state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
-        done_chapters = [
-            cno for cno, info in (state.get("chapters") or {}).items() if info.get("status") == "done"
-        ]
-        for cno in done_chapters:
-            job_manager.log(job, f"Re-aligning refined Chapter {cno} KPs...", 0.7)
-            res = await update_mapping_for_chapter(ws, chapter_no=cno, profile_id=map_pid)
-        return res["stats"]
-
-    job = job_manager.submit("mapping_rebuild", ws["id"], f"Rebuild Mapping Outline ({ws['title']})", _run)
-    return job.to_dict()
+    try:
+        return activate_chapter_version(ws, chapter_no, version)
+    except (LookupError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/workspaces/{workspace_id}/references")
+def api_get_workspace_references(workspace_id: str) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    return mapping_store.summarize_source_references(
+        get_db(),
+        ws["id"],
+        target_type="syllabus_point",
+        include_rejected=False,
+    )
+
+
+# ---- Obsidian Sync ----
 @router.post("/workspaces/{workspace_id}/publish")
 def api_publish_to_obsidian(workspace_id: str) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)

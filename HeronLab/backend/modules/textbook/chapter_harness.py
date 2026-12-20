@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from backend.core import mapping_store
 from backend.core.db import HeronDB, get_db
 from backend.core.llm_client import LLMClient
 from backend.modules.textbook.settings import get_preset
@@ -168,6 +169,24 @@ def validate_chapter_payload(
     return block_errors, warnings
 
 
+def build_kp_source_id(workspace_id: str, chapter_no: str | int, kp_id: str) -> str:
+    """Build the globally stable ADR-007 source_id for a refined textbook KP."""
+    return f"tbkp-{str(workspace_id).strip()}-{str(chapter_no).strip()}-{str(kp_id).strip()}"
+
+
+def format_source_version(version: int) -> str:
+    return f"v{int(version)}"
+
+
+def _unique_archive_path(archive_dir: Path, filename: str) -> Path:
+    candidate = archive_dir / filename
+    if not candidate.exists():
+        return candidate
+    p = Path(filename)
+    ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+    return archive_dir / f"{p.stem}_{ts_tag}{p.suffix}"
+
+
 def _format_pages(pages: list[Any]) -> str:
     clean = [str(p).strip() for p in (pages or []) if str(p).strip()]
     if not clean:
@@ -182,12 +201,13 @@ def render_chapter_markdown(
     *,
     doc_id: str,
     subject: str,
-    syllabus_id: str,
+    syllabus_id: str = "",
     book_code: str,
     chapter_no: str,
     preset_id: str,
     preset: dict[str, Any] | None = None,
     syllabus_refs: list[str] | None = None,
+    source_version: str = "",
 ) -> str:
     """Deterministically render validated chapter JSON to high-density English Markdown with YAML frontmatter."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -209,17 +229,28 @@ def render_chapter_markdown(
         f'heron_doc_id: "{doc_id}"',
         'module: "textbook"',
         f'subject: "{subject}"',
-        f'syllabus_id: "{syllabus_id}"',
-        f'book_code: "{book_code}"',
-        f'chapter: "{chapter_no}"',
-        f'preset: "{preset_id}"',
-        f"syllabus_points: {refs_yaml}",
-        f'updated_at: "{now}"',
-        "---",
-        "",
-        f"# Chapter {chapter_no}: {ch_title}",
-        "",
     ]
+    if syllabus_id:
+        lines.append(f'syllabus_id: "{syllabus_id}"')
+    lines.extend(
+        [
+            f'book_code: "{book_code}"',
+            f'chapter: "{chapter_no}"',
+        ]
+    )
+    if source_version:
+        lines.append(f'source_version: "{source_version}"')
+    lines.extend(
+        [
+            f'preset: "{preset_id}"',
+            f"syllabus_points: {refs_yaml}",
+            f'updated_at: "{now}"',
+            "---",
+            "",
+            f"# Chapter {chapter_no}: {ch_title}",
+            "",
+        ]
+    )
     if overview:
         lines.extend([overview, ""])
 
@@ -464,56 +495,67 @@ async def run_chapter_refinement(
         out_md_path = out_ch_dir / md_filename
 
         versions: list[dict[str, Any]] = list(ch_state.get("versions") or [])
+        max_archived_version = max((int(v.get("version") or 0) for v in versions), default=0)
+        new_version = max(prev_version, max_archived_version) + 1
+        source_version = format_source_version(new_version)
+
         if prev_version > 0 and (out_md_path.exists() or kp_json_path.exists()):
             archived_md_rel = ""
             if out_md_path.exists():
                 archive_ch_dir = out_ch_dir / "archive"
                 os.makedirs(archive_ch_dir, exist_ok=True)
-                archived_md_name = f"v{prev_version}_{md_filename}"
-                archived_md_path = archive_ch_dir / archived_md_name
-                if archived_md_path.exists():
-                    ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-                    archived_md_name = f"v{prev_version}_{ts_tag}_{md_filename}"
-                    archived_md_path = archive_ch_dir / archived_md_name
+                archived_md_path = _unique_archive_path(archive_ch_dir, f"v{prev_version}_{md_filename}")
                 shutil.copy2(out_md_path, archived_md_path)
-                archived_md_rel = f"chapters/ch{padded}/archive/{archived_md_name}"
+                archived_md_rel = f"chapters/ch{padded}/archive/{archived_md_path.name}"
 
+            kp_archive_rel_path = ""
             if kp_json_path.exists():
                 kp_archive_dir = kp_dir / "archive"
                 os.makedirs(kp_archive_dir, exist_ok=True)
-                kp_archive_path = kp_archive_dir / f"ch{padded}_v{prev_version}.json"
-                if kp_archive_path.exists():
-                    ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-                    kp_archive_path = kp_archive_dir / f"ch{padded}_v{prev_version}_{ts_tag}.json"
+                kp_archive_path = _unique_archive_path(kp_archive_dir, f"ch{padded}_v{prev_version}.json")
                 shutil.copy2(kp_json_path, kp_archive_path)
+                kp_archive_rel_path = f"kp/archive/{kp_archive_path.name}"
 
             versions.append(
                 {
                     "version": prev_version,
+                    "source_version": format_source_version(prev_version),
                     "preset_id": ch_state.get("preset_id") or preset_id,
                     "custom_feedback": ch_state.get("custom_feedback") or "",
                     "kp_count": int(ch_state.get("kp_count") or 0),
                     "glossary_count": int(ch_state.get("glossary_count") or 0),
                     "output_rel_path": archived_md_rel or ch_state.get("output_rel_path") or "",
+                    "kp_archive_rel_path": kp_archive_rel_path,
                     "updated_at": ch_state.get("updated_at") or "",
                     "archived_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 }
             )
+
+        # Stamp globally stable source_id / source_version and remove static is_beyond_syllabus
+        payload["version"] = new_version
+        payload["source_version"] = source_version
+        for kp in payload.get("knowledge_points") or []:
+            if isinstance(kp, dict) and kp.get("id"):
+                kp["source_id"] = build_kp_source_id(workspace["id"], ch_no, kp["id"])
+                kp["source_version"] = source_version
+                kp.pop("is_beyond_syllabus", None)
 
         # Persist validated KP JSON
         kp_json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
         # Render full English refinement Markdown into output/chapters/chNN/
         doc_id = f"doc-tb-{workspace['slug']}-ch{padded}"
+        bound_syllabus_id = str((workspace.get("meta") or {}).get("syllabus_id") or "").strip()
         md_content = render_chapter_markdown(
             payload,
             doc_id=doc_id,
             subject=workspace["subject"],
-            syllabus_id=(workspace.get("meta") or {}).get("syllabus_id") or f"syl-{workspace['id']}",
+            syllabus_id=bound_syllabus_id,
             book_code=book_code,
             chapter_no=ch_no,
             preset_id=preset_id,
             preset=preset,
+            source_version=source_version,
         )
         out_md_path.write_text(md_content, encoding="utf-8")
 
@@ -547,11 +589,11 @@ async def run_chapter_refinement(
         database.replace_chapter_kps(workspace["id"], ch_no, kp_records)
 
         # Update atomic state.json
-        new_version = prev_version + 1
         state = load_state(ws_dir, workspace["id"], workspace["slug"], workspace["title"], workspace["subject"])
         state["chapters"][ch_no] = {
             "status": "done",
             "version": new_version,
+            "source_version": source_version,
             "preset_id": preset_id,
             "custom_feedback": custom_feedback.strip(),
             "kp_count": len(kp_records),
@@ -565,10 +607,20 @@ async def run_chapter_refinement(
         }
         save_state(ws_dir, state)
 
+        stale_mappings_count = mapping_store.mark_chapter_mappings_stale(
+            database,
+            workspace["id"],
+            ch_no,
+            current_version=source_version,
+            source_types=("textbook_kp",),
+        )
+
         return {
             "chapter_no": ch_no,
             "version": new_version,
+            "source_version": source_version,
             "kp_count": len(kp_records),
+            "stale_mappings_count": stale_mappings_count,
             "warnings": warnings,
             "output_rel_path": f"chapters/ch{padded}/{md_filename}",
         }
@@ -581,3 +633,180 @@ async def run_chapter_refinement(
         }
         save_state(ws_dir, state)
         raise
+
+
+def activate_chapter_version(
+    workspace: dict[str, Any],
+    chapter_no: str | int,
+    version: int,
+    db: HeronDB | None = None,
+) -> dict[str, Any]:
+    """Activate an archived chapter refinement version as current and mark old-version mappings stale."""
+    database = db or get_db()
+    ws_dir = Path(workspace["workspace_path"])
+    ch_no = str(chapter_no).strip()
+    target_version = int(version)
+    padded = ch_no.zfill(2) if ch_no.isdigit() else ch_no
+
+    state = load_state(ws_dir, workspace["id"], workspace["slug"], workspace["title"], workspace["subject"])
+    ch_state = (state.get("chapters") or {}).get(ch_no)
+    if not isinstance(ch_state, dict) or not int(ch_state.get("version") or 0):
+        raise LookupError(f"Chapter '{ch_no}' not found or has no refined versions.")
+
+    current_version = int(ch_state.get("version") or 0)
+    if current_version == target_version:
+        return {
+            "chapter_no": ch_no,
+            "active_version": current_version,
+            "source_version": format_source_version(current_version),
+            "kp_count": int(ch_state.get("kp_count") or 0),
+            "stale_mappings_count": 0,
+            "info": ch_state,
+        }
+
+    versions: list[dict[str, Any]] = list(ch_state.get("versions") or [])
+    target_idx = next(
+        (i for i, v in enumerate(versions) if int(v.get("version") or 0) == target_version),
+        None,
+    )
+    if target_idx is None:
+        raise LookupError(f"Version v{target_version} not found for chapter '{ch_no}'.")
+    target_entry = versions[target_idx]
+
+    target_md_rel = str(target_entry.get("output_rel_path") or "").strip()
+    target_md_path = (ws_dir / "output" / target_md_rel) if target_md_rel else None
+    if target_md_path is None or not target_md_path.exists():
+        raise FileNotFoundError(f"Archived Markdown for chapter '{ch_no}' v{target_version} not found.")
+
+    kp_dir = ws_dir / "parsed" / "kp"
+    os.makedirs(kp_dir, exist_ok=True)
+    active_kp_path = kp_dir / f"ch{padded}.json"
+
+    target_kp_rel = str(target_entry.get("kp_archive_rel_path") or "").strip()
+    if target_kp_rel:
+        target_kp_path = ws_dir / "parsed" / target_kp_rel
+    else:
+        target_kp_path = kp_dir / "archive" / f"ch{padded}_v{target_version}.json"
+    if not target_kp_path.exists():
+        raise FileNotFoundError(f"Archived KP JSON for chapter '{ch_no}' v{target_version} not found.")
+
+    active_md_rel = str(ch_state.get("output_rel_path") or "").strip()
+    if not active_md_rel:
+        raise FileNotFoundError(f"Active output path missing for chapter '{ch_no}'.")
+    active_md_path = ws_dir / "output" / active_md_rel
+    os.makedirs(active_md_path.parent, exist_ok=True)
+
+    # Read target version payloads before modifying active or archive paths
+    target_md_bytes = target_md_path.read_bytes()
+    target_payload = json.loads(target_kp_path.read_text(encoding="utf-8"))
+    target_source_version = format_source_version(target_version)
+    target_payload["version"] = target_version
+    target_payload["source_version"] = target_source_version
+    for kp in target_payload.get("knowledge_points") or []:
+        if isinstance(kp, dict) and kp.get("id"):
+            kp["source_id"] = build_kp_source_id(workspace["id"], ch_no, kp["id"])
+            kp["source_version"] = target_source_version
+            kp.pop("is_beyond_syllabus", None)
+
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    # Archive current active Markdown & KP JSON
+    archived_cur_md_rel = ""
+    if active_md_path.exists():
+        archive_ch_dir = active_md_path.parent / "archive"
+        os.makedirs(archive_ch_dir, exist_ok=True)
+        cur_md_dest = _unique_archive_path(archive_ch_dir, f"v{current_version}_{active_md_path.name}")
+        shutil.copy2(active_md_path, cur_md_dest)
+        archived_cur_md_rel = cur_md_dest.relative_to(ws_dir / "output").as_posix()
+
+    archived_cur_kp_rel = ""
+    if active_kp_path.exists():
+        kp_archive_dir = kp_dir / "archive"
+        os.makedirs(kp_archive_dir, exist_ok=True)
+        cur_kp_dest = _unique_archive_path(kp_archive_dir, f"ch{padded}_v{current_version}.json")
+        shutil.copy2(active_kp_path, cur_kp_dest)
+        archived_cur_kp_rel = cur_kp_dest.relative_to(ws_dir / "parsed").as_posix()
+
+    remaining_versions = [v for i, v in enumerate(versions) if i != target_idx]
+    remaining_versions.append(
+        {
+            "version": current_version,
+            "source_version": format_source_version(current_version),
+            "preset_id": ch_state.get("preset_id") or "",
+            "custom_feedback": ch_state.get("custom_feedback") or "",
+            "kp_count": int(ch_state.get("kp_count") or 0),
+            "glossary_count": int(ch_state.get("glossary_count") or 0),
+            "output_rel_path": archived_cur_md_rel or active_md_rel,
+            "kp_archive_rel_path": archived_cur_kp_rel,
+            "updated_at": ch_state.get("updated_at") or "",
+            "archived_at": now_iso,
+        }
+    )
+
+    # Restore target Markdown & KP JSON to active paths
+    active_md_path.write_bytes(target_md_bytes)
+    active_kp_path.write_text(json.dumps(target_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Refresh SQLite knowledge_points (keep DB compat field is_beyond_syllabus=False)
+    stem = active_md_path.stem
+    kp_records: list[dict[str, Any]] = []
+    for kp in target_payload.get("knowledge_points") or []:
+        if not isinstance(kp, dict) or not kp.get("id"):
+            continue
+        kp_records.append(
+            {
+                "id": kp["id"],
+                "title": kp["title"],
+                "pages": kp.get("pages") or [],
+                "block_ids": kp.get("block_ids") or [],
+                "obsidian_link": f"[[{stem}#{kp['title']}|{kp['title']}]]",
+                "is_beyond_syllabus": False,
+                "summary_en": str(kp.get("core_statement") or "")[:300],
+            }
+        )
+    database.replace_chapter_kps(workspace["id"], ch_no, kp_records)
+
+    # Atomically save updated state.json
+    next_info = {
+        "status": "done",
+        "version": target_version,
+        "source_version": target_source_version,
+        "preset_id": target_entry.get("preset_id") or ch_state.get("preset_id") or "",
+        "custom_feedback": target_entry.get("custom_feedback") or "",
+        "kp_count": len(kp_records),
+        "glossary_count": int(target_entry.get("glossary_count") or len(target_payload.get("glossary") or [])),
+        "warnings": list(ch_state.get("warnings") or []),
+        "input_hash": ch_state.get("input_hash") or "",
+        "output_rel_path": active_md_rel,
+        "doc_id": ch_state.get("doc_id") or f"doc-tb-{workspace['slug']}-ch{padded}",
+        "updated_at": target_entry.get("updated_at") or now_iso,
+        "activated_at": now_iso,
+        "versions": remaining_versions,
+    }
+    state["chapters"][ch_no] = next_info
+    save_state(ws_dir, state)
+
+    # Best-effort cleanup of restored archive copies now that target is active
+    for restored_path, active_path in ((target_md_path, active_md_path), (target_kp_path, active_kp_path)):
+        try:
+            if restored_path.resolve() != active_path.resolve() and restored_path.exists():
+                restored_path.unlink()
+        except OSError:
+            pass
+
+    stale_mappings_count = mapping_store.mark_chapter_mappings_stale(
+        database,
+        workspace["id"],
+        ch_no,
+        current_version=target_source_version,
+        source_types=("textbook_kp",),
+    )
+
+    return {
+        "chapter_no": ch_no,
+        "active_version": target_version,
+        "source_version": target_source_version,
+        "kp_count": len(kp_records),
+        "stale_mappings_count": stale_mappings_count,
+        "info": next_info,
+    }
