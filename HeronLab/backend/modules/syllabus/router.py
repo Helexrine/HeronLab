@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
 
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
@@ -16,8 +16,10 @@ from backend.modules.syllabus.library import (
     bind_workspace,
     compute_cross_book_coverage,
     delete_library_syllabus,
+    delete_or_migrate_syllabus_point,
     find_syllabus_dir,
     find_syllabus_title_conflict,
+    get_syllabus_point_references,
     load_library_syllabus,
     load_syllabus_artifacts,
     load_syllabus_markdown,
@@ -44,6 +46,7 @@ from backend.modules.syllabus.schemas import (
     SyllabusLibraryUpdate,
     SyllabusLocalDigitizePayload,
     SyllabusPartsSavePayload,
+    SyllabusPointDeletePayload,
     SyllabusRoutePayload,
     SyllabusSlicePayload,
 )
@@ -948,6 +951,40 @@ def api_syllabus_coverage(syllabus_id: str, route_id: str = "") -> dict[str, Any
     return compute_cross_book_coverage(syllabus_id, route_id=route_id or None)
 
 
+@router.get("/{syllabus_id}/points/{point_id}/references")
+def api_get_syllabus_point_references(syllabus_id: str, point_id: str) -> dict[str, Any]:
+    require_syllabus(syllabus_id)
+    try:
+        return get_syllabus_point_references(syllabus_id, point_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/{syllabus_id}/points/{point_id}")
+def api_delete_syllabus_point(
+    syllabus_id: str,
+    point_id: str,
+    payload: SyllabusPointDeletePayload | None = Body(default=None),
+) -> dict[str, Any]:
+    require_syllabus(syllabus_id)
+    req = payload or SyllabusPointDeletePayload()
+    try:
+        return delete_or_migrate_syllabus_point(
+            syllabus_id,
+            point_id,
+            mode=req.mode,
+            target_point_id=req.target_point_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to delete or migrate syllabus point: {exc}"
+        ) from exc
+
+
 # ---- Legacy /api/modules/textbook/syllabi* compatibility aliases ----
 legacy_router.add_api_route("/syllabi", api_list_syllabi, methods=["GET"])
 legacy_router.add_api_route("/syllabi/upload", api_upload_syllabus_to_library, methods=["POST"])
@@ -962,3 +999,13 @@ legacy_router.add_api_route("/syllabi/{syllabus_id}", api_get_syllabus, methods=
 legacy_router.add_api_route("/syllabi/{syllabus_id}", api_update_syllabus, methods=["PUT"])
 legacy_router.add_api_route("/syllabi/{syllabus_id}", api_delete_syllabus, methods=["DELETE"])
 legacy_router.add_api_route("/syllabi/{syllabus_id}/coverage", api_syllabus_coverage, methods=["GET"])
+legacy_router.add_api_route(
+    "/syllabi/{syllabus_id}/points/{point_id}/references",
+    api_get_syllabus_point_references,
+    methods=["GET"],
+)
+legacy_router.add_api_route(
+    "/syllabi/{syllabus_id}/points/{point_id}",
+    api_delete_syllabus_point,
+    methods=["DELETE"],
+)
