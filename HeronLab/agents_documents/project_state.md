@@ -18,12 +18,12 @@
 ## 当前主线任务（Active Workstreams）
 
 - 建立 `HeronLab/agents_documents/` 分层 Agent 引导库与自维护/Swarm 协作协议（已新增 `ui_design.md`、`pending` 工作流与按需 `roadmap/` 目录）。
-- 已完成 M1 详细架构设计、落盘 `ADR-005`（内置模块契约与归档生命周期）与 `ADR-006`（考纲三层模型与逐 Part 解析），并将 M1 拆解为 5 条可单会话闭环执行的 `pending`（`M1-1`~`M1-5`，采用 DSH `deepseek-flash`/`high` + GemLatch 网页端 `Helium` 协同编排）。
+- 已完成 M1 详细架构设计、落盘 `ADR-005`（内置模块契约与归档生命周期）与 `ADR-006`（考纲三层模型与逐 Part 解析），并将 M1 拆解为 5 条可单会话闭环执行的 `pending`（`M1-1` 采用 DSH `deepseek-flash`/`high` + GemLatch `Helium`，`M1-2`~`M1-5` 统一采用原生 `/swarm` 调用 `Gemini Helium (High)`）。
 - 规划后续将 `MAINTENANCE.md` 中的「任务收尾（Doc-Sync Closeout）」与「Swarm 派单/收口」抽离为独立可复用 Skill 包。
 
 ## Pending（框架与公共 UI）
 
-- [ ] **M1-2 独立「模块管理」页与模块设置内嵌**（依据 `ADR-005`、`ui_design.md`，依赖 M1-1）：新增与 `sessions` 并列的框架页 `modules`（`ModuleManagerPage.tsx`），支持业务模块导航显隐开关、点进模块查看活跃/归档工作区、Windows 风格 4 选 1 恢复冲突弹窗、彻底删除前关联 `chat_sessions` 预览（默认不勾选级联删除）+ 红色二次确认，并支持在详情页内嵌渲染各模块自注册的 `settingsComponent`（抽离 `TextbookSettingsPanel` 并预留 `SyllabusSettingsPanel`）。建议编排：串行接力——GemLatch（`-WebModel 'Helium'`）主攻前端 UI 与双语 i18n，DSH（`deepseek-flash`/`high`）补齐恢复冲突与级联删会话端到端测试。
+- [ ] **M1-2 独立「模块管理」页与模块设置内嵌**（依据 `ADR-005`、`ui_design.md`，依赖 M1-1）：新增与 `sessions` 并列的框架页 `modules`（`ModuleManagerPage.tsx`），支持业务模块导航显隐开关、点进模块查看活跃/归档工作区、Windows 风格 4 选 1 恢复冲突弹窗、彻底删除前关联 `chat_sessions` 预览（默认不勾选级联删除）+ 红色二次确认，并支持在详情页内嵌渲染各模块自注册的 `settingsComponent`（抽离 `TextbookSettingsPanel` 并预留 `SyllabusSettingsPanel`）。建议编排：原生 `/swarm`（全员 `Gemini Helium (High)`，`workspace: "share"`）——前端 Worker 主攻 `ModuleManagerPage` / 弹窗 / 设置组件 / 双语 i18n，测试 Worker 补齐恢复冲突与级联删会话端到端测试，Coordinator 审核合并与收口。
 
 ## 跨模块已知坑点与技术债（Gotchas & Tech Debt）
 
