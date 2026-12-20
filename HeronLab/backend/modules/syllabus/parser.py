@@ -9,7 +9,21 @@ from pathlib import Path
 from typing import Any, Callable
 
 from backend.core.db import HeronDB, get_db
-from backend.core.llm_client import LLMClient
+from backend.core.llm_client import LLMClient, extract_json_payload
+from backend.modules.syllabus.preprocessor import (
+    build_stage1_signals,
+    chunk_part_by_topic,
+    get_pdf_page_preview,
+    infer_draft_parts_deterministic,
+    preprocess_part_markdown,
+    sanitize_text_and_latex,
+    slice_pdf_page_ranges,
+)
+from backend.modules.syllabus.prompts import (
+    STAGE1_PARTS_SYSTEM_PROMPT,
+    STAGE2_APPENDIX_CLEAN_SYSTEM_PROMPT,
+    STAGE2_PART_EXTRACT_SYSTEM_PROMPT,
+)
 from backend.modules.textbook.book_ingestor import PAGE_ANCHOR_RE, split_markdown_by_page
 
 SYLLABUS_TOC_SYSTEM_PROMPT = """You are an academic exam syllabus structure analyzer.
@@ -614,3 +628,600 @@ def save_syllabus_manual(
         points=normalized,
     )
     return result
+
+
+# ---------------------------------------------------------------------------
+# ADR-006 v2 Two-Stage Partwise Parsing API
+# ---------------------------------------------------------------------------
+
+
+def _notify_progress(
+    on_progress: Callable[..., Any] | None,
+    message: str,
+    progress: float | None = None,
+    stage: str | None = None,
+) -> None:
+    if not on_progress:
+        return
+    try:
+        on_progress(message, progress, stage)
+    except TypeError:
+        try:
+            on_progress(message, progress)
+        except TypeError:
+            on_progress(message)
+
+
+async def _call_llm_json(
+    llm_profile: dict[str, Any] | str | None,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    temperature: float = 0.1,
+    label: str = "",
+    llm_client: LLMClient | None = None,
+) -> Any:
+    """Invoke LLM JSON endpoint using an injected client, DB profile_id, or inline profile dict."""
+    profile_id = ""
+    if isinstance(llm_profile, str):
+        profile_id = llm_profile.strip()
+    elif isinstance(llm_profile, dict):
+        profile_id = str(llm_profile.get("id") or "").strip()
+
+    if llm_client is not None:
+        return await llm_client.chat_json(
+            profile_id=profile_id or "injected",
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temperature,
+            label=label,
+            module_type="syllabus",
+        )
+
+    if profile_id:
+        client = LLMClient()
+        if client.db.get_llm_profile(profile_id):
+            return await client.chat_json(
+                profile_id=profile_id,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                label=label,
+                module_type="syllabus",
+            )
+
+    if isinstance(llm_profile, dict) and llm_profile.get("model") and llm_profile.get("base_url"):
+        from openai import AsyncOpenAI
+
+        openai_client = AsyncOpenAI(
+            api_key=str(llm_profile.get("api_key") or ""),
+            base_url=str(llm_profile.get("base_url") or ""),
+            timeout=240.0,
+        )
+        resp = await openai_client.chat.completions.create(
+            model=str(llm_profile["model"]),
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=temperature,
+        )
+        content = (resp.choices[0].message.content or "") if resp.choices else ""
+        return extract_json_payload(content)
+
+    raise ValueError("No valid LLM profile or llm_client provided.")
+
+
+def _normalize_page_ranges(raw_ranges: Any, max_pdf_page: int) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    if not isinstance(raw_ranges, list):
+        return normalized
+    for rng in raw_ranges:
+        if not isinstance(rng, dict):
+            continue
+        try:
+            start = int(rng.get("start_pdf_page") or 0)
+            end = int(rng.get("end_pdf_page") or start)
+        except (TypeError, ValueError):
+            continue
+        if start <= 0:
+            continue
+        if end < start:
+            start, end = end, start
+        if max_pdf_page > 0:
+            start = max(1, min(start, max_pdf_page))
+            end = max(start, min(end, max_pdf_page))
+        role = str(rng.get("role") or "content").strip().lower()
+        if role not in ("content", "glossary", "reference"):
+            role = "content"
+        normalized.append(
+            {
+                "start_pdf_page": start,
+                "end_pdf_page": end,
+                "role": role,
+            }
+        )
+    return normalized
+
+
+def _normalize_stage1_parts(
+    raw_parts: Any,
+    raw_md: str,
+    max_pdf_page: int,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen_codes: set[str] = set()
+    if not isinstance(raw_parts, list):
+        return out
+    for idx, item in enumerate(raw_parts, start=1):
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        part_code = str(item.get("part_code") or f"P{idx}").strip().upper()
+        if not title:
+            continue
+        if part_code in seen_codes:
+            part_code = f"{part_code}_{idx}"
+        seen_codes.add(part_code)
+
+        req = str(item.get("requirement") or "compulsory").strip().lower()
+        if req not in ("compulsory", "optional", "shared_meta"):
+            req = "compulsory"
+
+        page_ranges = _normalize_page_ranges(item.get("page_ranges"), max_pdf_page)
+        if not page_ranges:
+            continue
+
+        first_content = next((r for r in page_ranges if r["role"] == "content"), page_ranges[0])
+        preview = get_pdf_page_preview(raw_md, first_content["start_pdf_page"], max_chars=400)
+
+        out.append(
+            {
+                "part_code": part_code,
+                "title": title,
+                "paper_codes": [str(x).strip() for x in (item.get("paper_codes") or []) if str(x).strip()],
+                "requirement": req,
+                "option_group": str(item.get("option_group") or "").strip(),
+                "requires_part_codes": [
+                    str(x).strip().upper() for x in (item.get("requires_part_codes") or []) if str(x).strip()
+                ],
+                "page_ranges": page_ranges,
+                "preview_text": preview["text"],
+                "sort_order": idx,
+            }
+        )
+    return out
+
+
+def _detect_code_gaps(part_code: str, points: list[dict[str, Any]]) -> list[str]:
+    """Emit self-check warnings for likely skipped sub-codes within a single Part (e.g. 1.1, 1.3 -> missing 1.2)."""
+    by_prefix: dict[str, set[int]] = {}
+    for pt in points:
+        code = str(pt.get("code") or "").strip()
+        m = re.match(r"^(\d+(?:\.\d+)*)\.(\d+)$", code)
+        if not m:
+            continue
+        prefix, num = m.group(1), int(m.group(2))
+        by_prefix.setdefault(prefix, set()).add(num)
+
+    warnings: list[str] = []
+    for prefix in sorted(by_prefix.keys()):
+        nums = sorted(by_prefix[prefix])
+        if len(nums) < 2:
+            continue
+        missing: list[str] = []
+        for a, b in zip(nums, nums[1:]):
+            gap = b - a - 1
+            if 0 < gap <= 5:
+                for m_num in range(a + 1, b):
+                    missing.append(f"{prefix}.{m_num}")
+        if missing:
+            sample = ", ".join(missing[:8])
+            suffix = "…" if len(missing) > 8 else ""
+            warnings.append(f"Possible skipped code(s) in part {part_code}: {sample}{suffix}.")
+    return warnings
+
+
+async def analyze_syllabus_parts(
+    raw_md: str,
+    pdf_path: Path | None = None,
+    llm_profile: dict[str, Any] | str | None = None,
+    use_llm: bool = True,
+    on_progress: Callable[..., Any] | None = None,
+    llm_client: LLMClient | None = None,
+) -> dict[str, Any]:
+    """Stage 1 hybrid Part detection anchored strictly to raw pdf_page."""
+    _notify_progress(on_progress, "Extracting Stage 1 structural signals...", 0.1, "stage1_signals")
+    signals = build_stage1_signals(raw_md, pdf_path)
+    draft = infer_draft_parts_deterministic(raw_md, pdf_path)
+    warnings: list[str] = list(draft.get("warnings") or [])
+    max_pdf_page = int(signals.get("total_pdf_pages") or 0)
+
+    has_llm = bool(llm_client) or (isinstance(llm_profile, str) and bool(llm_profile.strip())) or (
+        isinstance(llm_profile, dict) and bool(llm_profile.get("id") or llm_profile.get("model"))
+    )
+    if not use_llm or not has_llm:
+        _notify_progress(on_progress, "Stage 1 deterministic draft ready.", 1.0, "stage1_done")
+        return {
+            "exam_board": draft.get("exam_board") or "",
+            "spec_code": draft.get("spec_code") or "",
+            "spec_version": draft.get("spec_version") or "",
+            "route_rules": dict(draft.get("route_rules") or {}),
+            "parts": list(draft.get("parts") or []),
+            "excluded_sections": list(draft.get("excluded_sections") or []),
+            "warnings": warnings,
+        }
+
+    # Build compact full-document digest (NOT capped at 18k raw chars!)
+    _notify_progress(on_progress, "Refining Part structure with LLM...", 0.45, "stage1_llm")
+    overview_snippets: list[dict[str, Any]] = []
+    for p in (signals.get("overview_pages") or [])[:4]:
+        prev = get_pdf_page_preview(raw_md, p, max_chars=900)
+        if prev["exists"]:
+            overview_snippets.append(prev)
+
+    digest = {
+        "total_pdf_pages": max_pdf_page,
+        "meta_hint": signals.get("meta_hint") or {},
+        "bookmarks_multilevel": (signals.get("bookmarks") or [])[:200],
+        "topic_reset_points": (signals.get("topic_resets") or [])[:80],
+        "glossary_pages": signals.get("glossary_pages") or [],
+        "excluded_page_hints": (signals.get("excluded_pages") or [])[:100],
+        "assessment_overview_snippets": overview_snippets,
+        "page_skeleton": [
+            {
+                "pdf_page": sk["pdf_page"],
+                "lines": sk["lines"][:5],
+                "paper_markers": sk["paper_markers"],
+                "role_hint": sk["role_hint"],
+            }
+            for sk in (signals.get("page_skeleton") or [])[:160]
+        ],
+        "deterministic_draft_parts": [
+            {k: v for k, v in p.items() if k != "preview_text"} for p in (draft.get("parts") or [])
+        ],
+    }
+
+    try:
+        data = await _call_llm_json(
+            llm_profile,
+            STAGE1_PARTS_SYSTEM_PROMPT,
+            "Stage 1 structural signals (raw pdf_page anchored):\n"
+            + json.dumps(digest, ensure_ascii=False, indent=2),
+            temperature=0.1,
+            label="Stage 1 Part Analysis",
+            llm_client=llm_client,
+        )
+        if isinstance(data, dict):
+            llm_parts = _normalize_stage1_parts(data.get("parts"), raw_md, max_pdf_page)
+            if llm_parts:
+                excluded = []
+                for ex in data.get("excluded_sections") or []:
+                    if not isinstance(ex, dict) or not ex.get("title"):
+                        continue
+                    try:
+                        sp = int(ex.get("start_pdf_page") or 1)
+                        ep = max(sp, int(ex.get("end_pdf_page") or sp))
+                    except (TypeError, ValueError):
+                        continue
+                    excluded.append(
+                        {
+                            "title": str(ex["title"]).strip(),
+                            "start_pdf_page": sp,
+                            "end_pdf_page": ep,
+                            "reason": str(ex.get("reason") or "").strip(),
+                        }
+                    )
+                route_rules = data.get("route_rules") if isinstance(data.get("route_rules"), dict) else draft.get("route_rules") or {}
+                _notify_progress(on_progress, "Stage 1 hybrid analysis complete.", 1.0, "stage1_done")
+                return {
+                    "exam_board": str(data.get("exam_board") or draft.get("exam_board") or "").strip(),
+                    "spec_code": str(data.get("spec_code") or draft.get("spec_code") or "").strip(),
+                    "spec_version": str(data.get("spec_version") or draft.get("spec_version") or "").strip(),
+                    "route_rules": dict(route_rules),
+                    "parts": llm_parts,
+                    "excluded_sections": excluded or list(draft.get("excluded_sections") or []),
+                    "warnings": warnings,
+                }
+            warnings.append("LLM returned no valid parts; fell back to deterministic Stage 1 draft.")
+        else:
+            warnings.append("LLM returned non-object Stage 1 payload; fell back to deterministic draft.")
+    except Exception as exc:
+        warnings.append(f"Stage 1 LLM analysis failed ({exc}); fell back to deterministic draft.")
+
+    _notify_progress(on_progress, "Stage 1 fallback draft ready.", 1.0, "stage1_done")
+    return {
+        "exam_board": draft.get("exam_board") or "",
+        "spec_code": draft.get("spec_code") or "",
+        "spec_version": draft.get("spec_version") or "",
+        "route_rules": dict(draft.get("route_rules") or {}),
+        "parts": list(draft.get("parts") or []),
+        "excluded_sections": list(draft.get("excluded_sections") or []),
+        "warnings": warnings,
+    }
+
+
+async def extract_part_points(
+    raw_md: str,
+    part: dict[str, Any],
+    llm_profile: dict[str, Any] | str | None = None,
+    on_progress: Callable[..., Any] | None = None,
+    llm_client: LLMClient | None = None,
+) -> dict[str, Any]:
+    """Stage 2 extraction & cleaning for ONE Part.
+
+    - Only `role="content"` ranges produce examinable points.
+    - `seen_codes` is strictly scoped to THIS single Part.
+    - `glossary` / `reference` ranges are cleaned into `appendix_markdown` (never into `points`).
+    """
+    part_id = str(part.get("id") or "").strip()
+    part_code = str(part.get("part_code") or "").strip()
+    part_title = str(part.get("title") or part_code or "Part").strip()
+    page_ranges = list(part.get("page_ranges") or [])
+
+    content_ranges = [r for r in page_ranges if isinstance(r, dict) and str(r.get("role") or "content") == "content"]
+    appendix_ranges = [
+        r for r in page_ranges if isinstance(r, dict) and str(r.get("role") or "") in ("glossary", "reference")
+    ]
+
+    warnings: list[str] = []
+    part_points: list[dict[str, Any]] = []
+    seen_codes: set[str] = set()  # STRICTLY scoped to this single Part!
+    cleaned_md_parts: list[str] = []
+    appendix_md_parts: list[str] = []
+
+    # ---- Content extraction ----
+    if content_ranges:
+        sliced_md, sliced_pages = slice_pdf_page_ranges(raw_md, content_ranges)
+        if not sliced_md.strip():
+            warnings.append(f"Part {part_code}: content page ranges yielded empty Markdown.")
+        else:
+            repaired_md, prep_diags = preprocess_part_markdown(sliced_md)
+            warnings.extend(prep_diags)
+            sanitized_md, san_diags = sanitize_text_and_latex(repaired_md)
+            warnings.extend(san_diags)
+
+            chunks = chunk_part_by_topic(sanitized_md, max_chars=24000)
+            total_chunks = max(1, len(chunks))
+
+            for idx, chunk in enumerate(chunks, start=1):
+                _notify_progress(
+                    on_progress,
+                    f"Extracting {part_code} chunk {idx}/{total_chunks}...",
+                    0.05 + 0.80 * (idx - 1) / total_chunks,
+                    "stage2_extract",
+                )
+                cur_topic_code = str(chunk.get("current_topic_code") or "")
+                cur_topic_title = str(chunk.get("current_topic_title") or "")
+                chunk_pages = [int(p) for p in (chunk.get("pdf_pages") or [])]
+
+                user_prompt = (
+                    f"Part: [{part_code}] {part_title}\n"
+                    f"Chunk: {idx}/{total_chunks}\n"
+                    f"current_topic_code: {cur_topic_code or '(none)'}\n"
+                    f"current_topic_title: {cur_topic_title or '(none)'}\n"
+                    f"pdf_pages: {chunk_pages}\n\n"
+                    f"{chunk['text']}"
+                )
+                data = await _call_llm_json(
+                    llm_profile,
+                    STAGE2_PART_EXTRACT_SYSTEM_PROMPT,
+                    user_prompt,
+                    temperature=0.1,
+                    label=f"Extract Part {part_code} ({idx}/{total_chunks})",
+                    llm_client=llm_client,
+                )
+                if not isinstance(data, dict):
+                    warnings.append(f"Part {part_code} chunk {idx}: LLM returned non-object response.")
+                    continue
+
+                cleaned_chunk = str(data.get("cleaned_markdown") or "").strip()
+                if cleaned_chunk:
+                    cleaned_chunk, c_warns = sanitize_text_and_latex(cleaned_chunk)
+                    cleaned_md_parts.append(cleaned_chunk)
+                    warnings.extend(c_warns)
+
+                for raw_pt in data.get("points") or []:
+                    if not isinstance(raw_pt, dict):
+                        continue
+                    code = str(raw_pt.get("code") or "").strip()
+                    title = str(raw_pt.get("title") or "").strip()
+                    if not code or not title:
+                        continue
+                    if code in seen_codes:
+                        warnings.append(f"Deduplicated duplicate code '{code}' within part {part_code}.")
+                        continue
+                    seen_codes.add(code)
+
+                    title_clean, t_w = sanitize_text_and_latex(title)
+                    desc_clean, d_w = sanitize_text_and_latex(str(raw_pt.get("description") or "").strip())
+                    guid_clean, g_w = sanitize_text_and_latex(str(raw_pt.get("guidance") or "").strip())
+                    warnings.extend(t_w)
+                    warnings.extend(d_w)
+                    warnings.extend(g_w)
+
+                    pt_pages: list[int] = []
+                    for pv in raw_pt.get("pdf_pages") or []:
+                        try:
+                            pi = int(pv)
+                            if pi > 0 and pi not in pt_pages:
+                                pt_pages.append(pi)
+                        except (TypeError, ValueError):
+                            continue
+                    if not pt_pages:
+                        pt_pages = list(chunk_pages or sliced_pages[:1])
+                    pt_pages.sort()
+
+                    topic_code = str(raw_pt.get("topic_code") or cur_topic_code or "").strip()
+                    topic_title = str(raw_pt.get("topic_title") or cur_topic_title or "").strip()
+                    parent_code = str(raw_pt.get("parent_code") or "").strip()
+                    if not parent_code and "." in code:
+                        parent_code = code.rsplit(".", 1)[0]
+
+                    part_points.append(
+                        {
+                            "topic_code": topic_code,
+                            "topic_title": topic_title,
+                            "code": code,
+                            "parent_code": parent_code,
+                            "title": title_clean,
+                            "description": desc_clean,
+                            "guidance": guid_clean,
+                            "pdf_pages": pt_pages,
+                        }
+                    )
+
+            if not part_points:
+                warnings.append(f"Part {part_code}: content extraction returned 0 examinable points.")
+            else:
+                warnings.extend(_detect_code_gaps(part_code, part_points))
+
+    # ---- Glossary / Reference cleaning (never enters points!) ----
+    if appendix_ranges:
+        _notify_progress(on_progress, f"Cleaning glossary/reference for {part_code}...", 0.90, "stage2_appendix")
+        for rng in appendix_ranges:
+            role_label = str(rng.get("role") or "glossary").capitalize()
+            app_md, _app_pages = slice_pdf_page_ranges(raw_md, [rng])
+            if not app_md.strip():
+                continue
+            san_app, app_san_warns = sanitize_text_and_latex(app_md)
+            warnings.extend(app_san_warns)
+            cleaned_app = san_app
+            try:
+                app_data = await _call_llm_json(
+                    llm_profile,
+                    STAGE2_APPENDIX_CLEAN_SYSTEM_PROMPT,
+                    f"Part: [{part_code}] {part_title} ({role_label})\n\n{san_app[:30000]}",
+                    temperature=0.1,
+                    label=f"Clean {role_label} ({part_code})",
+                    llm_client=llm_client,
+                )
+                if isinstance(app_data, dict) and str(app_data.get("cleaned_markdown") or "").strip():
+                    cleaned_app, c_app_w = sanitize_text_and_latex(str(app_data["cleaned_markdown"]).strip())
+                    warnings.extend(c_app_w)
+            except Exception as exc:
+                warnings.append(f"Part {part_code} {role_label} LLM clean failed ({exc}); kept sanitized raw text.")
+            if cleaned_app.strip():
+                appendix_md_parts.append(f"### {role_label}\n\n{cleaned_app.strip()}")
+
+    # Deduplicate warning messages while preserving order
+    dedup_warnings: list[str] = []
+    seen_w: set[str] = set()
+    for w in warnings:
+        if w and w not in seen_w:
+            seen_w.add(w)
+            dedup_warnings.append(w)
+
+    _notify_progress(on_progress, f"Finished part {part_code} ({len(part_points)} points).", 1.0, "stage2_done")
+    return {
+        "part_id": part_id,
+        "part_code": part_code,
+        "points": part_points,
+        "cleaned_markdown": "\n\n".join(cleaned_md_parts).strip(),
+        "appendix_markdown": "\n\n".join(appendix_md_parts).strip(),
+        "warnings": dedup_warnings,
+    }
+
+
+def render_syllabus_v2_markdown(
+    syllabus: dict[str, Any],
+    parts: list[dict[str, Any]],
+    points: list[dict[str, Any]],
+    part_markdowns: dict[str, dict[str, str]] | None = None,
+) -> str:
+    """Render readable v2 Syllabus_Points.md organized by Part, Topic, and attached glossary/reference."""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    title = str(syllabus.get("title") or syllabus.get("syllabus_title") or "Syllabus").strip()
+    subject = str(syllabus.get("subject") or "").strip()
+    exam_board = str(syllabus.get("exam_board") or "").strip()
+    spec_code = str(syllabus.get("spec_code") or "").strip()
+    spec_version = str(syllabus.get("spec_version") or "").strip()
+
+    ordered_parts = sorted(parts or [], key=lambda p: (int(p.get("sort_order") or 0), str(p.get("part_code") or "")))
+    points_by_part: dict[str, list[dict[str, Any]]] = {}
+    for pt in points or []:
+        pid = str(pt.get("part_id") or "")
+        pcode = str(pt.get("part_code") or "")
+        key = pid or pcode
+        points_by_part.setdefault(key, []).append(pt)
+        if pid and pcode and pcode != key:
+            points_by_part.setdefault(pcode, []).append(pt)
+
+    lines = [
+        "---",
+        f'title: "{title}"',
+        f'subject: "{subject}"',
+        f'exam_board: "{exam_board}"',
+        f'spec_code: "{spec_code}"',
+        f'spec_version: "{spec_version}"',
+        "schema_version: 2",
+        f"part_count: {len(ordered_parts)}",
+        f"point_count: {len(points or [])}",
+        f'updated_at: "{now}"',
+        "---",
+        "",
+        f"# {title}",
+        "",
+    ]
+
+    md_lookup = part_markdowns or {}
+    for part in ordered_parts:
+        pid = str(part.get("id") or "")
+        pcode = str(part.get("part_code") or "").strip()
+        ptitle = str(part.get("title") or pcode).strip()
+        req = str(part.get("requirement") or "compulsory")
+        papers = ", ".join(str(x) for x in (part.get("paper_codes") or []))
+        rng_labels = [
+            f"p.{r.get('start_pdf_page')}–{r.get('end_pdf_page')} ({r.get('role', 'content')})"
+            for r in (part.get("page_ranges") or [])
+            if isinstance(r, dict)
+        ]
+
+        heading = f"## [{pcode}] {ptitle}" if pcode else f"## {ptitle}"
+        lines.append(heading)
+        meta_bits = [f"Requirement: `{req}`"]
+        if papers:
+            meta_bits.append(f"Papers: {papers}")
+        if rng_labels:
+            meta_bits.append("PDF Pages: " + ", ".join(rng_labels))
+        lines.append("")
+        lines.append("> " + " | ".join(meta_bits))
+        lines.append("")
+
+        pm = md_lookup.get(pid) or md_lookup.get(pcode) or {}
+        cleaned_md = str(pm.get("cleaned_markdown") or "").strip()
+        appendix_md = str(pm.get("appendix_markdown") or "").strip()
+
+        if cleaned_md:
+            lines.append(cleaned_md)
+            lines.append("")
+        else:
+            pts = points_by_part.get(pid) if pid in points_by_part else points_by_part.get(pcode, [])
+            cur_topic_key = None
+            for pt in pts:
+                tcode = str(pt.get("topic_code") or "").strip()
+                ttitle = str(pt.get("topic_title") or "").strip()
+                tkey = (tcode, ttitle)
+                if (tcode or ttitle) and tkey != cur_topic_key:
+                    cur_topic_key = tkey
+                    t_label = f"Topic {tcode}: {ttitle}".strip(": ") if tcode else ttitle
+                    lines.append(f"### {t_label}")
+                    lines.append("")
+                code = str(pt.get("code") or "").strip()
+                pt_title = str(pt.get("title") or "").strip()
+                pages_str = ", ".join(str(x) for x in (pt.get("pdf_pages") or []))
+                page_suffix = f" *(PDF p.{pages_str})*" if pages_str else ""
+                lines.append(f"#### [{code}] {pt_title}{page_suffix}")
+                if pt.get("description"):
+                    lines.append("")
+                    lines.append(str(pt["description"]).strip())
+                if pt.get("guidance"):
+                    lines.append("")
+                    lines.append(f"**Guidance:** {str(pt['guidance']).strip()}")
+                lines.append("")
+
+        if appendix_md:
+            lines.append(appendix_md)
+            lines.append("")
+
+    return "\n".join(lines).strip() + "\n"
