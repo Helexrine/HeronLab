@@ -1209,6 +1209,12 @@ tbody tr:hover {
   border-color: var(--color-success);
 }
 
+.status-inline--error {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+  border-color: var(--color-danger-text);
+}
+
 .mono-box {
   font-family: var(--font-mono);
   font-size: 12px;

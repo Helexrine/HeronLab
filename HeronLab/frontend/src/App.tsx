@@ -162,6 +162,10 @@ const AppContent: React.FC<{
   const [directoryReg, setDirectoryReg] = useState<DirectorySidebarRegistration | null>(null);
   const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspaceRef | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [pendingWorkspaceJump, setPendingWorkspaceJump] = useState<{
+    tabId: string;
+    workspaceId: string;
+  } | null>(null);
   const [workspaceSize, setWorkspaceSize] = useState<WorkspaceSize>("wide");
   const workspaceRef = useRef<HTMLElement | null>(null);
 
@@ -241,6 +245,17 @@ const AppContent: React.FC<{
       setActiveWorkspace(null);
     }
   }, [current.id, current.usesDirectorySidebar, current.usesAgentDock]);
+
+  const handleNavigateTab = useCallback((tabId: string, workspaceId?: string) => {
+    if (workspaceId) {
+      setPendingWorkspaceJump({ tabId, workspaceId });
+    }
+    setActiveTab(tabId);
+  }, []);
+
+  const handleConsumeInitialWorkspace = useCallback(() => {
+    setPendingWorkspaceJump(null);
+  }, []);
 
   const ActiveComponent = current.component;
   const isLeftNav = settings.navLayout === "left";
@@ -330,10 +345,16 @@ const AppContent: React.FC<{
           <ActiveComponent
             settings={settings}
             onUpdateSettings={onUpdateSettings}
-            onNavigateTab={setActiveTab}
+            onNavigateTab={handleNavigateTab}
             registerDirectory={setDirectoryReg}
             onActiveWorkspaceChange={setActiveWorkspace}
             reloadToken={reloadToken}
+            initialWorkspaceId={
+              pendingWorkspaceJump && pendingWorkspaceJump.tabId === current.id
+                ? pendingWorkspaceJump.workspaceId
+                : undefined
+            }
+            onConsumeInitialWorkspace={handleConsumeInitialWorkspace}
           />
         </main>
 

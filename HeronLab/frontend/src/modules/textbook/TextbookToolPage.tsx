@@ -9,7 +9,7 @@ import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
-import { TextbookSettingsPanel } from "./TextbookSettingsPanel";
+import { TextbookSettingsModal } from "./TextbookSettingsPanel";
 
 const TEXTBOOK_DEFAULT_ROWS: SnapRow[] = [
   { type: "split", left: "stepA", right: "stepB" },
@@ -25,6 +25,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   registerDirectory,
   onActiveWorkspaceChange,
   reloadToken,
+  initialWorkspaceId,
+  onConsumeInitialWorkspace,
 }) => {
   const { t, lang } = useI18n();
   const [showSettings, setShowSettings] = useState(false);
@@ -128,6 +130,14 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   useEffect(() => {
     void loadList();
   }, [loadList, reloadToken]);
+
+  useEffect(() => {
+    if (!initialWorkspaceId) return;
+    if (workspaces.some((w: any) => w.id === initialWorkspaceId)) {
+      setActiveId(initialWorkspaceId);
+      onConsumeInitialWorkspace?.();
+    }
+  }, [initialWorkspaceId, workspaces, onConsumeInitialWorkspace]);
 
   useEffect(() => {
     if (activeId) loadDetail(activeId);
@@ -912,7 +922,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         />
       )}
 
-      <TextbookSettingsPanel
+      <TextbookSettingsModal
         open={showSettings}
         onClose={() => setShowSettings(false)}
         onUpdated={() => loadList(true)}
