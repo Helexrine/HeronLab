@@ -16,7 +16,7 @@
 ### 核心基础设施（`backend/core/`）
 | 模块 | 职责 |
 | --- | --- |
-| `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,past_papers,video_notes,external}`、`presets/`、`syllabi/`、`folders/` 骨架；禁止磁盘根目录。 |
+| `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,syllabus,past_papers,video_notes,external}`、`presets/`、`folders/` 骨架；禁止磁盘根目录。 |
 | `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`），含 14 张表：`global_settings`, `llm_profiles`, `ocr_profiles`, `syllabi`, `tool_settings`, `workspaces`, `syllabus_points`, `knowledge_points`, `syllabus_kp_links`, `question_items`（预留）, `vault_documents`, `folders`, `chat_sessions`, `chat_messages`（含 `usage_json`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
 | `module_registry.py` | `ModuleManifest` 内置模块注册表（`textbook`、`syllabus`、`sessions`、`modules`），统一声明 `role`、`api_prefix`、能力标志、工作区列表、目录只读/读写解析器（`create=False/True`）与归档根目录（详见 `decisions/ADR-005`）。 |
 | `agent_harness.py` & `agent_tools.py` | 工作区级多轮流式 SSE Agent（`MAX_AGENT_STEPS=12`）：将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加 `PRESET_GOALS`（工作区级优先），含命令审批 Future 机制（`APPROVAL_TIMEOUT_SECONDS=180`），且出站历史消息剥离 CoT/Reasoning；每步模型 usage 经 SSE `usage` 事件推送并随助手消息持久化。 |

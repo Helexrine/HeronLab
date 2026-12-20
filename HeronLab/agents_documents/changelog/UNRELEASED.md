@@ -10,6 +10,7 @@
 - 教材页顶部新增红色“删除”按钮与二次确认，删除即将工作区目录归档到 `workspaces/textbook/ARCHIVED/<名称>_<时间戳>` 并从列表移除（保留绑定考纲与 Agent 会话）。
 
 ### Changed
+- 统一考纲库磁盘目录至 `workspaces/syllabus/`（归档于 `workspaces/syllabus/ARCHIVED/`），并在应用启动与数据目录迁移时自动幂等迁移历史 `syllabi/` 目录（含 `ARCHIVED/` 合并与 `source_file` / 绑定教材 `state.json` 路径重写）。
 - 扩展前端 `moduleRegistry.ts`（`role`、`usesDirectorySidebar`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）与 `appSettings.ts`（`hiddenModules`），消除 `App.tsx` 中全部 4 处 `"sessions"` 硬编码，改为由模块契约声明驱动壳层布局与显隐。
 - 考纲删除改为归档到 `syllabi/ARCHIVED/<名称>_<时间戳>`（不再物理删除），随后解绑已绑定教材并删除 DB 记录；确认框同步说明归档语义。
 - 考纲显式新建接口（`POST /syllabi`）与改名（`PUT /syllabi/{id}`）增加标题唯一性校验（trim + case-insensitive，冲突返回 409）；改名时同步重命名考纲目录、更新 `source_file`，并自动刷新绑定教材的 `state.json` / `parsed/syllabus.json` 中的路径与标题。

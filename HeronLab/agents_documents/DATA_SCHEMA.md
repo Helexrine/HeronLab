@@ -13,19 +13,21 @@
 │   │   └── ARCHIVED/            # 已归档教材：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
 │   │       └── <archive>/
 │   │           └── .heron_archive.json
+│   ├── syllabus/
+│   │   ├── <安全标题>[_<id后6位>]/ # 考纲目录（创建即写 syllabus.json 归属标记）
+│   │   └── ARCHIVED/            # 已归档考纲：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
+│   │       └── <archive>/
+│   │           └── .heron_archive.json
 │   ├── past_papers/             # 预留（未开发）
 │   ├── video_notes/             # 预留（未开发）
 │   └── external/                # 预留（未开发）
-├── syllabi/                     # 【历史现状】独立于 workspaces/；M1-3 评估迁入 workspaces/syllabus/
-│   ├── <安全标题>[_<id后6位>]/   # 考纲目录（创建即写 syllabus.json 归属标记）
-│   └── ARCHIVED/                # 已归档考纲：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
-│       └── <archive>/
-│           └── .heron_archive.json
 ├── presets/
 │   └── textbook/                # 模块级预设文件
 └── folders/
     └── <folder_id>/Agents.md    # 虚拟文件夹级 Agent 提示词
 ```
+
+> **历史迁移兼容**：旧版 `<HERON_DATA_ROOT>/syllabi/` 会在启动（`main.py::create_app`）与存储目录迁移（`storage_migrator.py`）时通过 `migrate_legacy_syllabi_dir()` 自动幂等迁入 `workspaces/syllabus/`，并同步重写 `syllabi.source_file` 与已绑定教材的 `state.json`。
 
 > **归档侧车文件 `.heron_archive.json` 标准字段**：`module_type`、`original_id`、`title`、`slug`、`subject`、`archived_at`（以及模块附加字段如 `source_file`、`status`、`point_count`）。旧归档无此文件时由 `archive.py::read_archive_metadata` 降级推断。
 

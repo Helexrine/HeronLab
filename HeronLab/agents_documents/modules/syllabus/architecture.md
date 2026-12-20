@@ -9,14 +9,14 @@
 
 ## 2. 考纲存储目录与产物
 
-目录路径：`heron_data/syllabi/<安全标题>/`（标题冲突时为 `<安全标题>_<syllabus_id 末6位>`；兼容旧版按 `syllabus_id` 命名的目录，归属以目录内 `syllabus.json` 的 `syllabus_id` 为准）
+目录路径：`heron_data/workspaces/syllabus/<安全标题>/`（标题冲突时为 `<安全标题>_<syllabus_id 末6位>`；兼容旧版 `syllabi/` 目录会在启动时自动幂等迁入并重写 `source_file`；目录创建即写入初始 `syllabus.json` 归属标记，归属优先以 `syllabus.json` 的 `syllabus_id` 为准）
 - `ocr/`：OCR 引擎原始产物
 - `raw.md`：数字化原始全文；若缺失或为空，`syllabus_library.recover_raw_md_from_ocr()` 会自动从 `ocr/` 重建
 - `toc.json` & `toc_raw.md`：切分后的考纲章节目录结构与原始目录 Markdown
 - `syllabus.json`：结构化考点列表（`code`, `title`, `description`, `parent_code` 等）
 - `Syllabus_Points.md`：面向阅读与 Agent 检视的考点汇总 Markdown
 
-删除的考纲目录归档到 `heron_data/syllabi/ARCHIVED/<原目录名>_<YYYYMMDD-HHMMSS>`（冲突时追加 `-2`、`-3`…）；目录不存在时不创建归档目录。
+删除的考纲目录归档到 `heron_data/workspaces/syllabus/ARCHIVED/<原目录名>_<YYYYMMDD-HHMMSS>`（冲突时追加 `-2`、`-3`…）；目录不存在时不创建归档目录。
 
 ## 3. 核心三步流水线与结果视图
 
