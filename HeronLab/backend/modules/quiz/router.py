@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 
 from backend.core.db import get_db
 
+from .cards import cards_router
+from .drafts import drafts_router, ingest_router
 from .repository import (
     archive_deck,
     count_deck_items,
@@ -18,6 +20,9 @@ from .repository import (
 from .storage import resolve_deck_dir
 
 router = APIRouter(prefix="/api/modules/quiz", tags=["quiz"])
+router.include_router(cards_router)
+router.include_router(drafts_router)
+router.include_router(ingest_router)
 
 
 class CreateDeckPayload(BaseModel):

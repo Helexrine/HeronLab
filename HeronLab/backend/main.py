@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.core.db import get_db
 from backend.core.mineru_manager import mineru_manager
 from backend.core.module_registry import list_public_modules
+from backend.modules.quiz.mcp_router import router as quiz_mcp_router
 from backend.modules.quiz.router import router as quiz_router
 from backend.modules.syllabus.library import migrate_legacy_syllabi_dir
 from backend.modules.syllabus.router import (
@@ -60,6 +61,7 @@ def create_app() -> FastAPI:
     app.include_router(syllabus_router)
     app.include_router(legacy_syllabus_router)
     app.include_router(quiz_router)
+    app.include_router(quiz_mcp_router)
     app.include_router(module_manager_router)
 
     @app.get("/api/health")
