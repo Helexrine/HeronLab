@@ -11,7 +11,7 @@ import type {
 import { SettingsModal } from "./components/SettingsModal";
 import { TopbarTaskPill } from "./components/TaskProgressCenter";
 import { I18nProvider, useI18n } from "./i18n";
-import { HERON_TABS, HeronTabIcon } from "./moduleRegistry";
+import { getVisibleTabs, HERON_TABS, HeronTabIcon } from "./moduleRegistry";
 import {
   applyFontsToRoot,
   applyThemeToRoot,
@@ -37,6 +37,16 @@ const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
         <path d="M4 4h16v12H8l-4 4V4z" />
         <path d="M8 9h8M8 12h5" />
+      </svg>
+    );
+  }
+  if (icon === "modules") {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+        <rect x="4" y="4" width="6" height="6" />
+        <rect x="14" y="4" width="6" height="6" />
+        <rect x="4" y="14" width="6" height="6" />
+        <rect x="14" y="14" width="6" height="6" />
       </svg>
     );
   }
@@ -92,13 +102,59 @@ const AppContent: React.FC<{
     for (const rest of byId.values()) list.push(rest);
     return list;
   }, [tabOrder]);
-  const handleReorderTabs = useCallback((nextIds: string[]) => {
-    setTabOrder(nextIds);
-    try {
-      window.localStorage.setItem("heron.moduleTabOrder", JSON.stringify(nextIds));
-    } catch {
-      // ignore storage errors
+  const visibleOrderedTabs = React.useMemo(
+    () => getVisibleTabs(orderedTabs, settings.hiddenModules),
+    [orderedTabs, settings.hiddenModules]
+  );
+  const current =
+    visibleOrderedTabs.find((tab) => tab.id === activeTab) ||
+    visibleOrderedTabs[0] ||
+    orderedTabs[0];
+  useEffect(() => {
+    if (
+      visibleOrderedTabs.length > 0 &&
+      !visibleOrderedTabs.some((t) => t.id === activeTab)
+    ) {
+      setActiveTab(visibleOrderedTabs[0].id);
     }
+  }, [visibleOrderedTabs, activeTab]);
+  const handleReorderTabs = useCallback((nextIds: string[]) => {
+    setTabOrder((prev) => {
+      const nextSet = new Set(nextIds);
+      const seenPrev = new Set<string>();
+      const used = new Set<string>();
+      const queue = [...nextIds];
+      const merged: string[] = [];
+      for (const id of prev) {
+        if (seenPrev.has(id)) continue;
+        seenPrev.add(id);
+        if (nextSet.has(id)) {
+          while (queue.length > 0) {
+            const replacement = queue.shift()!;
+            if (!used.has(replacement)) {
+              merged.push(replacement);
+              used.add(replacement);
+              break;
+            }
+          }
+        } else if (!used.has(id)) {
+          merged.push(id);
+          used.add(id);
+        }
+      }
+      for (const id of queue) {
+        if (!used.has(id)) {
+          merged.push(id);
+          used.add(id);
+        }
+      }
+      try {
+        window.localStorage.setItem("heron.moduleTabOrder", JSON.stringify(merged));
+      } catch {
+        // ignore storage errors
+      }
+      return merged;
+    });
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reasoningTraces, setReasoningTraces] = useState<ReasoningTrace[]>([]);
@@ -136,7 +192,7 @@ const AppContent: React.FC<{
   const workspaceClasses = [
     "container",
     "container--workspace",
-    activeTab === "sessions" ? "container--sessions" : "",
+    current.workspaceContainerClass || "",
     workspaceSize !== "wide" ? "workspace--narrow" : "",
     workspaceSize === "compact" || workspaceSize === "tiny" ? "workspace--compact" : "",
     workspaceSize === "tiny" ? "workspace--tiny" : "",
@@ -178,13 +234,14 @@ const AppContent: React.FC<{
   }, [fetchReasoning, settings.agentDockOpen, hasActiveThinking]);
 
   useEffect(() => {
-    if (activeTab === "sessions") {
+    if (!current.usesDirectorySidebar) {
       setDirectoryReg(null);
+    }
+    if (!current.usesAgentDock) {
       setActiveWorkspace(null);
     }
-  }, [activeTab]);
+  }, [current.id, current.usesDirectorySidebar, current.usesAgentDock]);
 
-  const current = orderedTabs.find((tab) => tab.id === activeTab) || orderedTabs[0];
   const ActiveComponent = current.component;
   const isLeftNav = settings.navLayout === "left";
 
@@ -226,7 +283,7 @@ const AppContent: React.FC<{
 
       {!isLeftNav && (
         <TopModuleBar
-          tabs={orderedTabs}
+          tabs={visibleOrderedTabs}
           activeTab={activeTab}
           expandedAll={settings.topBarExpandedAll}
           onToggleExpandedAll={() =>
@@ -242,7 +299,7 @@ const AppContent: React.FC<{
       <div className={`app-body ${isLeftNav ? "app-body--left-nav" : "app-body--top-nav"}`}>
         {isLeftNav && (
           <LeftModuleRail
-            tabs={orderedTabs}
+            tabs={visibleOrderedTabs}
             activeTab={activeTab}
             pinned={settings.leftNavPinned}
             onSelectTab={setActiveTab}
@@ -255,7 +312,7 @@ const AppContent: React.FC<{
           />
         )}
 
-        {activeTab !== "sessions" && (
+        {current.usesDirectorySidebar && (
           <DirectorySidebar
             config={directoryReg}
             collapsed={settings.directorySidebarCollapsed}
@@ -280,7 +337,7 @@ const AppContent: React.FC<{
           />
         </main>
 
-        {activeTab !== "sessions" && (
+        {current.usesAgentDock && (
           <AgentDockPanel
             open={settings.agentDockOpen}
             width={settings.agentDockWidth}

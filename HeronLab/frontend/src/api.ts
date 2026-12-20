@@ -302,6 +302,123 @@ export interface JobRecord {
   error?: string;
 }
 
+export type ModuleRole = "framework" | "source" | "target" | "tool";
+
+export interface ManagedModuleSummary {
+  id: string;
+  name: string;
+  description: string;
+  role: ModuleRole;
+  api_prefix: string;
+  status: string;
+  supports_workspaces: boolean;
+  supports_agent_dock: boolean;
+  supports_directory_sidebar: boolean;
+  has_module_settings: boolean;
+  togglable: boolean;
+  active_count: number;
+  archived_count: number;
+}
+
+export interface ModuleActiveItem {
+  id: string;
+  title: string;
+  slug: string;
+  subject: string;
+  status: string;
+  updated_at: string;
+  session_count: number;
+}
+
+export interface ModuleArchivedItem {
+  archive_name: string;
+  module_type: string;
+  original_id: string;
+  title: string;
+  slug: string;
+  subject: string;
+  archived_at: string;
+  has_meta_file: boolean;
+  session_count: number;
+}
+
+export interface ModuleItemsResponse {
+  module_id: string;
+  active: ModuleActiveItem[];
+  archived: ModuleArchivedItem[];
+}
+
+export type RestoreConflictReason =
+  | "slug_exists"
+  | "title_exists"
+  | "id_exists"
+  | "dir_exists";
+
+export interface RestoreConflictItem {
+  id: string;
+  title: string;
+  slug: string;
+}
+
+export interface ArchiveRestoreCheckResult {
+  archive_name: string;
+  can_restore_directly: boolean;
+  has_conflict: boolean;
+  conflict_reason: RestoreConflictReason | null;
+  conflicting_active_item: RestoreConflictItem | null;
+  suggested_title: string;
+  suggested_slug: string;
+  will_preserve_id: boolean;
+  linked_session_count: number;
+}
+
+export type ArchiveRestoreStrategy =
+  | "direct"
+  | "rename"
+  | "auto_suffix"
+  | "archive_and_overwrite";
+
+export interface ArchiveRestoreRequest {
+  strategy: ArchiveRestoreStrategy;
+  new_title?: string | null;
+  new_slug?: string | null;
+}
+
+export interface ArchiveRestoreResult {
+  ok: boolean;
+  module_id: string;
+  restored_item: {
+    id: string;
+    title: string;
+    slug: string;
+    subject: string;
+    status: string;
+  };
+  preserved_original_id: boolean;
+  displaced_archive_name: string | null;
+}
+
+export interface ArchiveLinkedSession {
+  id: string;
+  title: string;
+  archived: boolean;
+  message_count: number;
+  updated_at: string;
+}
+
+export interface ArchiveSessionsPreview {
+  archive_name: string;
+  module_id: string;
+  original_id: string;
+  sessions: ArchiveLinkedSession[];
+}
+
+export interface ArchivePurgeResult {
+  ok: boolean;
+  archive_name: string;
+  deleted_sessions_count: number;
+}
+
 import { hostBridge } from "./api/hostBridge";
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -386,6 +503,55 @@ export const api = {
     req<OCRServiceStatus>(`/api/global/ocr-profiles/${id}/start`, { method: "POST" }),
   ocrServiceStop: (id: string) =>
     req<OCRServiceStatus>(`/api/global/ocr-profiles/${id}/stop`, { method: "POST" }),
+
+  // Modules Manager
+  listManagedModules: () =>
+    req<ManagedModuleSummary[]>("/api/modules-manager/modules"),
+  listModuleItems: (moduleId: string) =>
+    req<ModuleItemsResponse>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/items`
+    ),
+  checkArchiveRestore: (
+    moduleId: string,
+    archiveName: string,
+    body?: ArchiveRestoreRequest
+  ) =>
+    req<ArchiveRestoreCheckResult>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/archives/${encodeURIComponent(archiveName)}/check-restore`,
+      body
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        : { method: "POST" }
+    ),
+  restoreArchive: (
+    moduleId: string,
+    archiveName: string,
+    body: ArchiveRestoreRequest
+  ) =>
+    req<ArchiveRestoreResult>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/archives/${encodeURIComponent(archiveName)}/restore`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    ),
+  previewArchiveSessions: (moduleId: string, archiveName: string) =>
+    req<ArchiveSessionsPreview>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/archives/${encodeURIComponent(archiveName)}/sessions`
+    ),
+  purgeArchive: (
+    moduleId: string,
+    archiveName: string,
+    deleteSessions = false
+  ) =>
+    req<ArchivePurgeResult>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/archives/${encodeURIComponent(archiveName)}?delete_sessions=${deleteSessions ? "true" : "false"}`,
+      { method: "DELETE" }
+    ),
 
   // Jobs
   listJobs: (workspaceId?: string) =>
