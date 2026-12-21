@@ -617,8 +617,14 @@ export interface JobRecord {
   kind: string;
   workspace_id: string;
   title: string;
-  status: "queued" | "running" | "done" | "failed";
+  status: "queued" | "running" | "cancelling" | "cancelled" | "done" | "failed";
   progress: number;
+  indeterminate?: boolean;
+  progress_current?: number | null;
+  progress_total?: number | null;
+  progress_unit?: string;
+  cancellable?: boolean;
+  supports_rollback?: boolean;
   message: string;
   stage?: string;
   started_at?: string;
@@ -1142,6 +1148,7 @@ export const api = {
     }),
   importJetPunkLocal: (body: {
     file_path?: string;
+    svg_path?: string;
     html_content?: string;
     filename?: string;
     source_url?: string;
@@ -1344,6 +1351,12 @@ export const api = {
     req<JobRecord[]>(
       workspaceId ? `/api/jobs?workspace_id=${encodeURIComponent(workspaceId)}` : "/api/jobs"
     ),
+  cancelJob: (jobId: string, rollback = false) =>
+    req<JobRecord>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rollback }),
+    }),
 
   // Textbook Module Settings & Presets
   getTextbookSettings: () => req<TextbookToolSettings>("/api/modules/textbook/settings"),

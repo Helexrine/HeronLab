@@ -346,7 +346,6 @@ async def clean_and_extract_syllabus(
     report: Callable[..., None] | None = None,
 ) -> tuple[str, list[dict[str, Any]], str]:
     """Clean sliced syllabus exam-content sections and extract structured points + human-readable Markdown."""
-    notify = report or (lambda _m, progress=None, stage=None: None)
     client = llm_client or LLMClient()
 
     # Collect sliced exam-content section files first; fall back to raw.md if not yet sliced
@@ -389,10 +388,15 @@ async def clean_and_extract_syllabus(
     total = len(chunks)
 
     for idx, (label, chunk_text) in enumerate(chunks, start=1):
-        notify(
+        _notify_progress(
+            report,
             f"Cleaning & extracting section {idx}/{total}: {label}...",
-            0.10 + 0.80 * (idx - 1) / max(total, 1),
+            None,
             "parsing_syllabus",
+            indeterminate=False,
+            current=idx - 1,
+            total=total,
+            unit="sections",
         )
         data = await client.chat_json(
             profile_id=profile_id,
@@ -406,6 +410,16 @@ async def clean_and_extract_syllabus(
             label=f"Extract Syllabus ({idx}/{total})",
             module_type="syllabus",
             workspace_id=sdir.name,
+        )
+        _notify_progress(
+            report,
+            f"Extracted section {idx}/{total}: {label}.",
+            None,
+            "parsing_syllabus",
+            indeterminate=False,
+            current=idx,
+            total=total,
+            unit="sections",
         )
         if not isinstance(data, dict):
             continue
@@ -640,16 +654,32 @@ def _notify_progress(
     message: str,
     progress: float | None = None,
     stage: str | None = None,
+    *,
+    indeterminate: bool | None = None,
+    current: int | None = None,
+    total: int | None = None,
+    unit: str | None = None,
 ) -> None:
     if not on_progress:
         return
     try:
-        on_progress(message, progress, stage)
+        on_progress(
+            message,
+            progress,
+            stage,
+            indeterminate=indeterminate,
+            current=current,
+            total=total,
+            unit=unit,
+        )
     except TypeError:
         try:
-            on_progress(message, progress)
+            on_progress(message, progress, stage)
         except TypeError:
-            on_progress(message)
+            try:
+                on_progress(message, progress)
+            except TypeError:
+                on_progress(message)
 
 
 async def _call_llm_json(
@@ -831,7 +861,7 @@ async def analyze_syllabus_parts(
     llm_client: LLMClient | None = None,
 ) -> dict[str, Any]:
     """Stage 1 hybrid Part detection anchored strictly to raw pdf_page."""
-    _notify_progress(on_progress, "Extracting Stage 1 structural signals...", 0.1, "stage1_signals")
+    _notify_progress(on_progress, "Extracting Stage 1 structural signals...", None, "stage1_signals", indeterminate=True)
     signals = build_stage1_signals(raw_md, pdf_path)
     draft = infer_draft_parts_deterministic(raw_md, pdf_path)
     warnings: list[str] = list(draft.get("warnings") or [])
@@ -853,7 +883,7 @@ async def analyze_syllabus_parts(
         }
 
     # Build compact full-document digest (NOT capped at 18k raw chars!)
-    _notify_progress(on_progress, "Refining Part structure with LLM...", 0.45, "stage1_llm")
+    _notify_progress(on_progress, "Refining Part structure with LLM...", None, "stage1_llm", indeterminate=True)
     overview_snippets: list[dict[str, Any]] = []
     for p in (signals.get("overview_pages") or [])[:4]:
         prev = get_pdf_page_preview(raw_md, p, max_chars=900)
@@ -988,8 +1018,12 @@ async def extract_part_points(
                 _notify_progress(
                     on_progress,
                     f"Extracting {part_code} chunk {idx}/{total_chunks}...",
-                    0.05 + 0.80 * (idx - 1) / total_chunks,
+                    None,
                     "stage2_extract",
+                    indeterminate=False,
+                    current=idx - 1,
+                    total=len(chunks),
+                    unit="chunks",
                 )
                 cur_topic_code = str(chunk.get("current_topic_code") or "")
                 cur_topic_title = str(chunk.get("current_topic_title") or "")
@@ -1010,6 +1044,16 @@ async def extract_part_points(
                     temperature=0.1,
                     label=f"Extract Part {part_code} ({idx}/{total_chunks})",
                     llm_client=llm_client,
+                )
+                _notify_progress(
+                    on_progress,
+                    f"Extracted {part_code} chunk {idx}/{total_chunks}.",
+                    None,
+                    "stage2_extract",
+                    indeterminate=False,
+                    current=idx,
+                    total=len(chunks),
+                    unit="chunks",
                 )
                 if not isinstance(data, dict):
                     warnings.append(f"Part {part_code} chunk {idx}: LLM returned non-object response.")
@@ -1078,7 +1122,13 @@ async def extract_part_points(
 
     # ---- Glossary / Reference cleaning (never enters points!) ----
     if appendix_ranges:
-        _notify_progress(on_progress, f"Cleaning glossary/reference for {part_code}...", 0.90, "stage2_appendix")
+        _notify_progress(
+            on_progress,
+            f"Cleaning glossary/reference for {part_code}...",
+            None,
+            "stage2_appendix",
+            indeterminate=True,
+        )
         for rng in appendix_ranges:
             role_label = str(rng.get("role") or "glossary").capitalize()
             app_md, _app_pages = slice_pdf_page_ranges(raw_md, [rng])

@@ -306,8 +306,26 @@ class LocalImportPayload(BaseModel):
 
 
 def _reporter(job: JobRecord):
-    def _report(msg: str, progress: float | None = None, stage: str | None = None) -> None:
-        job_manager.log(job, msg, progress, stage)
+    def _report(
+        msg: str,
+        progress: float | None = None,
+        stage: str | None = None,
+        *,
+        indeterminate: bool | None = None,
+        current: int | None = None,
+        total: int | None = None,
+        unit: str | None = None,
+    ) -> None:
+        job_manager.log(
+            job,
+            msg,
+            progress,
+            stage,
+            indeterminate=indeterminate,
+            current=current,
+            total=total,
+            unit=unit,
+        )
 
     return _report
 
@@ -385,7 +403,12 @@ def _submit_book_ingest_job(
     async def _run(job: JobRecord) -> dict[str, Any]:
         ws_dir = Path(ws["workspace_path"])
         ocr_dir = ws_dir / "ocr"
-        job_manager.log(job, f"Digitizing textbook with {profile['name']}...", 0.01, "preparing")
+        job_manager.log(
+            job,
+            f"Digitizing textbook with {profile['name']}...",
+            stage="preparing",
+            indeterminate=True,
+        )
         md_text, meta = await _ocr_any_file(src_path, ocr_dir, profile, page_offset=page_offset, job=job)
         (ws_dir / "parsed" / "book_full.md").write_text(md_text, encoding="utf-8")
 
@@ -399,12 +422,22 @@ def _submit_book_ingest_job(
         # Extract initial TOC draft (PDF bookmarks first, else LLM)
         chapters: list[dict[str, Any]] = []
         if src_path.suffix.lower() == ".pdf":
-            job_manager.log(job, "Checking PDF outline bookmarks for Table of Contents...", 0.94, "toc")
+            job_manager.log(
+                job,
+                "Checking PDF outline bookmarks for Table of Contents...",
+                stage="toc",
+                indeterminate=True,
+            )
             chapters = extract_toc_from_pdf_bookmarks(src_path, page_offset=page_offset)
 
         toc_pid = str(cfg.get("toc_profile_id") or "").strip()
         if not chapters and toc_pid:
-            job_manager.log(job, "Extracting Table of Contents via LLM...", 0.96, "toc")
+            job_manager.log(
+                job,
+                "Extracting Table of Contents via LLM...",
+                stage="toc",
+                indeterminate=True,
+            )
             chapters = await extract_toc_with_llm(md_text, profile_id=toc_pid)
 
         if chapters:
@@ -495,11 +528,29 @@ async def api_refine_chapters(
     async def _run(job: JobRecord) -> dict[str, Any]:
         sem = asyncio.Semaphore(concurrency)
         completed: list[dict[str, Any]] = []
+        total_chapters = len(targets)
+        done_count = 0
+        job_manager.log(
+            job,
+            f"Refining {total_chapters} chapter(s)...",
+            stage="refining",
+            indeterminate=False,
+            current=0,
+            total=total_chapters,
+            unit="chapters",
+        )
 
         async def _one(ch_meta: dict[str, Any]) -> dict[str, Any]:
+            nonlocal done_count
             async with sem:
+                if job.cancel_event.is_set():
+                    raise asyncio.CancelledError()
                 cno = str(ch_meta["chapter_no"])
-                job_manager.log(job, f"Running sub-agent for Chapter {cno}: {ch_meta['title']}...")
+                job_manager.log(
+                    job,
+                    f"Running sub-agent for Chapter {cno}: {ch_meta['title']}...",
+                    stage="refining",
+                )
                 res = await run_chapter_refinement(
                     workspace=ws,
                     chapter_meta=ch_meta,
@@ -507,9 +558,15 @@ async def api_refine_chapters(
                     profile_id=ch_pid,
                     custom_feedback=payload.custom_feedback,
                 )
+                done_count += 1
                 job_manager.log(
                     job,
-                    f"Chapter {cno} refined (v{res['version']}, {res['kp_count']} KPs).",
+                    f"Chapter {cno} refined (v{res['version']}, {res['kp_count']} KPs) ({done_count}/{total_chapters}).",
+                    stage="refining",
+                    indeterminate=False,
+                    current=done_count,
+                    total=total_chapters,
+                    unit="chapters",
                 )
                 return res
 

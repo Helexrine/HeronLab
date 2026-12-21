@@ -19,7 +19,7 @@ from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -83,6 +83,16 @@ _FALLBACK_HINT_EN = (
     "(challenges are never bypassed). Please open the JetPunk page in your "
     "browser, save it as a local HTML file, and use Local HTML Import."
 )
+_SVG_MISSING_HINT_ZH = (
+    "未在保存的 HTML 中找到地图 SVG（可能是在点击“Start Quiz”之前保存的页面）。"
+    "请先在浏览器中点击“Start Quiz”后再另存为 HTML，或在面板的「本地地图 SVG（可选）」中选择对应的 .svg 文件后重试。"
+)
+_SVG_MISSING_HINT_EN = (
+    "No map SVG was found in the saved HTML (the page may have been saved before clicking \"Start Quiz\"). "
+    "Please click \"Start Quiz\" in your browser before saving the page, or select a local .svg file "
+    "in the \"Local Map SVG (optional)\" picker and try again."
+)
+_DEFAULT_JETPUNK_ORIGIN = "https://www.jetpunk.com"
 
 _SVG_SHAPE_TAGS: frozenset[str] = frozenset(
     {"path", "polygon", "circle", "rect", "ellipse", "polyline", "line", "g"}
@@ -162,9 +172,45 @@ _SVG_TOKEN_RE = re.compile(r"<(\s*/?\s*)svg\b[^>]*>", re.IGNORECASE)
 _SVG_ELEMENT_RE = re.compile(
     r"<([A-Za-z][A-Za-z0-9:._-]*)\b([^>]*?)(/?)>", re.DOTALL
 )
+_SVG_OPEN_TAG_RE = re.compile(r"<\s*svg\b([^>]*)>", re.IGNORECASE | re.DOTALL)
+_SVG_DEFS_RE = re.compile(r"<\s*defs\b[^>]*>.*?<\s*/\s*defs\s*>", re.IGNORECASE | re.DOTALL)
+_SVG_SYMBOL_RE = re.compile(r"<\s*symbol\b[^>]*>.*?<\s*/\s*symbol\s*>", re.IGNORECASE | re.DOTALL)
+_SVG_META_CONTAINER_RE = re.compile(
+    r"<\s*(clippath|mask|lineargradient|radialgradient)\b[^>]*>.*?<\s*/\s*\1\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_SVG_DRAWABLE_SHAPE_RE = re.compile(
+    r"<\s*(?:path|polygon|circle|rect|ellipse|polyline|line)\b",
+    re.IGNORECASE,
+)
+_SHADOW_TEMPLATE_RE = re.compile(
+    r"<\s*template\b[^>]*\bshadowrootmode\s*=[^>]*>.*?<\s*/\s*template\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_ZERO_DIM_STYLE_RE = re.compile(
+    r"(?:^|;)\s*(?:width|height)\s*:\s*0(?:px|em|rem|%)?\s*(?:;|$)",
+    re.IGNORECASE,
+)
+_ZERO_DIM_ATTR_RE = re.compile(r"^\s*0(?:px|em|rem|%)?\s*$", re.IGNORECASE)
+_EXTENSION_SVG_MARKER_RE = re.compile(
+    r"(?:\bimt-|immersive-translate)",
+    re.IGNORECASE,
+)
+_EXTENSION_ATTR_RE = re.compile(
+    r"""(?:class|id)\s*=\s*["'][^"']*(?:\bimt-|immersive-translate)""",
+    re.IGNORECASE,
+)
+_LINK_TAG_RE = re.compile(r"<\s*link\b([^>]*)>", re.IGNORECASE | re.DOTALL)
+_SVG_URL_PROP_RE = re.compile(
+    r"""["']svg_?[Uu]rl["']\s*:\s*["']([^"']+\.svg[^"']*)["']""",
+    re.IGNORECASE,
+)
+_TYPEIN_KEY_STRIP_RE = re.compile(r"[\W_]+", re.UNICODE)
 _JS_ASSIGN_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"_page\.data\.quiz\s*=", re.IGNORECASE),
     re.compile(r"_page\.data\s*=", re.IGNORECASE),
+    re.compile(r"\b(?:var|let|const)\s+_page\s*=", re.IGNORECASE),
+    re.compile(r"(?<![.\w$])_page\s*=", re.IGNORECASE),
     re.compile(r"window\.__INITIAL_STATE__\s*=", re.IGNORECASE),
     re.compile(r"window\.__PRELOADED_STATE__\s*=", re.IGNORECASE),
     re.compile(r"window\.__NEXT_DATA__\s*=", re.IGNORECASE),
@@ -172,6 +218,7 @@ _JS_ASSIGN_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 _ANSWERS_PROP_RE = re.compile(r"""["']?answers["']?\s*:\s*\[""", re.IGNORECASE)
 _ALLOWED_LOCAL_SUFFIXES: frozenset[str] = frozenset({".html", ".htm"})
+_ALLOWED_SVG_SUFFIXES: frozenset[str] = frozenset({".svg"})
 
 
 class JetPunkAntiBotError(QuizError):
@@ -198,6 +245,21 @@ class JetPunkAntiBotError(QuizError):
             details["marker"] = marker
         final_message = message or f"{_FALLBACK_HINT_ZH} / {_FALLBACK_HINT_EN}"
         super().__init__(final_message, code="ANTIBOT_BLOCKED", details=details)
+
+
+class JetPunkSvgMissingError(QuizError):
+    """Raised when no usable map SVG can be resolved for a JetPunk quiz."""
+
+    def __init__(self, message: str | None = None, *, svg_url: str = "") -> None:
+        details: dict[str, Any] = {
+            "fallback_action": "provide_local_svg",
+            "hint_zh": _SVG_MISSING_HINT_ZH,
+            "hint_en": _SVG_MISSING_HINT_EN,
+        }
+        if svg_url:
+            details["svg_url"] = svg_url
+        final_message = message or f"{_SVG_MISSING_HINT_ZH} / {_SVG_MISSING_HINT_EN}"
+        super().__init__(final_message, code="SVG_MISSING", details=details)
 
 
 # ---------------------------------------------------------------------------
@@ -286,12 +348,51 @@ def _sanitize_tag_match(match: re.Match[str]) -> str:
     return f"<{tag_name}{attr_joined}{close_joined}>"
 
 
+def _strip_sprite_containers(svg_text: str) -> str:
+    """Remove ``<defs>``, ``<symbol>``, and non-rendered container blocks for map detection."""
+    cleaned = _SVG_DEFS_RE.sub("", svg_text)
+    cleaned = _SVG_SYMBOL_RE.sub("", cleaned)
+    cleaned = _SVG_META_CONTAINER_RE.sub("", cleaned)
+    return cleaned
+
+
+def _is_candidate_map_svg(svg_text: str) -> bool:
+    """Return True if ``svg_text`` looks like a real map SVG (not an icon sprite or extension SVG)."""
+    if not svg_text or "<svg" not in svg_text.lower():
+        return False
+    open_match = _SVG_OPEN_TAG_RE.search(svg_text)
+    if not open_match:
+        return False
+    raw_open_attrs = open_match.group(1) or ""
+    if _EXTENSION_SVG_MARKER_RE.search(raw_open_attrs):
+        return False
+    attrs = _parse_attrs_lower(raw_open_attrs)
+    width = attrs.get("width", "")
+    height = attrs.get("height", "")
+    if (width and _ZERO_DIM_ATTR_RE.match(width)) or (height and _ZERO_DIM_ATTR_RE.match(height)):
+        return False
+    style = attrs.get("style", "")
+    if style and _ZERO_DIM_STYLE_RE.search(style):
+        return False
+    if _EXTENSION_ATTR_RE.search(svg_text):
+        return False
+
+    visible_body = _strip_sprite_containers(svg_text)
+    if not _SVG_DRAWABLE_SHAPE_RE.search(visible_body):
+        return False
+    if not _index_svg_elements(visible_body):
+        return False
+    return True
+
+
 def _extract_svg_blocks(html_text: str) -> list[str]:
     """Extract top-level inline ``<svg>...</svg>`` blocks respecting nesting."""
+    # Exclude browser-extension shadow DOM templates (e.g. Immersive Translate).
+    searchable = _SHADOW_TEMPLATE_RE.sub("", html_text)
     blocks: list[str] = []
     depth = 0
     start_idx = -1
-    for match in _SVG_TOKEN_RE.finditer(html_text):
+    for match in _SVG_TOKEN_RE.finditer(searchable):
         token = match.group(0)
         is_close = (match.group(1) or "").strip() == "/"
         is_self_close = token.rstrip().endswith("/>")
@@ -299,7 +400,7 @@ def _extract_svg_blocks(html_text: str) -> list[str]:
             if depth > 0:
                 depth -= 1
                 if depth == 0 and start_idx >= 0:
-                    blocks.append(html_text[start_idx : match.end()])
+                    blocks.append(searchable[start_idx : match.end()])
                     start_idx = -1
         elif is_self_close:
             if depth == 0:
@@ -457,6 +558,177 @@ def _find_answers_arrays(node: Any) -> list[list[dict[str, Any]]]:
     return found
 
 
+def _compact_typein_key(text: str) -> str:
+    return _TYPEIN_KEY_STRIP_RE.sub("", str(text or "")).upper()
+
+
+def _find_recommended_typeins(node: Any) -> dict[str, list[Any]]:
+    """Recursively locate and merge ``recommendedTypeins`` maps in parsed JSON."""
+    merged: dict[str, list[Any]] = {}
+    if isinstance(node, dict):
+        for key in ("recommendedTypeins", "recommended_typeins"):
+            val = node.get(key)
+            if isinstance(val, dict):
+                for rk, rv in val.items():
+                    if isinstance(rv, list):
+                        norm_key = _compact_typein_key(rk)
+                        if norm_key:
+                            merged.setdefault(norm_key, []).extend(rv)
+        for key, val in node.items():
+            if key in ("recommendedTypeins", "recommended_typeins"):
+                continue
+            if isinstance(val, (dict, list)):
+                nested = _find_recommended_typeins(val)
+                for nk, nv in nested.items():
+                    merged.setdefault(nk, []).extend(nv)
+    elif isinstance(node, list):
+        for item in node:
+            if isinstance(item, (dict, list)):
+                nested = _find_recommended_typeins(item)
+                for nk, nv in nested.items():
+                    merged.setdefault(nk, []).extend(nv)
+    return merged
+
+
+def _find_svg_url(node: Any) -> str:
+    """Recursively locate a ``svgUrl`` string value in parsed JSON."""
+    if isinstance(node, dict):
+        for key in ("svgUrl", "svg_url"):
+            val = node.get(key)
+            if isinstance(val, str) and ".svg" in val.lower():
+                return val.strip()
+        for key in ("data", "quiz", "page", "props", "pageProps", "initialState"):
+            if key in node:
+                found = _find_svg_url(node[key])
+                if found:
+                    return found
+        for key, val in node.items():
+            if key in ("svgUrl", "svg_url", "data", "quiz", "page", "props", "pageProps", "initialState"):
+                continue
+            if isinstance(val, (dict, list)):
+                found = _find_svg_url(val)
+                if found:
+                    return found
+    elif isinstance(node, list):
+        for item in node:
+            if isinstance(item, (dict, list)):
+                found = _find_svg_url(item)
+                if found:
+                    return found
+    return ""
+
+
+def _parse_embedded_json_objects(html_text: str) -> tuple[list[Any], list[list[dict[str, Any]]]]:
+    """Extract parsed JSON objects and direct ``answers`` arrays from script blocks."""
+    parsed_objects: list[Any] = []
+    candidate_arrays: list[list[dict[str, Any]]] = []
+    for match in _SCRIPT_RE.finditer(html_text):
+        attrs = _parse_attrs_lower(match.group(1))
+        body = match.group(2) or ""
+        script_type = (attrs.get("type") or "").strip().lower()
+        script_id = (attrs.get("id") or "").strip().lower()
+
+        if script_type == "application/json" or script_id in (
+            "__next_data__",
+            "quiz-data",
+        ):
+            parsed = _try_parse_json(body.strip())
+            if parsed is not None:
+                parsed_objects.append(parsed)
+                candidate_arrays.extend(_find_answers_arrays(parsed))
+            continue
+
+        for pat in _JS_ASSIGN_PATTERNS:
+            for am in pat.finditer(body):
+                raw_json = _extract_balanced_json(body, am.end())
+                if not raw_json:
+                    continue
+                parsed = _try_parse_json(raw_json)
+                if parsed is not None:
+                    parsed_objects.append(parsed)
+                    candidate_arrays.extend(_find_answers_arrays(parsed))
+
+        # Direct fallback for `"answers": [...]` inside mixed JS script blocks.
+        for am in _ANSWERS_PROP_RE.finditer(body):
+            raw_arr = _extract_balanced_json(body, am.end() - 1)
+            if not raw_arr:
+                continue
+            parsed = _try_parse_json(raw_arr)
+            if isinstance(parsed, list) and any(isinstance(x, dict) for x in parsed):
+                candidate_arrays.append([x for x in parsed if isinstance(x, dict)])
+
+    return parsed_objects, candidate_arrays
+
+
+def _extract_svg_url_from_html(html_text: str, parsed_objects: list[Any] | None = None) -> str:
+    """Locate a JetPunk map ``svgUrl`` from embedded JSON or ``<link rel='prefetch'>`` tags."""
+    if parsed_objects:
+        for obj in parsed_objects:
+            found = _find_svg_url(obj)
+            if found:
+                return found
+
+    for m in _SVG_URL_PROP_RE.finditer(html_text):
+        candidate = html_lib.unescape(m.group(1)).strip()
+        if candidate:
+            return candidate
+
+    for m in _LINK_TAG_RE.finditer(html_text):
+        attrs = _parse_attrs_lower(m.group(1))
+        rel = (attrs.get("rel") or "").lower()
+        href = (attrs.get("href") or "").strip()
+        if not href or ".svg" not in href.lower():
+            continue
+        if "prefetch" in rel or ("preload" in rel and (attrs.get("as") or "").lower() in ("image", "")):
+            return href
+    return ""
+
+
+def _resolve_svg_url(raw_svg_url: str, source_ref: str = "") -> str:
+    """Resolve a potentially relative ``svgUrl`` to an absolute HTTP(S) URL."""
+    clean = str(raw_svg_url or "").strip()
+    if not clean:
+        return ""
+    if clean.startswith("//"):
+        return f"https:{clean}"
+    parsed = urlparse(clean)
+    if parsed.scheme.lower() in ("http", "https") and parsed.netloc:
+        return clean
+    base = _DEFAULT_JETPUNK_ORIGIN
+    src_parsed = urlparse(str(source_ref or "").strip())
+    if src_parsed.scheme.lower() in ("http", "https") and src_parsed.netloc:
+        base = f"{src_parsed.scheme}://{src_parsed.netloc}"
+    return urljoin(base, clean)
+
+
+def _clean_recommended_typein_item(raw: Any) -> str:
+    """Extract a clean string alias from a JetPunk ``recommendedTypeins`` entry."""
+    if isinstance(raw, dict):
+        mode = str(raw.get("mode") or "").strip().lower()
+        val = (
+            raw.get("val")
+            or raw.get("value")
+            or raw.get("text")
+            or raw.get("display")
+            or raw.get("name")
+            or raw.get("pattern")
+            or ""
+        )
+        if mode == "r":
+            text = _strip_html_text(str(val or ""))
+            if not text:
+                return ""
+            if text.startswith("^") and text.endswith("$"):
+                inner = text[1:-1].strip()
+                if inner and not _REGEX_META_RE.search(inner) and "^" not in inner and "$" not in inner:
+                    return inner
+                return ""
+            if "^" in text or "$" in text or _REGEX_META_RE.search(text):
+                return ""
+            return text
+    return _clean_alias_value(raw)
+
+
 def _clean_alias_value(raw: Any) -> str:
     if isinstance(raw, dict):
         raw = (
@@ -579,44 +851,24 @@ class _SvgMatcher:
 
 
 def _extract_from_embedded_json(
-    html_text: str, matcher: _SvgMatcher, warnings: list[str]
+    html_text: str,
+    matcher: _SvgMatcher,
+    warnings: list[str],
+    *,
+    parsed_objects: list[Any] | None = None,
+    candidate_arrays: list[list[dict[str, Any]]] | None = None,
 ) -> list[dict[str, Any]]:
-    candidate_arrays: list[list[dict[str, Any]]] = []
-    for match in _SCRIPT_RE.finditer(html_text):
-        attrs = _parse_attrs_lower(match.group(1))
-        body = match.group(2) or ""
-        script_type = (attrs.get("type") or "").strip().lower()
-        script_id = (attrs.get("id") or "").strip().lower()
-
-        if script_type == "application/json" or script_id in (
-            "__next_data__",
-            "quiz-data",
-        ):
-            parsed = _try_parse_json(body.strip())
-            if parsed is not None:
-                candidate_arrays.extend(_find_answers_arrays(parsed))
-            continue
-
-        for pat in _JS_ASSIGN_PATTERNS:
-            for am in pat.finditer(body):
-                raw_json = _extract_balanced_json(body, am.end())
-                if not raw_json:
-                    continue
-                parsed = _try_parse_json(raw_json)
-                if parsed is not None:
-                    candidate_arrays.extend(_find_answers_arrays(parsed))
-
-        # Direct fallback for `"answers": [...]` inside mixed JS script blocks.
-        for am in _ANSWERS_PROP_RE.finditer(body):
-            raw_arr = _extract_balanced_json(body, am.end() - 1)
-            if not raw_arr:
-                continue
-            parsed = _try_parse_json(raw_arr)
-            if isinstance(parsed, list) and any(isinstance(x, dict) for x in parsed):
-                candidate_arrays.append([x for x in parsed if isinstance(x, dict)])
+    if parsed_objects is None or candidate_arrays is None:
+        parsed_objects, candidate_arrays = _parse_embedded_json_objects(html_text)
 
     if not candidate_arrays:
         return []
+
+    recommended_typeins: dict[str, list[Any]] = {}
+    for obj in parsed_objects:
+        found = _find_recommended_typeins(obj)
+        for nk, nv in found.items():
+            recommended_typeins.setdefault(nk, []).extend(nv)
 
     best_array = max(candidate_arrays, key=len)
     regions: list[dict[str, Any]] = []
@@ -646,6 +898,14 @@ def _extract_from_embedded_json(
             cleaned = _clean_alias_value(entry["typein"])
             if cleaned:
                 raw_aliases.append(cleaned)
+
+        typein_key = _compact_typein_key(canonical)
+        if typein_key and typein_key in recommended_typeins:
+            for item in recommended_typeins[typein_key]:
+                cleaned = _clean_recommended_typein_item(item)
+                if cleaned:
+                    raw_aliases.append(cleaned)
+
         clean_aliases = _dedupe_aliases(canonical, raw_aliases)
 
         hint = ""
@@ -666,6 +926,8 @@ def _extract_from_embedded_json(
 
         explicit_svg_ids: list[str] = []
         explicit_keys = (
+            "path",
+            "paths",
             "svg_id",
             "svgId",
             "svg_ids",
@@ -1054,6 +1316,189 @@ class JetPunkImporter(QuizImporterPlugin):
         cleaned = _TAG_RE.sub(_sanitize_tag_match, cleaned)
         return cleaned.strip()
 
+    def _find_sibling_svg(
+        self, html_path: Path, target_filename: str
+    ) -> tuple[str, Path | None]:
+        """Tier 2: Look for a map SVG in ``<stem>_files/`` or the HTML's directory."""
+        files_dir = html_path.parent / f"{html_path.stem}_files"
+        search_dirs: list[Path] = []
+        if files_dir.is_dir():
+            search_dirs.append(files_dir)
+        if html_path.parent.is_dir():
+            search_dirs.append(html_path.parent)
+
+        # 2a. Exact filename match against svgUrl basename (case-insensitive).
+        if target_filename:
+            target_low = target_filename.lower()
+            for directory in search_dirs:
+                try:
+                    entries = sorted(directory.iterdir(), key=lambda p: p.name.lower())
+                except OSError:
+                    continue
+                for entry in entries:
+                    if not entry.is_file() or entry.suffix.lower() != ".svg":
+                        continue
+                    if entry.name.lower() == target_low:
+                        try:
+                            raw = entry.read_text(encoding="utf-8", errors="replace")
+                        except OSError:
+                            continue
+                        clean = self.sanitize_svg(raw)
+                        if _is_candidate_map_svg(clean):
+                            return clean, entry
+
+        # 2b. Any map-like .svg in <stem>_files/ (scored by region ids & shapes).
+        if files_dir.is_dir():
+            candidates: list[tuple[tuple[int, int, int], str, Path]] = []
+            try:
+                entries = sorted(files_dir.iterdir(), key=lambda p: p.name.lower())
+            except OSError:
+                entries = []
+            for entry in entries:
+                if not entry.is_file() or entry.suffix.lower() != ".svg":
+                    continue
+                try:
+                    raw = entry.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                clean = self.sanitize_svg(raw)
+                if _is_candidate_map_svg(clean):
+                    candidates.append((_score_svg_block(clean), clean, entry))
+            if candidates:
+                _, best_clean, best_path = max(candidates, key=lambda item: item[0])
+                return best_clean, best_path
+
+        # 2c. Sibling map-like .svg in the same directory (only if strongly map-like).
+        if html_path.parent.is_dir():
+            candidates = []
+            try:
+                entries = sorted(html_path.parent.iterdir(), key=lambda p: p.name.lower())
+            except OSError:
+                entries = []
+            for entry in entries:
+                if not entry.is_file() or entry.suffix.lower() != ".svg":
+                    continue
+                try:
+                    raw = entry.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                clean = self.sanitize_svg(raw)
+                if not _is_candidate_map_svg(clean):
+                    continue
+                score = _score_svg_block(clean)
+                if score[0] >= 5 or entry.stem.lower() == html_path.stem.lower():
+                    candidates.append((score, clean, entry))
+            if candidates:
+                _, best_clean, best_path = max(candidates, key=lambda item: item[0])
+                return best_clean, best_path
+
+        return "", None
+
+    def _fetch_remote_svg(
+        self, svg_url: str, warnings: list[str], *, timeout: float = 10.0
+    ) -> str:
+        """Tier 3: Single read-only HTTP GET for ``svgUrl``; never bypasses anti-bot."""
+        if not svg_url:
+            return ""
+        parsed = urlparse(svg_url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            return ""
+        headers = {
+            **dict(_DEFAULT_HEADERS),
+            "Accept": "image/svg+xml,text/xml,application/xml;q=0.9,*/*;q=0.8",
+        }
+        try:
+            response = httpx.get(
+                svg_url,
+                timeout=timeout,
+                follow_redirects=True,
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            warnings.append(f"Failed to fetch map SVG from '{svg_url}': {exc}")
+            return ""
+
+        if response.status_code in _ANTIBOT_STATUS_CODES:
+            warnings.append(
+                f"Map SVG fetch blocked (HTTP {response.status_code}) at '{svg_url}'; skipped without retrying."
+            )
+            return ""
+
+        body = response.text or ""
+        if _detect_antibot_marker(body):
+            warnings.append(
+                f"Map SVG fetch encountered anti-bot challenge at '{svg_url}'; skipped without retrying."
+            )
+            return ""
+
+        if response.status_code >= 400 or not body.strip():
+            warnings.append(
+                f"Map SVG fetch returned HTTP {response.status_code} for '{svg_url}'."
+            )
+            return ""
+
+        clean = self.sanitize_svg(body)
+        if not _is_candidate_map_svg(clean):
+            warnings.append(f"Fetched SVG from '{svg_url}' is not a valid map SVG.")
+            return ""
+        return clean
+
+    def _resolve_map_svg(
+        self,
+        html_text: str,
+        *,
+        svg_url: str,
+        html_path: Path | None,
+        svg_path: Path | None,
+        allow_network_svg: bool,
+        warnings: list[str],
+    ) -> tuple[str, str]:
+        """Resolve map SVG via 4-tier fallback chain, returning ``(clean_svg, svg_source)``."""
+        # Tier 1: Inline map <svg> in HTML (excluding icon sprites & extension SVGs).
+        inline_blocks = _extract_svg_blocks(html_text)
+        map_candidates: list[tuple[tuple[int, int, int], str]] = []
+        for block in inline_blocks:
+            clean = self.sanitize_svg(block)
+            if _is_candidate_map_svg(clean):
+                map_candidates.append((_score_svg_block(clean), clean))
+        if map_candidates:
+            _, best_inline = max(map_candidates, key=lambda item: item[0])
+            return best_inline, "inline"
+
+        # Tier 2: Sibling saved assets folder (<stem>_files/ or same directory).
+        if html_path is not None:
+            target_filename = Path(urlparse(svg_url).path).name if svg_url else ""
+            sibling_svg, sibling_path = self._find_sibling_svg(html_path, target_filename)
+            if sibling_svg and sibling_path is not None:
+                warnings.append(f"Loaded map SVG from sibling local file: {sibling_path.name}")
+                return sibling_svg, "sibling_file"
+
+        # Tier 3: Single read-only HTTP GET to resolved svgUrl.
+        if allow_network_svg and svg_url:
+            remote_svg = self._fetch_remote_svg(svg_url, warnings)
+            if remote_svg:
+                warnings.append(f"Loaded map SVG via read-only GET from: {svg_url}")
+                return remote_svg, "remote_svg_url"
+
+        # Tier 4: Explicit caller-supplied local svg_path.
+        if svg_path is not None:
+            if not svg_path.exists() or not svg_path.is_file():
+                raise QuizValidationError(f"Local SVG file not found: {svg_path}")
+            if svg_path.suffix.lower() not in _ALLOWED_SVG_SUFFIXES:
+                raise QuizValidationError(
+                    f"Unsupported SVG file type {svg_path.suffix!r}; only .svg files are allowed."
+                )
+            raw_svg = svg_path.read_text(encoding="utf-8", errors="replace")
+            clean_local = self.sanitize_svg(raw_svg)
+            if not clean_local or "<svg" not in clean_local.lower():
+                raise QuizValidationError(
+                    f"Provided local SVG file is invalid after sanitization: {svg_path}"
+                )
+            warnings.append(f"Loaded map SVG from provided local file: {svg_path.name}")
+            return clean_local, "local_svg_path"
+
+        raise JetPunkSvgMissingError(svg_url=svg_url)
+
     def parse_html(
         self,
         html: str,
@@ -1061,6 +1506,9 @@ class JetPunkImporter(QuizImporterPlugin):
         source_ref: str = "",
         title_override: str = "",
         tags: list[str] | None = None,
+        html_path: Path | str | None = None,
+        svg_path: Path | str | None = None,
+        allow_network_svg: bool = True,
     ) -> tuple[QuizImportPayload, list[str]]:
         """Parse JetPunk or saved local HTML into a ``QuizImportPayload`` v1."""
         html_text = str(html or "")
@@ -1069,23 +1517,34 @@ class JetPunkImporter(QuizImporterPlugin):
 
         warnings: list[str] = []
         title = _extract_title(html_text, title_override)
+        parsed_objects, candidate_arrays = _parse_embedded_json_objects(html_text)
+        raw_svg_url = _extract_svg_url_from_html(html_text, parsed_objects)
+        resolved_svg_url = _resolve_svg_url(raw_svg_url, source_ref=source_ref)
 
-        svg_blocks = _extract_svg_blocks(html_text)
-        if not svg_blocks:
-            raise QuizValidationError(
-                "No inline <svg> map found in the provided HTML."
-            )
+        html_path_obj = Path(html_path) if html_path else None
+        svg_path_str = str(svg_path or "").strip()
+        svg_path_obj = Path(svg_path_str) if svg_path_str else None
 
-        best_svg = max(svg_blocks, key=_score_svg_block)
-        clean_svg = self.sanitize_svg(best_svg)
-        if not clean_svg or "<svg" not in clean_svg.lower():
-            raise QuizValidationError("Extracted inline SVG map is invalid after sanitization.")
+        clean_svg, svg_source = self._resolve_map_svg(
+            html_text,
+            svg_url=resolved_svg_url,
+            html_path=html_path_obj,
+            svg_path=svg_path_obj,
+            allow_network_svg=allow_network_svg,
+            warnings=warnings,
+        )
 
         svg_elements = _index_svg_elements(clean_svg)
         matcher = _SvgMatcher(svg_elements)
 
         strategy = "embedded_json"
-        regions = _extract_from_embedded_json(html_text, matcher, warnings)
+        regions = _extract_from_embedded_json(
+            html_text,
+            matcher,
+            warnings,
+            parsed_objects=parsed_objects,
+            candidate_arrays=candidate_arrays,
+        )
         if not regions:
             table_regions = _extract_from_tables(html_text, matcher, warnings)
             if table_regions:
@@ -1176,6 +1635,22 @@ class JetPunkImporter(QuizImporterPlugin):
             if clean_source_ref
             else "Imported from local JetPunk HTML copy"
         )
+        deck_meta: dict[str, Any] = {
+            "strategy": strategy,
+            "map_asset_ref": "assets/map.svg",
+            "svg_source": svg_source,
+        }
+        source_meta: dict[str, Any] = {
+            "source_type": "jetpunk",
+            "strategy": strategy,
+            "source_ref": clean_source_ref,
+            "svg_source": svg_source,
+            "warnings": list(warnings),
+        }
+        if resolved_svg_url:
+            deck_meta["svg_url"] = resolved_svg_url
+            source_meta["svg_url"] = resolved_svg_url
+
         payload = QuizImportPayload(
             deck=QuizDeckInput(
                 title=title,
@@ -1184,7 +1659,7 @@ class JetPunkImporter(QuizImporterPlugin):
                 source_type="jetpunk",
                 source_ref=clean_source_ref,
                 tags=clean_tags,
-                meta={"strategy": strategy, "map_asset_ref": "assets/map.svg"},
+                meta=deck_meta,
             ),
             items=items,
             cards=list(cards_by_norm.values()),
@@ -1196,12 +1671,7 @@ class JetPunkImporter(QuizImporterPlugin):
                     mime_type="image/svg+xml",
                 )
             ],
-            source_meta={
-                "source_type": "jetpunk",
-                "strategy": strategy,
-                "source_ref": clean_source_ref,
-                "warnings": list(warnings),
-            },
+            source_meta=source_meta,
         )
         return payload, warnings
 
@@ -1211,6 +1681,8 @@ class JetPunkImporter(QuizImporterPlugin):
         ).strip()
         tags = options.get("tags")
         source_ref = str(options.get("source_ref") or "").strip()
+        svg_path = options.get("svg_path")
+        html_path: Path | None = None
 
         if isinstance(source, Path):
             if not source.is_file():
@@ -1221,6 +1693,7 @@ class JetPunkImporter(QuizImporterPlugin):
                 )
             html_text = source.read_text(encoding="utf-8", errors="replace")
             ref = source_ref or str(source)
+            html_path = source
         elif isinstance(source, str):
             stripped = source.strip()
             parsed = urlparse(stripped)
@@ -1237,6 +1710,7 @@ class JetPunkImporter(QuizImporterPlugin):
                 if local_path.is_file() and local_path.suffix.lower() in _ALLOWED_LOCAL_SUFFIXES:
                     html_text = local_path.read_text(encoding="utf-8", errors="replace")
                     ref = source_ref or str(local_path)
+                    html_path = local_path
                 else:
                     raise QuizValidationError(
                         "JetPunk source must be an http/https URL, HTML content, or an existing .html/.htm file path."
@@ -1251,6 +1725,8 @@ class JetPunkImporter(QuizImporterPlugin):
             source_ref=ref,
             title_override=title_override,
             tags=list(tags) if tags is not None else None,
+            html_path=html_path,
+            svg_path=svg_path,
         )
         return payload
 
@@ -1268,7 +1744,10 @@ class JetPunkFetchUrlRequest(BaseModel):
 
 class JetPunkImportLocalRequest(BaseModel):
     file_path: str | None = None
+    svg_path: str | None = None
     html_content: str | None = None
+    filename: str | None = None
+    source_url: str | None = None
     title: str | None = None
     tags: list[str] | None = None
 
@@ -1280,7 +1759,10 @@ jetpunk_router = APIRouter(
 
 def _raise_http_for_jetpunk_error(exc: QuizError) -> None:
     detail = {"code": exc.code, "message": str(exc), **exc.details}
-    if isinstance(exc, (JetPunkAntiBotError, QuizValidationError, QuizIntegrityError)):
+    if isinstance(
+        exc,
+        (JetPunkAntiBotError, JetPunkSvgMissingError, QuizValidationError, QuizIntegrityError),
+    ):
         raise HTTPException(status_code=422, detail=detail) from exc
     raise HTTPException(status_code=400, detail=detail) from exc
 
@@ -1330,7 +1812,9 @@ def api_jetpunk_import_local(body: JetPunkImportLocalRequest) -> dict[str, Any]:
     importer = JetPunkImporter()
     try:
         file_path_raw = (body.file_path or "").strip()
+        svg_path_raw = (body.svg_path or "").strip()
         html_content_raw = body.html_content or ""
+        html_path_obj: Path | None = None
         if file_path_raw:
             path = Path(file_path_raw)
             if not path.exists() or not path.is_file():
@@ -1340,10 +1824,11 @@ def api_jetpunk_import_local(body: JetPunkImportLocalRequest) -> dict[str, Any]:
                     f"Unsupported file type {path.suffix!r}; only .html and .htm files are allowed."
                 )
             html_text = path.read_text(encoding="utf-8", errors="replace")
-            source_ref = str(path)
+            source_ref = (body.source_url or "").strip() or str(path)
+            html_path_obj = path
         elif html_content_raw.strip():
             html_text = html_content_raw
-            source_ref = "local://html-paste"
+            source_ref = (body.source_url or "").strip() or "local://html-paste"
         else:
             raise QuizValidationError(
                 "Provide either 'file_path' (.html/.htm) or non-empty 'html_content'."
@@ -1354,6 +1839,8 @@ def api_jetpunk_import_local(body: JetPunkImportLocalRequest) -> dict[str, Any]:
             source_ref=source_ref,
             title_override=body.title or "",
             tags=body.tags,
+            html_path=html_path_obj,
+            svg_path=svg_path_raw or None,
         )
         res = ingest_payload(
             get_db(),

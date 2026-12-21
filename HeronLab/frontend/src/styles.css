@@ -1196,15 +1196,17 @@ button.syl-range-btn.danger:hover:not(:disabled) {
 }
 
 .ws-rename-btn {
-  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  width: 24px;
   height: 24px;
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1;
-  border: 1.5px solid var(--color-border);
-  background: var(--bg-surface-alt);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text-secondary);
   flex-shrink: 0;
+  box-shadow: none;
 }
 
 .syl-logs-modal-body {

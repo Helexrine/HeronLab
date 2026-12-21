@@ -22,6 +22,7 @@ from backend.modules.quiz.importers import jetpunk as jetpunk_mod
 from backend.modules.quiz.importers.jetpunk import (
     JetPunkAntiBotError,
     JetPunkImporter,
+    JetPunkSvgMissingError,
     jetpunk_router,
 )
 from backend.modules.quiz.ingestion import ingest_payload, validate_payload
@@ -397,3 +398,283 @@ def test_jetpunk_router_endpoints(client: TestClient, isolated_db, tmp_path: Pat
     assert resp_inline.status_code == 200, resp_inline.text
     assert resp_inline.json()["title"] == "Inline Map"
     assert resp_inline.json()["items_count"] == 3
+
+
+# ---------------------------------------------------------------------------
+# Real-world JetPunk `var _page = ...`, sprite/extension filtering, 4-tier SVG
+# ---------------------------------------------------------------------------
+
+PRE_QUIZ_VAR_PAGE_HTML = """<!DOCTYPE html>
+<html>
+<head>
+  <title>Countries of Europe Quiz - Name Every Country - JetPunk</title>
+</head>
+<body>
+  <h1>Countries of Europe</h1>
+  <!-- Icon sprite SVG (must be ignored) -->
+  <svg style="position:absolute;width:0;height:0" aria-hidden="true">
+    <defs>
+      <symbol id="icon-star" viewBox="0 0 24 24">
+        <path id="star-path" d="M12 2 L15 10 L23 10 Z" />
+      </symbol>
+      <symbol id="icon-search" viewBox="0 0 24 24">
+        <circle id="search-circle" cx="10" cy="10" r="6" />
+      </symbol>
+    </defs>
+  </svg>
+  <!-- Browser-extension SVG in shadow DOM (must be ignored) -->
+  <div class="immersive-translate-root">
+    <template shadowrootmode="open">
+      <svg class="imt-icon" id="imt-badge" viewBox="0 0 24 24">
+        <path id="imt-p1" d="M0 0 L24 24" />
+      </svg>
+    </template>
+  </div>
+  <!-- Bare extension SVG outside shadow DOM (must be ignored) -->
+  <svg class="imt-fb-icon" viewBox="0 0 20 20">
+    <path id="imt-fb" d="M1 1 L10 10" />
+  </svg>
+  <!-- Bare UI icon without shape IDs (must be ignored) -->
+  <svg width="24" height="24" viewBox="0 0 24 24">
+    <path d="M4 4 L20 20" />
+  </svg>
+  <script>
+    var _page = {"data":{"quiz":{"answers":[
+      {"id":"row-1","display":"Albania","cols":["","Albania"],"path":"al"},
+      {"id":"row-2","display":"Czech Republic","cols":["","Czech Republic"],"path":"cz"},
+      {"id":"row-3","display":"Bosnia and Herzegovina","cols":["","Bosnia and Herzegovina"],"path":"ba"},
+      {"id":"row-4","display":"Netherlands","cols":["","Netherlands"],"path":"nl"},
+      {"id":"row-5","display":"North Macedonia","cols":["","North Macedonia"],"path":"mk"}
+    ]},"recommendedTypeins":{
+      "CZECHREPUBLIC":[
+        {"val":"^(THE)?CZECHREPUBLIC","mode":"r"},
+        {"val":"CZECHIA","mode":"s"},
+        {"val":"^CZECH","mode":"r"},
+        {"val":"^BOHEMIA$","mode":"r"}
+      ],
+      "BOSNIAANDHERZEGOVINA":[
+        {"val":"BOSNIA","mode":"s"},
+        {"val":"BOSNIA & HERZEGOVINA","mode":"s"},
+        {"val":"BIH","mode":"s"}
+      ],
+      "NETHERLANDS":[
+        {"val":"NETHERLANDS","mode":"s"},
+        {"val":"HOLLAND","mode":"s"}
+      ],
+      "NORTHMACEDONIA":[
+        {"val":"^(NORTH)?MACEDONIA$","mode":"r"},
+        {"val":"MACEDONIA","mode":"s"}
+      ]
+    },"svgUrl":"/img/jetpunk-svgs/europe.svg?1726075035"}};
+  </script>
+</body>
+</html>
+"""
+
+EUROPE_MAP_SVG = """<svg id="europe-map" viewBox="0 0 800 600" xmlns="http://www.w3.org/2000/svg">
+  <g id="countries">
+    <path id="al" d="M10 10 L20 10 L20 20 Z" />
+    <path id="cz" d="M30 10 L40 10 L40 20 Z" />
+    <path id="ba" d="M50 10 L60 10 L60 20 Z" />
+    <path id="nl" d="M70 10 L80 10 L80 20 Z" />
+    <path id="mk" d="M90 10 L100 10 L100 20 Z" />
+  </g>
+</svg>
+"""
+
+
+def test_var_page_path_mapping_and_recommended_typeins(isolated_db):
+    inline_html = PRE_QUIZ_VAR_PAGE_HTML.replace("</body>", f"{EUROPE_MAP_SVG}</body>")
+    importer = JetPunkImporter()
+    payload, warnings = importer.parse_html(inline_html, allow_network_svg=False)
+
+    assert payload.deck.meta["svg_source"] == "inline"
+    assert payload.deck.meta["svg_url"] == "https://www.jetpunk.com/img/jetpunk-svgs/europe.svg?1726075035"
+    assert len(payload.items) == 5
+    assert warnings == []
+
+    by_name = {it.answer_canonical: it for it in payload.items}
+    assert by_name["Albania"].payload["region_id"] == "al"
+    assert by_name["Czech Republic"].payload["region_id"] == "cz"
+    assert by_name["Czech Republic"].aliases == ["CZECHIA", "BOHEMIA"]
+    assert by_name["Bosnia and Herzegovina"].payload["region_id"] == "ba"
+    assert "BOSNIA" in by_name["Bosnia and Herzegovina"].aliases
+    assert "BIH" in by_name["Bosnia and Herzegovina"].aliases
+    assert by_name["Netherlands"].aliases == ["HOLLAND"]
+    assert by_name["North Macedonia"].aliases == ["MACEDONIA"]
+
+    assert validate_payload(isolated_db, payload).valid
+
+
+def test_filters_icon_sprites_and_extension_svgs_then_raises_svg_missing():
+    importer = JetPunkImporter()
+    with pytest.raises(JetPunkSvgMissingError) as exc_info:
+        importer.parse_html(PRE_QUIZ_VAR_PAGE_HTML, allow_network_svg=False)
+
+    err = exc_info.value
+    assert err.code == "SVG_MISSING"
+    assert err.details["svg_url"] == "https://www.jetpunk.com/img/jetpunk-svgs/europe.svg?1726075035"
+    assert "Start Quiz" in err.details["hint_zh"]
+    assert "Start Quiz" in err.details["hint_en"]
+    assert ".svg" in err.details["hint_zh"]
+    assert ".svg" in err.details["hint_en"]
+
+
+def test_tier2_sibling_files_lookup(tmp_path: Path, isolated_db):
+    html_file = tmp_path / "Countries of Europe Quiz.html"
+    html_file.write_text(PRE_QUIZ_VAR_PAGE_HTML, encoding="utf-8")
+    files_dir = tmp_path / "Countries of Europe Quiz_files"
+    files_dir.mkdir()
+    # Add an icon sprite decoy in _files/ that must be ignored
+    (files_dir / "icons.svg").write_text(
+        '<svg style="position:absolute;width:0;height:0"><defs><symbol id="i1"><path id="p1" d="M0 0"/></symbol></defs></svg>',
+        encoding="utf-8",
+    )
+    (files_dir / "europe.svg").write_text(EUROPE_MAP_SVG, encoding="utf-8")
+
+    importer = JetPunkImporter()
+    payload, warnings = importer.parse_html(
+        PRE_QUIZ_VAR_PAGE_HTML,
+        html_path=html_file,
+        allow_network_svg=False,
+    )
+    assert payload.deck.meta["svg_source"] == "sibling_file"
+    assert len(payload.items) == 5
+    assert any("europe.svg" in w for w in warnings)
+    assert validate_payload(isolated_db, payload).valid
+
+    # Fallback when filename does not match svgUrl basename: picks any map-like .svg in _files/
+    (files_dir / "europe.svg").rename(files_dir / "map_backup.svg")
+    payload2, warnings2 = importer.parse_html(
+        PRE_QUIZ_VAR_PAGE_HTML,
+        html_path=html_file,
+        allow_network_svg=False,
+    )
+    assert payload2.deck.meta["svg_source"] == "sibling_file"
+    assert any("map_backup.svg" in w for w in warnings2)
+
+
+def test_tier3_remote_svg_url_get_and_prefetch_link(monkeypatch: pytest.MonkeyPatch):
+    mock_ok = MagicMock(spec=httpx.Response)
+    mock_ok.status_code = 200
+    mock_ok.text = EUROPE_MAP_SVG
+    mock_get = MagicMock(return_value=mock_ok)
+    monkeypatch.setattr(jetpunk_mod.httpx, "get", mock_get)
+
+    importer = JetPunkImporter()
+    payload, warnings = importer.parse_html(PRE_QUIZ_VAR_PAGE_HTML)
+    assert payload.deck.meta["svg_source"] == "remote_svg_url"
+    assert len(payload.items) == 5
+    mock_get.assert_called_once()
+    assert (
+        mock_get.call_args.args[0]
+        == "https://www.jetpunk.com/img/jetpunk-svgs/europe.svg?1726075035"
+    )
+    assert any("read-only GET" in w for w in warnings)
+
+    # Also test <link rel="prefetch" href="...svg"> when svgUrl is absent from JSON
+    prefetch_html = PRE_QUIZ_VAR_PAGE_HTML.replace(
+        ',"svgUrl":"/img/jetpunk-svgs/europe.svg?1726075035"', ""
+    ).replace(
+        "</head>",
+        '<link rel="prefetch" href="/img/jetpunk-svgs/europe-alt.svg?v=2"></head>',
+    )
+    mock_get.reset_mock()
+    payload_prefetch, _ = importer.parse_html(prefetch_html)
+    assert payload_prefetch.deck.meta["svg_source"] == "remote_svg_url"
+    mock_get.assert_called_once()
+    assert (
+        mock_get.call_args.args[0]
+        == "https://www.jetpunk.com/img/jetpunk-svgs/europe-alt.svg?v=2"
+    )
+
+
+def test_tier3_antibot_or_network_error_falls_through_to_tier4_svg_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    svg_file = tmp_path / "europe_local.svg"
+    svg_file.write_text(EUROPE_MAP_SVG, encoding="utf-8")
+
+    # Anti-bot 403 on svgUrl falls through cleanly to explicit svg_path
+    mock_403 = MagicMock(spec=httpx.Response)
+    mock_403.status_code = 403
+    mock_403.text = "Just a moment... cf-turnstile"
+    mock_get = MagicMock(return_value=mock_403)
+    monkeypatch.setattr(jetpunk_mod.httpx, "get", mock_get)
+
+    importer = JetPunkImporter()
+    payload, warnings = importer.parse_html(PRE_QUIZ_VAR_PAGE_HTML, svg_path=svg_file)
+    assert payload.deck.meta["svg_source"] == "local_svg_path"
+    assert len(payload.items) == 5
+    mock_get.assert_called_once()
+    assert any("blocked" in w.lower() for w in warnings)
+    assert any("europe_local.svg" in w for w in warnings)
+
+    # Network timeout falls through cleanly to explicit svg_path
+    mock_timeout = MagicMock(side_effect=httpx.ConnectTimeout("timed out"))
+    monkeypatch.setattr(jetpunk_mod.httpx, "get", mock_timeout)
+    payload2, warnings2 = importer.parse_html(PRE_QUIZ_VAR_PAGE_HTML, svg_path=svg_file)
+    assert payload2.deck.meta["svg_source"] == "local_svg_path"
+    mock_timeout.assert_called_once()
+    assert any("failed to fetch" in w.lower() for w in warnings2)
+
+
+def test_router_svg_missing_and_explicit_svg_path(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    html_file = tmp_path / "europe_prequiz.html"
+    html_file.write_text(PRE_QUIZ_VAR_PAGE_HTML, encoding="utf-8")
+    # Put manual SVG in a separate folder so Tier 2 sibling lookup does not pick it up.
+    manual_dir = tmp_path / "manual_svgs"
+    manual_dir.mkdir()
+    svg_file = manual_dir / "europe.svg"
+    svg_file.write_text(EUROPE_MAP_SVG, encoding="utf-8")
+
+    monkeypatch.setattr(
+        jetpunk_mod.httpx,
+        "get",
+        MagicMock(side_effect=httpx.ConnectError("offline")),
+    )
+
+    # 1. Without svg_path -> HTTP 422 SVG_MISSING with svg_url & bilingual hints
+    resp_missing = client.post(
+        "/importers/jetpunk/import-local",
+        json={"file_path": str(html_file)},
+    )
+    assert resp_missing.status_code == 422
+    detail = resp_missing.json()["detail"]
+    assert detail["code"] == "SVG_MISSING"
+    assert detail["svg_url"] == "https://www.jetpunk.com/img/jetpunk-svgs/europe.svg?1726075035"
+    assert detail["hint_zh"]
+    assert detail["hint_en"]
+
+    # 2. With explicit svg_path -> HTTP 200 draft created
+    resp_ok = client.post(
+        "/importers/jetpunk/import-local",
+        json={"file_path": str(html_file), "svg_path": str(svg_file)},
+    )
+    assert resp_ok.status_code == 200, resp_ok.text
+    data = resp_ok.json()
+    assert data["draft_id"].startswith("draft-")
+    assert data["items_count"] == 5
+
+    # 3. With invalid non-.svg svg_path -> HTTP 422 VALIDATION_ERROR
+    bad_svg = manual_dir / "not_svg.txt"
+    bad_svg.write_text("hello", encoding="utf-8")
+    resp_bad_svg = client.post(
+        "/importers/jetpunk/import-local",
+        json={"file_path": str(html_file), "svg_path": str(bad_svg)},
+    )
+    assert resp_bad_svg.status_code == 422
+    assert resp_bad_svg.json()["detail"]["code"] == "VALIDATION_ERROR"
+
+    # 4. Sibling same-directory match (same folder as HTML) succeeds via Tier 2
+    sibling_svg = tmp_path / "europe.svg"
+    sibling_svg.write_text(EUROPE_MAP_SVG, encoding="utf-8")
+    resp_sibling = client.post(
+        "/importers/jetpunk/import-local",
+        json={"file_path": str(html_file)},
+    )
+    assert resp_sibling.status_code == 200, resp_sibling.text
+    assert resp_sibling.json()["items_count"] == 5
+    assert any("europe.svg" in w for w in resp_sibling.json()["warnings"])

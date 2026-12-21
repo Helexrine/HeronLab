@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   ExtractionPreset,
@@ -16,7 +16,20 @@ import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
+import { TextbookBrowseView } from "./TextbookBrowseView";
+import { TextbookHeaderBar } from "./TextbookHeaderBar";
 import { TextbookSettingsModal } from "./TextbookSettingsPanel";
+
+type ViewMode = "browse" | "maintain";
+
+function hasBrowseContent(d: any): boolean {
+  if (!d) return false;
+  if (Array.isArray(d.toc) && d.toc.length > 0) return true;
+  const chapters = d.state?.chapters || {};
+  return Object.values(chapters).some(
+    (c: any) => c?.status === "done" || Number(c?.version || 0) > 0
+  );
+}
 
 const TEXTBOOK_DEFAULT_ROWS: SnapRow[] = [
   { type: "full", id: "stepB" },
@@ -43,6 +56,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [presets, setPresets] = useState<ExtractionPreset[]>([]);
   const [msg, setMsg] = useState("");
   const [resetSignal, setResetSignal] = useState(0);
+  const [mode, setMode] = useState<ViewMode>("maintain");
+  const lastAutoModeIdRef = useRef<string>("");
 
   // Read-only cross-module references & OCR selection
   const [references, setReferences] = useState<WorkspaceReferencesSummary | null>(null);
@@ -136,6 +151,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     setReferences(refs);
     setTocDraft(d.toc || []);
     setPageOffset(d.state?.page_offset || 0);
+    if (lastAutoModeIdRef.current !== id) {
+      lastAutoModeIdRef.current = id;
+      setMode(hasBrowseContent(d) ? "browse" : "maintain");
+    }
   };
 
   const { jobs, reload: reloadJobs } = useJobs(activeId || undefined, {
@@ -151,6 +170,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   useEffect(() => {
     if (!initialWorkspaceId) return;
     if (workspaces.some((w: any) => w.id === initialWorkspaceId)) {
+      lastAutoModeIdRef.current = "";
       setActiveId(initialWorkspaceId);
       onConsumeInitialWorkspace?.();
     }
@@ -167,8 +187,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       const ws = await api.createWorkspace({ title: newTitle, subject: newSubject.trim() || "General" });
       setNewTitle("");
       setCreateOpen(false);
+      lastAutoModeIdRef.current = "";
       await loadList();
       setActiveId(ws.id);
+      setMode("maintain");
       setMsg(`Created: ${ws.title}`);
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -313,8 +335,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     setConfirmDelete(false);
     try {
       await api.deleteWorkspace(activeId);
+      lastAutoModeIdRef.current = "";
       await loadList();
       setDetail(null);
+      setReferences(null);
       setMsg("Workspace archived.");
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -370,7 +394,16 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       emptyText: t("textbook.emptyWorkspaces"),
       sortMode: settings.workspaceSortMode,
       onSortModeChange: (mode) => onUpdateSettings({ workspaceSortMode: mode }),
-      onSelect: setActiveId,
+      onSelect: (id) => {
+        if (id !== activeId) {
+          lastAutoModeIdRef.current = "";
+          setPreviewMd("");
+          setPreviewTitle("");
+          setPreviewObsUri("");
+          setPreviewFilePath("");
+        }
+        setActiveId(id);
+      },
       onCreateItemClick: () => setCreateOpen((o) => !o),
       createItemTitle: t("textbook.newWorkspace"),
       createFormNode: createOpen ? (
@@ -771,115 +804,60 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     lang,
   ]);
 
+  const { totalChapters, refinedChapters } = useMemo(() => {
+    const chaptersObj = (detail?.state?.chapters || {}) as Record<string, any>;
+    const chapterList = Object.values(chaptersObj);
+    const tocLen = Array.isArray(detail?.toc) ? detail.toc.length : 0;
+    const total = tocLen > 0 ? tocLen : Number(detail?.state?.book?.chapter_count || chapterList.length || 0);
+    const refined = chapterList.filter(
+      (c) => c?.status === "done" || Number(c?.version || 0) > 0
+    ).length;
+    return { totalChapters: total, refinedChapters: refined };
+  }, [detail]);
+
   return (
     <div className="workbench-main">
-      <div className="panel">
-        <div
-          className="panel-header-bar"
-          style={{
-            marginBottom: msg ? 8 : 0,
-            paddingBottom: msg ? 10 : 0,
-            borderBottom: msg ? undefined : "none",
-          }}
-        >
-          <div style={{ minWidth: 0 }}>
-            <div className="ws-title-row">
-              <h2 style={{ border: "none", padding: 0, margin: 0 }}>
-                {activeWorkspace ? activeWorkspace.title : t("tab.textbook")}
-              </h2>
-              {activeWorkspace && (
-                <button
-                  type="button"
-                  className="ws-rename-btn"
-                  onClick={() => setRenameOpen(true)}
-                  title={t("common.rename")}
-                >
-                  {t("common.rename")}
-                </button>
-              )}
-            </div>
-            {activeWorkspace && (
-              <div className="path-ellipsis" title={activeWorkspace.workspace_path || activeWorkspace.slug}>
-                [{activeWorkspace.subject}] {activeWorkspace.workspace_path || activeWorkspace.slug}
-              </div>
-            )}
-          </div>
-          <div className="action-bar-nowrap">
-            <button type="button" onClick={() => setShowSettings(true)}>
-              {t("textbook.toolSettings")}
-            </button>
-            {detail && (
-              <button
-                type="button"
-                onClick={() => {
-                  resetSnapBoardLayout("textbook");
-                  setResetSignal((n) => n + 1);
-                }}
-              >
-                {t("layout.reset")}
-              </button>
-            )}
-            {activeId && (
-              <>
-                <button type="button" onClick={() => loadDetail(activeId)}>
-                  {t("common.refresh")}
-                </button>
-                <button type="button" className="primary" onClick={handlePublish}>
-                  {t("textbook.syncObsidian")}
-                </button>
-                <button type="button" className="danger" onClick={() => setConfirmDelete(true)}>
-                  {t("common.delete")}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-        {detail && (
-          <div className="tb-ref-bar">
-            <span className="muted">{t("textbook.references.label")}:</span>
-            {!references || references.references.length === 0 ? (
-              <span className="muted">{t("textbook.references.empty")}</span>
-            ) : (
-              <div className="tb-ref-chips">
-                {references.references.map((ref) => (
-                  <button
-                    key={ref.target_scope_id}
-                    type="button"
-                    className="tb-ref-chip"
-                    onClick={() => onNavigateTab?.("syllabus")}
-                    title={ref.target_title}
-                  >
-                    <span>{ref.target_title}</span>
-                    <span className="muted">
-                      · {ref.distinct_targets} {t("textbook.references.points")}
-                    </span>
-                    {ref.stale_count > 0 && (
-                      <span className="badge syl-badge-stale">
-                        {ref.stale_count} {t("textbook.references.stale")}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-            <button
-              type="button"
-              className="tb-ref-link"
-              onClick={() => onNavigateTab?.("syllabus")}
-            >
-              {t("textbook.references.goSyllabus")}
-            </button>
-          </div>
-        )}
-        {msg && (
-          <div className={`status-inline ${msg.startsWith("Error:") ? "status-inline--error" : ""}`}>
-            {msg}
-          </div>
-        )}
-      </div>
+      <TextbookHeaderBar
+        title={activeWorkspace?.title ?? detail?.title ?? ""}
+        subject={activeWorkspace?.subject ?? detail?.subject}
+        hasWorkspace={Boolean(activeWorkspace || detail)}
+        totalChapters={totalChapters}
+        refinedChapters={refinedChapters}
+        mode={mode}
+        jobs={jobs}
+        msg={msg}
+        onToggleMode={() => setMode((m) => (m === "browse" ? "maintain" : "browse"))}
+        onRefresh={() => {
+          if (activeId) void loadDetail(activeId);
+        }}
+        onRenameClick={() => setRenameOpen(true)}
+        onOpenSettings={() => setShowSettings(true)}
+        onPublishObsidian={() => void handlePublish()}
+        onResetLayout={() => {
+          resetSnapBoardLayout("textbook");
+          setResetSignal((n) => n + 1);
+        }}
+        onDeleteClick={() => setConfirmDelete(true)}
+        onEnterMaintain={() => setMode("maintain")}
+        onJobCancelled={() => {
+          void reloadJobs();
+          if (activeId) void loadDetail(activeId);
+        }}
+      />
 
       {!detail ? (
         <div className="panel muted">{t("textbook.selectPrompt")}</div>
+      ) : mode === "browse" ? (
+        <TextbookBrowseView
+          workspaceId={activeId}
+          detail={detail}
+          references={references}
+          refinedChapters={refinedChapters}
+          onNavigateTab={onNavigateTab}
+          onPublishObsidian={() => void handlePublish()}
+          onEnterMaintain={() => setMode("maintain")}
+          onActivateVersion={handleActivateVersion}
+        />
       ) : (
         <SnapBoard
           boardId="textbook"

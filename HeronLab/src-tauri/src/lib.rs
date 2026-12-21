@@ -1,7 +1,27 @@
 use std::collections::BTreeSet;
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+static PICKER_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct PickerGuard;
+
+impl PickerGuard {
+    fn try_acquire() -> Option<Self> {
+        PICKER_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for PickerGuard {
+    fn drop(&mut self) {
+        PICKER_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
 
 use tauri::Manager;
 use tauri_plugin_shell::process::CommandChild;
@@ -45,12 +65,16 @@ fn list_system_fonts() -> Vec<String> {
 }
 
 #[tauri::command]
-fn pick_folder(initial_dir: Option<String>) -> Option<String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let ps_script = r#"
+async fn pick_folder(initial_dir: Option<String>) -> Option<String> {
+    let Some(_guard) = PickerGuard::try_acquire() else {
+        return None;
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let ps_script = r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
@@ -64,39 +88,47 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.Sele
     [Console]::Out.Write($dlg.SelectedPath)
 }
 "#;
-        let mut cmd = std::process::Command::new("powershell");
-        cmd.args(["-Sta", "-NoProfile", "-NonInteractive", "-Command", ps_script])
-            .creation_flags(CREATE_NO_WINDOW);
-        if let Some(dir) = initial_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            cmd.env("HERON_PICK_INITIAL_DIR", dir);
-        }
-        if let Ok(output) = cmd.output() {
-            if output.status.success() {
-                let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !text.is_empty() {
-                    return Some(text);
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.args(["-Sta", "-NoProfile", "-NonInteractive", "-Command", ps_script])
+                .creation_flags(CREATE_NO_WINDOW);
+            if let Some(dir) = initial_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                cmd.env("HERON_PICK_INITIAL_DIR", dir);
+            }
+            if let Ok(output) = cmd.output() {
+                if output.status.success() {
+                    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
                 }
             }
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = initial_dir;
-    }
-    None
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = initial_dir;
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-fn pick_file(
+async fn pick_file(
     title: Option<String>,
     extensions: Option<Vec<String>>,
     initial_dir: Option<String>,
 ) -> Option<String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let ps_script = r#"
+    let Some(_guard) = PickerGuard::try_acquire() else {
+        return None;
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let ps_script = r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
@@ -121,46 +153,50 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.File
     [Console]::Out.Write($dlg.FileName)
 }
 "#;
-        let mut cmd = std::process::Command::new("powershell");
-        cmd.args(["-Sta", "-NoProfile", "-NonInteractive", "-Command", ps_script])
-            .creation_flags(CREATE_NO_WINDOW);
-        if let Some(title) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            cmd.env("HERON_PICK_TITLE", title);
-        }
-        if let Some(exts) = extensions.as_ref() {
-            let joined = exts
-                .iter()
-                .map(|ext| {
-                    ext.trim()
-                        .trim_start_matches('.')
-                        .chars()
-                        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                        .collect::<String>()
-                })
-                .filter(|ext| !ext.is_empty())
-                .collect::<Vec<_>>()
-                .join(";");
-            if !joined.is_empty() {
-                cmd.env("HERON_PICK_EXTENSIONS", joined);
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.args(["-Sta", "-NoProfile", "-NonInteractive", "-Command", ps_script])
+                .creation_flags(CREATE_NO_WINDOW);
+            if let Some(title) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                cmd.env("HERON_PICK_TITLE", title);
             }
-        }
-        if let Some(dir) = initial_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            cmd.env("HERON_PICK_INITIAL_DIR", dir);
-        }
-        if let Ok(output) = cmd.output() {
-            if output.status.success() {
-                let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !text.is_empty() {
-                    return Some(text);
+            if let Some(exts) = extensions.as_ref() {
+                let joined = exts
+                    .iter()
+                    .map(|ext| {
+                        ext.trim()
+                            .trim_start_matches('.')
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                            .collect::<String>()
+                    })
+                    .filter(|ext| !ext.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(";");
+                if !joined.is_empty() {
+                    cmd.env("HERON_PICK_EXTENSIONS", joined);
+                }
+            }
+            if let Some(dir) = initial_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                cmd.env("HERON_PICK_INITIAL_DIR", dir);
+            }
+            if let Ok(output) = cmd.output() {
+                if output.status.success() {
+                    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
                 }
             }
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (title, extensions, initial_dir);
-    }
-    None
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (title, extensions, initial_dir);
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn resolve_data_root(pointer_dir: &std::path::Path) -> std::path::PathBuf {

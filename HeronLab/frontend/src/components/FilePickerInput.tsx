@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { hostBridge } from "../api/hostBridge";
 import { useI18n } from "../i18n";
 
@@ -40,6 +40,8 @@ export const FilePickerInput: React.FC<FilePickerInputProps> = ({
 }) => {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const pickingRef = useRef(false);
+  const [picking, setPicking] = useState(false);
   const isDesktop = hostBridge.isDesktop();
   const selectedPath = path?.trim() ? path : "";
   const displayName = isDesktop
@@ -57,7 +59,10 @@ export const FilePickerInput: React.FC<FilePickerInputProps> = ({
 
   const handleChoose = async (e: React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
+    if (disabled || pickingRef.current) return;
     if (isDesktop) {
+      pickingRef.current = true;
+      setPicking(true);
       try {
         const picked = await hostBridge.pickFile({
           title: t("common.chooseFile"),
@@ -66,6 +71,9 @@ export const FilePickerInput: React.FC<FilePickerInputProps> = ({
         if (picked) onPathChange?.(picked);
       } catch {
         // keep the current selection if the native dialog fails
+      } finally {
+        pickingRef.current = false;
+        setPicking(false);
       }
       return;
     }
@@ -94,7 +102,7 @@ export const FilePickerInput: React.FC<FilePickerInputProps> = ({
           }}
         />
       )}
-      <button type="button" className="file-picker-btn" disabled={disabled} onClick={handleChoose}>
+      <button type="button" className="file-picker-btn" disabled={disabled || picking} onClick={handleChoose}>
         {t("common.chooseFile")}
       </button>
       <span className={`file-picker-name ${displayName ? "has-file" : ""}`} title={titleText}>

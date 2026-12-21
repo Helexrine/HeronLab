@@ -1,6 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { JobRecord, SyllabusDetail } from "../../api";
-import { isActiveJob } from "../../components/TaskProgressCenter";
+import {
+  CancelJobConfirmModal,
+  formatJobElapsed,
+  formatJobProgressSummary,
+  isActiveJob,
+  useJobCancelAction,
+  useTickNow,
+} from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 
 export interface SyllabusHeaderBarProps {
@@ -30,7 +37,8 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
   onDeleteClick,
   onEnterMaintain,
 }) => {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
+  const isZh = lang === "zh";
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -53,9 +61,17 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
   }, [menuOpen]);
 
   const activeJobs = jobs.filter(isActiveJob);
+  const nowMs = useTickNow(activeJobs.length > 0);
+  const cancel = useJobCancelAction(onRefresh);
   const latestJob = jobs[0];
   const failedJob = activeJobs.length === 0 && latestJob?.status === "failed" ? latestJob : null;
   const showJobBanner = mode === "browse" && (activeJobs.length > 0 || failedJob !== null);
+  const primaryActive = activeJobs[0] ?? null;
+  const primaryActiveProgress = primaryActive ? formatJobProgressSummary(primaryActive) : "";
+  const primaryActiveElapsed = primaryActive ? formatJobElapsed(primaryActive, nowMs) : "";
+  const primaryStopping =
+    primaryActive !== null &&
+    (primaryActive.status === "cancelling" || cancel.cancellingId === primaryActive.id);
 
   const metaChunks: string[] = [];
   if (detail) {
@@ -80,8 +96,11 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
                 className="ws-rename-btn"
                 onClick={onRenameClick}
                 title={t("common.rename")}
+                aria-label={t("common.rename")}
               >
-                {t("common.rename")}
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                  <path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z" strokeLinejoin="round" />
+                </svg>
               </button>
             )}
           </div>
@@ -177,13 +196,31 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
         )}
       </div>
 
-      {showJobBanner && activeJobs.length > 0 && (
+      {showJobBanner && primaryActive && (
         <div className="syl-job-banner syl-job-banner--running">
-          <span className="badge running">{t("syllabus.jobBanner.running")}</span>
-          <span className="syl-job-banner-text" title={activeJobs[0].message}>
-            {activeJobs[0].title} · {Math.round(activeJobs[0].progress * 100)}%
-            {activeJobs[0].message ? ` — ${activeJobs[0].message}` : ""}
+          <span className={`badge ${primaryActive.status}`}>
+            {primaryActive.status === "cancelling"
+              ? isZh
+                ? "终止中"
+                : "Stopping"
+              : t("syllabus.jobBanner.running")}
           </span>
+          <span className="syl-job-banner-text" title={primaryActive.message}>
+            {primaryActive.title}
+            {primaryActiveProgress ? ` · ${primaryActiveProgress}` : ""}
+            {primaryActiveElapsed ? ` · ${primaryActiveElapsed}` : ""}
+            {primaryActive.message ? ` — ${primaryActive.message}` : ""}
+          </span>
+          {primaryActive.cancellable !== false && (
+            <button
+              type="button"
+              className="job-stop-btn"
+              disabled={primaryStopping}
+              onClick={() => cancel.requestStop(primaryActive)}
+            >
+              {primaryStopping ? (isZh ? "终止中…" : "Stopping…") : isZh ? "终止" : "Stop"}
+            </button>
+          )}
         </div>
       )}
 
@@ -209,6 +246,14 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
           {msg}
         </div>
       )}
+
+      <CancelJobConfirmModal
+        job={cancel.confirmJob}
+        busy={cancel.confirmJob !== null && cancel.cancellingId === cancel.confirmJob.id}
+        onKeepAndStop={(j) => void cancel.executeCancel(j, false)}
+        onRollbackAndStop={(j) => void cancel.executeCancel(j, true)}
+        onClose={cancel.closeConfirm}
+      />
     </div>
   );
 };

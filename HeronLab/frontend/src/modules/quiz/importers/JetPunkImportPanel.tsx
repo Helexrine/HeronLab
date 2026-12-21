@@ -23,20 +23,41 @@ function parseTags(raw: string): string[] {
     .filter(Boolean);
 }
 
-function isAntibotPayload(status: number, body: unknown, rawText: string): boolean {
+function isErrorCodePayload(
+  status: number,
+  body: unknown,
+  rawText: string,
+  code: string
+): boolean {
   if (status !== 422) return false;
-  if (rawText.includes("ANTIBOT_BLOCKED")) return true;
+  if (rawText.includes(code)) return true;
   if (body && typeof body === "object") {
     const rec = body as Record<string, unknown>;
-    if (rec.code === "ANTIBOT_BLOCKED") return true;
+    if (rec.code === code) return true;
     const detail = rec.detail;
-    if (typeof detail === "string" && detail.includes("ANTIBOT_BLOCKED")) return true;
+    if (typeof detail === "string" && detail.includes(code)) return true;
     if (detail && typeof detail === "object") {
       const det = detail as Record<string, unknown>;
-      if (det.code === "ANTIBOT_BLOCKED") return true;
+      if (det.code === code) return true;
     }
   }
   return false;
+}
+
+function extractErrorDetailField(body: unknown, field: string): string {
+  if (!body || typeof body !== "object") return "";
+  const rec = body as Record<string, unknown>;
+  if (typeof rec[field] === "string" && (rec[field] as string).trim()) {
+    return (rec[field] as string).trim();
+  }
+  const detail = rec.detail;
+  if (detail && typeof detail === "object") {
+    const det = detail as Record<string, unknown>;
+    if (typeof det[field] === "string" && (det[field] as string).trim()) {
+      return (det[field] as string).trim();
+    }
+  }
+  return "";
 }
 
 function extractErrorMessage(status: number, body: unknown, rawText: string): string {
@@ -77,6 +98,12 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
   // Section 2: Local HTML import
   const [htmlFile, setHtmlFile] = useState<File | null>(null);
   const [htmlPath, setHtmlPath] = useState("");
+  const [svgFile, setSvgFile] = useState<File | null>(null);
+  const [svgPath, setSvgPath] = useState("");
+  const [svgMissingInfo, setSvgMissingInfo] = useState<{
+    message: string;
+    svgUrl: string;
+  } | null>(null);
   const [importingLocal, setImportingLocal] = useState(false);
 
   // Feedback
@@ -100,6 +127,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
     if (warnCount > 0) parts.push(`${warnCount} ${tr("quiz.jetpunk.warningsUnit", "warnings")}`);
     setSummaryMsg(parts.join(" · "));
     setAntibotBlocked(false);
+    setSvgMissingInfo(null);
     setErrorMsg("");
     onDraftCreated(res.draft_id);
   };
@@ -112,6 +140,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
     setErrorMsg("");
     setSummaryMsg("");
     setAntibotBlocked(false);
+    setSvgMissingInfo(null);
     try {
       const base = await hostBridge.getBackendUrl();
       const res = await fetch(`${base}/api/modules/quiz/importers/jetpunk/fetch-url`, {
@@ -131,7 +160,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
         parsed = null;
       }
       if (!res.ok) {
-        if (isAntibotPayload(res.status, parsed, rawText)) {
+        if (isErrorCodePayload(res.status, parsed, rawText, "ANTIBOT_BLOCKED")) {
           setAntibotBlocked(true);
           return;
         }
@@ -147,10 +176,12 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
 
   const handleImportLocal = async () => {
     const trimmedPath = htmlPath.trim();
+    const trimmedSvgPath = svgPath.trim();
     if ((!trimmedPath && !htmlFile) || busy) return;
     setImportingLocal(true);
     setErrorMsg("");
     setSummaryMsg("");
+    setSvgMissingInfo(null);
     try {
       const base = await hostBridge.getBackendUrl();
       const payload: Record<string, unknown> = {
@@ -166,6 +197,9 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
         payload.html_content = await htmlFile.text();
         payload.filename = htmlFile.name;
       }
+      if (trimmedSvgPath) {
+        payload.svg_path = trimmedSvgPath;
+      }
       const res = await fetch(`${base}/api/modules/quiz/importers/jetpunk/import-local`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -179,6 +213,13 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
         parsed = null;
       }
       if (!res.ok) {
+        if (isErrorCodePayload(res.status, parsed, rawText, "SVG_MISSING")) {
+          setSvgMissingInfo({
+            message: extractErrorMessage(res.status, parsed, rawText),
+            svgUrl: extractErrorDetailField(parsed, "svg_url"),
+          });
+          return;
+        }
         throw new Error(extractErrorMessage(res.status, parsed, rawText));
       }
       handleSuccess(parsed as JetPunkImportResponse);
@@ -271,6 +312,45 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
         </div>
       )}
 
+      {/* Missing map SVG callout (HTTP 422 SVG_MISSING) */}
+      {svgMissingInfo && (
+        <div
+          className="panel"
+          role="alert"
+          style={{
+            padding: 12,
+            borderColor: "#d97706",
+            background: "rgba(245, 158, 11, 0.12)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            fontSize: 13,
+          }}
+        >
+          <div style={{ fontWeight: 700, color: "#b45309" }}>
+            {tr("quiz.jetpunk.svgMissingTitle", "Map SVG Not Found / 缺少地图 SVG")}
+          </div>
+          <div style={{ lineHeight: 1.5 }}>
+            {tr(
+              "quiz.jetpunk.svgMissingDescZh",
+              "未在 HTML 中找到地图 SVG（可能是在点击“Start Quiz”前保存的页面）。请在浏览器点击“Start Quiz”后重新另存为 HTML，或在下方「本地地图 SVG（可选）」中选择对应的 .svg 文件后重试。"
+            )}
+          </div>
+          <div style={{ lineHeight: 1.5 }} className="muted">
+            {tr(
+              "quiz.jetpunk.svgMissingDescEn",
+              'No map SVG was found in the HTML (the page may have been saved before clicking "Start Quiz"). Click "Start Quiz" before saving the page, or select a local .svg file in "Local Map SVG (optional)" below and try again.'
+            )}
+          </div>
+          {svgMissingInfo.svgUrl && (
+            <div style={{ fontSize: 12, wordBreak: "break-all" }}>
+              <span className="muted">SVG URL: </span>
+              <code>{svgMissingInfo.svgUrl}</code>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Section 1: Fetch from URL */}
       <form
         className="panel"
@@ -310,7 +390,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
           display: "flex",
           flexDirection: "column",
           gap: 8,
-          borderColor: antibotBlocked ? "#d97706" : undefined,
+          borderColor: antibotBlocked || svgMissingInfo ? "#d97706" : undefined,
         }}
       >
         <strong style={{ fontSize: 13.5 }}>
@@ -329,8 +409,14 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
               path={htmlPath}
               accept=".html,.htm"
               disabled={busy}
-              onChange={(f) => setHtmlFile(f)}
-              onPathChange={(p) => setHtmlPath(p || "")}
+              onChange={(f) => {
+                setHtmlFile(f);
+                setSvgMissingInfo(null);
+              }}
+              onPathChange={(p) => {
+                setHtmlPath(p || "");
+                setSvgMissingInfo(null);
+              }}
             />
           </div>
           <button
@@ -344,6 +430,25 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
               ? tr("quiz.jetpunk.importing", "Importing...")
               : tr("quiz.jetpunk.importLocalBtn", "Import HTML to Draft")}
           </button>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <span className="muted" style={{ fontSize: 12 }}>
+            {tr("quiz.jetpunk.localSvgLabel", "Local Map SVG (optional) / 本地地图 SVG（可选）")}
+          </span>
+          <FilePickerInput
+            file={svgFile}
+            path={svgPath}
+            accept=".svg"
+            disabled={busy}
+            onChange={(f) => {
+              setSvgFile(f);
+              setSvgMissingInfo(null);
+            }}
+            onPathChange={(p) => {
+              setSvgPath(p || "");
+              setSvgMissingInfo(null);
+            }}
+          />
         </div>
       </div>
     </div>

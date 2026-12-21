@@ -78,8 +78,6 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
     };
   }, [open, locked, cardId]);
 
-  if (!open) return null;
-
   const senses: WordSense[] =
     card && card.card_type === "word" && Array.isArray(card.structured?.senses)
       ? (card.structured.senses as WordSense[])
@@ -138,6 +136,8 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
       cancelled = true;
     };
   }, [flagAssetRef, deckId]);
+
+  if (!open) return null;
 
   return (
     <aside className="quiz-side-card-drawer">

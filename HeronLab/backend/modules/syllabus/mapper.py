@@ -5,6 +5,7 @@ using global immutable ``point_id`` targets and stable textbook ``source_id`` ke
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -23,7 +24,84 @@ from backend.modules.syllabus.library import (
 )
 from backend.modules.syllabus.settings import resolve_mapping_profile_id
 
-ProgressCallback = Callable[[str, float | None, str | None], None]
+ProgressCallback = Callable[..., None]
+
+
+def _emit_progress(
+    on_progress: ProgressCallback | None,
+    message: str,
+    progress: float | None = None,
+    stage: str | None = None,
+    *,
+    indeterminate: bool | None = None,
+    current: int | None = None,
+    total: int | None = None,
+    unit: str | None = None,
+) -> None:
+    if not on_progress:
+        return
+    try:
+        on_progress(
+            message,
+            progress,
+            stage,
+            indeterminate=indeterminate,
+            current=current,
+            total=total,
+            unit=unit,
+        )
+    except TypeError:
+        try:
+            on_progress(message, progress, stage)
+        except TypeError:
+            on_progress(message)
+
+
+def _snapshot_mappings(
+    database: HeronDB,
+    syllabus_id: str,
+    workspace_ids: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    rows = mapping_store.list_by_target(
+        database,
+        target_type="syllabus_point",
+        target_scope_id=syllabus_id,
+    )
+    ws_filter = {str(w).strip() for w in (workspace_ids or []) if str(w).strip()}
+    if ws_filter:
+        rows = [r for r in rows if str(r.get("source_workspace_id") or "") in ws_filter]
+    return [dict(r) for r in rows]
+
+
+def _restore_mappings_snapshot(
+    database: HeronDB,
+    syllabus_id: str,
+    snapshot: list[dict[str, Any]],
+    workspace_ids: list[str] | None = None,
+) -> int:
+    ws_filter = {str(w).strip() for w in (workspace_ids or []) if str(w).strip()}
+    if ws_filter:
+        for ws_id in sorted(ws_filter):
+            mapping_store.delete_by_source(
+                database,
+                source_workspace_id=ws_id,
+                target_type="syllabus_point",
+                target_scope_id=syllabus_id,
+            )
+    else:
+        mapping_store.delete_by_target(
+            database,
+            target_type="syllabus_point",
+            target_scope_id=syllabus_id,
+        )
+    if snapshot:
+        mapping_store.upsert_mappings(
+            database,
+            snapshot,
+            preserve_rejected=False,
+            preserve_confirmed=False,
+        )
+    return len(snapshot)
 
 COARSE_MAPPING_PROMPT = """You are a curriculum alignment specialist.
 Map each Syllabus Point to the matching Textbook Chapters/Sections based on the textbook Table of Contents.
@@ -433,7 +511,13 @@ async def run_coarse_mapping_for_book(
         raise ValueError(f"Textbook '{ws_title}' TOC not sliced yet (parsed/toc.json missing or empty).")
 
     if on_progress:
-        on_progress(f"Coarse TOC mapping: {ws_title}...", None, "coarse_mapping")
+        _emit_progress(
+            on_progress,
+            f"Coarse TOC mapping: {ws_title}...",
+            None,
+            "coarse_mapping",
+            indeterminate=True,
+        )
 
     toc_by_no = {
         str(ch.get("chapter_no") or "").strip(): ch
@@ -617,7 +701,13 @@ async def run_refined_mapping_for_chapter(
     stem = _chapter_obsidian_stem(ws_dir, ch_no, state)
 
     if on_progress:
-        on_progress(f"Refined KP mapping: {ws_title} Ch.{ch_no}...", None, "refined_mapping")
+        _emit_progress(
+            on_progress,
+            f"Refined KP mapping: {ws_title} Ch.{ch_no}...",
+            None,
+            "refined_mapping",
+            indeterminate=True,
+        )
 
     kp_lookup: dict[str, dict[str, Any]] = {}
     kp_digest: list[dict[str, Any]] = []
@@ -744,6 +834,8 @@ async def recompute_stale_mappings(
     llm_client: LLMClient | None = None,
     db: HeronDB | None = None,
     on_progress: ProgressCallback | None = None,
+    cancel_event: asyncio.Event | None = None,
+    should_rollback: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Recompute all ``stale`` mappings for *syllabus_id* grouped by (workspace_id, chapter_no).
 
@@ -754,13 +846,20 @@ async def recompute_stale_mappings(
     if not resolved_pid:
         raise ValueError("No mapping or extract LLM profile configured for syllabus module.")
 
+    ws_filter = {str(w).strip() for w in (workspace_ids or []) if str(w).strip()}
+    target_ws_ids = sorted(ws_filter) if ws_filter else None
+    snapshot = (
+        _snapshot_mappings(database, syllabus_id, target_ws_ids)
+        if cancel_event is not None or should_rollback is not None
+        else []
+    )
+
     stale_rows = mapping_store.list_by_target(
         database,
         target_type="syllabus_point",
         target_scope_id=syllabus_id,
         statuses=["stale"],
     )
-    ws_filter = {str(w).strip() for w in (workspace_ids or []) if str(w).strip()}
     if ws_filter:
         stale_rows = [r for r in stale_rows if str(r.get("source_workspace_id") or "") in ws_filter]
 
@@ -778,56 +877,80 @@ async def recompute_stale_mappings(
 
     client = llm_client or LLMClient(db=database)
     sorted_groups = sorted(groups.keys(), key=lambda pair: (pair[0], _chapter_sort_key(pair[1])))
-    total_groups = max(1, len(sorted_groups))
+    total_groups = len(sorted_groups)
     total_created = 0
     total_updated = 0
     results: list[dict[str, Any]] = []
     warnings: list[str] = []
 
-    for idx, (ws_id, ch_no) in enumerate(sorted_groups):
-        if on_progress:
-            on_progress(
-                f"Recomputing stale mapping {idx + 1}/{len(sorted_groups)} ({ws_id} {ch_no or 'TOC'})...",
-                0.05 + 0.85 * (idx / total_groups),
+    try:
+        for idx, (ws_id, ch_no) in enumerate(sorted_groups):
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError()
+            _emit_progress(
+                on_progress,
+                f"Recomputing stale mapping {idx + 1}/{total_groups} ({ws_id} {ch_no or 'TOC'})...",
+                None,
                 "recompute_stale",
+                indeterminate=False,
+                current=idx,
+                total=total_groups,
+                unit="units",
             )
-        ws = database.get_workspace(ws_id)
-        if not ws or ws.get("module_type") != "textbook":
-            warnings.append(f"Workspace '{ws_id}' not found; skipped stale recompute.")
-            continue
-        source_types = groups[(ws_id, ch_no)]
-        try:
-            if not ch_no or source_types == {"textbook_toc"}:
-                res = await run_coarse_mapping_for_book(
-                    syllabus_id,
-                    ws,
-                    resolved_pid,
-                    llm_client=client,
-                    db=database,
+            ws = database.get_workspace(ws_id)
+            if not ws or ws.get("module_type") != "textbook":
+                warnings.append(f"Workspace '{ws_id}' not found; skipped stale recompute.")
+                continue
+            source_types = groups[(ws_id, ch_no)]
+            try:
+                if not ch_no or source_types == {"textbook_toc"}:
+                    res = await run_coarse_mapping_for_book(
+                        syllabus_id,
+                        ws,
+                        resolved_pid,
+                        llm_client=client,
+                        db=database,
+                    )
+                else:
+                    res = await run_refined_mapping_for_chapter(
+                        syllabus_id,
+                        ws,
+                        ch_no,
+                        resolved_pid,
+                        llm_client=client,
+                        db=database,
+                    )
+                total_created += int(res.get("created") or 0)
+                total_updated += int(res.get("updated") or 0)
+                results.append(
+                    {
+                        "workspace_id": ws_id,
+                        "chapter_no": ch_no,
+                        "match_level": res.get("match_level"),
+                        "created": res.get("created", 0),
+                        "updated": res.get("updated", 0),
+                        "total": res.get("total", 0),
+                    }
                 )
-            else:
-                res = await run_refined_mapping_for_chapter(
-                    syllabus_id,
-                    ws,
-                    ch_no,
-                    resolved_pid,
-                    llm_client=client,
-                    db=database,
-                )
-            total_created += int(res.get("created") or 0)
-            total_updated += int(res.get("updated") or 0)
-            results.append(
-                {
-                    "workspace_id": ws_id,
-                    "chapter_no": ch_no,
-                    "match_level": res.get("match_level"),
-                    "created": res.get("created", 0),
-                    "updated": res.get("updated", 0),
-                    "total": res.get("total", 0),
-                }
+            except Exception as exc:
+                warnings.append(f"{ws.get('title') or ws_id} ({ch_no or 'TOC'}): {exc}")
+            _emit_progress(
+                on_progress,
+                f"Recomputed stale mapping {idx + 1}/{total_groups} ({ws_id} {ch_no or 'TOC'}).",
+                None,
+                "recompute_stale",
+                indeterminate=False,
+                current=idx + 1,
+                total=total_groups,
+                unit="units",
             )
-        except Exception as exc:
-            warnings.append(f"{ws.get('title') or ws_id} ({ch_no or 'TOC'}): {exc}")
+    except asyncio.CancelledError:
+        if should_rollback and should_rollback():
+            _restore_mappings_snapshot(database, syllabus_id, snapshot, target_ws_ids)
+            _emit_progress(on_progress, "Rolled back partial mappings.", None, "cancelled")
+        else:
+            _emit_progress(on_progress, "Cancelled; kept completed mappings.", None, "cancelled")
+        raise
 
     remaining_stale = len(
         mapping_store.list_by_target(
@@ -862,6 +985,8 @@ async def run_mappings_for_syllabus(
     llm_client: LLMClient | None = None,
     db: HeronDB | None = None,
     on_progress: ProgressCallback | None = None,
+    cancel_event: asyncio.Event | None = None,
+    should_rollback: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Run coarse, refined, both, or stale_only mapping across 1..N textbooks."""
     database = db or get_db()
@@ -876,6 +1001,8 @@ async def run_mappings_for_syllabus(
             llm_client=llm_client,
             db=database,
             on_progress=on_progress,
+            cancel_event=cancel_event,
+            should_rollback=should_rollback,
         )
 
     resolved_pid = resolve_mapping_profile_id(profile_id, database)
@@ -890,29 +1017,30 @@ async def run_mappings_for_syllabus(
             seen_ws.add(swid)
             dedup_ws_ids.append(swid)
 
+    snapshot = (
+        _snapshot_mappings(database, syllabus_id, dedup_ws_ids)
+        if (cancel_event is not None or should_rollback is not None) and dedup_ws_ids
+        else []
+    )
+
     client = llm_client or LLMClient(db=database)
     ch_map = chapter_nos_by_workspace or {}
-    total_books = max(1, len(dedup_ws_ids))
     total_created = 0
     total_updated = 0
     results: list[dict[str, Any]] = []
     warnings: list[str] = []
 
-    for idx, ws_id in enumerate(dedup_ws_ids):
+    # Pre-plan countable work units for honest progress reporting
+    plan: list[tuple[dict[str, Any], bool, list[str]]] = []
+    total_units = 0
+    for ws_id in dedup_ws_ids:
         ws = database.get_workspace(ws_id)
         if not ws or ws.get("module_type") != "textbook":
             warnings.append(f"Textbook workspace '{ws_id}' not found; skipped.")
             continue
         ws_title = str(ws.get("title") or ws.get("slug") or ws_id)
         ws_dir = Path(str(ws["workspace_path"]))
-        base_frac = 0.05 + 0.85 * (idx / total_books)
-        book_entry: dict[str, Any] = {
-            "workspace_id": ws_id,
-            "workspace_title": ws_title,
-            "coarse": None,
-            "refined": [],
-        }
-
+        do_coarse = False
         if mode in ("coarse", "both"):
             toc = _load_toc_readonly(ws_dir)
             if not toc:
@@ -922,24 +1050,10 @@ async def run_mappings_for_syllabus(
                     )
                 warnings.append(f"{ws_title}: TOC not sliced yet; skipped coarse mapping.")
             else:
-                if on_progress:
-                    on_progress(f"Coarse mapping {ws_title}...", base_frac, "coarse_mapping")
-                c_res = await run_coarse_mapping_for_book(
-                    syllabus_id,
-                    ws,
-                    resolved_pid,
-                    route_id=route_id,
-                    llm_client=client,
-                    db=database,
-                )
-                total_created += int(c_res["created"])
-                total_updated += int(c_res["updated"])
-                book_entry["coarse"] = {
-                    "created": c_res["created"],
-                    "updated": c_res["updated"],
-                    "total": c_res["total"],
-                }
+                do_coarse = True
+                total_units += 1
 
+        target_chs: list[str] = []
         if mode in ("refined", "both"):
             explicit_chs = [str(c).strip() for c in (ch_map.get(ws_id) or []) if str(c).strip()]
             if explicit_chs:
@@ -955,40 +1069,119 @@ async def run_mappings_for_syllabus(
                 refined_info = _list_refined_chapters_readonly(ws_dir, state, toc_by_no)
                 target_chs = [item["chapter_no"] for item in refined_info]
 
-            if not target_chs:
-                if mode == "refined":
-                    warnings.append(f"{ws_title}: no refined chapters found.")
-            else:
-                for ch_idx, ch_no in enumerate(target_chs):
-                    if on_progress:
-                        frac = base_frac + (0.85 / total_books) * ((ch_idx + 1) / (len(target_chs) + 1))
-                        on_progress(
-                            f"Refined mapping {ws_title} Ch.{ch_no}...",
-                            frac,
-                            "refined_mapping",
-                        )
-                    r_res = await run_refined_mapping_for_chapter(
-                        syllabus_id,
-                        ws,
-                        ch_no,
-                        resolved_pid,
-                        route_id=route_id,
-                        llm_client=client,
-                        db=database,
-                    )
-                    total_created += int(r_res["created"])
-                    total_updated += int(r_res["updated"])
-                    book_entry["refined"].append(
-                        {
-                            "chapter_no": ch_no,
-                            "source_version": r_res["source_version"],
-                            "created": r_res["created"],
-                            "updated": r_res["updated"],
-                            "total": r_res["total"],
-                        }
-                    )
+            if not target_chs and mode == "refined":
+                warnings.append(f"{ws_title}: no refined chapters found.")
+            total_units += len(target_chs)
 
-        results.append(book_entry)
+        plan.append((ws, do_coarse, target_chs))
+
+    completed_units = 0
+    try:
+        for ws, do_coarse, target_chs in plan:
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError()
+            ws_id = str(ws["id"])
+            ws_title = str(ws.get("title") or ws.get("slug") or ws_id)
+            book_entry: dict[str, Any] = {
+                "workspace_id": ws_id,
+                "workspace_title": ws_title,
+                "coarse": None,
+                "refined": [],
+            }
+
+            if do_coarse:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise asyncio.CancelledError()
+                _emit_progress(
+                    on_progress,
+                    f"Coarse mapping {ws_title} ({completed_units + 1}/{total_units})...",
+                    None,
+                    "coarse_mapping",
+                    indeterminate=False,
+                    current=completed_units,
+                    total=total_units,
+                    unit="units",
+                )
+                c_res = await run_coarse_mapping_for_book(
+                    syllabus_id,
+                    ws,
+                    resolved_pid,
+                    route_id=route_id,
+                    llm_client=client,
+                    db=database,
+                )
+                completed_units += 1
+                total_created += int(c_res["created"])
+                total_updated += int(c_res["updated"])
+                book_entry["coarse"] = {
+                    "created": c_res["created"],
+                    "updated": c_res["updated"],
+                    "total": c_res["total"],
+                }
+                _emit_progress(
+                    on_progress,
+                    f"Coarse mapped {ws_title} ({completed_units}/{total_units}).",
+                    None,
+                    "coarse_mapping",
+                    indeterminate=False,
+                    current=completed_units,
+                    total=total_units,
+                    unit="units",
+                )
+
+            for ch_no in target_chs:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise asyncio.CancelledError()
+                _emit_progress(
+                    on_progress,
+                    f"Refined mapping {ws_title} Ch.{ch_no} ({completed_units + 1}/{total_units})...",
+                    None,
+                    "refined_mapping",
+                    indeterminate=False,
+                    current=completed_units,
+                    total=total_units,
+                    unit="units",
+                )
+                r_res = await run_refined_mapping_for_chapter(
+                    syllabus_id,
+                    ws,
+                    ch_no,
+                    resolved_pid,
+                    route_id=route_id,
+                    llm_client=client,
+                    db=database,
+                )
+                completed_units += 1
+                total_created += int(r_res["created"])
+                total_updated += int(r_res["updated"])
+                book_entry["refined"].append(
+                    {
+                        "chapter_no": ch_no,
+                        "source_version": r_res["source_version"],
+                        "created": r_res["created"],
+                        "updated": r_res["updated"],
+                        "total": r_res["total"],
+                    }
+                )
+                _emit_progress(
+                    on_progress,
+                    f"Refined mapped {ws_title} Ch.{ch_no} ({completed_units}/{total_units}).",
+                    None,
+                    "refined_mapping",
+                    indeterminate=False,
+                    current=completed_units,
+                    total=total_units,
+                    unit="units",
+                )
+
+            results.append(book_entry)
+    except asyncio.CancelledError:
+        if should_rollback and should_rollback():
+            _restore_mappings_snapshot(database, syllabus_id, snapshot, dedup_ws_ids)
+            _emit_progress(on_progress, "Rolled back partial mappings.", None, "cancelled")
+        else:
+            _emit_progress(on_progress, "Cancelled; kept completed mappings.", None, "cancelled")
+        raise
 
     return {
         "syllabus_id": syllabus_id,

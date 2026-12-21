@@ -65,8 +65,26 @@ router = APIRouter(prefix="/api/modules/syllabus", tags=["syllabus"])
 
 
 def _reporter(job: JobRecord):
-    def _report(msg: str, progress: float | None = None, stage: str | None = None) -> None:
-        job_manager.log(job, msg, progress, stage)
+    def _report(
+        msg: str,
+        progress: float | None = None,
+        stage: str | None = None,
+        *,
+        indeterminate: bool | None = None,
+        current: int | None = None,
+        total: int | None = None,
+        unit: str | None = None,
+    ) -> None:
+        job_manager.log(
+            job,
+            msg,
+            progress,
+            stage,
+            indeterminate=indeterminate,
+            current=current,
+            total=total,
+            unit=unit,
+        )
 
     return _report
 
@@ -269,17 +287,17 @@ def _submit_syllabus_job(
         db = get_db()
         try:
             sdir = syllabus_dir(sid, db)
-            report(f"Digitizing syllabus with {ocr_profile['name']}...", 0.01, "preparing")
+            report(f"Digitizing syllabus with {ocr_profile['name']}...", None, "preparing", indeterminate=True)
             md_text, _meta = await run_ocr_with_profile(ocr_profile, src_path, sdir / "ocr", 0, report)
             (sdir / "raw.md").write_text(md_text, encoding="utf-8")
 
-            report("Extracting structured syllabus points via LLM...", 0.93, "parsing_syllabus")
+            report("Extracting structured syllabus points via LLM...", None, "parsing_syllabus", indeterminate=True)
             found_title, points = await extract_syllabus_points(md_text, row["subject"], extract_pid)
             result = save_library_syllabus(
                 sid, row["title"] or found_title, row["subject"], points, str(src_path), "done", db
             )
             if bind_ws:
-                report("Binding syllabus to the textbook...", 0.98, "binding")
+                report("Binding syllabus to the textbook...", None, "binding", indeterminate=True)
                 bind_workspace(bind_ws, sid, db)
             return {
                 "syllabus_id": sid,
@@ -332,11 +350,11 @@ def _submit_syllabus_digitize_job(
         db = get_db()
         try:
             sdir = syllabus_dir(sid, db)
-            report(f"Digitizing syllabus with {ocr_profile['name']}...", 0.02, "preparing")
+            report(f"Digitizing syllabus with {ocr_profile['name']}...", None, "preparing", indeterminate=True)
             md_text, meta = await run_ocr_with_profile(ocr_profile, src_path, sdir / "ocr", page_offset, report)
             (sdir / "raw.md").write_text(md_text, encoding="utf-8")
 
-            report("Extracting syllabus TOC & identifying exam-content sections...", 0.92, "toc")
+            report("Extracting syllabus TOC & identifying exam-content sections...", None, "toc", indeterminate=True)
             sections, toc_md = await extract_syllabus_toc(
                 src_path=src_path, raw_md=md_text, profile_id=extract_pid, page_offset=page_offset
             )
@@ -694,8 +712,9 @@ async def api_extract_syllabus_part(
             current_part = job_db.get_syllabus_part(part_id) or part
             report(
                 f"Extracting part {current_part['part_code']} ({current_part['title']})...",
-                0.1,
+                None,
                 "extracting_part",
+                indeterminate=True,
             )
             result = await parser_mod.extract_part_points(
                 raw_text, current_part, llm_profile, on_progress=report
@@ -710,7 +729,7 @@ async def api_extract_syllabus_part(
                 str(result.get("appendix_markdown") or ""),
             )
             updated_part = job_db.update_syllabus_part_status(part_id, "done", warnings)
-            report("Rendering Syllabus_Points.md & syncing syllabus.json...", 0.9, "rendering")
+            report("Rendering Syllabus_Points.md & syncing syllabus.json...", None, "rendering", indeterminate=True)
             _render_and_sync_v2(syllabus_id, sdir, job_db)
             return {
                 "syllabus_id": syllabus_id,
@@ -755,19 +774,35 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
                     p for p in cur_parts if p.get("requirement") != "shared_meta" or p.get("page_ranges")
                 ]
                 all_warnings: list[str] = []
-                total_targets = max(1, len(targets))
+                total_targets = len(targets)
+
+                def _part_msg_report(
+                    msg: str,
+                    _progress: float | None = None,
+                    stage: str | None = None,
+                    **_kw: Any,
+                ) -> None:
+                    job_manager.log(job, msg, stage=stage or "extracting_part")
+
                 for idx, part in enumerate(targets):
+                    if job.cancel_event.is_set():
+                        import asyncio as _asyncio
+
+                        raise _asyncio.CancelledError()
                     pid = str(part["id"])
-                    frac = 0.05 + 0.85 * (idx / total_targets)
                     report(
-                        f"Extracting part {idx + 1}/{len(targets)}: {part['part_code']} ({part['title']})...",
-                        frac,
+                        f"Extracting part {idx + 1}/{total_targets}: {part['part_code']} ({part['title']})...",
+                        None,
                         "extracting_part",
+                        indeterminate=False,
+                        current=idx,
+                        total=total_targets,
+                        unit="parts",
                     )
                     job_db.update_syllabus_part_status(pid, "running")
                     try:
                         res = await parser_mod.extract_part_points(
-                            raw_text, part, llm_profile, on_progress=report
+                            raw_text, part, llm_profile, on_progress=_part_msg_report
                         )
                         pts = list(res.get("points") or [])
                         warnings = [str(w) for w in (res.get("warnings") or [])]
@@ -780,11 +815,20 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
                             str(res.get("appendix_markdown") or ""),
                         )
                         job_db.update_syllabus_part_status(pid, "done", warnings)
+                        report(
+                            f"Completed part {idx + 1}/{total_targets}: {part['part_code']}.",
+                            None,
+                            "extracting_part",
+                            indeterminate=False,
+                            current=idx + 1,
+                            total=total_targets,
+                            unit="parts",
+                        )
                     except Exception as exc:
                         job_db.update_syllabus_part_status(pid, "failed", [str(exc)])
                         raise
 
-                report("Rendering Syllabus_Points.md & syncing syllabus.json...", 0.94, "rendering")
+                report("Rendering Syllabus_Points.md & syncing syllabus.json...", None, "rendering", indeterminate=True)
                 _render_and_sync_v2(syllabus_id, sdir, job_db)
                 all_points = job_db.list_syllabus_library_points(syllabus_id)
                 job_db.update_syllabus(syllabus_id, status="ready", point_count=len(all_points))
@@ -823,7 +867,7 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
                 profile_id=llm_pid,
                 report=report,
             )
-            report("Saving structured points & syncing bound books...", 0.95, "binding")
+            report("Saving structured points & syncing bound books...", None, "binding", indeterminate=True)
             result = save_library_syllabus(
                 syllabus_id, row["title"] or final_title, row["subject"], points, None, "done", db
             )
@@ -1124,6 +1168,8 @@ async def api_run_syllabus_mappings(
             route_id=payload.route_id.strip(),
             db=get_db(),
             on_progress=report,
+            cancel_event=job.cancel_event,
+            should_rollback=lambda: job.rollback_requested,
         )
 
     job = job_manager.submit(
@@ -1131,6 +1177,7 @@ async def api_run_syllabus_mappings(
         syllabus_id,
         f"Map Textbooks ({row['title']})",
         _run,
+        supports_rollback=True,
     )
     return job.to_dict()
 
@@ -1153,6 +1200,8 @@ async def api_recompute_stale_mappings(
             profile_id=profile["id"],
             db=get_db(),
             on_progress=report,
+            cancel_event=job.cancel_event,
+            should_rollback=lambda: job.rollback_requested,
         )
 
     job = job_manager.submit(
@@ -1160,6 +1209,7 @@ async def api_recompute_stale_mappings(
         syllabus_id,
         f"Recompute Stale Mappings ({row['title']})",
         _run,
+        supports_rollback=True,
     )
     return job.to_dict()
 

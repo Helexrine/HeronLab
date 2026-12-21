@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import math
 import os
 import re
 import shlex
@@ -270,11 +269,44 @@ def render_middle_json_to_markdown(
     }
 
 
-Report = Callable[..., None]  # report(message, progress=None, stage=None)
+Report = Callable[..., None]  # report(message, progress=None, stage=None, indeterminate=None, current=None, total=None, unit=None)
 
 
-def _noop_report(_m: str, progress: float | None = None, stage: str | None = None) -> None:
+def _noop_report(
+    _m: str,
+    progress: float | None = None,
+    stage: str | None = None,
+    indeterminate: bool | None = None,
+    current: int | None = None,
+    total: int | None = None,
+    unit: str | None = None,
+) -> None:
     return None
+
+
+def _emit_report(
+    report: Report,
+    message: str,
+    progress: float | None = None,
+    stage: str | None = None,
+    *,
+    indeterminate: bool | None = None,
+    current: int | None = None,
+    total: int | None = None,
+    unit: str | None = None,
+) -> None:
+    try:
+        report(
+            message,
+            progress,
+            stage,
+            indeterminate=indeterminate,
+            current=current,
+            total=total,
+            unit=unit,
+        )
+    except TypeError:
+        report(message, progress, stage)
 
 
 def _mineru_req(
@@ -386,8 +418,8 @@ async def run_mineru_local_ocr(
     base = f"http://{host}:{port}"
 
     def _ensure() -> None:
-        def _on(msg: str, frac: float) -> None:
-            report(f"[MinerU] {msg}", 0.02 + 0.18 * frac, "starting_service")
+        def _on(msg: str, _frac: float) -> None:
+            _emit_report(report, f"[MinerU] {msg}", None, "starting_service", indeterminate=True)
 
         mineru_manager.ensure_running(exe, host, port, tier, on_progress=_on)
 
@@ -408,7 +440,13 @@ async def run_mineru_local_ocr(
         )
         task_id = task["task_id"]
         upload_url = task["files"][0]["upload"]["url"]
-        report(f"[MinerU] Created task {task_id} (tier={tier}, pages={page_range or 'all'})", 0.22, "uploading")
+        _emit_report(
+            report,
+            f"[MinerU] Created task {task_id} (tier={tier}, pages={page_range or 'all'})",
+            None,
+            "uploading",
+            indeterminate=True,
+        )
 
         _mineru_req(
             base,
@@ -417,7 +455,13 @@ async def run_mineru_local_ocr(
             data=pdf_path.read_bytes(),
             headers={"Content-Type": "application/octet-stream"},
         )
-        report(f"[MinerU] Uploaded {pdf_path.name} ({pdf_path.stat().st_size / 1e6:.2f} MB)", 0.28, "recognizing")
+        _emit_report(
+            report,
+            f"[MinerU] Uploaded {pdf_path.name} ({pdf_path.stat().st_size / 1e6:.2f} MB)",
+            None,
+            "recognizing",
+            indeterminate=True,
+        )
 
         t0 = time.time()
         detail: dict[str, Any] = {}
@@ -432,23 +476,28 @@ async def run_mineru_local_ocr(
             if fst in BAD_STATUSES or st in BAD_STATUSES:
                 raise RuntimeError(f"MinerU task {task_id} failed: {json.dumps(detail)[:400]}")
             elapsed = time.time() - t0
-            frac = 0.30 + 0.55 * (1 - math.exp(-elapsed / 150.0))
             bucket = int(elapsed // 10)
             if bucket != last_bucket:
                 last_bucket = bucket
-                report(f"[MinerU] Recognizing... {int(elapsed)}s elapsed (status: {fst or st or 'pending'})", frac, "recognizing")
+                _emit_report(
+                    report,
+                    f"[MinerU] Recognizing... {int(elapsed)}s elapsed (status: {fst or st or 'pending'})",
+                    None,
+                    "recognizing",
+                    indeterminate=True,
+                )
             time.sleep(2.0)
 
         f0 = (detail.get("files") or [{}])[0]
         result_url = f0.get("result_url")
         if not result_url:
             raise RuntimeError(f"MinerU task {task_id} finished without result_url")
-        report("[MinerU] Downloading result package...", 0.88, "extracting")
+        _emit_report(report, "[MinerU] Downloading result package...", None, "extracting", indeterminate=True)
         blob = _mineru_req(base, "GET", result_url, raw=True)
         os.makedirs(out_dir, exist_ok=True)
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
             zf.extractall(out_dir)
-        report(f"[MinerU] Extracted result to {out_dir}", 0.92, "extracting")
+        _emit_report(report, f"[MinerU] Extracted result to {out_dir}", None, "extracting", indeterminate=True)
         return out_dir
 
     extracted_dir = await asyncio.to_thread(_sync_call)
@@ -471,7 +520,16 @@ async def run_vlm_ocr(
     os.makedirs(out_dir, exist_ok=True)
     doc = pymupdf.open(str(pdf_path))
     total = len(doc) if max_pages is None else min(len(doc), max_pages)
-    report(f"[VLM OCR] Rendering {total} pages at {dpi} DPI", 0.05, "rendering")
+    _emit_report(
+        report,
+        f"[VLM OCR] Rendering {total} pages at {dpi} DPI",
+        None,
+        "rendering",
+        indeterminate=False if total > 0 else True,
+        current=0,
+        total=total,
+        unit="pages",
+    )
 
     prompt = (
         "Transcribe this textbook/syllabus page accurately into clean Markdown with LaTeX math "
@@ -484,18 +542,43 @@ async def run_vlm_ocr(
     for idx in range(total):
         pix = doc[idx].get_pixmap(dpi=dpi)
         page_images.append((idx, pix.tobytes("png")))
+        _emit_report(
+            report,
+            f"[VLM OCR] Rendered page {idx + 1}/{total}",
+            None,
+            "rendering",
+            indeterminate=False,
+            current=idx + 1,
+            total=total,
+            unit="pages",
+        )
     doc.close()
 
     done_count = 0
+    _emit_report(
+        report,
+        f"[VLM OCR] Transcribing {total} pages...",
+        None,
+        "recognizing",
+        indeterminate=False if total > 0 else True,
+        current=0,
+        total=total,
+        unit="pages",
+    )
 
     async def _ocr_one(idx: int, png_bytes: bytes) -> tuple[int, str]:
         nonlocal done_count
         text = await llm_client.vision_ocr_page(profile_id, png_bytes, prompt)
         done_count += 1
-        report(
+        _emit_report(
+            report,
             f"[VLM OCR] Transcribed page {done_count}/{total}",
-            0.10 + 0.80 * done_count / max(total, 1),
+            None,
             "recognizing",
+            indeterminate=False,
+            current=done_count,
+            total=total,
+            unit="pages",
         )
         return idx, text.strip()
 
@@ -623,15 +706,26 @@ async def run_custom_http_ocr(
                     texts.append(str(resp["choices"][0]["message"]["content"]).strip())
                 except Exception:
                     texts.append(_extract_markdown_from_response(resp)[0])
-                report(
+                _emit_report(
+                    report,
                     f"[HTTP OCR] Transcribed page {idx + 1}/{total}",
-                    0.10 + 0.80 * (idx + 1) / max(total, 1),
+                    None,
                     "recognizing",
+                    indeterminate=False,
+                    current=idx + 1,
+                    total=total,
+                    unit="pages",
                 )
             doc.close()
             return _assemble_pages(texts, out_dir / "http_ocr.md", page_offset, "custom_http")
 
-        report(f"[HTTP OCR] Sending {src_path.name} to {endpoint}", 0.15, "uploading")
+        _emit_report(
+            report,
+            f"[HTTP OCR] Sending {src_path.name} to {endpoint}",
+            None,
+            "uploading",
+            indeterminate=True,
+        )
         data = src_path.read_bytes()
         if fmt == "json_base64":
             body = json.dumps(
@@ -642,7 +736,13 @@ async def run_custom_http_ocr(
             fields = {"model": model} if model else {}
             body, ctype = _multipart_body(fields, "file", src_path.name, data)
             resp = _post(body, ctype)
-        report("[HTTP OCR] Response received, assembling Markdown...", 0.85, "extracting")
+        _emit_report(
+            report,
+            "[HTTP OCR] Response received, assembling Markdown...",
+            None,
+            "extracting",
+            indeterminate=True,
+        )
         md, pages = _extract_markdown_from_response(resp)
         if pages:
             return _assemble_pages(pages, out_dir / "http_ocr.md", page_offset, "custom_http")
@@ -679,7 +779,7 @@ async def run_local_cli_ocr(
     timeout = int(config.get("timeout") or 3600)
     os.makedirs(out_dir, exist_ok=True)
     cmd = _fill_cli_template(template, {"input": str(src_path), "output_dir": str(out_dir)})
-    report(f"[CLI OCR] Running: {cmd}", 0.10, "recognizing")
+    _emit_report(report, f"[CLI OCR] Running: {cmd}", None, "recognizing", indeterminate=True)
 
     def _run() -> None:
         proc = subprocess.run(
@@ -697,7 +797,7 @@ async def run_local_cli_ocr(
             raise RuntimeError(f"CLI OCR exited with code {proc.returncode}: {tail}")
 
     await asyncio.to_thread(_run)
-    report("[CLI OCR] Command finished, importing output...", 0.90, "extracting")
+    _emit_report(report, "[CLI OCR] Command finished, importing output...", None, "extracting", indeterminate=True)
     return load_ocr_output_dir(out_dir, page_offset)
 
 
@@ -710,7 +810,13 @@ async def run_ocr_with_profile(
 ) -> tuple[str, dict[str, Any]]:
     """Unified OCR entrypoint: import existing .md/.json directly, otherwise dispatch by provider_type."""
     if src_path.suffix.lower() in (".md", ".txt", ".json"):
-        report(f"Importing existing source {src_path.name}...", 0.35, "importing")
+        _emit_report(
+            report,
+            f"Importing existing source {src_path.name}...",
+            None,
+            "importing",
+            indeterminate=True,
+        )
         return import_existing_source(src_path, out_dir, page_offset=page_offset)
 
     ptype = profile.get("provider_type")

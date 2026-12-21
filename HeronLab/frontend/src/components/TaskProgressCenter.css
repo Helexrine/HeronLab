@@ -1,0 +1,132 @@
+/* Task progress bar, indeterminate animation, cancel controls & rollback modal */
+
+.progress-indeterminate {
+  position: relative;
+}
+
+.progress-indeterminate .progress-fill {
+  position: relative;
+  width: 38% !important;
+  background-image: none;
+  animation: progress-indeterminate-sweep 1.25s ease-in-out infinite;
+}
+
+@keyframes progress-indeterminate-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(270%);
+  }
+}
+
+.progress-cancelling .progress-fill {
+  background: var(--color-warning, #d97706);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.28) 0,
+    rgba(255, 255, 255, 0.28) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+  background-size: 17px 17px;
+  animation: progress-stripes 0.9s linear infinite;
+}
+
+.progress-cancelled .progress-fill {
+  background: var(--text-muted, #64748b);
+  background-image: none;
+  animation: none;
+}
+
+.badge.cancelling {
+  background: var(--color-warning-bg, rgba(217, 119, 6, 0.16));
+  color: var(--color-warning-text, #b45309);
+  border-color: var(--color-warning, #d97706);
+}
+
+.badge.cancelled {
+  background: var(--bg-surface-alt);
+  color: var(--text-muted, #64748b);
+  border-color: var(--color-border);
+}
+
+.task-pill-bar.is-indeterminate {
+  position: relative;
+  overflow: hidden;
+}
+
+.task-pill-bar.is-indeterminate > span {
+  width: 45% !important;
+  transition: none;
+  animation: progress-indeterminate-sweep 1.25s ease-in-out infinite;
+}
+
+.job-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--color-danger-text, #b91c1c);
+  background: var(--bg-surface);
+  border: 1px solid var(--color-danger, #dc2626);
+  box-shadow: none;
+  transform: none;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.job-stop-btn:hover:not(:disabled) {
+  background: var(--color-danger-bg, rgba(220, 38, 38, 0.12));
+  box-shadow: none;
+  transform: none;
+}
+
+.job-stop-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.job-row-count {
+  margin-right: 4px;
+  font-weight: 600;
+}
+
+.job-cancel-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+}
+
+.job-cancel-modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 18px 18px;
+}
+
+.job-cancel-modal-actions button {
+  width: 100%;
+  justify-content: center;
+  text-align: center;
+  box-shadow: none;
+  transform: none;
+  margin: 0;
+}
+
+.job-cancel-modal-actions button.is-danger {
+  color: #fff;
+  background: var(--color-danger, #dc2626);
+  border-color: var(--color-danger, #dc2626);
+}
+
+.job-cancel-modal-actions button.is-danger:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
