@@ -12,6 +12,7 @@ export interface LLMProfile {
   base_url: string;
   model: string;
   max_concurrency: number;
+  agent_max_steps?: number | null;
   supports_vision: boolean;
   api_key_masked?: string;
 }
@@ -742,6 +743,10 @@ export interface QuizToolSettings {
   default_shuffle: boolean;
   auto_advance_on_locate_correct: boolean;
   default_visual_play_mode?: QuizPlayModeId;
+  sequential_max_retries?: number;
+  allow_fuzzy_spelling?: boolean;
+  anki_reminder_enabled?: boolean;
+  anki_default_view?: "card" | "list";
 }
 
 export interface QuizDeckSummary {
@@ -1132,6 +1137,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
+  updateLLMProfile: (id: string, body: Record<string, unknown>) =>
+    req<LLMProfile>(`/api/global/llm-profiles/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   deleteLLMProfile: (id: string) =>
     req<{ deleted: boolean }>(`/api/global/llm-profiles/${id}`, { method: "DELETE" }),
   testLLMProfile: (id: string) =>
@@ -1224,6 +1235,8 @@ export const api = {
     deckId: string,
     body: {
       title?: string;
+      description?: string;
+      tags?: string[];
       meta?: Record<string, unknown>;
     }
   ) =>

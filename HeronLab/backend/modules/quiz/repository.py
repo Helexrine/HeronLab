@@ -27,6 +27,38 @@ _QUIZ_DECK_CHILD_TABLES = (
 )
 
 
+class DuplicateDeckTitleError(ValueError):
+    """Raised when creating or renaming a deck collides with an existing deck title."""
+
+
+def find_deck_by_title(
+    db: "HeronDB", title: str, *, exclude_id: str | None = None
+) -> dict[str, Any] | None:
+    clean = (title or "").strip().lower()
+    if not clean:
+        return None
+    with db.connect() as conn:
+        if exclude_id:
+            row = conn.execute(
+                """
+                SELECT * FROM quiz_decks
+                WHERE LOWER(TRIM(title)) = ? AND id != ?
+                LIMIT 1
+                """,
+                (clean, exclude_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT * FROM quiz_decks
+                WHERE LOWER(TRIM(title)) = ?
+                LIMIT 1
+                """,
+                (clean,),
+            ).fetchone()
+    return _row_to_deck(row) if row else None
+
+
 def _loads_list(raw: str | None) -> list[Any]:
     if not raw:
         return []
@@ -123,6 +155,8 @@ def create_deck(
     clean_title = (title or "").strip()
     if not clean_title:
         raise ValueError("Deck title is required")
+    if find_deck_by_title(db, clean_title) is not None:
+        raise DuplicateDeckTitleError(f"Deck title already exists: {clean_title}")
 
     final_id = (deck_id or "").strip() or f"deck-{uuid.uuid4().hex[:8]}"
     final_slug = (
@@ -319,9 +353,11 @@ def update_deck(
     deck_id: str,
     *,
     title: str | None = None,
+    description: str | None = None,
+    tags: list[str] | None = None,
     meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Update a quiz deck's title and/or meta without changing its slug or workspace directory."""
+    """Update a quiz deck's title, description, tags, and/or meta without changing its slug or directory."""
     deck = get_deck(db, deck_id)
     if deck is None:
         raise KeyError(f"Quiz deck not found: {deck_id}")
@@ -331,7 +367,17 @@ def update_deck(
         clean_title = title.strip()
         if not clean_title:
             raise ValueError("Deck title is required")
+        if find_deck_by_title(db, clean_title, exclude_id=deck_id) is not None:
+            raise DuplicateDeckTitleError(f"Deck title already exists: {clean_title}")
         next_title = clean_title
+
+    next_description = deck["description"]
+    if description is not None:
+        next_description = description.strip()
+
+    next_tags = list(deck.get("tags") or [])
+    if tags is not None:
+        next_tags = [str(t).strip() for t in tags if str(t).strip()]
 
     next_meta = dict(deck.get("meta") or {})
     if meta is not None:
@@ -348,11 +394,13 @@ def update_deck(
         conn.execute(
             """
             UPDATE quiz_decks
-            SET title = ?, meta_json = ?, updated_at = ?
+            SET title = ?, description = ?, tags_json = ?, meta_json = ?, updated_at = ?
             WHERE id = ?
             """,
             (
                 next_title,
+                next_description,
+                json.dumps(next_tags, ensure_ascii=False),
                 json.dumps(next_meta, ensure_ascii=False),
                 now,
                 deck_id,

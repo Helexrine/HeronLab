@@ -180,6 +180,10 @@ def test_quiz_settings_defaults_update_and_validation() -> None:
                 "default_shuffle": True,
                 "auto_advance_on_locate_correct": True,
                 "default_visual_play_mode": "sequential_card",
+                "sequential_max_retries": 3,
+                "allow_fuzzy_spelling": True,
+                "anki_reminder_enabled": True,
+                "anki_default_view": "card",
             }
 
             # Partial update
@@ -195,6 +199,10 @@ def test_quiz_settings_defaults_update_and_validation() -> None:
                 "default_shuffle": False,
                 "auto_advance_on_locate_correct": True,
                 "default_visual_play_mode": "visual_grid_recall",
+                "sequential_max_retries": 3,
+                "allow_fuzzy_spelling": True,
+                "anki_reminder_enabled": True,
+                "anki_default_view": "card",
             }
 
             # Persisted on subsequent GET
@@ -204,6 +212,10 @@ def test_quiz_settings_defaults_update_and_validation() -> None:
                 "default_shuffle": False,
                 "auto_advance_on_locate_correct": True,
                 "default_visual_play_mode": "visual_grid_recall",
+                "sequential_max_retries": 3,
+                "allow_fuzzy_spelling": True,
+                "anki_reminder_enabled": True,
+                "anki_default_view": "card",
             }
 
             # Reject non-boolean / invalid play mode values strictly

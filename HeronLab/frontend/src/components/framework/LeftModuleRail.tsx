@@ -6,6 +6,7 @@ export interface LeftModuleRailProps {
   tabs: HeronTabModule[];
   activeTab: string;
   pinned: boolean;
+  tabBadges?: Record<string, number>;
   onSelectTab: (id: string) => void;
   onTogglePin: () => void;
   onSwitchToTop: () => void;
@@ -32,6 +33,7 @@ export const LeftModuleRail: React.FC<LeftModuleRailProps> = ({
   tabs,
   activeTab,
   pinned,
+  tabBadges,
   onSelectTab,
   onTogglePin,
   onSwitchToTop,
@@ -158,29 +160,59 @@ export const LeftModuleRail: React.FC<LeftModuleRailProps> = ({
         </button>
 
         <div className="left-rail-tabs">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              data-rail-tab-id={tab.id}
-              aria-selected={tab.id === activeTab}
-              title={t(tab.labelKey)}
-              className={`left-rail-tab ${tab.id === activeTab ? "active" : ""} ${
-                !expanded ? "is-collapsed" : ""
-              } ${draggingId === tab.id ? "is-dragging" : ""} ${
-                dragOverId === tab.id && draggingId && draggingId !== tab.id ? "is-drag-over" : ""
-              }`}
-              onPointerDown={(e) => handleIconPointerDown(e, tab.id)}
-              onClick={() => {
-                if (suppressClickRef.current) return;
-                onSelectTab(tab.id);
-              }}
-            >
-              <span className="left-rail-icon">{renderIcon(tab.icon)}</span>
-              {expanded && <span className="left-rail-label">{t(tab.labelKey)}</span>}
-            </button>
-          ))}
+          {tabs.map((tab) => {
+            const badgeCount = tabBadges?.[tab.id] ?? 0;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                data-rail-tab-id={tab.id}
+                aria-selected={tab.id === activeTab}
+                title={t(tab.labelKey)}
+                className={`left-rail-tab ${tab.id === activeTab ? "active" : ""} ${
+                  !expanded ? "is-collapsed" : ""
+                } ${draggingId === tab.id ? "is-dragging" : ""} ${
+                  dragOverId === tab.id && draggingId && draggingId !== tab.id ? "is-drag-over" : ""
+                }`}
+                onPointerDown={(e) => handleIconPointerDown(e, tab.id)}
+                onClick={() => {
+                  if (suppressClickRef.current) return;
+                  onSelectTab(tab.id);
+                }}
+              >
+                <span className="left-rail-icon" style={{ position: "relative" }}>
+                  {renderIcon(tab.icon)}
+                  {badgeCount > 0 && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: -5,
+                        right: -7,
+                        minWidth: 15,
+                        height: 15,
+                        padding: "0 3px",
+                        fontSize: 10,
+                        fontWeight: 700,
+                        lineHeight: "13px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "var(--color-danger-text, #d93025)",
+                        color: "#ffffff",
+                        border: "1px solid var(--color-border)",
+                        pointerEvents: "none",
+                        boxSizing: "border-box",
+                      }}
+                    >
+                      {badgeCount > 99 ? "99+" : badgeCount}
+                    </span>
+                  )}
+                </span>
+                {expanded && <span className="left-rail-label">{t(tab.labelKey)}</span>}
+              </button>
+            );
+          })}
         </div>
 
         <div className="left-rail-footer">

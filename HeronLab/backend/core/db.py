@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS llm_profiles (
     api_key TEXT NOT NULL,
     model TEXT NOT NULL,
     max_concurrency INTEGER NOT NULL DEFAULT 4,
+    agent_max_steps INTEGER DEFAULT NULL,
     supports_vision INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -414,6 +415,13 @@ class HeronDB:
                 conn.execute(
                     "ALTER TABLE chat_messages ADD COLUMN usage_json TEXT NOT NULL DEFAULT ''"
                 )
+            llm_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(llm_profiles)").fetchall()
+            }
+            if "agent_max_steps" not in llm_cols:
+                conn.execute(
+                    "ALTER TABLE llm_profiles ADD COLUMN agent_max_steps INTEGER DEFAULT NULL"
+                )
             now = utc_now()
             defaults = {
                 "data_root": str(self._data_root),
@@ -530,11 +538,17 @@ class HeronDB:
     def create_llm_profile(self, data: dict[str, Any]) -> dict[str, Any]:
         pid = data.get("id") or f"llm-{uuid.uuid4().hex[:8]}"
         now = utc_now()
+        raw_steps = data.get("agent_max_steps")
+        agent_max_steps = (
+            max(0, min(1000, int(raw_steps)))
+            if raw_steps is not None and raw_steps != ""
+            else None
+        )
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT INTO llm_profiles (id, name, base_url, api_key, model, max_concurrency, supports_vision, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO llm_profiles (id, name, base_url, api_key, model, max_concurrency, agent_max_steps, supports_vision, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pid,
@@ -543,6 +557,7 @@ class HeronDB:
                     data["api_key"].strip(),
                     data["model"].strip(),
                     int(data.get("max_concurrency", 4)),
+                    agent_max_steps,
                     1 if data.get("supports_vision") else 0,
                     now,
                     now,
@@ -558,20 +573,40 @@ class HeronDB:
         api_key = data.get("api_key")
         if api_key is None or api_key == "":
             api_key = existing["api_key"]
+        if "agent_max_steps" in data:
+            raw_steps = data["agent_max_steps"]
+            agent_max_steps = (
+                max(0, min(1000, int(raw_steps)))
+                if raw_steps is not None and raw_steps != ""
+                else None
+            )
+        else:
+            agent_max_steps = existing.get("agent_max_steps")
         with self.connect() as conn:
             conn.execute(
                 """
                 UPDATE llm_profiles
-                SET name=?, base_url=?, api_key=?, model=?, max_concurrency=?, supports_vision=?, updated_at=?
+                SET name=?, base_url=?, api_key=?, model=?, max_concurrency=?, agent_max_steps=?, supports_vision=?, updated_at=?
                 WHERE id=?
                 """,
                 (
-                    data.get("name", existing["name"]).strip(),
-                    data.get("base_url", existing["base_url"]).strip().rstrip("/"),
+                    (data.get("name") or existing["name"]).strip(),
+                    (data.get("base_url") or existing["base_url"]).strip().rstrip("/"),
                     api_key.strip(),
-                    data.get("model", existing["model"]).strip(),
-                    int(data.get("max_concurrency", existing["max_concurrency"])),
-                    1 if data.get("supports_vision", existing["supports_vision"]) else 0,
+                    (data.get("model") or existing["model"]).strip(),
+                    int(
+                        data["max_concurrency"]
+                        if data.get("max_concurrency") is not None
+                        else existing["max_concurrency"]
+                    ),
+                    agent_max_steps,
+                    1
+                    if (
+                        data["supports_vision"]
+                        if data.get("supports_vision") is not None
+                        else existing["supports_vision"]
+                    )
+                    else 0,
                     now,
                     profile_id,
                 ),

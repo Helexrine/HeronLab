@@ -18,6 +18,7 @@ from .importers.jetpunk import jetpunk_router
 from .importers.json_package import export_deck_as_payload
 from .importers.wordbook_ocr import wordbook_router
 from .repository import (
+    DuplicateDeckTitleError,
     archive_deck,
     batch_archive_decks,
     count_deck_items,
@@ -37,10 +38,16 @@ VALID_VISUAL_PLAY_MODES = (
     "visual_grid_recall",
 )
 
+VALID_ANKI_VIEWS = ("card", "list")
+
 DEFAULT_QUIZ_SETTINGS: dict[str, Any] = {
     "default_shuffle": True,
     "auto_advance_on_locate_correct": True,
     "default_visual_play_mode": "sequential_card",
+    "sequential_max_retries": 3,
+    "allow_fuzzy_spelling": True,
+    "anki_reminder_enabled": True,
+    "anki_default_view": "card",
 }
 
 router = APIRouter(prefix="/api/modules/quiz", tags=["quiz"])
@@ -67,6 +74,8 @@ class CreateDeckPayload(BaseModel):
 
 class UpdateDeckPayload(BaseModel):
     title: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
     meta: dict[str, Any] | None = None
 
 
@@ -83,8 +92,18 @@ class QuizSettingsUpdate(BaseModel):
     default_shuffle: bool | None = None
     auto_advance_on_locate_correct: bool | None = None
     default_visual_play_mode: str | None = None
+    sequential_max_retries: int | None = None
+    allow_fuzzy_spelling: bool | None = None
+    anki_reminder_enabled: bool | None = None
+    anki_default_view: str | None = None
 
-    @field_validator("default_shuffle", "auto_advance_on_locate_correct", mode="before")
+    @field_validator(
+        "default_shuffle",
+        "auto_advance_on_locate_correct",
+        "allow_fuzzy_spelling",
+        "anki_reminder_enabled",
+        mode="before",
+    )
     @classmethod
     def _validate_strict_bool(cls, value: Any) -> Any:
         if value is not None and not isinstance(value, bool):
@@ -102,6 +121,26 @@ class QuizSettingsUpdate(BaseModel):
             )
         return value
 
+    @field_validator("anki_default_view", mode="before")
+    @classmethod
+    def _validate_anki_view(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str) or value not in VALID_ANKI_VIEWS:
+            raise ValueError(f"anki_default_view must be one of {VALID_ANKI_VIEWS}")
+        return value
+
+    @field_validator("sequential_max_retries", mode="before")
+    @classmethod
+    def _validate_max_retries(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("sequential_max_retries must be an integer between 0 and 20")
+        if value < 0 or value > 20:
+            raise ValueError("sequential_max_retries must be between 0 and 20")
+        return value
+
 
 def _load_quiz_settings() -> dict[str, Any]:
     db = get_db()
@@ -110,12 +149,25 @@ def _load_quiz_settings() -> dict[str, Any]:
     play_mode = (
         raw_mode if isinstance(raw_mode, str) and raw_mode in VALID_VISUAL_PLAY_MODES else "sequential_card"
     )
+    raw_anki_view = raw.get("anki_default_view", "card")
+    anki_view = (
+        raw_anki_view if isinstance(raw_anki_view, str) and raw_anki_view in VALID_ANKI_VIEWS else "card"
+    )
+    raw_retries = raw.get("sequential_max_retries", 3)
+    try:
+        retries = max(0, min(20, int(raw_retries)))
+    except Exception:
+        retries = 3
     return {
         "default_shuffle": bool(raw.get("default_shuffle", True)),
         "auto_advance_on_locate_correct": bool(
             raw.get("auto_advance_on_locate_correct", True)
         ),
         "default_visual_play_mode": play_mode,
+        "sequential_max_retries": retries,
+        "allow_fuzzy_spelling": bool(raw.get("allow_fuzzy_spelling", True)),
+        "anki_reminder_enabled": bool(raw.get("anki_reminder_enabled", True)),
+        "anki_default_view": anki_view,
     }
 
 
@@ -128,7 +180,12 @@ def api_get_quiz_settings() -> dict[str, Any]:
 def api_update_quiz_settings(payload: QuizSettingsUpdate) -> dict[str, Any]:
     db = get_db()
     current = _load_quiz_settings()
-    for key in ("default_shuffle", "auto_advance_on_locate_correct"):
+    for key in (
+        "default_shuffle",
+        "auto_advance_on_locate_correct",
+        "allow_fuzzy_spelling",
+        "anki_reminder_enabled",
+    ):
         if key in payload.model_fields_set:
             val = getattr(payload, key)
             if val is not None:
@@ -136,6 +193,12 @@ def api_update_quiz_settings(payload: QuizSettingsUpdate) -> dict[str, Any]:
     if "default_visual_play_mode" in payload.model_fields_set:
         if payload.default_visual_play_mode is not None:
             current["default_visual_play_mode"] = payload.default_visual_play_mode
+    if "anki_default_view" in payload.model_fields_set:
+        if payload.anki_default_view is not None:
+            current["anki_default_view"] = payload.anki_default_view
+    if "sequential_max_retries" in payload.model_fields_set:
+        if payload.sequential_max_retries is not None:
+            current["sequential_max_retries"] = int(payload.sequential_max_retries)
     db.save_tool_settings("quiz", current)
     return _load_quiz_settings()
 
@@ -173,6 +236,8 @@ def api_create_deck(payload: CreateDeckPayload) -> dict[str, Any]:
             slug=payload.slug,
             folder_id=payload.folder_id,
         )
+    except DuplicateDeckTitleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -234,7 +299,16 @@ def api_update_deck(deck_id: str, payload: UpdateDeckPayload) -> dict[str, Any]:
                 detail=f"Invalid default_play_mode: {pm}",
             )
     try:
-        deck = update_deck(db, deck_id, title=payload.title, meta=payload.meta)
+        deck = update_deck(
+            db,
+            deck_id,
+            title=payload.title,
+            description=payload.description,
+            tags=payload.tags,
+            meta=payload.meta,
+        )
+    except DuplicateDeckTitleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

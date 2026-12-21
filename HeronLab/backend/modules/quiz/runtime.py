@@ -249,6 +249,8 @@ def check_item_answer(
         raise QuizValidationError(str(exc)) from exc
 
     clean_dim_key = str(dimension_key or "").strip() or None
+    quiz_cfg = db.get_tool_settings("quiz", {"allow_fuzzy_spelling": True})
+    allow_fuzzy = bool(quiz_cfg.get("allow_fuzzy_spelling", True))
     if isinstance(plugin, TextRecallPlugin):
         check = plugin.check_answer(
             user_input,
@@ -256,6 +258,7 @@ def check_item_answer(
             aliases=item["aliases"],
             payload=item["payload"],
             dimension_key=clean_dim_key,
+            allow_fuzzy=allow_fuzzy,
         )
     else:
         check = plugin.check_answer(

@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- 2026-12-21: Memory Quiz 主界面新增外部齿轮图标（文件夹展开行位于勾选框左侧，顶层卡片位于左下角）与双标签页「Quiz 设置与题目编辑」弹窗（`QuizDeckSettingsModal.tsx`，统一支持基础信息/默认模式/`meta.i18n` 多语言字段与全题型题目增删改，移除地图 Quiz 内部编辑入口消除与多选冲突）；主界面底部新增可拖动调节高度与左右比例的分栏面板（左侧展示按 Quiz 分组的 Pending Anki 待复习列表，一键直达复习；右侧展示选中 Quiz 概览与快捷入口）。
+- 2026-12-21: Memory Quiz 新增内容级结构化全局国际化（`deck.meta.i18n` 与 `item.payload.i18n` 支持 `zh`/`en` 名称、简介、维度名、题干与解析覆写并平滑回退，判题仍宽容中英全部别名）；Anki 复习全面升级为带作答输入框（回车自动判题并展开答案，空框按 Space 直接揭示）、有图/化学结构式双栏布局（右侧纵向排列输入框、答案与 4 档评分）及横向「列表模式」（`AnkiListView.tsx` 逐行独立判题评分并自动聚焦下一行）；新增全局 Anki 到期复习提醒（左侧/顶部导航栏 Quiz 图标待复习角标 + `GlobalNoticeBar` 可关闭一键跳转提示）。
+- 2026-12-21: 逐题模式（`TextRecallPlayer`）新增可配置犯错重试次数、答错旁侧「揭示答案」按钮/快捷键、答对/结算后回车直接进入下一题；Quiz 设置面板新增逐题重试次数、`allow_fuzzy_spelling` 近似拼写判题开关、Anki 默认视图、Anki 提醒开关与 7 项自定义快捷键配置（`appSettings.quizShortcuts`）。
+- 2026-12-21: 全局「模型 → LLM」设置支持按模型单独配置并发数（`max_concurrency`）与 Agent 单轮最大执行步数（`agent_max_steps`，留空沿用全局默认、`0` 不限），原常规页中的全局 Agent 最大步数同步迁入模型设置下。
 - 2026-12-21: Memory Quiz 前端引入声明式 `PlayMode` 注册表（`modes/registry.ts`）、公共网格结算组件（`VisualGridSummary.tsx`）与第 3 种并列游玩模式「点格填名 `visual_grid_recall`」（`VisualGridRecallPlayer.tsx`：点击/键盘切换未答格子、回车提交后端判分、答对绿框展示答案并自动切至下一未答格）；全局 Quiz 设置新增「带图 Quiz 默认游玩模式」（`default_visual_play_mode`），新建 Quiz 支持单 Deck `meta.default_play_mode` 覆写。
 - 2026-12-21: Memory Quiz 主界面新增分区拖拽排序与拖入/拖出文件夹（支持多选批量拖拽与数量角标，调用 `/api/folders/reorder` 持久化）；新增 `PATCH /api/modules/quiz/decks/{deck_id}` 支持 Quiz 重命名（同步更新 `deck.json` 保留目录 `slug`），文件夹与 Quiz 名称旁统一提供铅笔图标按钮触发重命名。
 - 2026-12-21: 引入 `openchemlib` 全局化学结构式矢量渲染引擎（`chemRenderer.ts` + `ChemStructureViewer.tsx`）：支持 `MarkdownReader` 与对话区 `HarnessChatView` 自动渲染 ```` ```smiles ```` / ```` ```chem ```` / ```` ```molfile ```` / ```` ```idcode ```` 围栏代码块；Memory Quiz 后端 `schema.py`/`ingestion.py` 与前端 `QuizAssetViewer` 原生支持零文件依赖的 `smiles:` / `ocl:` / `idcode:` 及 `payload.chem` 实时渲染，并内置 22 种天然 L-氨基酸四维度标准预设包 `presets/quiz/natural_amino_acids_22.json`。
@@ -18,6 +22,8 @@
 - 2026-12-21: Quiz MCP（`quiz_validate_payload` / `quiz_upsert_deck`）补齐完整 JSON Schema 并在 `agent_dock` 通道新增安全、低 Token 的 `assets[].workspace_source_path` 挂图机制；前端新增 `QuizAssetViewer` 在文本题与 Anki 卡片正面安全渲染 SVG（DOM 清洗 + 暗色浅底托盘）及位图素材。
 
 ### Changed
+- 2026-12-21: Memory Quiz 主界面选区交互重构为「单点单选（同步顶部操作栏与 AgentDock）、勾选框累加多选、点击空白清空」；拖拽排序由原生 HTML5 `draggable` 重写为与 `SnapBoard` 一致的 Pointer Events + 左上角三角形手柄，支持文件夹/卡片/文件夹内行重排、拖入拖出文件夹及多选批量拖拽。
+- 2026-12-21: 点格填名模式（`VisualGridRecallPlayer`）放弃/结算后改为停留在平铺网格界面直接展示答案（答对绿框 + 下方答案，未答/放弃红框 + 下方答案），顶部显示紧凑统计与一键入 Anki/重来按钮。
 - 2026-12-21: 会话界面 Token 消耗改为分层展示：每轮对话结束后在回复下方以单行灰色小字展示本轮消耗（不展开），输入框上方按钮改为展示当前会话累计总消耗。
 - 2026-12-21: Quiz 与地图作答计时器改为惰性启动：打开 Quiz 时为 `00:00`，仅在提交第一个答案（无论对错）后开始走表。
 - 2026-12-21: 会话管理卡片条（`SessionCardStrip`）移除旧「展开全部会话」按钮，改为底部可拖拽手柄与水平虚线栏位吸附（最小 1 栏，向下拖对齐 2 栏/3 栏…，自动封顶在实际所需行数内绝不展开空白行，并持久化到 `localStorage`）。
@@ -25,6 +31,8 @@
 - 2026-12-21: 会话管理左侧树节点（模块/文件夹/工作区）折叠状态持久化到 `localStorage`（`heron.sessionsTreeExpanded.v1`），切换模块标签页后完整保留。
 
 ### Fixed
+- 2026-12-21: 修复手性分子/氨基酸化学结构式下方多余显示 `this enantiomer` 文本的问题（`chemRenderer.ts` 开启 `suppressChiralText: true`）。
+- 2026-12-21: 修复点格填名模式下侧边小卡抽屉揭示解锁失效的问题，以及创建/重命名 Deck 缺少重名校验（返回 HTTP 409）和改名后文件夹内名称不同步的问题。
 - 2026-12-21: 修复 Memory Quiz 主界面勾选框选中时同时出现勾和黄色填充（统一使用全局黄色小方块风格），并修复卡片选中时外阴影消失的问题（改为保留并同步切换为黄色硬阴影）。
 - 2026-12-21: 修复桌面端 Quiz JSON 导入选择本地 `.json` 文件后提示不支持直读的问题（新增 `POST /api/modules/quiz/importers/json/read-local` 并在 `QuizImportModal` 选完文件后自动载入 JSON 内容）。
 - 2026-12-21: 修复氨基酸等 Quiz 的 SVG 图片无法显示（`quizAssetUtils.ts` 删除 `width`/`height` 叠加 `inline-flex` 容器导致 Chromium/WebView2 中 inline SVG 塌陷为 `0×0 px`）。

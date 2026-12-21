@@ -25,8 +25,19 @@ MAX_HISTORY_TOOL_CHARS = 4000
 APPROVAL_TIMEOUT_SECONDS = 180.0
 
 
-def get_configured_max_steps(db: HeronDB) -> int:
-    """Read `agent_max_steps` from global_settings (`0` = unlimited); fall back to MAX_AGENT_STEPS."""
+def get_configured_max_steps(
+    db: HeronDB, profile: dict[str, Any] | None = None
+) -> int:
+    """Resolve `agent_max_steps` (`0` = unlimited): per-model profile override > global_settings > MAX_AGENT_STEPS."""
+    if profile is not None:
+        raw_profile_steps = profile.get("agent_max_steps")
+        if raw_profile_steps is not None and raw_profile_steps != "":
+            try:
+                pval = int(raw_profile_steps)
+                if pval >= 0:
+                    return pval
+            except Exception:
+                pass
     try:
         raw = str(db.get_global_settings().get("agent_max_steps", "")).strip()
         if raw != "":
@@ -575,7 +586,7 @@ async def run_agent_turn_stream(
 
     hit_step_limit = True
     last_finish_reason: str | None = None
-    max_steps = get_configured_max_steps(db)
+    max_steps = get_configured_max_steps(db, profile=profile)
     step = 0
 
     while max_steps == 0 or step < max_steps:

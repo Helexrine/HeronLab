@@ -10,8 +10,14 @@ import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
+import { QuizDeckSettingsModal } from "./QuizDeckSettingsModal";
 import { QuizImportModal } from "./QuizImportModal";
 import { QuizPlayerView, type QuizPlayerMode } from "./QuizPlayerView";
+import {
+  getDeckI18nMap,
+  resolveDeckDescription,
+  resolveDeckTitle,
+} from "./utils/quizI18n";
 import "./quizHub.css";
 
 interface QuizDeckWithFolder extends QuizDeckSummary {
@@ -28,14 +34,80 @@ type RenameTarget =
 interface HubDragPayload {
   folderIds: string[];
   deckIds: string[];
+  label: string;
 }
 
 type DropIndicator =
   | { kind: "folder-into"; folderId: string }
   | { kind: "folder-order"; folderId: string; position: "before" | "after" }
   | { kind: "deck-order"; deckId: string; position: "before" | "after" }
-  | { kind: "folder-deck-order"; folderId: string; deckId: string; position: "before" | "after" }
+  | {
+      kind: "folder-deck-order";
+      folderId: string;
+      deckId: string;
+      position: "before" | "after";
+    }
   | { kind: "top-level" };
+
+interface ActivePointerDrag {
+  payload: HubDragPayload;
+  clientX: number;
+  clientY: number;
+  dropIndicator: DropIndicator | null;
+}
+
+const BOTTOM_HEIGHT_KEY = "heron.quizHub.bottomHeight";
+const SPLIT_RATIO_KEY = "heron.quizHub.splitRatio";
+const DEFAULT_BOTTOM_HEIGHT = 200;
+const MIN_BOTTOM_HEIGHT = 120;
+const MAX_BOTTOM_HEIGHT = 520;
+const DEFAULT_SPLIT_RATIO = 50;
+const MIN_SPLIT_RATIO = 20;
+const MAX_SPLIT_RATIO = 80;
+
+function readPersistedNumber(
+  key: string,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.min(max, Math.max(min, parsed));
+  } catch {
+    return fallback;
+  }
+}
+
+function savePersistedNumber(key: string, value: number): void {
+  try {
+    window.localStorage.setItem(key, String(Math.round(value)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function notifyQuizMutated(workspaceId?: string) {
+  window.dispatchEvent(
+    new CustomEvent("heron:workspace-mutated", {
+      detail: { moduleType: "quiz", workspaceId },
+    })
+  );
+}
+
+function isDuplicateError(msg: string): boolean {
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes("409") ||
+    lower.includes("duplicate") ||
+    lower.includes("already exists") ||
+    lower.includes("已存在") ||
+    lower.includes("重名")
+  );
+}
 
 const PencilIcon: React.FC = () => (
   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -49,7 +121,22 @@ const PencilIcon: React.FC = () => (
   </svg>
 );
 
-async function quizHubPost<T>(path: string, body: Record<string, unknown>): Promise<T> {
+const GearIcon: React.FC = () => (
+  <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <circle cx="8" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.4" />
+    <path
+      d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.15 1.15M11.45 11.45l1.15 1.15M12.6 3.4l-1.15 1.15M4.55 11.45L3.4 12.6"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="square"
+    />
+  </svg>
+);
+
+async function quizHubPost<T>(
+  path: string,
+  body: Record<string, unknown>
+): Promise<T> {
   const base = await hostBridge.getBackendUrl();
   const res = await fetch(`${base}${path}`, {
     method: "POST",
@@ -69,7 +156,10 @@ async function quizHubPost<T>(path: string, body: Record<string, unknown>): Prom
   return res.json();
 }
 
-async function moveQuizDecksToFolder(deckIds: string[], folderId: string): Promise<void> {
+async function moveQuizDecksToFolder(
+  deckIds: string[],
+  folderId: string
+): Promise<void> {
   await quizHubPost("/api/modules/quiz/decks/move", {
     deck_ids: deckIds,
     folder_id: folderId,
@@ -112,6 +202,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   // Create deck inline toggle
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [tagsText, setTagsText] = useState("");
@@ -122,12 +213,35 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   const [newFolderName, setNewFolderName] = useState("");
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   const [renameInputValue, setRenameInputValue] = useState("");
+  const [renameError, setRenameError] = useState("");
   const [folderDeleteTarget, setFolderDeleteTarget] = useState<FolderItem | null>(null);
 
-  // Drag-and-drop state
-  const dragPayloadRef = useRef<HubDragPayload | null>(null);
-  const [draggingKeySet, setDraggingKeySet] = useState<Set<string>>(() => new Set());
-  const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
+  // Unified dual-tab Deck Settings & Items Editor Modal
+  const [settingsDeckId, setSettingsDeckId] = useState<string | null>(null);
+
+  // Pointer-event drag-and-drop state
+  const pointerDragRef = useRef<ActivePointerDrag | null>(null);
+  const [pointerDrag, setPointerDrag] = useState<ActivePointerDrag | null>(null);
+
+  // Bottom resizable split pane state
+  const bottomPaneRef = useRef<HTMLDivElement | null>(null);
+  const [bottomHeight, setBottomHeight] = useState<number>(() =>
+    readPersistedNumber(
+      BOTTOM_HEIGHT_KEY,
+      DEFAULT_BOTTOM_HEIGHT,
+      MIN_BOTTOM_HEIGHT,
+      MAX_BOTTOM_HEIGHT
+    )
+  );
+  const [splitRatio, setSplitRatio] = useState<number>(() =>
+    readPersistedNumber(
+      SPLIT_RATIO_KEY,
+      DEFAULT_SPLIT_RATIO,
+      MIN_SPLIT_RATIO,
+      MAX_SPLIT_RATIO
+    )
+  );
+  const [resizingAxis, setResizingAxis] = useState<"h" | "v" | null>(null);
 
   // Move to folder modal & batch archive confirm modal
   const [moveModalOpen, setMoveModalOpen] = useState(false);
@@ -182,6 +296,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         return next.size === prev.size ? prev : next;
       });
       setSelectedId((prev) => (prev && deckIdSet.has(prev) ? prev : null));
+      setSettingsDeckId((prev) => (prev && deckIdSet.has(prev) ? prev : null));
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -196,22 +311,26 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   // Listen to global workspace mutation events from Agent / other views
   useEffect(() => {
     const onWorkspaceMutated = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ moduleType?: string; workspaceId?: string }>).detail;
+      const detail = (
+        ev as CustomEvent<{ moduleType?: string; workspaceId?: string }>
+      ).detail;
       if (detail?.moduleType === "quiz") {
         void loadData();
       }
     };
     window.addEventListener("heron:workspace-mutated", onWorkspaceMutated);
-    return () => window.removeEventListener("heron:workspace-mutated", onWorkspaceMutated);
+    return () =>
+      window.removeEventListener("heron:workspace-mutated", onWorkspaceMutated);
   }, [loadData]);
 
-  // Escape key closes lightweight folder/move modals
+  // Escape key closes lightweight folder/move/rename modals
   useEffect(() => {
     if (!folderCreateOpen && !renameTarget && !moveModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFolderCreateOpen(false);
         setRenameTarget(null);
+        setRenameError("");
         setMoveModalOpen(false);
       }
     };
@@ -234,12 +353,12 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       onActiveWorkspaceChange?.({
         moduleType: "quiz",
         workspaceId: selected.id,
-        workspaceTitle: selected.title,
+        workspaceTitle: resolveDeckTitle(selected, lang),
       });
     } else {
       onActiveWorkspaceChange?.(null);
     }
-  }, [decks, activeContextDeckId, onActiveWorkspaceChange]);
+  }, [decks, activeContextDeckId, lang, onActiveWorkspaceChange]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -268,17 +387,29 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       if (typeFilter !== "all" && d.question_type !== typeFilter) return false;
       if (tagFilter !== "all" && !(d.tags || []).includes(tagFilter)) return false;
       if (!q) return true;
-      const inTitle = d.title.toLowerCase().includes(q);
-      const inDesc = (d.description || "").toLowerCase().includes(q);
-      const inTags = (d.tags || []).some((tg) => tg.toLowerCase().includes(q));
-      return inTitle || inDesc || inTags;
+      const i18n = getDeckI18nMap(d.meta);
+      const locTitle = resolveDeckTitle(d, lang);
+      const locDesc = resolveDeckDescription(d, lang);
+      const candidates = [
+        d.title,
+        d.description || "",
+        locTitle,
+        locDesc,
+        i18n.zh?.title || "",
+        i18n.zh?.description || "",
+        i18n.en?.title || "",
+        i18n.en?.description || "",
+      ];
+      if (candidates.some((c) => c.toLowerCase().includes(q))) return true;
+      return (d.tags || []).some((tg) => tg.toLowerCase().includes(q));
     });
-  }, [decks, searchText, typeFilter, tagFilter]);
+  }, [decks, searchText, typeFilter, tagFilter, lang]);
 
   const sortedFolders = useMemo(
     () =>
       [...folders].sort(
-        (a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)
+        (a, b) =>
+          a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)
       ),
     [folders]
   );
@@ -321,7 +452,16 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         }
         return false;
       });
-  }, [decks, filteredDecks, sortedFolders, folderIdSet, hasActiveFilter, searchText, typeFilter, tagFilter]);
+  }, [
+    decks,
+    filteredDecks,
+    sortedFolders,
+    folderIdSet,
+    hasActiveFilter,
+    searchText,
+    typeFilter,
+    tagFilter,
+  ]);
 
   const uncategorizedDecks = useMemo(
     () => filteredDecks.filter((d) => !d.folder_id || !folderIdSet.has(d.folder_id)),
@@ -348,7 +488,42 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     }));
   }, [uncategorizedDecks, groupBy]);
 
-  // Selection helpers
+  // Pending Anki decks sorted descending by due_count
+  const pendingAnkiDecks = useMemo(
+    () =>
+      decks
+        .filter((d) => (d.due_count ?? 0) > 0)
+        .sort(
+          (a, b) =>
+            (b.due_count ?? 0) - (a.due_count ?? 0) ||
+            resolveDeckTitle(a, lang).localeCompare(resolveDeckTitle(b, lang))
+        ),
+    [decks, lang]
+  );
+
+  const totalPendingAnki = useMemo(
+    () => pendingAnkiDecks.reduce((acc, d) => acc + (d.due_count ?? 0), 0),
+    [pendingAnkiDecks]
+  );
+
+  const totalItemsCount = useMemo(
+    () => decks.reduce((acc, d) => acc + (d.item_count ?? 0), 0),
+    [decks]
+  );
+
+  // Selection helpers (single-click vs multi-select checkbox)
+  const selectOnlyDeck = (deckId: string) => {
+    setCheckedDeckIds(new Set([deckId]));
+    setCheckedFolderIds(new Set());
+    setSelectedId(deckId);
+  };
+
+  const selectOnlyFolder = (folderId: string) => {
+    setCheckedFolderIds(new Set([folderId]));
+    setCheckedDeckIds(new Set());
+    setSelectedId(null);
+  };
+
   const toggleDeckChecked = (deckId: string) => {
     setCheckedDeckIds((prev) => {
       const next = new Set(prev);
@@ -388,6 +563,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   const clearSelection = () => {
     setCheckedDeckIds(new Set());
     setCheckedFolderIds(new Set());
+    setSelectedId(null);
   };
 
   const openDeckPlayer = (deckId: string, mode: QuizPlayerMode) => {
@@ -408,18 +584,46 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     return folders.find((f) => f.id === onlyId) || null;
   }, [checkedFolderIds, folders]);
 
+  const rightPaneDeck = useMemo(() => {
+    if (checkedFolderIds.size > 0 || checkedDeckIds.size > 1) return null;
+    if (singleCheckedDeck) return singleCheckedDeck;
+    if (selectedId) return decks.find((d) => d.id === selectedId) || null;
+    return null;
+  }, [checkedFolderIds.size, checkedDeckIds.size, singleCheckedDeck, selectedId, decks]);
+
   const totalCheckedCount = checkedDeckIds.size + checkedFolderIds.size;
+
+  const hasDuplicateDeckTitle = useCallback(
+    (candidate: string, excludeDeckId?: string) => {
+      const norm = candidate.trim().toLowerCase();
+      if (!norm) return false;
+      return decks.some(
+        (d) =>
+          d.id !== excludeDeckId && d.title.trim().toLowerCase() === norm
+      );
+    },
+    [decks]
+  );
 
   // Deck & folder CRUD handlers
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) return;
+    if (hasDuplicateDeckTitle(trimmed)) {
+      setCreateError(
+        isZh
+          ? `已存在同名 Quiz「${trimmed}」，请换一个名称。`
+          : `A quiz named "${trimmed}" already exists.`
+      );
+      return;
+    }
     setCreating(true);
+    setCreateError("");
     setErrorMsg("");
     try {
       const tags = tagsText
-        .split(",")
+        .split(/[,，]/)
         .map((s) => s.trim())
         .filter(Boolean);
       const created = await api.createQuizDeck({
@@ -435,10 +639,18 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       setTagsText("");
       setCreateDefaultPlayMode("");
       setShowCreateForm(false);
+      notifyQuizMutated(created.id);
       await loadData();
-      setSelectedId(created.id);
+      selectOnlyDeck(created.id);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      setCreateError(
+        isDuplicateError(rawMsg)
+          ? isZh
+            ? `Quiz 名称已存在（${rawMsg}）`
+            : `Duplicate quiz title (${rawMsg})`
+          : rawMsg
+      );
     } finally {
       setCreating(false);
     }
@@ -472,6 +684,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       await api.createFolder({ module_type: "quiz", name });
       setNewFolderName("");
       setFolderCreateOpen(false);
+      notifyQuizMutated();
       await loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -481,13 +694,16 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   };
 
   const openRenameFolder = (folder: FolderItem) => {
+    setRenameError("");
     setRenameTarget({ kind: "folder", id: folder.id, currentName: folder.name });
     setRenameInputValue(folder.name);
   };
 
   const openRenameDeck = (deck: QuizDeckWithFolder) => {
-    setRenameTarget({ kind: "deck", id: deck.id, currentName: deck.title });
-    setRenameInputValue(deck.title);
+    setRenameError("");
+    const currentDisplay = resolveDeckTitle(deck, lang);
+    setRenameTarget({ kind: "deck", id: deck.id, currentName: currentDisplay });
+    setRenameInputValue(currentDisplay);
   };
 
   const handleRenameSubmit = async (e: React.FormEvent) => {
@@ -495,36 +711,76 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     if (!renameTarget) return;
     const nextName = renameInputValue.trim();
     if (!nextName) return;
+
+    if (
+      renameTarget.kind === "deck" &&
+      hasDuplicateDeckTitle(nextName, renameTarget.id)
+    ) {
+      setRenameError(
+        isZh
+          ? `已存在同名 Quiz「${nextName}」，请换一个名称。`
+          : `A quiz named "${nextName}" already exists.`
+      );
+      return;
+    }
+
     setBusyAction(true);
+    setRenameError("");
     setErrorMsg("");
     try {
       if (renameTarget.kind === "folder") {
         await api.updateFolder(renameTarget.id, { name: nextName });
+        notifyQuizMutated();
       } else {
-        await api.updateQuizDeck(renameTarget.id, { title: nextName });
+        const targetDeck = decks.find((d) => d.id === renameTarget.id);
+        const body: {
+          title: string;
+          meta?: Record<string, unknown>;
+        } = { title: nextName };
+        // Keep current language meta.i18n[lang].title in sync if already present
+        if (targetDeck?.meta?.i18n && typeof targetDeck.meta.i18n === "object") {
+          const prevI18n = {
+            ...(targetDeck.meta.i18n as Record<string, unknown>),
+          };
+          const langEntry = prevI18n[lang];
+          if (
+            langEntry &&
+            typeof langEntry === "object" &&
+            !Array.isArray(langEntry) &&
+            typeof (langEntry as Record<string, unknown>).title === "string" &&
+            String((langEntry as Record<string, unknown>).title).trim()
+          ) {
+            prevI18n[lang] = {
+              ...(langEntry as Record<string, unknown>),
+              title: nextName,
+            };
+            body.meta = { ...targetDeck.meta, i18n: prevI18n };
+          }
+        }
+        await api.updateQuizDeck(renameTarget.id, body);
+        notifyQuizMutated(renameTarget.id);
       }
       setRenameTarget(null);
       setRenameInputValue("");
+      setRenameError("");
       await loadData();
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      setRenameError(
+        isDuplicateError(rawMsg)
+          ? isZh
+            ? `Quiz 名称已存在（${rawMsg}）`
+            : `Duplicate quiz title (${rawMsg})`
+          : rawMsg
+      );
     } finally {
       setBusyAction(false);
     }
   };
 
-  // Drag-and-drop helpers (partitioned ordering + folder move + multi-select drag)
-  const resetDragState = useCallback(() => {
-    dragPayloadRef.current = null;
-    setDraggingKeySet(new Set());
-    setDropIndicator(null);
-  }, []);
-
+  // Drag-and-drop persistence helpers (partitioned ordering + folder move)
   const persistReorder = useCallback(
-    async (
-      nextFolders: FolderItem[],
-      nextDecks: QuizDeckWithFolder[]
-    ) => {
+    async (nextFolders: FolderItem[], nextDecks: QuizDeckWithFolder[]) => {
       const folder_orders = nextFolders.map((f, idx) => ({
         id: f.id,
         sort_order: idx,
@@ -536,7 +792,11 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         list.push(d);
         bucketMap.set(fid, list);
       }
-      const item_orders: Array<{ id: string; folder_id: string; sort_order: number }> = [];
+      const item_orders: Array<{
+        id: string;
+        folder_id: string;
+        sort_order: number;
+      }> = [];
       bucketMap.forEach((list, fid) => {
         list.forEach((d, idx) => {
           item_orders.push({ id: d.id, folder_id: fid, sort_order: idx });
@@ -544,7 +804,10 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       });
 
       const orderById = new Map(item_orders.map((io) => [io.id, io]));
-      const optimisticFolders = nextFolders.map((f, idx) => ({ ...f, sort_order: idx }));
+      const optimisticFolders = nextFolders.map((f, idx) => ({
+        ...f,
+        sort_order: idx,
+      }));
       const optimisticDecks = nextDecks
         .map((d) => {
           const entry = orderById.get(d.id);
@@ -571,122 +834,396 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     [folderIdSet, loadData]
   );
 
-  const startHubDrag = (
-    e: React.DragEvent,
+  const applyReorderDecksInBucket = useCallback(
+    (
+      dragDeckIds: string[],
+      targetFolderId: string,
+      anchorDeckId: string | null,
+      position: "before" | "after"
+    ) => {
+      const dragSet = new Set(dragDeckIds);
+      const draggedDecks = decks
+        .filter((d) => dragSet.has(d.id))
+        .map((d) => ({ ...d, folder_id: targetFolderId }));
+      if (draggedDecks.length === 0) return;
+
+      const remaining = decks.filter((d) => !dragSet.has(d.id));
+      const otherBuckets = remaining.filter((d) => {
+        const fid = d.folder_id && folderIdSet.has(d.folder_id) ? d.folder_id : "";
+        return fid !== targetFolderId;
+      });
+      const targetBucket = remaining.filter((d) => {
+        const fid = d.folder_id && folderIdSet.has(d.folder_id) ? d.folder_id : "";
+        return fid === targetFolderId;
+      });
+
+      let nextBucket: QuizDeckWithFolder[];
+      if (!anchorDeckId) {
+        nextBucket = [...targetBucket, ...draggedDecks];
+      } else {
+        const idx = targetBucket.findIndex((d) => d.id === anchorDeckId);
+        if (idx < 0) {
+          nextBucket = [...targetBucket, ...draggedDecks];
+        } else {
+          const insertAt = position === "before" ? idx : idx + 1;
+          nextBucket = [
+            ...targetBucket.slice(0, insertAt),
+            ...draggedDecks,
+            ...targetBucket.slice(insertAt),
+          ];
+        }
+      }
+
+      void persistReorder(sortedFolders, [...otherBuckets, ...nextBucket]);
+    },
+    [decks, folderIdSet, persistReorder, sortedFolders]
+  );
+
+  const applyReorderFolders = useCallback(
+    (
+      dragFolderIds: string[],
+      targetFolderId: string,
+      position: "before" | "after"
+    ) => {
+      const dragSet = new Set(dragFolderIds);
+      if (dragSet.has(targetFolderId)) return;
+      const dragged = sortedFolders.filter((f) => dragSet.has(f.id));
+      const remaining = sortedFolders.filter((f) => !dragSet.has(f.id));
+      const idx = remaining.findIndex((f) => f.id === targetFolderId);
+      if (idx < 0) return;
+      const insertAt = position === "before" ? idx : idx + 1;
+      const nextFolders = [
+        ...remaining.slice(0, insertAt),
+        ...dragged,
+        ...remaining.slice(insertAt),
+      ];
+      void persistReorder(nextFolders, decks);
+    },
+    [sortedFolders, decks, persistReorder]
+  );
+
+  // Pointer-event drop target resolution using elementsFromPoint
+  const computePointerDropIndicator = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      payload: HubDragPayload
+    ): DropIndicator | null => {
+      const hitElements = document.elementsFromPoint(clientX, clientY);
+
+      if (payload.deckIds.length > 0) {
+        // 1. Check folder-internal deck row first
+        for (const el of hitElements) {
+          if (!(el instanceof HTMLElement)) continue;
+          const deckId = el.getAttribute("data-hub-folder-deck-id");
+          const folderId = el.getAttribute("data-hub-parent-folder-id");
+          if (deckId && folderId) {
+            if (payload.deckIds.includes(deckId)) return null;
+            const rect = el.getBoundingClientRect();
+            const pos =
+              clientY < rect.top + rect.height / 2 ? "before" : "after";
+            return {
+              kind: "folder-deck-order",
+              folderId,
+              deckId,
+              position: pos,
+            };
+          }
+        }
+
+        // 2. Check folder card (collapsed or expanded) -> drop into folder
+        for (const el of hitElements) {
+          if (!(el instanceof HTMLElement)) continue;
+          const folderId = el.getAttribute("data-hub-folder-id");
+          if (folderId && !payload.folderIds.includes(folderId)) {
+            return { kind: "folder-into", folderId };
+          }
+        }
+
+        // 3. Check top-level deck card -> reorder before/after
+        for (const el of hitElements) {
+          if (!(el instanceof HTMLElement)) continue;
+          const deckId = el.getAttribute("data-hub-deck-id");
+          if (deckId) {
+            if (payload.deckIds.includes(deckId)) return null;
+            const rect = el.getBoundingClientRect();
+            const pos =
+              clientX < rect.left + rect.width / 2 ? "before" : "after";
+            return { kind: "deck-order", deckId, position: pos };
+          }
+        }
+
+        // 4. Check top-level grid container -> move in-folder decks out
+        const hasInFolderDeck = payload.deckIds.some((id) => {
+          const d = decks.find((item) => item.id === id);
+          return Boolean(d?.folder_id && folderIdSet.has(d.folder_id));
+        });
+        if (hasInFolderDeck) {
+          for (const el of hitElements) {
+            if (!(el instanceof HTMLElement)) continue;
+            if (el.getAttribute("data-hub-top-grid") === "1") {
+              return { kind: "top-level" };
+            }
+          }
+        }
+        return null;
+      }
+
+      if (payload.folderIds.length > 0) {
+        for (const el of hitElements) {
+          if (!(el instanceof HTMLElement)) continue;
+          const folderId = el.getAttribute("data-hub-folder-id");
+          if (folderId && !payload.folderIds.includes(folderId)) {
+            const rect = el.getBoundingClientRect();
+            const pos =
+              clientX < rect.left + rect.width / 2 ? "before" : "after";
+            return { kind: "folder-order", folderId, position: pos };
+          }
+        }
+      }
+
+      return null;
+    },
+    [decks, folderIdSet]
+  );
+
+  // Keep fresh callbacks accessible inside window listeners
+  const commitDropRef = useRef<
+    (payload: HubDragPayload, indicator: DropIndicator | null) => void
+  >(() => {});
+  commitDropRef.current = (payload, indicator) => {
+    if (!indicator) return;
+    if (indicator.kind === "folder-into" && payload.deckIds.length > 0) {
+      applyReorderDecksInBucket(payload.deckIds, indicator.folderId, null, "after");
+    } else if (
+      indicator.kind === "folder-deck-order" &&
+      payload.deckIds.length > 0
+    ) {
+      applyReorderDecksInBucket(
+        payload.deckIds,
+        indicator.folderId,
+        indicator.deckId,
+        indicator.position
+      );
+    } else if (indicator.kind === "deck-order" && payload.deckIds.length > 0) {
+      applyReorderDecksInBucket(
+        payload.deckIds,
+        "",
+        indicator.deckId,
+        indicator.position
+      );
+    } else if (indicator.kind === "top-level" && payload.deckIds.length > 0) {
+      applyReorderDecksInBucket(payload.deckIds, "", null, "after");
+    } else if (
+      indicator.kind === "folder-order" &&
+      payload.folderIds.length > 0
+    ) {
+      applyReorderFolders(
+        payload.folderIds,
+        indicator.folderId,
+        indicator.position
+      );
+    }
+  };
+
+  const computeDropRef = useRef(computePointerDropIndicator);
+  computeDropRef.current = computePointerDropIndicator;
+
+  const isPointerDragging = pointerDrag !== null;
+  useEffect(() => {
+    if (!isPointerDragging) return;
+
+    const handleMove = (e: PointerEvent) => {
+      const current = pointerDragRef.current;
+      if (!current) return;
+      const nextIndicator = computeDropRef.current(
+        e.clientX,
+        e.clientY,
+        current.payload
+      );
+      const nextState: ActivePointerDrag = {
+        payload: current.payload,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        dropIndicator: nextIndicator,
+      };
+      pointerDragRef.current = nextState;
+      setPointerDrag(nextState);
+    };
+
+    const finish = (commit: boolean) => {
+      const current = pointerDragRef.current;
+      pointerDragRef.current = null;
+      setPointerDrag(null);
+      if (commit && current) {
+        commitDropRef.current(current.payload, current.dropIndicator);
+      }
+    };
+
+    const handleUp = () => finish(true);
+    const handleCancel = () => finish(false);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") finish(false);
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleCancel);
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleCancel);
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, [isPointerDragging]);
+
+  const startPointerDrag = (
+    e: React.PointerEvent<HTMLElement>,
     source: { kind: "folder"; id: string } | { kind: "deck"; id: string }
   ) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
     let payload: HubDragPayload;
     if (source.kind === "folder") {
       if (checkedFolderIds.has(source.id)) {
+        const fIds = sortedFolders
+          .filter((f) => checkedFolderIds.has(f.id))
+          .map((f) => f.id);
+        const dIds = decks
+          .filter((d) => checkedDeckIds.has(d.id))
+          .map((d) => d.id);
+        const total = fIds.length + dIds.length;
+        const singleFolder = sortedFolders.find((f) => f.id === source.id);
         payload = {
-          folderIds: sortedFolders
-            .filter((f) => checkedFolderIds.has(f.id))
-            .map((f) => f.id),
-          deckIds: decks
-            .filter((d) => checkedDeckIds.has(d.id))
-            .map((d) => d.id),
+          folderIds: fIds,
+          deckIds: dIds,
+          label:
+            total > 1
+              ? isZh
+                ? `拖拽 ${total} 个项目`
+                : `Dragging ${total} items`
+              : singleFolder?.name || "",
         };
       } else {
-        payload = { folderIds: [source.id], deckIds: [] };
+        const singleFolder = sortedFolders.find((f) => f.id === source.id);
+        payload = {
+          folderIds: [source.id],
+          deckIds: [],
+          label: singleFolder?.name || "",
+        };
       }
     } else {
       if (checkedDeckIds.has(source.id)) {
+        const fIds = sortedFolders
+          .filter((f) => checkedFolderIds.has(f.id))
+          .map((f) => f.id);
+        const dIds = decks
+          .filter((d) => checkedDeckIds.has(d.id))
+          .map((d) => d.id);
+        const total = fIds.length + dIds.length;
+        const singleDeck = decks.find((d) => d.id === source.id);
         payload = {
-          folderIds: sortedFolders
-            .filter((f) => checkedFolderIds.has(f.id))
-            .map((f) => f.id),
-          deckIds: decks
-            .filter((d) => checkedDeckIds.has(d.id))
-            .map((d) => d.id),
+          folderIds: fIds,
+          deckIds: dIds,
+          label:
+            total > 1
+              ? isZh
+                ? `拖拽 ${total} 个项目`
+                : `Dragging ${total} items`
+              : singleDeck
+              ? resolveDeckTitle(singleDeck, lang)
+              : "",
         };
       } else {
-        payload = { folderIds: [], deckIds: [source.id] };
+        const singleDeck = decks.find((d) => d.id === source.id);
+        payload = {
+          folderIds: [],
+          deckIds: [source.id],
+          label: singleDeck ? resolveDeckTitle(singleDeck, lang) : "",
+        };
       }
     }
 
-    dragPayloadRef.current = payload;
+    const initial: ActivePointerDrag = {
+      payload,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      dropIndicator: null,
+    };
+    pointerDragRef.current = initial;
+    setPointerDrag(initial);
+  };
+
+  // Bottom split pane resize handlers
+  const handleStartHorizontalResize = (
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = bottomHeight;
+    let latestHeight = startHeight;
+    setResizingAxis("h");
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = startY - ev.clientY;
+      latestHeight = Math.min(
+        MAX_BOTTOM_HEIGHT,
+        Math.max(MIN_BOTTOM_HEIGHT, startHeight + delta)
+      );
+      setBottomHeight(latestHeight);
+    };
+    const onUp = () => {
+      setResizingAxis(null);
+      savePersistedNumber(BOTTOM_HEIGHT_KEY, latestHeight);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const handleStartVerticalResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const container = bottomPaneRef.current;
+    if (!container) return;
+    e.preventDefault();
+    const rect = container.getBoundingClientRect();
+    let latestRatio = splitRatio;
+    setResizingAxis("v");
+
+    const onMove = (ev: PointerEvent) => {
+      if (rect.width <= 0) return;
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      latestRatio = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, pct));
+      setSplitRatio(latestRatio);
+    };
+    const onUp = () => {
+      setResizingAxis(null);
+      savePersistedNumber(SPLIT_RATIO_KEY, latestRatio);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const draggingKeySet = useMemo(() => {
     const keys = new Set<string>();
-    payload.folderIds.forEach((id) => keys.add(`folder:${id}`));
-    payload.deckIds.forEach((id) => keys.add(`deck:${id}`));
-    setDraggingKeySet(keys);
+    if (!pointerDrag) return keys;
+    pointerDrag.payload.folderIds.forEach((id) => keys.add(`folder:${id}`));
+    pointerDrag.payload.deckIds.forEach((id) => keys.add(`deck:${id}`));
+    return keys;
+  }, [pointerDrag]);
 
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", JSON.stringify(payload));
-
-    const totalCount = payload.folderIds.length + payload.deckIds.length;
-    if (totalCount > 1) {
-      const badge = document.createElement("div");
-      badge.className = "quiz-drag-ghost-badge";
-      badge.textContent = isZh ? `拖拽 ${totalCount} 个项目` : `Dragging ${totalCount} items`;
-      document.body.appendChild(badge);
-      e.dataTransfer.setDragImage(badge, 16, 16);
-      window.requestAnimationFrame(() => {
-        badge.remove();
-      });
-    }
-  };
-
-  const applyReorderDecksInBucket = (
-    dragDeckIds: string[],
-    targetFolderId: string,
-    anchorDeckId: string | null,
-    position: "before" | "after"
-  ) => {
-    const dragSet = new Set(dragDeckIds);
-    const draggedDecks = decks
-      .filter((d) => dragSet.has(d.id))
-      .map((d) => ({ ...d, folder_id: targetFolderId }));
-    if (draggedDecks.length === 0) return;
-
-    const remaining = decks.filter((d) => !dragSet.has(d.id));
-    const otherBuckets = remaining.filter((d) => {
-      const fid = d.folder_id && folderIdSet.has(d.folder_id) ? d.folder_id : "";
-      return fid !== targetFolderId;
-    });
-    const targetBucket = remaining.filter((d) => {
-      const fid = d.folder_id && folderIdSet.has(d.folder_id) ? d.folder_id : "";
-      return fid === targetFolderId;
-    });
-
-    let nextBucket: QuizDeckWithFolder[];
-    if (!anchorDeckId) {
-      nextBucket = [...targetBucket, ...draggedDecks];
-    } else {
-      const idx = targetBucket.findIndex((d) => d.id === anchorDeckId);
-      if (idx < 0) {
-        nextBucket = [...targetBucket, ...draggedDecks];
-      } else {
-        const insertAt = position === "before" ? idx : idx + 1;
-        nextBucket = [
-          ...targetBucket.slice(0, insertAt),
-          ...draggedDecks,
-          ...targetBucket.slice(insertAt),
-        ];
-      }
-    }
-
-    void persistReorder(sortedFolders, [...otherBuckets, ...nextBucket]);
-  };
-
-  const applyReorderFolders = (
-    dragFolderIds: string[],
-    targetFolderId: string,
-    position: "before" | "after"
-  ) => {
-    const dragSet = new Set(dragFolderIds);
-    if (dragSet.has(targetFolderId)) return;
-    const dragged = sortedFolders.filter((f) => dragSet.has(f.id));
-    const remaining = sortedFolders.filter((f) => !dragSet.has(f.id));
-    const idx = remaining.findIndex((f) => f.id === targetFolderId);
-    if (idx < 0) return;
-    const insertAt = position === "before" ? idx : idx + 1;
-    const nextFolders = [
-      ...remaining.slice(0, insertAt),
-      ...dragged,
-      ...remaining.slice(insertAt),
-    ];
-    void persistReorder(nextFolders, decks);
-  };
+  const dropIndicator = pointerDrag?.dropIndicator ?? null;
 
   const handleConfirmDeleteFolder = async () => {
     if (!folderDeleteTarget) return;
@@ -706,6 +1243,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         next.delete(target.id);
         return next;
       });
+      notifyQuizMutated();
       await loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -723,6 +1261,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       await moveQuizDecksToFolder(ids, moveTargetFolderId);
       setMoveModalOpen(false);
       setCheckedDeckIds(new Set());
+      notifyQuizMutated();
       await loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -741,7 +1280,9 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       await batchArchiveQuizDecks(ids);
       setCheckedDeckIds(new Set());
       if (selectedId && ids.includes(selectedId)) setSelectedId(null);
-      if (activePlayerDeckId && ids.includes(activePlayerDeckId)) setActivePlayerDeckId(null);
+      if (activePlayerDeckId && ids.includes(activePlayerDeckId))
+        setActivePlayerDeckId(null);
+      notifyQuizMutated();
       await loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -749,6 +1290,11 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       setBusyAction(false);
     }
   };
+
+  const settingsDeck = useMemo(
+    () => (settingsDeckId ? decks.find((d) => d.id === settingsDeckId) || null : null),
+    [decks, settingsDeckId]
+  );
 
   const activePlayerDeck = decks.find((d) => d.id === activePlayerDeckId) || null;
   if (activePlayerDeck) {
@@ -774,18 +1320,24 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       parts.push(
         isZh
           ? `${checkedDeckIds.size} 个 Quiz`
-          : `${checkedDeckIds.size} ${checkedDeckIds.size === 1 ? "Quiz" : "Quizzes"}`
+          : `${checkedDeckIds.size} ${
+              checkedDeckIds.size === 1 ? "Quiz" : "Quizzes"
+            }`
       );
     }
     if (checkedFolderIds.size > 0) {
       parts.push(
         isZh
           ? `${checkedFolderIds.size} 个文件夹`
-          : `${checkedFolderIds.size} ${checkedFolderIds.size === 1 ? "folder" : "folders"}`
+          : `${checkedFolderIds.size} ${
+              checkedFolderIds.size === 1 ? "folder" : "folders"
+            }`
       );
     }
     return isZh ? `已选 ${parts.join(" · ")}` : `Selected: ${parts.join(" · ")}`;
   })();
+
+  const dragHandleLabel = isZh ? "拖动排序或移动" : "Drag to reorder or move";
 
   const renderFolderCard = ({
     folder,
@@ -807,7 +1359,8 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
 
     const isDraggingFolder = draggingKeySet.has(`folder:${folder.id}`);
     const isDropInto =
-      dropIndicator?.kind === "folder-into" && dropIndicator.folderId === folder.id;
+      dropIndicator?.kind === "folder-into" &&
+      dropIndicator.folderId === folder.id;
     const isDropBefore =
       dropIndicator?.kind === "folder-order" &&
       dropIndicator.folderId === folder.id &&
@@ -817,53 +1370,11 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       dropIndicator.folderId === folder.id &&
       dropIndicator.position === "after";
 
-    const handleFolderDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-      const payload = dragPayloadRef.current;
-      if (!payload) return;
-      if (payload.deckIds.length > 0) {
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = "move";
-        setDropIndicator({ kind: "folder-into", folderId: folder.id });
-        return;
-      }
-      if (payload.folderIds.length > 0 && !payload.folderIds.includes(folder.id)) {
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = "move";
-        const rect = e.currentTarget.getBoundingClientRect();
-        const pos = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-        setDropIndicator({ kind: "folder-order", folderId: folder.id, position: pos });
-      }
-    };
-
-    const handleFolderDrop = (e: React.DragEvent<HTMLDivElement>) => {
-      const payload = dragPayloadRef.current;
-      if (!payload) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (payload.deckIds.length > 0) {
-        applyReorderDecksInBucket(payload.deckIds, folder.id, null, "after");
-      } else if (
-        payload.folderIds.length > 0 &&
-        !payload.folderIds.includes(folder.id)
-      ) {
-        const rect = e.currentTarget.getBoundingClientRect();
-        const pos = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-        applyReorderFolders(payload.folderIds, folder.id, pos);
-      }
-      resetDragState();
-    };
-
     if (isExpanded) {
       return (
         <div
           key={`folder-${folder.id}`}
-          draggable
-          onDragStart={(e) => startHubDrag(e, { kind: "folder", id: folder.id })}
-          onDragEnd={resetDragState}
-          onDragOver={handleFolderDragOver}
-          onDrop={handleFolderDrop}
+          data-hub-folder-id={folder.id}
           className={`panel quiz-hub-card quiz-folder-tile--expanded ${
             isFolderChecked ? "is-checked" : ""
           } ${isDraggingFolder ? "is-dragging" : ""} ${
@@ -872,7 +1383,21 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
             isDropAfter ? "is-drop-after" : ""
           }`}
         >
-          <div className="quiz-folder-expanded-header">
+          <button
+            type="button"
+            className="snap-drag-triangle quiz-drag-triangle"
+            title={dragHandleLabel}
+            aria-label={dragHandleLabel}
+            onPointerDown={(e) =>
+              startPointerDrag(e, { kind: "folder", id: folder.id })
+            }
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          />
+          <div
+            className="quiz-folder-expanded-header"
+            onClick={() => selectOnlyFolder(folder.id)}
+          >
             <button
               type="button"
               className="quiz-folder-back-tri"
@@ -930,6 +1455,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
               </div>
             ) : (
               visibleDecks.map((deck) => {
+                const displayTitle = resolveDeckTitle(deck, lang);
                 const isContext = deck.id === selectedId;
                 const isDeckChecked = checkedDeckIds.has(deck.id);
                 const isDraggingDeck = draggingKeySet.has(`deck:${deck.id}`);
@@ -947,53 +1473,34 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                 return (
                   <div
                     key={deck.id}
-                    draggable
-                    onDragStart={(e) => {
-                      e.stopPropagation();
-                      startHubDrag(e, { kind: "deck", id: deck.id });
-                    }}
-                    onDragEnd={resetDragState}
-                    onDragOver={(e) => {
-                      const payload = dragPayloadRef.current;
-                      if (!payload || payload.deckIds.length === 0) return;
-                      if (payload.deckIds.includes(deck.id)) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      e.dataTransfer.dropEffect = "move";
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const pos =
-                        e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-                      setDropIndicator({
-                        kind: "folder-deck-order",
-                        folderId: folder.id,
-                        deckId: deck.id,
-                        position: pos,
-                      });
-                    }}
-                    onDrop={(e) => {
-                      const payload = dragPayloadRef.current;
-                      if (!payload || payload.deckIds.length === 0) return;
-                      if (payload.deckIds.includes(deck.id)) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const pos =
-                        e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-                      applyReorderDecksInBucket(payload.deckIds, folder.id, deck.id, pos);
-                      resetDragState();
-                    }}
-                    className={`quiz-folder-deck-row ${isContext ? "is-context" : ""} ${
-                      isDraggingDeck ? "is-dragging" : ""
-                    } ${isRowBefore ? "is-drop-row-before" : ""} ${
-                      isRowAfter ? "is-drop-row-after" : ""
-                    }`}
-                    onClick={() => setSelectedId(deck.id)}
+                    data-hub-folder-deck-id={deck.id}
+                    data-hub-parent-folder-id={folder.id}
+                    className={`quiz-folder-deck-row ${
+                      isContext || isDeckChecked ? "is-context" : ""
+                    } ${isDraggingDeck ? "is-dragging" : ""} ${
+                      isRowBefore ? "is-drop-row-before" : ""
+                    } ${isRowAfter ? "is-drop-row-after" : ""}`}
+                    onClick={() => selectOnlyDeck(deck.id)}
                     onDoubleClick={() => openDeckPlayer(deck.id, "quiz")}
                   >
+                    <button
+                      type="button"
+                      className="snap-drag-triangle quiz-drag-triangle quiz-drag-triangle--row"
+                      title={dragHandleLabel}
+                      aria-label={dragHandleLabel}
+                      onPointerDown={(e) =>
+                        startPointerDrag(e, { kind: "deck", id: deck.id })
+                      }
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                    />
                     <div className="quiz-folder-deck-row-info">
                       <div className="quiz-title-with-pencil">
-                        <span className="quiz-folder-deck-row-title" title={deck.title}>
-                          {deck.title}
+                        <span
+                          className="quiz-folder-deck-row-title"
+                          title={displayTitle}
+                        >
+                          {displayTitle}
                         </span>
                         <button
                           type="button"
@@ -1018,18 +1525,36 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                         {dueCount > 0 && (
                           <>
                             <span>·</span>
-                            <span style={{ color: "var(--color-accent)", fontWeight: 600 }}>
+                            <span
+                              style={{
+                                color: "var(--color-accent)",
+                                fontWeight: 600,
+                              }}
+                            >
                               {t("quiz.anki.dueLabel")} {dueCount}
                             </span>
                           </>
                         )}
                       </span>
                     </div>
+                    <button
+                      type="button"
+                      className="quiz-gear-btn"
+                      title={isZh ? "设置与题目编辑" : "Settings & Items"}
+                      aria-label={isZh ? "设置与题目编辑" : "Settings & Items"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSettingsDeckId(deck.id);
+                      }}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                    >
+                      <GearIcon />
+                    </button>
                     <input
                       type="checkbox"
                       className="quiz-square-checkbox"
                       checked={isDeckChecked}
-                      aria-label={deck.title}
+                      aria-label={displayTitle}
                       onClick={(e) => e.stopPropagation()}
                       onDoubleClick={(e) => e.stopPropagation()}
                       onChange={() => toggleDeckChecked(deck.id)}
@@ -1046,11 +1571,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     return (
       <div
         key={`folder-${folder.id}`}
-        draggable
-        onDragStart={(e) => startHubDrag(e, { kind: "folder", id: folder.id })}
-        onDragEnd={resetDragState}
-        onDragOver={handleFolderDragOver}
-        onDrop={handleFolderDrop}
+        data-hub-folder-id={folder.id}
         className={`panel quiz-hub-card quiz-folder-tile--collapsed ${
           isFolderChecked ? "is-checked" : ""
         } ${isDraggingFolder ? "is-dragging" : ""} ${
@@ -1058,8 +1579,20 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         } ${isDropBefore ? "is-drop-before" : ""} ${
           isDropAfter ? "is-drop-after" : ""
         }`}
+        onClick={() => selectOnlyFolder(folder.id)}
         onDoubleClick={() => expandFolder(folder.id)}
       >
+        <button
+          type="button"
+          className="snap-drag-triangle quiz-drag-triangle"
+          title={dragHandleLabel}
+          aria-label={dragHandleLabel}
+          onPointerDown={(e) =>
+            startPointerDrag(e, { kind: "folder", id: folder.id })
+          }
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        />
         <div className="quiz-folder-tile-top">
           <div className="quiz-folder-icon-wrap" aria-hidden="true">
             <svg width="32" height="26" viewBox="0 0 32 26" fill="none">
@@ -1114,9 +1647,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                 {t("quiz.anki.dueLabel")} {totalDue}
               </span>
             ) : (
-              <span>
-                {t("quiz.anki.dueLabel")} 0
-              </span>
+              <span>{t("quiz.anki.dueLabel")} 0</span>
             )}
           </span>
         </div>
@@ -1125,6 +1656,8 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   };
 
   const renderDeckCard = (deck: QuizDeckWithFolder) => {
+    const displayTitle = resolveDeckTitle(deck, lang);
+    const displayDesc = resolveDeckDescription(deck, lang);
     const isContext = deck.id === selectedId;
     const isChecked = checkedDeckIds.has(deck.id);
     const isDraggingDeck = draggingKeySet.has(`deck:${deck.id}`);
@@ -1142,43 +1675,30 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     return (
       <div
         key={deck.id}
-        draggable
-        onDragStart={(e) => startHubDrag(e, { kind: "deck", id: deck.id })}
-        onDragEnd={resetDragState}
-        onDragOver={(e) => {
-          const payload = dragPayloadRef.current;
-          if (!payload || payload.deckIds.length === 0) return;
-          if (payload.deckIds.includes(deck.id)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          e.dataTransfer.dropEffect = "move";
-          const rect = e.currentTarget.getBoundingClientRect();
-          const pos = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-          setDropIndicator({ kind: "deck-order", deckId: deck.id, position: pos });
-        }}
-        onDrop={(e) => {
-          const payload = dragPayloadRef.current;
-          if (!payload || payload.deckIds.length === 0) return;
-          if (payload.deckIds.includes(deck.id)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const rect = e.currentTarget.getBoundingClientRect();
-          const pos = e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-          applyReorderDecksInBucket(payload.deckIds, "", deck.id, pos);
-          resetDragState();
-        }}
+        data-hub-deck-id={deck.id}
         className={`panel quiz-hub-card ${isContext ? "is-context" : ""} ${
           isChecked ? "is-checked" : ""
         } ${isDraggingDeck ? "is-dragging" : ""} ${
           isDropBefore ? "is-drop-before" : ""
         } ${isDropAfter ? "is-drop-after" : ""}`}
-        onClick={() => setSelectedId(deck.id)}
+        onClick={() => selectOnlyDeck(deck.id)}
         onDoubleClick={() => openDeckPlayer(deck.id, "quiz")}
       >
+        <button
+          type="button"
+          className="snap-drag-triangle quiz-drag-triangle"
+          title={dragHandleLabel}
+          aria-label={dragHandleLabel}
+          onPointerDown={(e) =>
+            startPointerDrag(e, { kind: "deck", id: deck.id })
+          }
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        />
         <div className="quiz-hub-card-header">
           <div className="quiz-title-with-pencil">
-            <strong className="quiz-deck-card-title" title={deck.title}>
-              {deck.title}
+            <strong className="quiz-deck-card-title" title={displayTitle}>
+              {displayTitle}
             </strong>
             <button
               type="button"
@@ -1200,7 +1720,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
               type="checkbox"
               className="quiz-square-checkbox"
               checked={isChecked}
-              aria-label={deck.title}
+              aria-label={displayTitle}
               onClick={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
               onChange={() => toggleDeckChecked(deck.id)}
@@ -1209,7 +1729,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         </div>
 
         <div className="muted quiz-deck-card-desc">
-          {deck.description || "\u00A0"}
+          {displayDesc || "\u00A0"}
         </div>
 
         {deck.tags && deck.tags.length > 0 && (
@@ -1222,36 +1742,56 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
           </div>
         )}
 
-        <div className="quiz-deck-card-metrics muted">
-          <span>
-            {deck.item_count} {t("quiz.itemsUnit")}
-          </span>
-          <span>·</span>
-          <span
-            style={{
-              color: dueCount > 0 ? "var(--color-accent)" : undefined,
-              fontWeight: dueCount > 0 ? 600 : 400,
+        <div className="quiz-deck-card-footer">
+          <button
+            type="button"
+            className="quiz-gear-btn"
+            title={isZh ? "设置与题目编辑" : "Settings & Items"}
+            aria-label={isZh ? "设置与题目编辑" : "Settings & Items"}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSettingsDeckId(deck.id);
             }}
+            onDoubleClick={(e) => e.stopPropagation()}
           >
-            {t("quiz.anki.dueLabel")} {dueCount}
-          </span>
-          {retiredCount > 0 && (
-            <>
-              <span>·</span>
-              <span>
-                {t("quiz.anki.retiredLabel")} {retiredCount}
-              </span>
-            </>
-          )}
+            <GearIcon />
+          </button>
+          <div className="quiz-deck-card-metrics muted">
+            <span>
+              {deck.item_count} {t("quiz.itemsUnit")}
+            </span>
+            <span>·</span>
+            <span
+              style={{
+                color: dueCount > 0 ? "var(--color-accent)" : undefined,
+                fontWeight: dueCount > 0 ? 600 : 400,
+              }}
+            >
+              {t("quiz.anki.dueLabel")} {dueCount}
+            </span>
+            {retiredCount > 0 && (
+              <>
+                <span>·</span>
+                <span>
+                  {t("quiz.anki.retiredLabel")} {retiredCount}
+                </span>
+              </>
+            )}
+          </div>
         </div>
       </div>
     );
   };
 
-  const hasAnyVisibleItem = folderEntries.length > 0 || uncategorizedDecks.length > 0;
+  const hasAnyVisibleItem =
+    folderEntries.length > 0 || uncategorizedDecks.length > 0;
 
   return (
-    <div className="panel quiz-hub-shell">
+    <div
+      className={`panel quiz-hub-shell ${
+        resizingAxis ? "quiz-hub-shell--resizing" : ""
+      }`}
+    >
       {/* Row 1: Header + Persistent Base Actions */}
       <div className="quiz-hub-topbar">
         <h2 style={{ margin: 0 }}>{t("quiz.title")}</h2>
@@ -1280,7 +1820,10 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
           <button
             type="button"
             className="quiz-hub-btn"
-            onClick={() => setShowCreateForm((v) => !v)}
+            onClick={() => {
+              setCreateError("");
+              setShowCreateForm((v) => !v);
+            }}
           >
             {showCreateForm ? t("common.cancel") : t("quiz.create.submit")}
           </button>
@@ -1387,60 +1930,83 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       {showCreateForm && (
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="panel row form-row-aligned"
-          style={{ gap: 8, flexWrap: "wrap", padding: 12 }}
+          className="panel"
+          style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12 }}
         >
-          <label className="field" style={{ flex: "1 1 180px", marginBottom: 0 }}>
-            <span className="field-label">{t("quiz.create.titleLabel")}</span>
-            <input
-              type="text"
-              value={title}
-              placeholder={t("quiz.create.titlePlaceholder")}
-              disabled={creating}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </label>
-          <label className="field" style={{ flex: "1 1 200px", marginBottom: 0 }}>
-            <span className="field-label">{t("quiz.create.descLabel")}</span>
-            <input
-              type="text"
-              value={description}
-              placeholder={t("quiz.create.descPlaceholder")}
-              disabled={creating}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </label>
-          <label className="field" style={{ flex: "0 1 160px", marginBottom: 0 }}>
-            <span className="field-label">{t("quiz.create.tagsLabel")}</span>
-            <input
-              type="text"
-              value={tagsText}
-              placeholder={t("quiz.create.tagsPlaceholder")}
-              disabled={creating}
-              onChange={(e) => setTagsText(e.target.value)}
-            />
-          </label>
-          <div className="field" style={{ flex: "0 1 190px", marginBottom: 0 }}>
-            <span className="field-label">{t("quiz.create.defaultPlayModeLabel")}</span>
-            <CustomSelect
-              value={createDefaultPlayMode}
-              onChange={(val) => setCreateDefaultPlayMode(val as "" | QuizPlayModeId)}
-              ariaLabel={t("quiz.create.defaultPlayModeLabel")}
-              options={[
-                { value: "", label: t("quiz.create.defaultPlayModeGlobal") },
-                { value: "sequential_card", label: t("quiz.player.styleCard") },
-                { value: "visual_grid_match", label: t("quiz.player.styleVisualGrid") },
-                { value: "visual_grid_recall", label: t("quiz.player.styleVisualGridRecall") },
-              ]}
-            />
+          <div className="row form-row-aligned" style={{ gap: 8, flexWrap: "wrap" }}>
+            <label className="field" style={{ flex: "1 1 180px", marginBottom: 0 }}>
+              <span className="field-label">{t("quiz.create.titleLabel")}</span>
+              <input
+                type="text"
+                value={title}
+                placeholder={t("quiz.create.titlePlaceholder")}
+                disabled={creating}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (createError) setCreateError("");
+                }}
+              />
+            </label>
+            <label className="field" style={{ flex: "1 1 200px", marginBottom: 0 }}>
+              <span className="field-label">{t("quiz.create.descLabel")}</span>
+              <input
+                type="text"
+                value={description}
+                placeholder={t("quiz.create.descPlaceholder")}
+                disabled={creating}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </label>
+            <label className="field" style={{ flex: "0 1 160px", marginBottom: 0 }}>
+              <span className="field-label">{t("quiz.create.tagsLabel")}</span>
+              <input
+                type="text"
+                value={tagsText}
+                placeholder={t("quiz.create.tagsPlaceholder")}
+                disabled={creating}
+                onChange={(e) => setTagsText(e.target.value)}
+              />
+            </label>
+            <div className="field" style={{ flex: "0 1 190px", marginBottom: 0 }}>
+              <span className="field-label">
+                {t("quiz.create.defaultPlayModeLabel")}
+              </span>
+              <CustomSelect
+                value={createDefaultPlayMode}
+                onChange={(val) =>
+                  setCreateDefaultPlayMode(val as "" | QuizPlayModeId)
+                }
+                ariaLabel={t("quiz.create.defaultPlayModeLabel")}
+                options={[
+                  { value: "", label: t("quiz.create.defaultPlayModeGlobal") },
+                  { value: "sequential_card", label: t("quiz.player.styleCard") },
+                  {
+                    value: "visual_grid_match",
+                    label: t("quiz.player.styleVisualGrid"),
+                  },
+                  {
+                    value: "visual_grid_recall",
+                    label: t("quiz.player.styleVisualGridRecall"),
+                  },
+                ]}
+              />
+            </div>
+            <button
+              type="submit"
+              className="primary form-row-btn"
+              disabled={creating || !title.trim()}
+            >
+              {t("quiz.create.submit")}
+            </button>
           </div>
-          <button
-            type="submit"
-            className="primary form-row-btn"
-            disabled={creating || !title.trim()}
-          >
-            {t("quiz.create.submit")}
-          </button>
+          {createError && (
+            <div
+              className="status-inline status-inline--error"
+              style={{ fontSize: 12.5, padding: "6px 10px" }}
+            >
+              {createError}
+            </div>
+          )}
         </form>
       )}
 
@@ -1492,32 +2058,12 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
 
       {/* Main Grid: Folders + Uncategorized Quiz Cards */}
       <div
+        data-hub-top-grid="1"
         className={`quiz-hub-scroll ${
           dropIndicator?.kind === "top-level" ? "is-drop-top-level" : ""
         }`}
-        onDragOver={(e) => {
-          const payload = dragPayloadRef.current;
-          if (!payload || payload.deckIds.length === 0) return;
-          const hasInFolderDeck = payload.deckIds.some((id) => {
-            const d = decks.find((item) => item.id === id);
-            return Boolean(d?.folder_id && folderIdSet.has(d.folder_id));
-          });
-          if (!hasInFolderDeck) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-          setDropIndicator({ kind: "top-level" });
-        }}
-        onDrop={(e) => {
-          const payload = dragPayloadRef.current;
-          if (!payload || payload.deckIds.length === 0) return;
-          const hasInFolderDeck = payload.deckIds.some((id) => {
-            const d = decks.find((item) => item.id === id);
-            return Boolean(d?.folder_id && folderIdSet.has(d.folder_id));
-          });
-          if (!hasInFolderDeck) return;
-          e.preventDefault();
-          applyReorderDecksInBucket(payload.deckIds, "", null, "after");
-          resetDragState();
+        onClick={(e) => {
+          if (e.target === e.currentTarget) clearSelection();
         }}
       >
         {loading && decks.length === 0 && folders.length === 0 ? (
@@ -1525,7 +2071,12 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         ) : !hasAnyVisibleItem ? (
           <div className="muted">{t("quiz.empty")}</div>
         ) : groupBy === "none" ? (
-          <div className="quiz-hub-grid">
+          <div
+            className="quiz-hub-grid"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) clearSelection();
+            }}
+          >
             {folderEntries.map((entry) => renderFolderCard(entry))}
             {uncategorizedDecks.map((deck) => renderDeckCard(deck))}
           </div>
@@ -1537,7 +2088,12 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                   <span>{isZh ? "文件夹" : "Folders"}</span>
                   <span className="muted">({folderEntries.length})</span>
                 </div>
-                <div className="quiz-hub-grid">
+                <div
+                  className="quiz-hub-grid"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) clearSelection();
+                  }}
+                >
                   {folderEntries.map((entry) => renderFolderCard(entry))}
                 </div>
               </div>
@@ -1550,7 +2106,12 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                     <span className="muted">({group.items.length})</span>
                   </div>
                 )}
-                <div className="quiz-hub-grid">
+                <div
+                  className="quiz-hub-grid"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) clearSelection();
+                  }}
+                >
                   {group.items.map((deck) => renderDeckCard(deck))}
                 </div>
               </div>
@@ -1559,6 +2120,228 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         )}
       </div>
 
+      {/* Horizontal Splitter */}
+      <div
+        className={`quiz-hub-h-splitter ${
+          resizingAxis === "h" ? "is-dragging" : ""
+        }`}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label={isZh ? "调整底部面板高度" : "Resize bottom pane height"}
+        onPointerDown={handleStartHorizontalResize}
+      />
+
+      {/* Bottom Resizable Left / Right Split Pane */}
+      <div
+        ref={bottomPaneRef}
+        className="quiz-hub-bottom-pane"
+        style={{ height: bottomHeight }}
+      >
+        {/* Left Pane: Pending Anki List */}
+        <div
+          className="quiz-hub-bottom-left"
+          style={{ width: `${splitRatio}%`, flexShrink: 0 }}
+        >
+          <div className="quiz-hub-bottom-header">
+            <span>{isZh ? "待复习 Anki" : "Pending Anki"}</span>
+            <span className="quiz-due-badge">{totalPendingAnki}</span>
+          </div>
+          <div className="quiz-hub-bottom-scroll">
+            {pendingAnkiDecks.length === 0 ? (
+              <div className="muted" style={{ padding: 12, fontSize: 12.5 }}>
+                {isZh ? "暂无待复习项目" : "No pending Anki reviews"}
+              </div>
+            ) : (
+              pendingAnkiDecks.map((deck) => {
+                const displayTitle = resolveDeckTitle(deck, lang);
+                return (
+                  <button
+                    key={deck.id}
+                    type="button"
+                    className="quiz-pending-anki-row"
+                    title={displayTitle}
+                    onClick={() => openDeckPlayer(deck.id, "anki")}
+                  >
+                    <span className="quiz-pending-anki-title">
+                      {displayTitle}
+                    </span>
+                    <span className="quiz-due-badge">{deck.due_count ?? 0}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Vertical Splitter */}
+        <div
+          className={`quiz-hub-v-splitter ${
+            resizingAxis === "v" ? "is-dragging" : ""
+          }`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={isZh ? "调整左右分栏比例" : "Resize split pane ratio"}
+          onPointerDown={handleStartVerticalResize}
+        />
+
+        {/* Right Pane: Selected Quiz / Overview */}
+        <div className="quiz-hub-bottom-right" style={{ flex: 1 }}>
+          <div className="quiz-hub-bottom-header">
+            <span>
+              {rightPaneDeck
+                ? isZh
+                  ? "选中 Quiz"
+                  : "Selected Quiz"
+                : isZh
+                ? "概览"
+                : "Overview"}
+            </span>
+            {rightPaneDeck && (
+              <span className="badge">{rightPaneDeck.question_type}</span>
+            )}
+          </div>
+          <div className="quiz-hub-bottom-scroll">
+            {rightPaneDeck ? (
+              <div className="quiz-hub-overview-body">
+                <div style={{ fontSize: 14, fontWeight: 700 }}>
+                  {resolveDeckTitle(rightPaneDeck, lang)}
+                </div>
+                {resolveDeckDescription(rightPaneDeck, lang) && (
+                  <div className="muted" style={{ fontSize: 12.5 }}>
+                    {resolveDeckDescription(rightPaneDeck, lang)}
+                  </div>
+                )}
+                {rightPaneDeck.tags && rightPaneDeck.tags.length > 0 && (
+                  <div className="quiz-hub-card-tags">
+                    {rightPaneDeck.tags.map((tg) => (
+                      <span key={tg} className="quiz-tag-chip">
+                        #{tg}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div
+                  className="muted"
+                  style={{ display: "flex", gap: 12, fontSize: 12 }}
+                >
+                  <span>
+                    {rightPaneDeck.item_count} {t("quiz.itemsUnit")}
+                  </span>
+                  <span
+                    style={{
+                      color:
+                        (rightPaneDeck.due_count ?? 0) > 0
+                          ? "var(--color-accent)"
+                          : undefined,
+                      fontWeight:
+                        (rightPaneDeck.due_count ?? 0) > 0 ? 700 : 400,
+                    }}
+                  >
+                    {t("quiz.anki.dueLabel")} {rightPaneDeck.due_count ?? 0}
+                  </span>
+                  {(rightPaneDeck.retired_count ?? 0) > 0 && (
+                    <span>
+                      {t("quiz.anki.retiredLabel")}{" "}
+                      {rightPaneDeck.retired_count}
+                    </span>
+                  )}
+                </div>
+                <div className="quiz-hub-overview-actions">
+                  <button
+                    type="button"
+                    className="primary quiz-compact-btn"
+                    onClick={() => openDeckPlayer(rightPaneDeck.id, "quiz")}
+                  >
+                    {isZh ? "开始 Quiz" : "Start Quiz"}
+                  </button>
+                  <button
+                    type="button"
+                    className="quiz-compact-btn"
+                    onClick={() => openDeckPlayer(rightPaneDeck.id, "anki")}
+                  >
+                    {isZh ? "Anki 复习" : "Anki Review"}
+                  </button>
+                  <button
+                    type="button"
+                    className="quiz-compact-btn"
+                    onClick={() => setSettingsDeckId(rightPaneDeck.id)}
+                  >
+                    {isZh ? "设置编辑" : "Settings & Items"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="quiz-hub-overview-body">
+                <div className="quiz-hub-overview-stats">
+                  <div className="quiz-hub-stat-cell">
+                    <span className="quiz-hub-stat-value">{decks.length}</span>
+                    <span className="quiz-hub-stat-label">
+                      {isZh ? "Quiz 总数" : "Total Quizzes"}
+                    </span>
+                  </div>
+                  <div className="quiz-hub-stat-cell">
+                    <span className="quiz-hub-stat-value">
+                      {totalItemsCount}
+                    </span>
+                    <span className="quiz-hub-stat-label">
+                      {isZh ? "题目总数" : "Total Items"}
+                    </span>
+                  </div>
+                  <div className="quiz-hub-stat-cell">
+                    <span
+                      className="quiz-hub-stat-value"
+                      style={{
+                        color:
+                          totalPendingAnki > 0
+                            ? "var(--color-accent)"
+                            : undefined,
+                      }}
+                    >
+                      {totalPendingAnki}
+                    </span>
+                    <span className="quiz-hub-stat-label">
+                      {isZh ? "待复习 Anki" : "Pending Anki"}
+                    </span>
+                  </div>
+                  <div className="quiz-hub-stat-cell">
+                    <span className="quiz-hub-stat-value">
+                      {folders.length}
+                    </span>
+                    <span className="quiz-hub-stat-label">
+                      {isZh ? "文件夹" : "Folders"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Floating ghost badge during active pointer drag */}
+      {pointerDrag && (
+        <div
+          className="quiz-drag-ghost-badge"
+          aria-hidden="true"
+          style={{
+            left: pointerDrag.clientX + 14,
+            top: pointerDrag.clientY + 14,
+          }}
+        >
+          {pointerDrag.payload.label ||
+            (isZh ? "移动项目" : "Moving item")}
+        </div>
+      )}
+
+      {/* Unified Dual-Tab Deck Settings & Items Editor Modal */}
+      <QuizDeckSettingsModal
+        open={Boolean(settingsDeck)}
+        deck={settingsDeck}
+        allDecks={decks}
+        onClose={() => setSettingsDeckId(null)}
+        onSaved={() => void loadData()}
+      />
+
       {/* Import / Drafts Modal */}
       <QuizImportModal
         open={importOpen}
@@ -1566,7 +2349,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         onClose={() => setImportOpen(false)}
         onCommitted={(deckId) => {
           setImportOpen(false);
-          setSelectedId(deckId);
+          selectOnlyDeck(deckId);
           void loadData();
         }}
         onDraftsChanged={() => void loadData()}
@@ -1578,7 +2361,10 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         title={t("quiz.archiveConfirmTitle")}
         message={
           checkedDeckIds.size === 1 && singleCheckedDeck
-            ? `${t("quiz.archiveConfirmMsg")} "${singleCheckedDeck.title}"`
+            ? `${t("quiz.archiveConfirmMsg")} "${resolveDeckTitle(
+                singleCheckedDeck,
+                lang
+              )}"`
             : isZh
             ? `确认将已选中的 ${checkedDeckIds.size} 个 Quiz 归档？归档后可在模块管理中恢复。`
             : `Archive ${checkedDeckIds.size} selected quizzes? You can restore them in Modules Manager.`
@@ -1645,7 +2431,9 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                   value={newFolderName}
                   autoFocus
                   disabled={busyAction}
-                  placeholder={isZh ? "输入文件夹名称..." : "Enter folder name..."}
+                  placeholder={
+                    isZh ? "输入文件夹名称..." : "Enter folder name..."
+                  }
                   onChange={(e) => setNewFolderName(e.target.value)}
                 />
               </label>
@@ -1686,7 +2474,10 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
               : "Rename Quiz"
           }
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setRenameTarget(null);
+            if (e.target === e.currentTarget) {
+              setRenameTarget(null);
+              setRenameError("");
+            }
           }}
         >
           <form
@@ -1707,12 +2498,15 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                 type="button"
                 className="modal-close-btn"
                 aria-label={t("common.close")}
-                onClick={() => setRenameTarget(null)}
+                onClick={() => {
+                  setRenameTarget(null);
+                  setRenameError("");
+                }}
               >
                 ×
               </button>
             </div>
-            <div className="modal-body">
+            <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <label className="quiz-hub-modal-field">
                 <span className="field-label">
                   {isZh ? "新名称" : "New Name"}
@@ -1723,15 +2517,29 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                   value={renameInputValue}
                   autoFocus
                   disabled={busyAction}
-                  onChange={(e) => setRenameInputValue(e.target.value)}
+                  onChange={(e) => {
+                    setRenameInputValue(e.target.value);
+                    if (renameError) setRenameError("");
+                  }}
                 />
               </label>
+              {renameError && (
+                <div
+                  className="status-inline status-inline--error"
+                  style={{ fontSize: 12.5, padding: "6px 10px" }}
+                >
+                  {renameError}
+                </div>
+              )}
             </div>
             <div className="modal-footer">
               <button
                 type="button"
                 className="quiz-hub-btn"
-                onClick={() => setRenameTarget(null)}
+                onClick={() => {
+                  setRenameTarget(null);
+                  setRenameError("");
+                }}
               >
                 {t("common.cancel")}
               </button>
@@ -1783,7 +2591,9 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                   }`}
                   onClick={() => setMoveTargetFolderId("")}
                 >
-                  <span>{isZh ? "移回顶层未分类" : "Top Level (Uncategorized)"}</span>
+                  <span>
+                    {isZh ? "移回顶层未分类" : "Top Level (Uncategorized)"}
+                  </span>
                 </button>
                 {sortedFolders.map((f) => (
                   <button

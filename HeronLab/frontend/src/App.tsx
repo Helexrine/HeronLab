@@ -183,6 +183,9 @@ const AppContent: React.FC<{
   } | null>(null);
   const [activeRuns, setActiveRuns] = useState<AgentActiveRun[]>([]);
   const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
+  const [quizTotalDue, setQuizTotalDue] = useState(0);
+  const [ankiReminderEnabled, setAnkiReminderEnabled] = useState(true);
+  const [ankiReminderDismissed, setAnkiReminderDismissed] = useState(false);
   const [workspaceSize, setWorkspaceSize] = useState<WorkspaceSize>("wide");
   const workspaceRef = useRef<HTMLElement | null>(null);
 
@@ -237,6 +240,51 @@ const AppContent: React.FC<{
   useEffect(() => {
     void refreshLlmProfiles();
   }, [refreshLlmProfiles]);
+
+  const refreshQuizDueStatus = useCallback(async () => {
+    try {
+      const [decks, quizSettings] = await Promise.all([
+        api.listQuizDecks(),
+        api.getQuizSettings().catch(() => null),
+      ]);
+      const totalDue = decks.reduce((sum, d) => sum + (d.due_count ?? 0), 0);
+      setQuizTotalDue(totalDue);
+      if (quizSettings && typeof quizSettings.anki_reminder_enabled === "boolean") {
+        setAnkiReminderEnabled(quizSettings.anki_reminder_enabled);
+      }
+    } catch {
+      // ignore transient errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshQuizDueStatus();
+
+    const onWorkspaceMutated = (e: Event) => {
+      const detail = (e as CustomEvent<{ moduleType?: string }>).detail;
+      if (!detail?.moduleType || detail.moduleType === "quiz") {
+        void refreshQuizDueStatus();
+      }
+    };
+    const onSettingsUpdated = () => {
+      void refreshQuizDueStatus();
+    };
+    const onWindowFocus = () => {
+      void refreshQuizDueStatus();
+    };
+
+    window.addEventListener("heron:workspace-mutated", onWorkspaceMutated);
+    window.addEventListener("heron:settings-updated", onSettingsUpdated);
+    window.addEventListener("focus", onWindowFocus);
+    const timer = window.setInterval(() => void refreshQuizDueStatus(), 10 * 60 * 1000);
+
+    return () => {
+      window.removeEventListener("heron:workspace-mutated", onWorkspaceMutated);
+      window.removeEventListener("heron:settings-updated", onSettingsUpdated);
+      window.removeEventListener("focus", onWindowFocus);
+      window.clearInterval(timer);
+    };
+  }, [refreshQuizDueStatus, reloadToken]);
 
   const fetchReasoning = useCallback(async () => {
     try {
@@ -297,6 +345,10 @@ const AppContent: React.FC<{
 
   const ActiveComponent = current.component;
   const isLeftNav = settings.navLayout === "left";
+  const tabBadges = React.useMemo<Record<string, number> | undefined>(
+    () => (quizTotalDue > 0 ? { quiz: quizTotalDue } : undefined),
+    [quizTotalDue]
+  );
 
   const toggleNavLayout = () =>
     onUpdateSettings({ navLayout: isLeftNav ? "top" : "left" });
@@ -339,6 +391,7 @@ const AppContent: React.FC<{
           tabs={visibleOrderedTabs}
           activeTab={activeTab}
           expandedAll={settings.topBarExpandedAll}
+          tabBadges={tabBadges}
           onToggleExpandedAll={() =>
             onUpdateSettings({ topBarExpandedAll: !settings.topBarExpandedAll })
           }
@@ -355,12 +408,45 @@ const AppContent: React.FC<{
         onActiveRunsChange={setActiveRuns}
       />
 
+      {ankiReminderEnabled &&
+        quizTotalDue > 0 &&
+        activeTab !== "quiz" &&
+        !ankiReminderDismissed && (
+          <div className="global-notice-bar" role="status" aria-live="polite">
+            <div className="global-notice-item status-waiting_approval">
+              <span className="session-run-dot status-waiting_approval" aria-hidden="true" />
+              <span className="global-notice-text">
+                {t("notice.ankiDueReminder").replace("{count}", String(quizTotalDue))}
+              </span>
+              <div className="global-notice-actions">
+                <button
+                  type="button"
+                  className="global-notice-view-btn"
+                  onClick={() => setActiveTab("quiz")}
+                >
+                  {t("notice.ankiGoReview")}
+                </button>
+                <button
+                  type="button"
+                  className="global-notice-close-btn"
+                  aria-label={t("common.close")}
+                  title={t("common.close")}
+                  onClick={() => setAnkiReminderDismissed(true)}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
       <div className={`app-body ${isLeftNav ? "app-body--left-nav" : "app-body--top-nav"}`}>
         {isLeftNav && (
           <LeftModuleRail
             tabs={visibleOrderedTabs}
             activeTab={activeTab}
             pinned={settings.leftNavPinned}
+            tabBadges={tabBadges}
             onSelectTab={setActiveTab}
             onTogglePin={() =>
               onUpdateSettings({ leftNavPinned: !settings.leftNavPinned })

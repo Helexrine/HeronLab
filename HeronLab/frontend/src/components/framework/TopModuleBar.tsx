@@ -6,6 +6,7 @@ export interface TopModuleBarProps {
   tabs: HeronTabModule[];
   activeTab: string;
   expandedAll: boolean;
+  tabBadges?: Record<string, number>;
   onToggleExpandedAll: () => void;
   onSelectTab: (id: string) => void;
   onSwitchToLeft: () => void;
@@ -51,6 +52,7 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
   tabs,
   activeTab,
   expandedAll,
+  tabBadges,
   onToggleExpandedAll,
   onSelectTab,
   onSwitchToLeft,
@@ -336,6 +338,7 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
       >
         {tabs.map((tab) => {
           const isActive = tab.id === activeTab;
+          const badgeCount = tabBadges?.[tab.id] ?? 0;
           const showLabel =
             expandedAll ||
             isActive ||
@@ -370,7 +373,34 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
                 onSelectTab(tab.id);
               }}
             >
-              <span className="top-module-bar-icon">{renderIcon(tab.icon)}</span>
+              <span className="top-module-bar-icon" style={{ position: "relative" }}>
+                {renderIcon(tab.icon)}
+                {badgeCount > 0 && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      top: -5,
+                      right: -6,
+                      minWidth: 14,
+                      height: 14,
+                      padding: "0 3px",
+                      fontSize: 9.5,
+                      fontWeight: 700,
+                      lineHeight: "12px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      background: "var(--color-danger-text, #d93025)",
+                      color: "#ffffff",
+                      border: "1px solid var(--color-border)",
+                      pointerEvents: "none",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    {badgeCount > 99 ? "99+" : badgeCount}
+                  </span>
+                )}
+              </span>
               {showLabel && (
                 <span className="top-module-bar-label">{t(tab.labelKey)}</span>
               )}

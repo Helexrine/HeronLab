@@ -18,6 +18,26 @@ export interface FontSettings {
   mono: FontRoleConfig;
 }
 
+export interface QuizShortcutSettings {
+  ankiReveal: string;
+  ankiRateAgain: string;
+  ankiRateHard: string;
+  ankiRateGood: string;
+  ankiRateEasy: string;
+  sequentialReveal: string;
+  sequentialNext: string;
+}
+
+export const DEFAULT_QUIZ_SHORTCUTS: QuizShortcutSettings = {
+  ankiReveal: "Space",
+  ankiRateAgain: "1",
+  ankiRateHard: "2",
+  ankiRateGood: "3",
+  ankiRateEasy: "4",
+  sequentialReveal: "Space",
+  sequentialNext: "Enter",
+};
+
 export interface AppSettings {
   theme: ThemePreference;
   language: AppLanguage;
@@ -35,6 +55,7 @@ export interface AppSettings {
   agentDefaultModelId: string;
   agentCommandPolicy: AgentCommandPolicySetting;
   hiddenModules: string[];
+  quizShortcuts: QuizShortcutSettings;
 }
 
 export interface FontPresetOption {
@@ -108,6 +129,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   agentDefaultModelId: "",
   agentCommandPolicy: "ask",
   hiddenModules: [],
+  quizShortcuts: { ...DEFAULT_QUIZ_SHORTCUTS },
 };
 
 const SETTINGS_STORAGE_KEY = "heron.appSettings.v1";
@@ -135,6 +157,58 @@ function normalizeFontRole(raw: unknown, fallback: FontRoleConfig): FontRoleConf
     en: typeof obj.en === "string" && obj.en.trim() ? obj.en.trim() : fallback.en,
     zh: typeof obj.zh === "string" && obj.zh.trim() ? obj.zh.trim() : fallback.zh,
   };
+}
+
+function normalizeShortcutValue(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  return trimmed || fallback;
+}
+
+export function normalizeQuizShortcuts(raw: unknown): QuizShortcutSettings {
+  const obj = raw && typeof raw === "object" ? (raw as Partial<QuizShortcutSettings>) : {};
+  return {
+    ankiReveal: normalizeShortcutValue(obj.ankiReveal, DEFAULT_QUIZ_SHORTCUTS.ankiReveal),
+    ankiRateAgain: normalizeShortcutValue(obj.ankiRateAgain, DEFAULT_QUIZ_SHORTCUTS.ankiRateAgain),
+    ankiRateHard: normalizeShortcutValue(obj.ankiRateHard, DEFAULT_QUIZ_SHORTCUTS.ankiRateHard),
+    ankiRateGood: normalizeShortcutValue(obj.ankiRateGood, DEFAULT_QUIZ_SHORTCUTS.ankiRateGood),
+    ankiRateEasy: normalizeShortcutValue(obj.ankiRateEasy, DEFAULT_QUIZ_SHORTCUTS.ankiRateEasy),
+    sequentialReveal: normalizeShortcutValue(obj.sequentialReveal, DEFAULT_QUIZ_SHORTCUTS.sequentialReveal),
+    sequentialNext: normalizeShortcutValue(obj.sequentialNext, DEFAULT_QUIZ_SHORTCUTS.sequentialNext),
+  };
+}
+
+export function matchesShortcut(e: KeyboardEvent, binding: string): boolean {
+  const target = (binding || "").trim();
+  if (!target) return false;
+  if (target === "Space") {
+    return e.code === "Space" || e.key === " ";
+  }
+  if (target === "Enter") {
+    return e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter";
+  }
+  if (target === "Tab") {
+    return e.key === "Tab" || e.code === "Tab";
+  }
+  if (target === "Escape") {
+    return e.key === "Escape" || e.code === "Escape";
+  }
+  if (target.length === 1) {
+    return e.key.toLowerCase() === target.toLowerCase();
+  }
+  return e.code === target || e.key.toLowerCase() === target.toLowerCase();
+}
+
+export function captureShortcutFromEvent(e: KeyboardEvent): string | null {
+  if (e.key === "Shift" || e.key === "Control" || e.key === "Alt" || e.key === "Meta") {
+    return null;
+  }
+  if (e.code === "Space" || e.key === " ") return "Space";
+  if (e.key === "Enter" || e.code === "NumpadEnter") return "Enter";
+  if (e.key === "Tab") return "Tab";
+  if (e.key === "Escape") return "Escape";
+  if (e.key.length === 1) return e.key.toUpperCase();
+  return e.code || e.key;
 }
 
 export function normalizeAppSettings(raw: unknown): AppSettings {
@@ -211,6 +285,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     agentDefaultModelId,
     agentCommandPolicy,
     hiddenModules,
+    quizShortcuts: normalizeQuizShortcuts(obj.quizShortcuts),
   };
 }
 
@@ -243,6 +318,9 @@ export function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
     ...current,
     ...patch,
     fonts: mergedFonts,
+    quizShortcuts: patch.quizShortcuts
+      ? { ...current.quizShortcuts, ...patch.quizShortcuts }
+      : current.quizShortcuts,
   });
 
   try {

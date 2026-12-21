@@ -216,23 +216,6 @@ function applyStateToElement(el: Element, state: RegionVisualState, clickable: b
   }
 }
 
-interface EditorRowState {
-  prompt: string;
-  answer_canonical: string;
-  aliasesText: string;
-  region_id: string;
-}
-
-function toEditorRow(item: QuizItemRecord): EditorRowState {
-  const regions = getItemRegionIds(item);
-  return {
-    prompt: item.prompt,
-    answer_canonical: item.answer_canonical,
-    aliasesText: item.aliases.join(", "),
-    region_id: regions[0] || "",
-  };
-}
-
 export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   deck,
   mode,
@@ -249,7 +232,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   onEnrollItem,
   onOpenCard,
   onRecordAttempt,
-  onItemsChanged,
+  onItemsChanged: _onItemsChanged,
   onUnlockCard,
 }) => {
   const { t } = useI18n();
@@ -366,13 +349,6 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     }
   }, [effectiveDefaultShuffle]);
 
-  // Local Item Editor state
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editorRows, setEditorRows] = useState<Record<string, EditorRowState>>({});
-  const [editorBusyId, setEditorBusyId] = useState<string>("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string>("");
-  const [editorMsg, setEditorMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-
   const itemsById = useMemo(() => {
     const map = new Map<string, QuizItemRecord>();
     for (const item of items) map.set(item.id, item);
@@ -442,15 +418,6 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     resetTimer();
     attemptRecordedRef.current = false;
   }, [deck.id, clearAutoAdvanceTimer, resetTimer]);
-
-  // Sync editor rows when items update
-  useEffect(() => {
-    const next: Record<string, EditorRowState> = {};
-    for (const item of items) {
-      next[item.id] = toEditorRow(item);
-    }
-    setEditorRows(next);
-  }, [items]);
 
   // Fetch & sanitize SVG
   useEffect(() => {
@@ -1116,74 +1083,6 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     };
   }, []);
 
-  // Local Item Editor handlers
-  const handleSaveEditorRow = async (item: QuizItemRecord) => {
-    const row = editorRows[item.id];
-    if (!row) return;
-    setEditorBusyId(item.id);
-    setEditorMsg(null);
-    try {
-      const nextAliases = row.aliasesText
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const nextRegionId = row.region_id.trim();
-      const nextPayload: Record<string, unknown> = { ...(item.payload || {}) };
-      if (nextRegionId) {
-        nextPayload.region_id = nextRegionId;
-        const existingArr = Array.isArray(nextPayload.region_ids)
-          ? (nextPayload.region_ids as unknown[]).filter((x): x is string => typeof x === "string")
-          : [];
-        nextPayload.region_ids =
-          existingArr.length > 1
-            ? [nextRegionId, ...existingArr.slice(1).filter((r) => r !== nextRegionId)]
-            : [nextRegionId];
-      } else {
-        delete nextPayload.region_id;
-        delete nextPayload.region_ids;
-      }
-      await api.updateQuizDeckItem(deck.id, item.id, {
-        prompt: row.prompt.trim(),
-        answer_canonical: row.answer_canonical.trim(),
-        aliases: nextAliases,
-        payload: nextPayload,
-      });
-      setEditorMsg({
-        kind: "ok",
-        text: tr("quiz.map.itemSaved", `Saved "${row.answer_canonical.trim()}".`),
-      });
-      onItemsChanged();
-    } catch (err: unknown) {
-      setEditorMsg({
-        kind: "error",
-        text: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setEditorBusyId("");
-    }
-  };
-
-  const handleDeleteEditorItem = async (itemId: string) => {
-    setEditorBusyId(itemId);
-    setEditorMsg(null);
-    try {
-      await api.deleteQuizDeckItem(deck.id, itemId);
-      setConfirmDeleteId("");
-      setEditorMsg({
-        kind: "ok",
-        text: tr("quiz.map.itemDeleted", "Item deleted."),
-      });
-      onItemsChanged();
-    } catch (err: unknown) {
-      setEditorMsg({
-        kind: "error",
-        text: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setEditorBusyId("");
-    }
-  };
-
   const selectedItem = selectedItemId ? itemsById.get(selectedItemId) || null : null;
   const selectedIsRevealed =
     Boolean(selectedItem) &&
@@ -1313,16 +1212,6 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
             }}
           >
             {tr("quiz.map.resetView", "Reset")}
-          </button>
-          <button
-            type="button"
-            className={`quiz-compact-btn ${editorOpen ? "primary" : ""}`}
-            style={{ boxShadow: "none", transform: "none" }}
-            onClick={() => setEditorOpen((v) => !v)}
-          >
-            {editorOpen
-              ? tr("quiz.map.closeEditor", "Hide Items")
-              : tr("quiz.map.editItems", "Edit Items")}
           </button>
         </div>
       </div>
@@ -1817,149 +1706,6 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
               </div>
             </div>
           )}
-        </div>
-      )}
-
-      {/* Local Item Editor Drawer */}
-      {editorOpen && (
-        <div className="panel" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-            <strong style={{ fontSize: 14 }}>
-              {tr("quiz.map.editorTitle", "Edit Map Items")} ({items.length})
-            </strong>
-            <button
-              type="button"
-              className="quiz-compact-btn"
-              style={{ boxShadow: "none", transform: "none" }}
-              onClick={() => setEditorOpen(false)}
-            >
-              {tr("common.close", "Close")}
-            </button>
-          </div>
-
-          {editorMsg && (
-            <div
-              className={`status-inline ${
-                editorMsg.kind === "ok" ? "status-inline--success" : "status-inline--error"
-              }`}
-              style={{ fontSize: 12.5, padding: "6px 10px" }}
-            >
-              {editorMsg.text}
-            </div>
-          )}
-
-          <div className="quiz-draft-items-scroll" style={{ maxHeight: 280, overflow: "auto" }}>
-            <table className="quiz-draft-table">
-              <thead>
-                <tr>
-                  <th style={{ width: 32 }}>#</th>
-                  <th>{tr("quiz.draft.colPrompt", "Prompt")}</th>
-                  <th>{tr("quiz.draft.colAnswer", "Answer")}</th>
-                  <th>{tr("quiz.draft.colAliases", "Aliases")}</th>
-                  <th>{tr("quiz.map.colRegionId", "Region ID")}</th>
-                  <th style={{ width: 124 }}>{tr("quiz.map.colActions", "Actions")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item, idx) => {
-                  const row = editorRows[item.id] || toEditorRow(item);
-                  const busy = editorBusyId === item.id;
-                  const confirming = confirmDeleteId === item.id;
-                  return (
-                    <tr key={item.id}>
-                      <td className="muted">{idx + 1}</td>
-                      <td>
-                        <input
-                          type="text"
-                          value={row.prompt}
-                          disabled={busy}
-                          onChange={(e) =>
-                            setEditorRows((prev) => ({
-                              ...prev,
-                              [item.id]: { ...row, prompt: e.target.value },
-                            }))
-                          }
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={row.answer_canonical}
-                          disabled={busy}
-                          onChange={(e) =>
-                            setEditorRows((prev) => ({
-                              ...prev,
-                              [item.id]: { ...row, answer_canonical: e.target.value },
-                            }))
-                          }
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={row.aliasesText}
-                          disabled={busy}
-                          onChange={(e) =>
-                            setEditorRows((prev) => ({
-                              ...prev,
-                              [item.id]: { ...row, aliasesText: e.target.value },
-                            }))
-                          }
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={row.region_id}
-                          disabled={busy}
-                          onChange={(e) =>
-                            setEditorRows((prev) => ({
-                              ...prev,
-                              [item.id]: { ...row, region_id: e.target.value },
-                            }))
-                          }
-                        />
-                      </td>
-                      <td>
-                        <div className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
-                          <button
-                            type="button"
-                            className="quiz-compact-btn"
-                            disabled={busy}
-                            style={{ boxShadow: "none", transform: "none" }}
-                            onClick={() => void handleSaveEditorRow(item)}
-                          >
-                            {tr("common.save", "Save")}
-                          </button>
-                          {confirming ? (
-                            <button
-                              type="button"
-                              className="danger quiz-compact-btn"
-                              disabled={busy}
-                              style={{ boxShadow: "none", transform: "none" }}
-                              onClick={() => void handleDeleteEditorItem(item.id)}
-                            >
-                              {tr("common.confirm", "Confirm")}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="danger quiz-compact-btn"
-                              disabled={busy}
-                              style={{ boxShadow: "none", transform: "none" }}
-                              onClick={() => setConfirmDeleteId(item.id)}
-                            >
-                              {tr("common.delete", "Delete")}
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
         </div>
       )}
     </div>

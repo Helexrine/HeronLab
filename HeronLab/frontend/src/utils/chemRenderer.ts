@@ -159,7 +159,7 @@ export function renderChemToSvg(
     const rawSvg = mol.toSVG(width, height, undefined, {
       autoCrop: true,
       autoCropMargin: compact ? 8 : 14,
-      suppressChiralText: false,
+      suppressChiralText: true,
       suppressESR: true,
       noStereoProblem: true,
       factorTextSize: compact ? 1.2 : 1.15,

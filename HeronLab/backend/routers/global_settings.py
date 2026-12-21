@@ -60,6 +60,7 @@ class LLMProfileCreate(BaseModel):
     api_key: str = Field(..., min_length=1)
     model: str = Field(..., min_length=1)
     max_concurrency: int = Field(default=4, ge=1, le=32)
+    agent_max_steps: int | None = Field(default=None, ge=0, le=1000)
     supports_vision: bool = False
 
 
@@ -69,6 +70,7 @@ class LLMProfileUpdate(BaseModel):
     api_key: str | None = None
     model: str | None = None
     max_concurrency: int | None = Field(default=None, ge=1, le=32)
+    agent_max_steps: int | None = Field(default=None, ge=0, le=1000)
     supports_vision: bool | None = None
 
 
@@ -193,7 +195,7 @@ def create_llm_profile(payload: LLMProfileCreate) -> dict[str, Any]:
 @router.put("/llm-profiles/{profile_id}")
 def update_llm_profile(profile_id: str, payload: LLMProfileUpdate) -> dict[str, Any]:
     db = get_db()
-    updated = db.update_llm_profile(profile_id, payload.model_dump(exclude_none=True))
+    updated = db.update_llm_profile(profile_id, payload.model_dump(exclude_unset=True))
     if not updated:
         raise HTTPException(status_code=404, detail="LLM profile not found")
     updated["api_key_masked"] = (

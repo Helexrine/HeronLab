@@ -136,6 +136,7 @@ class TextRecallPlugin(QuestionTypePlugin):
         aliases: list[str] | None = None,
         payload: dict[str, Any] | None = None,
         dimension_key: str | None = None,
+        allow_fuzzy: bool = True,
     ) -> AnswerCheckResult:
         opts = payload or {}
         effective_canonical = answer_canonical
@@ -201,13 +202,16 @@ class TextRecallPlugin(QuestionTypePlugin):
                 )
             norm_aliases.append((alias, norm_a))
 
-        # Lenient spelling tolerance (disabled when case_sensitive=True, tolerance=0,
-        # or short target answer length <= 3 to prevent false positives like "A" vs "G")
-        raw_tol = opts.get("fuzzy_tolerance")
-        if raw_tol is None:
-            max_dist = 0 if case_sensitive else 1
+        # Lenient spelling tolerance (disabled when allow_fuzzy=False, case_sensitive=True,
+        # tolerance=0, or short target answer length <= 3 to prevent false positives like "A" vs "G")
+        if not allow_fuzzy:
+            max_dist = 0
         else:
-            max_dist = max(0, min(3, int(raw_tol)))
+            raw_tol = opts.get("fuzzy_tolerance")
+            if raw_tol is None:
+                max_dist = 0 if case_sensitive else 1
+            else:
+                max_dist = max(0, min(3, int(raw_tol)))
 
         if len(norm_canonical) <= 3:
             max_dist = 0
