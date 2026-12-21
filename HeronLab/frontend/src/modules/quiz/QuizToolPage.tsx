@@ -8,6 +8,8 @@ import {
 import { hostBridge } from "../../api/hostBridge";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
+import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
+import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { QuizDeckSettingsModal } from "./QuizDeckSettingsModal";
@@ -56,39 +58,10 @@ interface ActivePointerDrag {
   dropIndicator: DropIndicator | null;
 }
 
-const BOTTOM_HEIGHT_KEY = "heron.quizHub.bottomHeight";
-const SPLIT_RATIO_KEY = "heron.quizHub.splitRatio";
-const DEFAULT_BOTTOM_HEIGHT = 200;
-const MIN_BOTTOM_HEIGHT = 120;
-const MAX_BOTTOM_HEIGHT = 520;
-const DEFAULT_SPLIT_RATIO = 50;
-const MIN_SPLIT_RATIO = 20;
-const MAX_SPLIT_RATIO = 80;
-
-function readPersistedNumber(
-  key: string,
-  fallback: number,
-  min: number,
-  max: number
-): number {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return fallback;
-    return Math.min(max, Math.max(min, parsed));
-  } catch {
-    return fallback;
-  }
-}
-
-function savePersistedNumber(key: string, value: number): void {
-  try {
-    window.localStorage.setItem(key, String(Math.round(value)));
-  } catch {
-    // Ignore storage errors
-  }
-}
+const QUIZ_HUB_DEFAULT_ROWS: SnapRow[] = [
+  { type: "full", id: "quiz-decks" },
+  { type: "split", left: "pending-anki", right: "overview" },
+];
 
 function notifyQuizMutated(workspaceId?: string) {
   window.dispatchEvent(
@@ -117,18 +90,6 @@ const PencilIcon: React.FC = () => (
       strokeWidth="1.5"
       strokeLinecap="square"
       strokeLinejoin="miter"
-    />
-  </svg>
-);
-
-const GearIcon: React.FC = () => (
-  <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-    <circle cx="8" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.4" />
-    <path
-      d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.15 1.15M11.45 11.45l1.15 1.15M12.6 3.4l-1.15 1.15M4.55 11.45L3.4 12.6"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="square"
     />
   </svg>
 );
@@ -223,25 +184,8 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   const pointerDragRef = useRef<ActivePointerDrag | null>(null);
   const [pointerDrag, setPointerDrag] = useState<ActivePointerDrag | null>(null);
 
-  // Bottom resizable split pane state
-  const bottomPaneRef = useRef<HTMLDivElement | null>(null);
-  const [bottomHeight, setBottomHeight] = useState<number>(() =>
-    readPersistedNumber(
-      BOTTOM_HEIGHT_KEY,
-      DEFAULT_BOTTOM_HEIGHT,
-      MIN_BOTTOM_HEIGHT,
-      MAX_BOTTOM_HEIGHT
-    )
-  );
-  const [splitRatio, setSplitRatio] = useState<number>(() =>
-    readPersistedNumber(
-      SPLIT_RATIO_KEY,
-      DEFAULT_SPLIT_RATIO,
-      MIN_SPLIT_RATIO,
-      MAX_SPLIT_RATIO
-    )
-  );
-  const [resizingAxis, setResizingAxis] = useState<"h" | "v" | null>(null);
+  // SnapBoard layout reset signal
+  const [layoutResetSignal, setLayoutResetSignal] = useState(0);
 
   // Move to folder modal & batch archive confirm modal
   const [moveModalOpen, setMoveModalOpen] = useState(false);
@@ -1157,64 +1101,6 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     setPointerDrag(initial);
   };
 
-  // Bottom split pane resize handlers
-  const handleStartHorizontalResize = (
-    e: React.PointerEvent<HTMLDivElement>
-  ) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const startY = e.clientY;
-    const startHeight = bottomHeight;
-    let latestHeight = startHeight;
-    setResizingAxis("h");
-
-    const onMove = (ev: PointerEvent) => {
-      const delta = startY - ev.clientY;
-      latestHeight = Math.min(
-        MAX_BOTTOM_HEIGHT,
-        Math.max(MIN_BOTTOM_HEIGHT, startHeight + delta)
-      );
-      setBottomHeight(latestHeight);
-    };
-    const onUp = () => {
-      setResizingAxis(null);
-      savePersistedNumber(BOTTOM_HEIGHT_KEY, latestHeight);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  };
-
-  const handleStartVerticalResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    const container = bottomPaneRef.current;
-    if (!container) return;
-    e.preventDefault();
-    const rect = container.getBoundingClientRect();
-    let latestRatio = splitRatio;
-    setResizingAxis("v");
-
-    const onMove = (ev: PointerEvent) => {
-      if (rect.width <= 0) return;
-      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-      latestRatio = Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, pct));
-      setSplitRatio(latestRatio);
-    };
-    const onUp = () => {
-      setResizingAxis(null);
-      savePersistedNumber(SPLIT_RATIO_KEY, latestRatio);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  };
-
   const draggingKeySet = useMemo(() => {
     const keys = new Set<string>();
     if (!pointerDrag) return keys;
@@ -1548,7 +1434,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                       }}
                       onDoubleClick={(e) => e.stopPropagation()}
                     >
-                      <GearIcon />
+                      <span className="quiz-gear-glyph" aria-hidden="true">⚙</span>
                     </button>
                     <input
                       type="checkbox"
@@ -1754,7 +1640,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
             }}
             onDoubleClick={(e) => e.stopPropagation()}
           >
-            <GearIcon />
+            <span className="quiz-gear-glyph" aria-hidden="true">⚙</span>
           </button>
           <div className="quiz-deck-card-metrics muted">
             <span>
@@ -1786,367 +1672,320 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   const hasAnyVisibleItem =
     folderEntries.length > 0 || uncategorizedDecks.length > 0;
 
-  return (
-    <div
-      className={`panel quiz-hub-shell ${
-        resizingAxis ? "quiz-hub-shell--resizing" : ""
-      }`}
-    >
-      {/* Row 1: Header + Persistent Base Actions */}
-      <div className="quiz-hub-topbar">
-        <h2 style={{ margin: 0 }}>{t("quiz.title")}</h2>
-        <div className="quiz-hub-topbar-actions">
-          <button
-            type="button"
-            className="quiz-hub-btn"
-            onClick={() => {
-              setNewFolderName("");
-              setFolderCreateOpen(true);
-            }}
-          >
-            {isZh ? "+ 新建文件夹" : "+ New Folder"}
-          </button>
-          <button
-            type="button"
-            className="primary quiz-hub-btn"
-            onClick={() => {
-              setImportInitialTab(pendingDraftCount > 0 ? "drafts" : "json");
-              setImportOpen(true);
-            }}
-          >
-            {t("quiz.import.openBtn")}
-            {pendingDraftCount > 0 ? ` (${pendingDraftCount})` : ""}
-          </button>
-          <button
-            type="button"
-            className="quiz-hub-btn"
-            onClick={() => {
-              setCreateError("");
-              setShowCreateForm((v) => !v);
-            }}
-          >
-            {showCreateForm ? t("common.cancel") : t("quiz.create.submit")}
-          </button>
-          <button
-            type="button"
-            className="quiz-hub-btn"
-            onClick={() => void loadData()}
-            disabled={loading}
-          >
-            {t("common.refresh")}
-          </button>
-        </div>
-      </div>
+  const snapBlocks: SnapBlockDef[] = [
+    {
+      id: "quiz-decks",
+      render: () => (
+        <section className="panel quiz-snap-panel quiz-snap-panel--decks">
+          <div className="quiz-snap-header">
+            <span className="quiz-snap-header-title">
+              {isZh ? "Quiz 题库" : "Quiz Decks"}
+            </span>
+            <span className="badge quiz-hub-count-badge">
+              {hasActiveFilter
+                ? `${filteredDecks.length}/${decks.length}`
+                : `${decks.length}`}
+            </span>
+          </div>
 
-      {/* Row 2: Unified Selection Context Action Bar */}
-      <div className="quiz-batch-bar">
-        <div className="quiz-batch-summary">
-          <span className={totalCheckedCount > 0 ? "quiz-batch-count" : ""}>
-            {selectionSummaryText}
-          </span>
-          {totalCheckedCount > 0 && (
-            <button
-              type="button"
-              className="quiz-hub-btn quiz-hub-btn--clear"
-              onClick={clearSelection}
-            >
-              {isZh ? "清空选中" : "Clear"}
-            </button>
-          )}
-        </div>
-
-        <div className="quiz-batch-actions">
-          <button
-            type="button"
-            className="primary quiz-hub-btn"
-            disabled={!singleCheckedDeck || busyAction}
-            onClick={() => {
-              if (singleCheckedDeck) openDeckPlayer(singleCheckedDeck.id, "quiz");
-            }}
-          >
-            {isZh ? "开始 Quiz" : t("quiz.mode.quiz")}
-          </button>
-          <button
-            type="button"
-            className="quiz-hub-btn"
-            disabled={!singleCheckedDeck || busyAction}
-            onClick={() => {
-              if (singleCheckedDeck) openDeckPlayer(singleCheckedDeck.id, "anki");
-            }}
-          >
-            {isZh ? "Anki 复习" : t("quiz.mode.anki")}
-            {singleCheckedDeck && (singleCheckedDeck.due_count ?? 0) > 0
-              ? ` (${singleCheckedDeck.due_count})`
-              : ""}
-          </button>
-          <button
-            type="button"
-            className="quiz-hub-btn"
-            disabled={!singleCheckedDeck || busyAction}
-            onClick={() => {
-              if (singleCheckedDeck) void handleExportDeck(singleCheckedDeck);
-            }}
-          >
-            {isZh ? "导出 JSON" : t("quiz.exportBtn")}
-          </button>
-
-          <span className="quiz-batch-divider" aria-hidden="true" />
-
-          <button
-            type="button"
-            className="quiz-hub-btn"
-            disabled={checkedDeckIds.size === 0 || busyAction}
-            onClick={() => {
-              setMoveTargetFolderId(sortedFolders[0]?.id ?? "");
-              setMoveModalOpen(true);
-            }}
-          >
-            {isZh ? "移入文件夹" : "Move to Folder"}
-          </button>
-          <button
-            type="button"
-            className="danger quiz-hub-btn"
-            disabled={checkedDeckIds.size === 0 || busyAction}
-            onClick={() => setArchiveConfirmOpen(true)}
-          >
-            {t("quiz.archiveBtn")}
-          </button>
-
-          <span className="quiz-batch-divider" aria-hidden="true" />
-
-          <button
-            type="button"
-            className="danger quiz-hub-btn"
-            disabled={!singleCheckedFolder || busyAction}
-            onClick={() => {
-              if (singleCheckedFolder) setFolderDeleteTarget(singleCheckedFolder);
-            }}
-          >
-            {isZh ? "删除文件夹" : "Delete Folder"}
-          </button>
-        </div>
-      </div>
-
-      {showCreateForm && (
-        <form
-          onSubmit={(e) => void handleCreate(e)}
-          className="panel"
-          style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12 }}
-        >
-          <div className="row form-row-aligned" style={{ gap: 8, flexWrap: "wrap" }}>
-            <label className="field" style={{ flex: "1 1 180px", marginBottom: 0 }}>
-              <span className="field-label">{t("quiz.create.titleLabel")}</span>
-              <input
-                type="text"
-                value={title}
-                placeholder={t("quiz.create.titlePlaceholder")}
-                disabled={creating}
-                onChange={(e) => {
-                  setTitle(e.target.value);
-                  if (createError) setCreateError("");
-                }}
-              />
-            </label>
-            <label className="field" style={{ flex: "1 1 200px", marginBottom: 0 }}>
-              <span className="field-label">{t("quiz.create.descLabel")}</span>
-              <input
-                type="text"
-                value={description}
-                placeholder={t("quiz.create.descPlaceholder")}
-                disabled={creating}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </label>
-            <label className="field" style={{ flex: "0 1 160px", marginBottom: 0 }}>
-              <span className="field-label">{t("quiz.create.tagsLabel")}</span>
-              <input
-                type="text"
-                value={tagsText}
-                placeholder={t("quiz.create.tagsPlaceholder")}
-                disabled={creating}
-                onChange={(e) => setTagsText(e.target.value)}
-              />
-            </label>
-            <div className="field" style={{ flex: "0 1 190px", marginBottom: 0 }}>
-              <span className="field-label">
-                {t("quiz.create.defaultPlayModeLabel")}
+          {/* Unified Selection Context Action Bar */}
+          <div className="quiz-batch-bar">
+            <div className="quiz-batch-summary">
+              <span className={totalCheckedCount > 0 ? "quiz-batch-count" : ""}>
+                {selectionSummaryText}
               </span>
+              {totalCheckedCount > 0 && (
+                <button
+                  type="button"
+                  className="quiz-hub-btn quiz-hub-btn--clear"
+                  onClick={clearSelection}
+                >
+                  {isZh ? "清空选中" : "Clear"}
+                </button>
+              )}
+            </div>
+
+            <div className="quiz-batch-actions">
+              <button
+                type="button"
+                className="primary quiz-hub-btn"
+                disabled={!singleCheckedDeck || busyAction}
+                onClick={() => {
+                  if (singleCheckedDeck) openDeckPlayer(singleCheckedDeck.id, "quiz");
+                }}
+              >
+                {isZh ? "开始 Quiz" : t("quiz.mode.quiz")}
+              </button>
+              <button
+                type="button"
+                className="quiz-hub-btn"
+                disabled={!singleCheckedDeck || busyAction}
+                onClick={() => {
+                  if (singleCheckedDeck) openDeckPlayer(singleCheckedDeck.id, "anki");
+                }}
+              >
+                {isZh ? "Anki 复习" : t("quiz.mode.anki")}
+                {singleCheckedDeck && (singleCheckedDeck.due_count ?? 0) > 0
+                  ? ` (${singleCheckedDeck.due_count})`
+                  : ""}
+              </button>
+              <button
+                type="button"
+                className="quiz-hub-btn"
+                disabled={!singleCheckedDeck || busyAction}
+                onClick={() => {
+                  if (singleCheckedDeck) void handleExportDeck(singleCheckedDeck);
+                }}
+              >
+                {isZh ? "导出 JSON" : t("quiz.exportBtn")}
+              </button>
+
+              <span className="quiz-batch-divider" aria-hidden="true" />
+
+              <button
+                type="button"
+                className="quiz-hub-btn"
+                disabled={checkedDeckIds.size === 0 || busyAction}
+                onClick={() => {
+                  setMoveTargetFolderId(sortedFolders[0]?.id ?? "");
+                  setMoveModalOpen(true);
+                }}
+              >
+                {isZh ? "移入文件夹" : "Move to Folder"}
+              </button>
+              <button
+                type="button"
+                className="danger quiz-hub-btn"
+                disabled={checkedDeckIds.size === 0 || busyAction}
+                onClick={() => setArchiveConfirmOpen(true)}
+              >
+                {t("quiz.archiveBtn")}
+              </button>
+
+              <span className="quiz-batch-divider" aria-hidden="true" />
+
+              <button
+                type="button"
+                className="danger quiz-hub-btn"
+                disabled={!singleCheckedFolder || busyAction}
+                onClick={() => {
+                  if (singleCheckedFolder) setFolderDeleteTarget(singleCheckedFolder);
+                }}
+              >
+                {isZh ? "删除文件夹" : "Delete Folder"}
+              </button>
+            </div>
+          </div>
+
+          {showCreateForm && (
+            <form
+              onSubmit={(e) => void handleCreate(e)}
+              className="quiz-create-form-panel"
+            >
+              <div className="row form-row-aligned" style={{ gap: 8, flexWrap: "wrap" }}>
+                <label className="field" style={{ flex: "1 1 180px", marginBottom: 0 }}>
+                  <span className="field-label">{t("quiz.create.titleLabel")}</span>
+                  <input
+                    type="text"
+                    value={title}
+                    placeholder={t("quiz.create.titlePlaceholder")}
+                    disabled={creating}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (createError) setCreateError("");
+                    }}
+                  />
+                </label>
+                <label className="field" style={{ flex: "1 1 200px", marginBottom: 0 }}>
+                  <span className="field-label">{t("quiz.create.descLabel")}</span>
+                  <input
+                    type="text"
+                    value={description}
+                    placeholder={t("quiz.create.descPlaceholder")}
+                    disabled={creating}
+                    onChange={(e) => setDescription(e.target.value)}
+                  />
+                </label>
+                <label className="field" style={{ flex: "0 1 160px", marginBottom: 0 }}>
+                  <span className="field-label">{t("quiz.create.tagsLabel")}</span>
+                  <input
+                    type="text"
+                    value={tagsText}
+                    placeholder={t("quiz.create.tagsPlaceholder")}
+                    disabled={creating}
+                    onChange={(e) => setTagsText(e.target.value)}
+                  />
+                </label>
+                <div className="field" style={{ flex: "0 1 190px", marginBottom: 0 }}>
+                  <span className="field-label">
+                    {t("quiz.create.defaultPlayModeLabel")}
+                  </span>
+                  <CustomSelect
+                    value={createDefaultPlayMode}
+                    onChange={(val) =>
+                      setCreateDefaultPlayMode(val as "" | QuizPlayModeId)
+                    }
+                    ariaLabel={t("quiz.create.defaultPlayModeLabel")}
+                    options={[
+                      { value: "", label: t("quiz.create.defaultPlayModeGlobal") },
+                      { value: "sequential_card", label: t("quiz.player.styleCard") },
+                      {
+                        value: "visual_grid_match",
+                        label: t("quiz.player.styleVisualGrid"),
+                      },
+                      {
+                        value: "visual_grid_recall",
+                        label: t("quiz.player.styleVisualGridRecall"),
+                      },
+                    ]}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="primary form-row-btn"
+                  disabled={creating || !title.trim()}
+                >
+                  {t("quiz.create.submit")}
+                </button>
+              </div>
+              {createError && (
+                <div
+                  className="status-inline status-inline--error"
+                  style={{ fontSize: 12.5, padding: "6px 10px" }}
+                >
+                  {createError}
+                </div>
+              )}
+            </form>
+          )}
+
+          {/* Filter Bar */}
+          <div className="quiz-filter-bar quiz-snap-filter-bar">
+            <input
+              type="text"
+              value={searchText}
+              placeholder={t("quiz.filter.searchPlaceholder")}
+              onChange={(e) => setSearchText(e.target.value)}
+              style={{ flex: "1 1 200px" }}
+            />
+            <CustomSelect
+              className="quiz-filter-select"
+              value={typeFilter}
+              onChange={setTypeFilter}
+              ariaLabel={t("quiz.filter.allTypes")}
+              options={[
+                { value: "all", label: t("quiz.filter.allTypes") },
+                ...allQuestionTypes.map((qt) => ({ value: qt, label: qt })),
+              ]}
+            />
+            {allTags.length > 0 && (
               <CustomSelect
-                value={createDefaultPlayMode}
-                onChange={(val) =>
-                  setCreateDefaultPlayMode(val as "" | QuizPlayModeId)
-                }
-                ariaLabel={t("quiz.create.defaultPlayModeLabel")}
+                className="quiz-filter-select"
+                value={tagFilter}
+                onChange={setTagFilter}
+                ariaLabel={t("quiz.filter.allTags")}
                 options={[
-                  { value: "", label: t("quiz.create.defaultPlayModeGlobal") },
-                  { value: "sequential_card", label: t("quiz.player.styleCard") },
-                  {
-                    value: "visual_grid_match",
-                    label: t("quiz.player.styleVisualGrid"),
-                  },
-                  {
-                    value: "visual_grid_recall",
-                    label: t("quiz.player.styleVisualGridRecall"),
-                  },
+                  { value: "all", label: t("quiz.filter.allTags") },
+                  ...allTags.map((tg) => ({ value: tg, label: `#${tg}` })),
                 ]}
               />
-            </div>
-            <button
-              type="submit"
-              className="primary form-row-btn"
-              disabled={creating || !title.trim()}
-            >
-              {t("quiz.create.submit")}
-            </button>
+            )}
+            <CustomSelect
+              className="quiz-filter-select"
+              value={groupBy}
+              onChange={(val) => setGroupBy(val as GroupByOption)}
+              ariaLabel={t("quiz.group.none")}
+              options={[
+                { value: "none", label: t("quiz.group.none") },
+                { value: "question_type", label: t("quiz.group.byType") },
+                { value: "source_type", label: t("quiz.group.bySource") },
+              ]}
+            />
           </div>
-          {createError && (
-            <div
-              className="status-inline status-inline--error"
-              style={{ fontSize: 12.5, padding: "6px 10px" }}
-            >
-              {createError}
+
+          {errorMsg && (
+            <div className="status-inline status-inline--error quiz-hub-error-banner">
+              {errorMsg}
             </div>
           )}
-        </form>
-      )}
 
-      {/* Filter Bar */}
-      <div className="quiz-filter-bar">
-        <input
-          type="text"
-          value={searchText}
-          placeholder={t("quiz.filter.searchPlaceholder")}
-          onChange={(e) => setSearchText(e.target.value)}
-          style={{ flex: "1 1 200px" }}
-        />
-        <CustomSelect
-          className="quiz-filter-select"
-          value={typeFilter}
-          onChange={setTypeFilter}
-          ariaLabel={t("quiz.filter.allTypes")}
-          options={[
-            { value: "all", label: t("quiz.filter.allTypes") },
-            ...allQuestionTypes.map((qt) => ({ value: qt, label: qt })),
-          ]}
-        />
-        {allTags.length > 0 && (
-          <CustomSelect
-            className="quiz-filter-select"
-            value={tagFilter}
-            onChange={setTagFilter}
-            ariaLabel={t("quiz.filter.allTags")}
-            options={[
-              { value: "all", label: t("quiz.filter.allTags") },
-              ...allTags.map((tg) => ({ value: tg, label: `#${tg}` })),
-            ]}
-          />
-        )}
-        <CustomSelect
-          className="quiz-filter-select"
-          value={groupBy}
-          onChange={(val) => setGroupBy(val as GroupByOption)}
-          ariaLabel={t("quiz.group.none")}
-          options={[
-            { value: "none", label: t("quiz.group.none") },
-            { value: "question_type", label: t("quiz.group.byType") },
-            { value: "source_type", label: t("quiz.group.bySource") },
-          ]}
-        />
-      </div>
-
-      {errorMsg && <div className="status-inline status-inline--error">{errorMsg}</div>}
-
-      {/* Main Grid: Folders + Uncategorized Quiz Cards */}
-      <div
-        data-hub-top-grid="1"
-        className={`quiz-hub-scroll ${
-          dropIndicator?.kind === "top-level" ? "is-drop-top-level" : ""
-        }`}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) clearSelection();
-        }}
-      >
-        {loading && decks.length === 0 && folders.length === 0 ? (
-          <div className="muted">{t("common.loading")}</div>
-        ) : !hasAnyVisibleItem ? (
-          <div className="muted">{t("quiz.empty")}</div>
-        ) : groupBy === "none" ? (
+          {/* Main Grid: Folders + Uncategorized Quiz Cards */}
           <div
-            className="quiz-hub-grid"
+            data-hub-top-grid="1"
+            className={`quiz-hub-scroll quiz-hub-scroll--decks ${
+              dropIndicator?.kind === "top-level" ? "is-drop-top-level" : ""
+            }`}
             onClick={(e) => {
               if (e.target === e.currentTarget) clearSelection();
             }}
           >
-            {folderEntries.map((entry) => renderFolderCard(entry))}
-            {uncategorizedDecks.map((deck) => renderDeckCard(deck))}
-          </div>
-        ) : (
-          <>
-            {folderEntries.length > 0 && (
-              <div style={{ marginBottom: 18 }}>
-                <div className="quiz-group-heading">
-                  <span>{isZh ? "文件夹" : "Folders"}</span>
-                  <span className="muted">({folderEntries.length})</span>
-                </div>
-                <div
-                  className="quiz-hub-grid"
-                  onClick={(e) => {
-                    if (e.target === e.currentTarget) clearSelection();
-                  }}
-                >
-                  {folderEntries.map((entry) => renderFolderCard(entry))}
-                </div>
+            {loading && decks.length === 0 && folders.length === 0 ? (
+              <div className="muted">{t("common.loading")}</div>
+            ) : !hasAnyVisibleItem ? (
+              <div className="muted">{t("quiz.empty")}</div>
+            ) : groupBy === "none" ? (
+              <div
+                className="quiz-hub-grid"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) clearSelection();
+                }}
+              >
+                {folderEntries.map((entry) => renderFolderCard(entry))}
+                {uncategorizedDecks.map((deck) => renderDeckCard(deck))}
               </div>
-            )}
-            {groupedUncategorized.map((group) => (
-              <div key={group.groupKey || "all"} style={{ marginBottom: 18 }}>
-                {group.groupKey && (
-                  <div className="quiz-group-heading">
-                    <span>{group.groupKey}</span>
-                    <span className="muted">({group.items.length})</span>
+            ) : (
+              <>
+                {folderEntries.length > 0 && (
+                  <div style={{ marginBottom: 18 }}>
+                    <div className="quiz-group-heading">
+                      <span>{isZh ? "文件夹" : "Folders"}</span>
+                      <span className="muted">({folderEntries.length})</span>
+                    </div>
+                    <div
+                      className="quiz-hub-grid"
+                      onClick={(e) => {
+                        if (e.target === e.currentTarget) clearSelection();
+                      }}
+                    >
+                      {folderEntries.map((entry) => renderFolderCard(entry))}
+                    </div>
                   </div>
                 )}
-                <div
-                  className="quiz-hub-grid"
-                  onClick={(e) => {
-                    if (e.target === e.currentTarget) clearSelection();
-                  }}
-                >
-                  {group.items.map((deck) => renderDeckCard(deck))}
-                </div>
-              </div>
-            ))}
-          </>
-        )}
-      </div>
-
-      {/* Horizontal Splitter */}
-      <div
-        className={`quiz-hub-h-splitter ${
-          resizingAxis === "h" ? "is-dragging" : ""
-        }`}
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label={isZh ? "调整底部面板高度" : "Resize bottom pane height"}
-        onPointerDown={handleStartHorizontalResize}
-      />
-
-      {/* Bottom Resizable Left / Right Split Pane */}
-      <div
-        ref={bottomPaneRef}
-        className="quiz-hub-bottom-pane"
-        style={{ height: bottomHeight }}
-      >
-        {/* Left Pane: Pending Anki List */}
-        <div
-          className="quiz-hub-bottom-left"
-          style={{ width: `${splitRatio}%`, flexShrink: 0 }}
-        >
-          <div className="quiz-hub-bottom-header">
-            <span>{isZh ? "待复习 Anki" : "Pending Anki"}</span>
+                {groupedUncategorized.map((group) => (
+                  <div key={group.groupKey || "all"} style={{ marginBottom: 18 }}>
+                    {group.groupKey && (
+                      <div className="quiz-group-heading">
+                        <span>{group.groupKey}</span>
+                        <span className="muted">({group.items.length})</span>
+                      </div>
+                    )}
+                    <div
+                      className="quiz-hub-grid"
+                      onClick={(e) => {
+                        if (e.target === e.currentTarget) clearSelection();
+                      }}
+                    >
+                      {group.items.map((deck) => renderDeckCard(deck))}
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        </section>
+      ),
+    },
+    {
+      id: "pending-anki",
+      render: () => (
+        <section className="panel quiz-snap-panel quiz-snap-panel--split">
+          <div className="quiz-snap-header">
+            <span className="quiz-snap-header-title">
+              {isZh ? "待复习 Anki" : "Pending Anki"}
+            </span>
             <span className="quiz-due-badge">{totalPendingAnki}</span>
           </div>
-          <div className="quiz-hub-bottom-scroll">
+          <div className="quiz-snap-body--scroll">
             {pendingAnkiDecks.length === 0 ? (
               <div className="muted" style={{ padding: 12, fontSize: 12.5 }}>
                 {isZh ? "暂无待复习项目" : "No pending Anki reviews"}
@@ -2171,23 +2010,15 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
               })
             )}
           </div>
-        </div>
-
-        {/* Vertical Splitter */}
-        <div
-          className={`quiz-hub-v-splitter ${
-            resizingAxis === "v" ? "is-dragging" : ""
-          }`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={isZh ? "调整左右分栏比例" : "Resize split pane ratio"}
-          onPointerDown={handleStartVerticalResize}
-        />
-
-        {/* Right Pane: Selected Quiz / Overview */}
-        <div className="quiz-hub-bottom-right" style={{ flex: 1 }}>
-          <div className="quiz-hub-bottom-header">
-            <span>
+        </section>
+      ),
+    },
+    {
+      id: "overview",
+      render: () => (
+        <section className="panel quiz-snap-panel quiz-snap-panel--split">
+          <div className="quiz-snap-header">
+            <span className="quiz-snap-header-title">
               {rightPaneDeck
                 ? isZh
                   ? "选中 Quiz"
@@ -2200,7 +2031,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
               <span className="badge">{rightPaneDeck.question_type}</span>
             )}
           </div>
-          <div className="quiz-hub-bottom-scroll">
+          <div className="quiz-snap-body--scroll">
             {rightPaneDeck ? (
               <div className="quiz-hub-overview-body">
                 <div style={{ fontSize: 14, fontWeight: 700 }}>
@@ -2249,21 +2080,21 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                 <div className="quiz-hub-overview-actions">
                   <button
                     type="button"
-                    className="primary quiz-compact-btn"
+                    className="primary quiz-hub-btn"
                     onClick={() => openDeckPlayer(rightPaneDeck.id, "quiz")}
                   >
                     {isZh ? "开始 Quiz" : "Start Quiz"}
                   </button>
                   <button
                     type="button"
-                    className="quiz-compact-btn"
+                    className="quiz-hub-btn"
                     onClick={() => openDeckPlayer(rightPaneDeck.id, "anki")}
                   >
                     {isZh ? "Anki 复习" : "Anki Review"}
                   </button>
                   <button
                     type="button"
-                    className="quiz-compact-btn"
+                    className="quiz-hub-btn"
                     onClick={() => setSettingsDeckId(rightPaneDeck.id)}
                   >
                     {isZh ? "设置编辑" : "Settings & Items"}
@@ -2315,7 +2146,84 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
               </div>
             )}
           </div>
+        </section>
+      ),
+    },
+  ];
+
+  return (
+    <div className="workbench-main quiz-hub-workspace">
+      {/* Global-style Top Header Bar */}
+      <header className="quiz-hub-header">
+        <div className="quiz-hub-header-left">
+          <h2 className="quiz-hub-title">{t("quiz.title")}</h2>
+          <span className="badge quiz-hub-count-badge">
+            {isZh
+              ? `${decks.length} 个 Quiz`
+              : `${decks.length} ${decks.length === 1 ? "deck" : "decks"}`}
+          </span>
         </div>
+        <div className="quiz-hub-header-actions">
+          <button
+            type="button"
+            className="quiz-hub-btn"
+            onClick={() => {
+              setNewFolderName("");
+              setFolderCreateOpen(true);
+            }}
+          >
+            {isZh ? "+ 新建文件夹" : "+ New Folder"}
+          </button>
+          <button
+            type="button"
+            className="primary quiz-hub-btn"
+            onClick={() => {
+              setImportInitialTab(pendingDraftCount > 0 ? "drafts" : "json");
+              setImportOpen(true);
+            }}
+          >
+            {t("quiz.import.openBtn")}
+            {pendingDraftCount > 0 ? ` (${pendingDraftCount})` : ""}
+          </button>
+          <button
+            type="button"
+            className="quiz-hub-btn"
+            onClick={() => {
+              setCreateError("");
+              setShowCreateForm((v) => !v);
+            }}
+          >
+            {showCreateForm ? t("common.cancel") : t("quiz.create.submit")}
+          </button>
+          <button
+            type="button"
+            className="quiz-hub-btn"
+            onClick={() => void loadData()}
+            disabled={loading}
+          >
+            {t("common.refresh")}
+          </button>
+          <button
+            type="button"
+            className="quiz-hub-btn"
+            onClick={() => {
+              resetSnapBoardLayout("quiz-hub");
+              setLayoutResetSignal((n) => n + 1);
+            }}
+          >
+            {t("layout.reset")}
+          </button>
+        </div>
+      </header>
+
+      {/* Rearrangeable Floating SnapBoard Blocks */}
+      <div className="quiz-hub-board-wrap">
+        <SnapBoard
+          boardId="quiz-hub"
+          blocks={snapBlocks}
+          defaultRows={QUIZ_HUB_DEFAULT_ROWS}
+          resetSignal={layoutResetSignal}
+        />
       </div>
 
       {/* Floating ghost badge during active pointer drag */}

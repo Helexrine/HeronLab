@@ -18,6 +18,7 @@ import {
   resolveItemSectionTitle,
 } from "../utils/quizI18n";
 import { QuizAssetViewer } from "./QuizAssetViewer";
+import { resolveDimensionAnswer } from "./AnkiCardView";
 
 export interface AnkiListViewProps {
   deck: QuizDeckSummary;
@@ -25,6 +26,7 @@ export interface AnkiListViewProps {
   busy: boolean;
   shortcuts: QuizShortcutSettings;
   activeDimensionKey?: string;
+  activeDimensionLabel?: string;
   onRateItem: (
     itemId: string,
     rating: 1 | 2 | 3 | 4 | "again" | "hard" | "good" | "easy"
@@ -41,6 +43,7 @@ export const AnkiListView: React.FC<AnkiListViewProps> = ({
   busy,
   shortcuts,
   activeDimensionKey,
+  activeDimensionLabel,
   onRateItem,
   onRetireItem,
   onOpenCard,
@@ -62,6 +65,11 @@ export const AnkiListView: React.FC<AnkiListViewProps> = ({
   const pendingFocusIdRef = useRef<string | null>(null);
 
   const deckTitle = resolveDeckTitle(deck, lang);
+
+  // Clear stale grading results whenever the active answer dimension changes
+  useEffect(() => {
+    setCheckResults({});
+  }, [activeDimensionKey]);
 
   // Clear stale focus target / active item when dueCards change after rating
   useEffect(() => {
@@ -267,6 +275,7 @@ export const AnkiListView: React.FC<AnkiListViewProps> = ({
         const promptSub = resolveItemPromptSub(item, lang);
         const sectionTitle = resolveItemSectionTitle(item, lang);
         const explanationText = resolveItemExplanation(item, lang);
+        const dimResolved = resolveDimensionAnswer(item, activeDimensionKey);
 
         const matchLabel = checkResult
           ? checkResult.correct
@@ -307,8 +316,15 @@ export const AnkiListView: React.FC<AnkiListViewProps> = ({
                   <div className="quiz-anki-list-subinfo">{promptSub}</div>
                 )}
                 <div className="quiz-anki-list-prompt-meta">
-                  {sectionTitle || deckTitle} · {reviewCard.state} · reps{" "}
-                  {reviewCard.reps}
+                  <span>
+                    {sectionTitle || deckTitle} · {reviewCard.state} · reps{" "}
+                    {reviewCard.reps}
+                  </span>
+                  {activeDimensionLabel && (
+                    <span className="quiz-anki-dim-badge quiz-anki-dim-badge--inline">
+                      {activeDimensionLabel}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -394,11 +410,11 @@ export const AnkiListView: React.FC<AnkiListViewProps> = ({
                       </span>
                     )}
                     <span className="quiz-anki-list-canonical">
-                      {checkResult?.expected_canonical || item.answer_canonical}
+                      {checkResult?.expected_canonical || dimResolved.canonical}
                     </span>
-                    {item.aliases.length > 0 && (
+                    {dimResolved.aliases.length > 0 && (
                       <span className="quiz-anki-list-hint">
-                        ({item.aliases.join(", ")})
+                        ({dimResolved.aliases.join(", ")})
                       </span>
                     )}
                   </div>

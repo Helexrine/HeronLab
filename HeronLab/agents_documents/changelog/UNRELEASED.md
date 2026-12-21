@@ -3,7 +3,9 @@
 ## [Unreleased]
 
 ### Added
-- 2026-12-21: Memory Quiz 主界面新增外部齿轮图标（文件夹展开行位于勾选框左侧，顶层卡片位于左下角）与双标签页「Quiz 设置与题目编辑」弹窗（`QuizDeckSettingsModal.tsx`，统一支持基础信息/默认模式/`meta.i18n` 多语言字段与全题型题目增删改，移除地图 Quiz 内部编辑入口消除与多选冲突）；主界面底部新增可拖动调节高度与左右比例的分栏面板（左侧展示按 Quiz 分组的 Pending Anki 待复习列表，一键直达复习；右侧展示选中 Quiz 概览与快捷入口）。
+- 2026-12-21: Anki 模式新增全量「条目管理」视图（`AnkiManagerView.tsx`）：支持按状态（全部 / 待复习 / 排期中 / 已暂停 / 未加入）筛选与关键词搜索、多选批量加入/恢复/暂停 Anki、行内新增/编辑题目（含多维度答案与别名）与二次确认删除，即使待复习队列为空也可直接管理。
+- 2026-12-21: Anki 模式全面支持多维度（`dimension`）切换与分维度判题/答案展示（`QuizPlayerView`、`AnkiCardView`、`AnkiListView`），默认优先匹配当前界面语言维度并实时展示当前维度徽章，修复氨基酸等跨语言多维度题库输入英文名却按中文维度判错的问题。
+- 2026-12-21: Memory Quiz 主界面新增外部齿轮图标（文件夹展开行位于勾选框左侧，顶层卡片位于左下角）与双标签页「Quiz 设置与题目编辑」弹窗（`QuizDeckSettingsModal.tsx`，统一支持基础信息/默认模式/`meta.i18n` 多语言字段与全题型题目增删改，移除地图 Quiz 内部编辑入口消除与多选冲突）。
 - 2026-12-21: Memory Quiz 新增内容级结构化全局国际化（`deck.meta.i18n` 与 `item.payload.i18n` 支持 `zh`/`en` 名称、简介、维度名、题干与解析覆写并平滑回退，判题仍宽容中英全部别名）；Anki 复习全面升级为带作答输入框（回车自动判题并展开答案，空框按 Space 直接揭示）、有图/化学结构式双栏布局（右侧纵向排列输入框、答案与 4 档评分）及横向「列表模式」（`AnkiListView.tsx` 逐行独立判题评分并自动聚焦下一行）；新增全局 Anki 到期复习提醒（左侧/顶部导航栏 Quiz 图标待复习角标 + `GlobalNoticeBar` 可关闭一键跳转提示）。
 - 2026-12-21: 逐题模式（`TextRecallPlayer`）新增可配置犯错重试次数、答错旁侧「揭示答案」按钮/快捷键、答对/结算后回车直接进入下一题；Quiz 设置面板新增逐题重试次数、`allow_fuzzy_spelling` 近似拼写判题开关、Anki 默认视图、Anki 提醒开关与 7 项自定义快捷键配置（`appSettings.quizShortcuts`）。
 - 2026-12-21: 全局「模型 → LLM」设置支持按模型单独配置并发数（`max_concurrency`）与 Agent 单轮最大执行步数（`agent_max_steps`，留空沿用全局默认、`0` 不限），原常规页中的全局 Agent 最大步数同步迁入模型设置下。
@@ -22,6 +24,7 @@
 - 2026-12-21: Quiz MCP（`quiz_validate_payload` / `quiz_upsert_deck`）补齐完整 JSON Schema 并在 `agent_dock` 通道新增安全、低 Token 的 `assets[].workspace_source_path` 挂图机制；前端新增 `QuizAssetViewer` 在文本题与 Anki 卡片正面安全渲染 SVG（DOM 清洗 + 暗色浅底托盘）及位图素材。
 
 ### Changed
+- 2026-12-21: Memory Quiz 主界面全面对齐 HeronLab 全局视觉风格（顶栏样式与模块管理/工作区统一），并将「Quiz 题库」「待复习 Anki」「概览」重构为 `SnapBoard` 悬浮可拖拽排布区块（支持全宽/左右并排自由重组与一键重置布局）；卡片与文件夹内行统一复用全局 `⚙` 齿轮图标，左上角拖拽三角形贴齐边框并采用 `var(--color-border)` / 选中态 `var(--color-accent)` 边框色。
 - 2026-12-21: Memory Quiz 主界面选区交互重构为「单点单选（同步顶部操作栏与 AgentDock）、勾选框累加多选、点击空白清空」；拖拽排序由原生 HTML5 `draggable` 重写为与 `SnapBoard` 一致的 Pointer Events + 左上角三角形手柄，支持文件夹/卡片/文件夹内行重排、拖入拖出文件夹及多选批量拖拽。
 - 2026-12-21: 点格填名模式（`VisualGridRecallPlayer`）放弃/结算后改为停留在平铺网格界面直接展示答案（答对绿框 + 下方答案，未答/放弃红框 + 下方答案），顶部显示紧凑统计与一键入 Anki/重来按钮。
 - 2026-12-21: 会话界面 Token 消耗改为分层展示：每轮对话结束后在回复下方以单行灰色小字展示本轮消耗（不展开），输入框上方按钮改为展示当前会话累计总消耗。

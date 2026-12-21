@@ -3,6 +3,7 @@ import {
   api,
   type QuizAnswerCheckResult,
   type QuizDeckSummary,
+  type QuizItemRecord,
   type QuizReviewQueueEntry,
 } from "../../../api";
 import { useI18n } from "../../../i18n";
@@ -19,6 +20,36 @@ import {
 } from "../utils/quizI18n";
 import { QuizAssetViewer } from "./QuizAssetViewer";
 
+export function resolveDimensionAnswer(
+  item: Pick<QuizItemRecord, "answer_canonical" | "aliases" | "payload">,
+  dimensionKey?: string
+): { canonical: string; aliases: string[] } {
+  if (dimensionKey) {
+    const dims = item.payload?.answer_dimensions;
+    if (dims && typeof dims === "object" && !Array.isArray(dims)) {
+      const entry = (dims as Record<string, unknown>)[dimensionKey];
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        const rec = entry as Record<string, unknown>;
+        const ans = typeof rec.answer === "string" ? rec.answer.trim() : "";
+        const rawAliases = Array.isArray(rec.aliases)
+          ? rec.aliases
+              .filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+              .map((a) => a.trim())
+          : [];
+        if (ans) {
+          return { canonical: ans, aliases: rawAliases };
+        }
+      } else if (typeof entry === "string" && entry.trim()) {
+        return { canonical: entry.trim(), aliases: [] };
+      }
+    }
+  }
+  return {
+    canonical: item.answer_canonical,
+    aliases: Array.isArray(item.aliases) ? item.aliases : [],
+  };
+}
+
 export interface AnkiCardViewProps {
   deck: QuizDeckSummary;
   entry: QuizReviewQueueEntry;
@@ -26,6 +57,7 @@ export interface AnkiCardViewProps {
   busy: boolean;
   shortcuts: QuizShortcutSettings;
   activeDimensionKey?: string;
+  activeDimensionLabel?: string;
   onReveal: () => void;
   onRate: (rating: 1 | 2 | 3 | 4 | "again" | "hard" | "good" | "easy") => void;
   onRetire: (itemId: string) => void;
@@ -41,6 +73,7 @@ export const AnkiCardView: React.FC<AnkiCardViewProps> = ({
   busy,
   shortcuts,
   activeDimensionKey,
+  activeDimensionLabel,
   onReveal,
   onRate,
   onRetire,
@@ -71,6 +104,12 @@ export const AnkiCardView: React.FC<AnkiCardViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
+  // Clear stale grading result whenever the active answer dimension changes
+  useEffect(() => {
+    setCheckResult(null);
+    setCheckError("");
+  }, [activeDimensionKey]);
+
   const isVisual = Boolean(
     item.asset_ref || (item.payload && (item.payload.chem || item.payload.smiles))
   );
@@ -80,6 +119,7 @@ export const AnkiCardView: React.FC<AnkiCardViewProps> = ({
   const promptText = resolveItemPrompt(item, lang);
   const promptSub = resolveItemPromptSub(item, lang);
   const explanationText = resolveItemExplanation(item, lang);
+  const dimResolved = resolveDimensionAnswer(item, activeDimensionKey);
 
   const getRateShortcut = useCallback(
     (key: (typeof RATING_KEYS)[number]): string => {
@@ -184,9 +224,16 @@ export const AnkiCardView: React.FC<AnkiCardViewProps> = ({
 
   const metaBar = (
     <div className="quiz-anki-card-meta">
-      <span className="muted" style={{ fontSize: 12 }}>
-        {sectionTitle || deckTitle} · {reviewCard.state} · reps {reviewCard.reps}
-      </span>
+      <div className="quiz-anki-meta-left">
+        <span className="muted" style={{ fontSize: 12 }}>
+          {sectionTitle || deckTitle} · {reviewCard.state} · reps {reviewCard.reps}
+        </span>
+        {activeDimensionLabel && (
+          <span className="quiz-anki-dim-badge">
+            {t("quiz.player.dimensionLabel")}: {activeDimensionLabel}
+          </span>
+        )}
+      </div>
       <button
         type="button"
         className="quiz-compact-btn"
@@ -263,11 +310,11 @@ export const AnkiCardView: React.FC<AnkiCardViewProps> = ({
 
       <div className="quiz-anki-answer-box">
         <div style={{ fontSize: 20, fontWeight: 700 }}>
-          {checkResult?.expected_canonical || item.answer_canonical}
+          {checkResult?.expected_canonical || dimResolved.canonical}
         </div>
-        {item.aliases.length > 0 && (
+        {dimResolved.aliases.length > 0 && (
           <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-            {t("quiz.player.aliasesLabel")}: {item.aliases.join(", ")}
+            {t("quiz.player.aliasesLabel")}: {dimResolved.aliases.join(", ")}
           </div>
         )}
         {explanationText && (
