@@ -6583,6 +6583,88 @@ button.tb-ref-link:hover:not(:disabled) {
   background: #fee2e2 !important;
 }
 
+.quiz-grid-recall-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quiz-grid-recall-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.quiz-grid-recall-input.is-wrong-flash {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25) !important;
+}
+
+.quiz-grid-recall-hint-row {
+  font-size: 12px;
+  min-height: 18px;
+}
+
+.quiz-grid-recall-error {
+  color: #ef4444;
+  font-weight: 600;
+}
+
+.quiz-visual-recall-tile {
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  height: 142px;
+  padding: 6px;
+}
+
+.quiz-visual-recall-asset {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.quiz-visual-recall-tile.is-selected {
+  border-color: var(--color-accent) !important;
+  box-shadow: 0 0 0 2px var(--color-accent), 4px 4px 0px var(--color-accent) !important;
+}
+
+.quiz-visual-recall-tile.is-solved {
+  border-color: #22c55e !important;
+  box-shadow: inset 0 0 0 1px #22c55e !important;
+  background: #f0fdf4 !important;
+}
+
+.quiz-visual-recall-tile.is-skipped {
+  border-color: #f59e0b !important;
+  background: #fffbeb !important;
+}
+
+.quiz-visual-recall-caption {
+  width: 100%;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  color: #15803d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-top: 2px;
+  border-top: 1px solid rgba(34, 197, 94, 0.25);
+}
+
+.quiz-visual-recall-caption.is-skipped {
+  color: #b45309;
+  border-top-color: rgba(245, 158, 11, 0.25);
+}
+
 .quiz-summary-thumb {
   width: 68px;
   height: 52px;

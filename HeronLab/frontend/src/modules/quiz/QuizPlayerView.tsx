@@ -5,18 +5,23 @@ import {
   type QuizDeckSummary,
   type QuizDimensionSpec,
   type QuizItemRecord,
+  type QuizPlayModeId,
   type QuizReviewQueueResponse,
   type QuizToolSettings,
 } from "../../api";
 import { useI18n } from "../../i18n";
 import { SideCardDrawer } from "./SideCardDrawer";
 import { QuizAssetViewer } from "./components/QuizAssetViewer";
+import {
+  getAvailablePlayModes,
+  resolveInitialPlayMode,
+} from "./modes/registry";
 import { SvgMapPlayer } from "./plugins/SvgMapPlayer";
 import { TextRecallPlayer } from "./plugins/TextRecallPlayer";
 import { VisualGridMatchPlayer } from "./plugins/VisualGridMatchPlayer";
+import { VisualGridRecallPlayer } from "./plugins/VisualGridRecallPlayer";
 
 export type QuizPlayerMode = "quiz" | "anki" | "retired";
-type QuizPlayStyle = "sequential_card" | "visual_grid";
 
 interface QuizPlayerViewProps {
   deck: QuizDeckSummary;
@@ -33,6 +38,7 @@ interface RoundRecord {
 const DEFAULT_QUIZ_SETTINGS: QuizToolSettings = {
   default_shuffle: true,
   auto_advance_on_locate_correct: true,
+  default_visual_play_mode: "sequential_card",
 };
 
 function shuffleArray<T>(arr: T[]): T[] {
@@ -60,7 +66,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const { t } = useI18n();
   const [activeDeck, setActiveDeck] = useState<QuizDeckSummary>(deck);
   const [mode, setMode] = useState<QuizPlayerMode>(initialMode);
-  const [playStyle, setPlayStyle] = useState<QuizPlayStyle>("sequential_card");
+  const [playStyle, setPlayStyle] = useState<QuizPlayModeId>("sequential_card");
   const [items, setItems] = useState<QuizItemRecord[]>([]);
   const [dimensions, setDimensions] = useState<QuizDimensionSpec[]>(
     deck.dimensions || []
@@ -80,17 +86,11 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const [gridCardUnlocked, setGridCardUnlocked] = useState(false);
 
   const isMapDeck = activeDeck.question_type === "svg_map_click";
-  const hasAssetItems = useMemo(
-    () =>
-      activeDeck.question_type === "text_recall" &&
-      items.some((it) =>
-        Boolean(
-          (it.asset_ref && it.asset_ref.trim()) ||
-            (it.payload && (it.payload.chem || it.payload.smiles))
-        )
-      ),
-    [activeDeck.question_type, items]
+  const availablePlayModes = useMemo(
+    () => getAvailablePlayModes(activeDeck, items),
+    [activeDeck, items]
   );
+  const hasMultiplePlayModes = availablePlayModes.length > 1;
 
   // Normal Quiz mode state
   const [shuffleOrder, setShuffleOrder] = useState<boolean>(
@@ -172,9 +172,10 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
           silent
             ? Promise.resolve(null)
             : api.getQuizSettings().catch(() => DEFAULT_QUIZ_SETTINGS),
-          silent ? api.getQuizDeck(deck.id).catch(() => null) : Promise.resolve(null),
+          api.getQuizDeck(deck.id).catch(() => null),
         ]);
 
+        const effectiveDeck = deckRes || activeDeck;
         if (deckRes) {
           setActiveDeck(deckRes);
         }
@@ -202,6 +203,9 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         syncDimensions(nextDims);
 
         if (!silent) {
+          setPlayStyle(
+            resolveInitialPlayMode(effectiveDeck, res.items, effectiveSettings)
+          );
           setRoundItems(
             effectiveSettings.default_shuffle
               ? shuffleArray(res.items)
@@ -267,12 +271,15 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     setMode(initialMode);
   }, [initialMode]);
 
-  // Reset playStyle to sequential_card if deck loses asset items
+  // Reset playStyle if current playStyle is no longer available for this deck
   useEffect(() => {
-    if (playStyle === "visual_grid" && !hasAssetItems) {
-      setPlayStyle("sequential_card");
+    if (
+      availablePlayModes.length > 0 &&
+      !availablePlayModes.some((m) => m.id === playStyle)
+    ) {
+      setPlayStyle(availablePlayModes[0].id);
     }
-  }, [playStyle, hasAssetItems]);
+  }, [playStyle, availablePlayModes]);
 
   // N5: Listen for workspace mutation events targeting this quiz deck
   useEffect(() => {
@@ -302,7 +309,9 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const isCardLocked = useMemo(() => {
     if (mode === "quiz") {
       if (isMapDeck) return !mapCardUnlocked;
-      if (playStyle === "visual_grid") return !gridCardUnlocked;
+      if (playStyle === "visual_grid_match" || playStyle === "visual_grid_recall") {
+        return !gridCardUnlocked;
+      }
       if (roundFinished) return false;
       return currentResult === null;
     }
@@ -349,7 +358,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     setFeedbackMsg("");
   };
 
-  const handleSwitchPlayStyle = (nextStyle: QuizPlayStyle) => {
+  const handleSwitchPlayStyle = (nextStyle: QuizPlayModeId) => {
     if (nextStyle === playStyle) return;
     setPlayStyle(nextStyle);
     setGridCardUnlocked(false);
@@ -423,7 +432,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
           : 0.1;
       try {
         await api.createQuizAttempt(deck.id, {
-          mode: "visual_grid_match",
+          mode: String(detail.sub_mode || playStyle),
           score,
           total,
           duration_sec: Math.round(durationSec * 10) / 10,
@@ -434,7 +443,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         // Non-blocking: round summary still displays
       }
     },
-    [deck.id, onDeckStatsChanged, stopTimer]
+    [deck.id, onDeckStatsChanged, playStyle, stopTimer]
   );
 
   const handleEnqueueItems = async (itemIds: string[] | null) => {
@@ -653,8 +662,8 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         </div>
       </div>
 
-      {/* N6: Multi-dimension switcher & Visual Grid Match toggle (zero domain hardcoding) */}
-      {mode === "quiz" && !isMapDeck && (dimensions.length > 0 || hasAssetItems) && (
+      {/* Multi-dimension switcher & declarative PlayMode segmented bar */}
+      {mode === "quiz" && !isMapDeck && (dimensions.length > 0 || hasMultiplePlayModes) && (
         <div className="quiz-dimension-bar">
           {dimensions.length > 0 && (
             <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
@@ -674,22 +683,18 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
             </div>
           )}
 
-          {hasAssetItems && (
+          {hasMultiplePlayModes && (
             <div className="quiz-segmented-bar" style={{ marginLeft: "auto" }}>
-              <button
-                type="button"
-                className={playStyle === "sequential_card" ? "active" : ""}
-                onClick={() => handleSwitchPlayStyle("sequential_card")}
-              >
-                {t("quiz.player.styleCard")}
-              </button>
-              <button
-                type="button"
-                className={playStyle === "visual_grid" ? "active" : ""}
-                onClick={() => handleSwitchPlayStyle("visual_grid")}
-              >
-                {t("quiz.player.styleVisualGrid")}
-              </button>
+              {availablePlayModes.map((pm) => (
+                <button
+                  key={pm.id}
+                  type="button"
+                  className={playStyle === pm.id ? "active" : ""}
+                  onClick={() => handleSwitchPlayStyle(pm.id)}
+                >
+                  {t(pm.labelKey)}
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -723,8 +728,25 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 onItemsChanged={handleMapItemsChanged}
                 onUnlockCard={setMapCardUnlocked}
               />
-            ) : playStyle === "visual_grid" && hasAssetItems ? (
+            ) : playStyle === "visual_grid_match" && hasMultiplePlayModes ? (
               <VisualGridMatchPlayer
+                deckId={deck.id}
+                items={items}
+                shuffle={shuffleOrder}
+                activeDimensionKey={activeDimensionKey || undefined}
+                activeDimensionLabel={activeDimensionSpec?.label || undefined}
+                elapsedSec={elapsedSec}
+                enrolledItemIds={enrolledItemIds}
+                ankiBusy={ankiBusy}
+                onFirstAnswer={startTimerIfNeeded}
+                onResetRound={resetTimer}
+                onToggleShuffle={() => setShuffleOrder((v) => !v)}
+                onEnrollItems={(ids) => void handleEnqueueItems(ids)}
+                onOpenCard={handleOpenCard}
+                onRecordAttempt={handleRecordGridAttempt}
+              />
+            ) : playStyle === "visual_grid_recall" && hasMultiplePlayModes ? (
+              <VisualGridRecallPlayer
                 deckId={deck.id}
                 items={items}
                 shuffle={shuffleOrder}

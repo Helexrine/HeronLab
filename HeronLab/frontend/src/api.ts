@@ -733,9 +733,15 @@ export interface QuizDimensionSpec {
   label: string;
 }
 
+export type QuizPlayModeId =
+  | "sequential_card"
+  | "visual_grid_match"
+  | "visual_grid_recall";
+
 export interface QuizToolSettings {
   default_shuffle: boolean;
   auto_advance_on_locate_correct: boolean;
+  default_visual_play_mode?: QuizPlayModeId;
 }
 
 export interface QuizDeckSummary {
@@ -749,7 +755,9 @@ export interface QuizDeckSummary {
   version: number;
   workspace_path: string;
   folder_id?: string;
+  sort_order?: number;
   tags: string[];
+  meta?: Record<string, unknown>;
   status: string;
   dimensions?: QuizDimensionSpec[];
   item_count: number;
@@ -1205,9 +1213,22 @@ export const api = {
     description?: string;
     question_type?: string;
     tags?: string[];
+    meta?: Record<string, unknown>;
   }) =>
     req<QuizDeckSummary>("/api/modules/quiz/decks", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  updateQuizDeck: (
+    deckId: string,
+    body: {
+      title?: string;
+      meta?: Record<string, unknown>;
+    }
+  ) =>
+    req<QuizDeckSummary>(`/api/modules/quiz/decks/${encodeURIComponent(deckId)}`, {
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),

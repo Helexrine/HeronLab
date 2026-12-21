@@ -179,17 +179,22 @@ def test_quiz_settings_defaults_update_and_validation() -> None:
             assert r_get.json() == {
                 "default_shuffle": True,
                 "auto_advance_on_locate_correct": True,
+                "default_visual_play_mode": "sequential_card",
             }
 
             # Partial update
             r_put = await c.put(
                 "/api/modules/quiz/settings",
-                json={"default_shuffle": False},
+                json={
+                    "default_shuffle": False,
+                    "default_visual_play_mode": "visual_grid_recall",
+                },
             )
             assert r_put.status_code == 200
             assert r_put.json() == {
                 "default_shuffle": False,
                 "auto_advance_on_locate_correct": True,
+                "default_visual_play_mode": "visual_grid_recall",
             }
 
             # Persisted on subsequent GET
@@ -198,16 +203,73 @@ def test_quiz_settings_defaults_update_and_validation() -> None:
             assert r_get2.json() == {
                 "default_shuffle": False,
                 "auto_advance_on_locate_correct": True,
+                "default_visual_play_mode": "visual_grid_recall",
             }
 
-            # Reject non-boolean values strictly
+            # Reject non-boolean / invalid play mode values strictly
             for bad_payload in (
                 {"default_shuffle": "false"},
                 {"default_shuffle": 1},
                 {"auto_advance_on_locate_correct": "yes"},
+                {"default_visual_play_mode": "invalid_mode"},
             ):
                 r_bad = await c.put("/api/modules/quiz/settings", json=bad_payload)
                 assert r_bad.status_code == 422
+
+    asyncio.run(_run())
+
+
+def test_quiz_deck_rename_and_play_mode_meta() -> None:
+    db = _fresh_db("quiz_deck_rename")
+
+    async def _run() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
+            r_create = await c.post(
+                "/api/modules/quiz/decks",
+                json={
+                    "title": "Original Deck",
+                    "meta": {"default_play_mode": "visual_grid_recall"},
+                },
+            )
+            assert r_create.status_code == 200
+            deck = r_create.json()
+            assert deck["title"] == "Original Deck"
+            assert deck["meta"]["default_play_mode"] == "visual_grid_recall"
+            original_slug = deck["slug"]
+            original_path = Path(deck["workspace_path"])
+
+            # Rename via PATCH without changing slug/workspace_path
+            r_patch = await c.patch(
+                f"/api/modules/quiz/decks/{deck['id']}",
+                json={"title": "Renamed Deck"},
+            )
+            assert r_patch.status_code == 200
+            updated = r_patch.json()
+            assert updated["title"] == "Renamed Deck"
+            assert updated["slug"] == original_slug
+            assert Path(updated["workspace_path"]) == original_path
+            assert updated["meta"]["default_play_mode"] == "visual_grid_recall"
+
+            # Verify deck.json on disk is updated
+            manifest = json.loads((original_path / "deck.json").read_text(encoding="utf-8"))
+            assert manifest["title"] == "Renamed Deck"
+            assert manifest["slug"] == original_slug
+
+            # Empty title rejected
+            r_empty = await c.patch(
+                f"/api/modules/quiz/decks/{deck['id']}",
+                json={"title": "   "},
+            )
+            assert r_empty.status_code == 400
+
+            # Invalid default_play_mode rejected
+            r_bad_pm = await c.patch(
+                f"/api/modules/quiz/decks/{deck['id']}",
+                json={"meta": {"default_play_mode": "unknown_mode"}},
+            )
+            assert r_bad_pm.status_code == 400
 
     asyncio.run(_run())
 

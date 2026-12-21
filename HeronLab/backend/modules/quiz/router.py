@@ -25,14 +25,22 @@ from .repository import (
     get_deck,
     list_decks,
     move_decks_to_folder,
+    update_deck,
 )
 from .runtime import get_deck_dimensions, get_deck_stats_map, runtime_router
 from .schema import QuizNotFoundError
 from .storage import resolve_deck_dir
 
-DEFAULT_QUIZ_SETTINGS: dict[str, bool] = {
+VALID_VISUAL_PLAY_MODES = (
+    "sequential_card",
+    "visual_grid_match",
+    "visual_grid_recall",
+)
+
+DEFAULT_QUIZ_SETTINGS: dict[str, Any] = {
     "default_shuffle": True,
     "auto_advance_on_locate_correct": True,
+    "default_visual_play_mode": "sequential_card",
 }
 
 router = APIRouter(prefix="/api/modules/quiz", tags=["quiz"])
@@ -52,8 +60,14 @@ class CreateDeckPayload(BaseModel):
     source_type: str = "manual"
     source_ref: str = ""
     tags: list[str] = Field(default_factory=list)
+    meta: dict[str, Any] = Field(default_factory=dict)
     slug: str | None = None
     folder_id: str = ""
+
+
+class UpdateDeckPayload(BaseModel):
+    title: str | None = None
+    meta: dict[str, Any] | None = None
 
 
 class MoveDecksPayload(BaseModel):
@@ -68,6 +82,7 @@ class BatchArchiveDecksPayload(BaseModel):
 class QuizSettingsUpdate(BaseModel):
     default_shuffle: bool | None = None
     auto_advance_on_locate_correct: bool | None = None
+    default_visual_play_mode: str | None = None
 
     @field_validator("default_shuffle", "auto_advance_on_locate_correct", mode="before")
     @classmethod
@@ -76,30 +91,51 @@ class QuizSettingsUpdate(BaseModel):
             raise ValueError("Quiz setting value must be a boolean")
         return value
 
+    @field_validator("default_visual_play_mode", mode="before")
+    @classmethod
+    def _validate_play_mode(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str) or value not in VALID_VISUAL_PLAY_MODES:
+            raise ValueError(
+                f"default_visual_play_mode must be one of {VALID_VISUAL_PLAY_MODES}"
+            )
+        return value
 
-def _load_quiz_settings() -> dict[str, bool]:
+
+def _load_quiz_settings() -> dict[str, Any]:
     db = get_db()
     raw = db.get_tool_settings("quiz", DEFAULT_QUIZ_SETTINGS)
+    raw_mode = raw.get("default_visual_play_mode", "sequential_card")
+    play_mode = (
+        raw_mode if isinstance(raw_mode, str) and raw_mode in VALID_VISUAL_PLAY_MODES else "sequential_card"
+    )
     return {
-        key: bool(raw.get(key, default_val))
-        for key, default_val in DEFAULT_QUIZ_SETTINGS.items()
+        "default_shuffle": bool(raw.get("default_shuffle", True)),
+        "auto_advance_on_locate_correct": bool(
+            raw.get("auto_advance_on_locate_correct", True)
+        ),
+        "default_visual_play_mode": play_mode,
     }
 
 
 @router.get("/settings")
-def api_get_quiz_settings() -> dict[str, bool]:
+def api_get_quiz_settings() -> dict[str, Any]:
     return _load_quiz_settings()
 
 
 @router.put("/settings")
-def api_update_quiz_settings(payload: QuizSettingsUpdate) -> dict[str, bool]:
+def api_update_quiz_settings(payload: QuizSettingsUpdate) -> dict[str, Any]:
     db = get_db()
     current = _load_quiz_settings()
-    for key in DEFAULT_QUIZ_SETTINGS:
+    for key in ("default_shuffle", "auto_advance_on_locate_correct"):
         if key in payload.model_fields_set:
             val = getattr(payload, key)
             if val is not None:
                 current[key] = bool(val)
+    if "default_visual_play_mode" in payload.model_fields_set:
+        if payload.default_visual_play_mode is not None:
+            current["default_visual_play_mode"] = payload.default_visual_play_mode
     db.save_tool_settings("quiz", current)
     return _load_quiz_settings()
 
@@ -133,6 +169,7 @@ def api_create_deck(payload: CreateDeckPayload) -> dict[str, Any]:
             source_type=payload.source_type,
             source_ref=payload.source_ref,
             tags=payload.tags,
+            meta=payload.meta,
             slug=payload.slug,
             folder_id=payload.folder_id,
         )
@@ -175,6 +212,34 @@ def api_get_deck(deck_id: str) -> dict[str, Any]:
     deck_dir = resolve_deck_dir(db, deck_id, create=False)
     stats = get_deck_stats_map(db, [deck_id]).get(deck_id, {})
     deck["workspace_exists"] = deck_dir is not None
+    deck["item_count"] = stats.get("item_count", count_deck_items(db, deck_id))
+    deck["enrolled_count"] = stats.get("enrolled_count", 0)
+    deck["active_review_count"] = stats.get("active_review_count", 0)
+    deck["due_count"] = stats.get("due_count", 0)
+    deck["retired_count"] = stats.get("retired_count", 0)
+    deck["attempt_count"] = stats.get("attempt_count", 0)
+    deck["last_attempt_at"] = stats.get("last_attempt_at", "")
+    deck["dimensions"] = get_deck_dimensions(db, deck_id, deck_meta=deck.get("meta"))
+    return deck
+
+
+@router.patch("/decks/{deck_id}")
+def api_update_deck(deck_id: str, payload: UpdateDeckPayload) -> dict[str, Any]:
+    db = get_db()
+    if payload.meta and "default_play_mode" in payload.meta:
+        pm = payload.meta.get("default_play_mode")
+        if pm is not None and pm != "" and pm not in VALID_VISUAL_PLAY_MODES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid default_play_mode: {pm}",
+            )
+    try:
+        deck = update_deck(db, deck_id, title=payload.title, meta=payload.meta)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    stats = get_deck_stats_map(db, [deck_id]).get(deck_id, {})
     deck["item_count"] = stats.get("item_count", count_deck_items(db, deck_id))
     deck["enrolled_count"] = stats.get("enrolled_count", 0)
     deck["active_review_count"] = stats.get("active_review_count", 0)

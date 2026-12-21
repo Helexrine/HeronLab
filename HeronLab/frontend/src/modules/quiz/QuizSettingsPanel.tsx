@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, type QuizToolSettings } from "../../api";
+import { api, type QuizPlayModeId, type QuizToolSettings } from "../../api";
+import { CustomSelect } from "../../components/CustomSelect";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
 
@@ -83,6 +84,30 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
           <span className="muted">{t("quiz.settings.autoAdvanceLocateHint")}</span>
         </div>
       </label>
+
+      <div className="quiz-settings-option" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+        <div className="quiz-settings-option-text">
+          <strong>{t("quiz.settings.defaultVisualPlayMode")}</strong>
+          <span className="muted">{t("quiz.settings.defaultVisualPlayModeHint")}</span>
+        </div>
+        <div style={{ maxWidth: 280 }}>
+          <CustomSelect
+            value={settings.default_visual_play_mode || "sequential_card"}
+            onChange={(val) =>
+              setSettings({
+                ...settings,
+                default_visual_play_mode: val as QuizPlayModeId,
+              })
+            }
+            ariaLabel={t("quiz.settings.defaultVisualPlayMode")}
+            options={[
+              { value: "sequential_card", label: t("quiz.player.styleCard") },
+              { value: "visual_grid_match", label: t("quiz.player.styleVisualGrid") },
+              { value: "visual_grid_recall", label: t("quiz.player.styleVisualGridRecall") },
+            ]}
+          />
+        </div>
+      </div>
 
       <div>
         <button

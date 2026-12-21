@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { QuizItemRecord } from "../../../api";
 import { useI18n } from "../../../i18n";
 import { QuizAssetViewer } from "../components/QuizAssetViewer";
+import { isVisualAssetItem } from "../modes/registry";
+import { VisualGridSummary } from "./VisualGridSummary";
 
 export interface VisualGridMatchPlayerProps {
   deckId: string;
@@ -82,16 +84,7 @@ export const VisualGridMatchPlayer: React.FC<VisualGridMatchPlayerProps> = ({
 }) => {
   const { t } = useI18n();
 
-  const assetItems = useMemo(
-    () =>
-      items.filter((it) =>
-        Boolean(
-          (it.asset_ref && it.asset_ref.trim()) ||
-            (it.payload && (it.payload.chem || it.payload.smiles))
-        )
-      ),
-    [items]
-  );
+  const assetItems = useMemo(() => items.filter(isVisualAssetItem), [items]);
   const assetIdsSignature = useMemo(
     () => assetItems.map((it) => it.id).join("|"),
     [assetItems]
@@ -245,119 +238,23 @@ export const VisualGridMatchPlayer: React.FC<VisualGridMatchPlayerProps> = ({
     const missedItems = questionOrder
       .map((it) => itemsById.get(it.id) || it)
       .filter((it) => (wrongAttempts[it.id] || 0) > 0 || skippedIds.has(it.id));
-    const firstTryCorrect = Math.max(0, questionOrder.length - missedItems.length);
-    const pct =
-      questionOrder.length > 0
-        ? Math.round((firstTryCorrect / questionOrder.length) * 100)
-        : 0;
 
     return (
-      <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <div
-          className="row"
-          style={{
-            justifyContent: "space-between",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: 8,
-          }}
-        >
-          <div>
-            <h3 style={{ margin: 0 }}>{t("quiz.player.roundSummary")}</h3>
-            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-              {t("quiz.grid.firstTryScore")}:{" "}
-              <strong>
-                {firstTryCorrect} / {questionOrder.length}
-              </strong>{" "}
-              ({pct}%) · {t("quiz.player.timerLabel")}:{" "}
-              <span style={{ fontVariantNumeric: "tabular-nums" }}>
-                {formatDuration(elapsedSec)}
-              </span>
-            </div>
-          </div>
-          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-            {missedItems.length > 0 && (
-              <button
-                type="button"
-                className="quiz-compact-btn"
-                disabled={ankiBusy}
-                onClick={() => onEnrollItems(missedItems.map((it) => it.id))}
-              >
-                {t("quiz.anki.enqueueAllWrong")} ({missedItems.length})
-              </button>
-            )}
-            <button
-              type="button"
-              className="primary quiz-action-btn"
-              onClick={() => initRound(shuffle, assetItems)}
-            >
-              {t("quiz.player.restartRound")}
-            </button>
-          </div>
-        </div>
-
-        {missedItems.length > 0 && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-              {t("quiz.player.missedList")}
-            </div>
-            {missedItems.map((item) => {
-              const isEnrolled = enrolledItemIds.has(item.id);
-              const isSkipped = skippedIds.has(item.id);
-              const wrongs = wrongAttempts[item.id] || 0;
-              return (
-                <div key={item.id} className="quiz-summary-row">
-                  <div className="quiz-summary-thumb">
-                    <QuizAssetViewer
-                      assetRef={item.asset_ref}
-                      deckId={deckId}
-                      alt={t("quiz.asset.alt")}
-                      compact
-                      hideErrorRef
-                    />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                      <strong>{getItemDimensionLabel(item, activeDimensionKey)}</strong>
-                      <span className="badge">
-                        {isSkipped
-                          ? t("quiz.grid.statusSkipped")
-                          : `${t("quiz.grid.statusWrong")} ×${wrongs}`}
-                      </span>
-                    </div>
-                    {activeDimensionKey &&
-                      getItemDimensionLabel(item, activeDimensionKey) !==
-                        item.answer_canonical && (
-                        <div className="muted" style={{ fontSize: 12.5 }}>
-                          {t("quiz.player.canonicalAnswer")}: {item.answer_canonical}
-                        </div>
-                      )}
-                  </div>
-                  <div className="row" style={{ gap: 6 }}>
-                    {item.card_id && (
-                      <button
-                        type="button"
-                        className="quiz-compact-btn"
-                        onClick={() => onOpenCard(item.card_id)}
-                      >
-                        {t("quiz.card.viewCard")}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="quiz-compact-btn"
-                      disabled={ankiBusy || isEnrolled}
-                      onClick={() => onEnrollItems([item.id])}
-                    >
-                      {isEnrolled ? t("quiz.anki.inQueue") : t("quiz.anki.addOne")}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      <VisualGridSummary
+        deckId={deckId}
+        totalCount={questionOrder.length}
+        missedItems={missedItems}
+        wrongAttempts={wrongAttempts}
+        skippedIds={skippedIds}
+        activeDimensionKey={activeDimensionKey}
+        elapsedSec={elapsedSec}
+        enrolledItemIds={enrolledItemIds}
+        ankiBusy={ankiBusy}
+        onEnrollItems={onEnrollItems}
+        onOpenCard={onOpenCard}
+        onRestart={() => initRound(shuffle, assetItems)}
+        getItemLabel={getItemDimensionLabel}
+      />
     );
   }
 

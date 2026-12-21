@@ -314,6 +314,59 @@ def archive_deck(db: "HeronDB", deck_id: str) -> dict[str, Any]:
     }
 
 
+def update_deck(
+    db: "HeronDB",
+    deck_id: str,
+    *,
+    title: str | None = None,
+    meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Update a quiz deck's title and/or meta without changing its slug or workspace directory."""
+    deck = get_deck(db, deck_id)
+    if deck is None:
+        raise KeyError(f"Quiz deck not found: {deck_id}")
+
+    next_title = deck["title"]
+    if title is not None:
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("Deck title is required")
+        next_title = clean_title
+
+    next_meta = dict(deck.get("meta") or {})
+    if meta is not None:
+        if not isinstance(meta, dict):
+            raise ValueError("Deck meta must be an object")
+        for k, v in meta.items():
+            if v is None:
+                next_meta.pop(k, None)
+            else:
+                next_meta[k] = v
+
+    now = utc_now()
+    with db.connect() as conn:
+        conn.execute(
+            """
+            UPDATE quiz_decks
+            SET title = ?, meta_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                next_title,
+                json.dumps(next_meta, ensure_ascii=False),
+                now,
+                deck_id,
+            ),
+        )
+
+    updated = get_deck(db, deck_id)
+    assert updated is not None
+    deck_dir = Path(updated["workspace_path"])
+    if deck_dir.is_dir():
+        write_deck_manifest(deck_dir, updated)
+    return updated
+
+
 def move_decks_to_folder(
     db: "HeronDB", deck_ids: list[str], folder_id: str = ""
 ) -> dict[str, Any]:

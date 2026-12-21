@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- 2026-12-21: Memory Quiz 前端引入声明式 `PlayMode` 注册表（`modes/registry.ts`）、公共网格结算组件（`VisualGridSummary.tsx`）与第 3 种并列游玩模式「点格填名 `visual_grid_recall`」（`VisualGridRecallPlayer.tsx`：点击/键盘切换未答格子、回车提交后端判分、答对绿框展示答案并自动切至下一未答格）；全局 Quiz 设置新增「带图 Quiz 默认游玩模式」（`default_visual_play_mode`），新建 Quiz 支持单 Deck `meta.default_play_mode` 覆写。
+- 2026-12-21: Memory Quiz 主界面新增分区拖拽排序与拖入/拖出文件夹（支持多选批量拖拽与数量角标，调用 `/api/folders/reorder` 持久化）；新增 `PATCH /api/modules/quiz/decks/{deck_id}` 支持 Quiz 重命名（同步更新 `deck.json` 保留目录 `slug`），文件夹与 Quiz 名称旁统一提供铅笔图标按钮触发重命名。
 - 2026-12-21: 引入 `openchemlib` 全局化学结构式矢量渲染引擎（`chemRenderer.ts` + `ChemStructureViewer.tsx`）：支持 `MarkdownReader` 与对话区 `HarnessChatView` 自动渲染 ```` ```smiles ```` / ```` ```chem ```` / ```` ```molfile ```` / ```` ```idcode ```` 围栏代码块；Memory Quiz 后端 `schema.py`/`ingestion.py` 与前端 `QuizAssetViewer` 原生支持零文件依赖的 `smiles:` / `ocl:` / `idcode:` 及 `payload.chem` 实时渲染，并内置 22 种天然 L-氨基酸四维度标准预设包 `presets/quiz/natural_amino_acids_22.json`。
 - 2026-12-21: 新增 `AgentRunManager` 后台对话任务引擎与全局框架级轻量通知条（`GlobalNoticeBar`）：对话切页/切会话/折叠侧栏后继续在后台运行，切回自动续接实时流与审批卡片，后台完成或待审批时顶部弹出通知条可一键跳转，会话卡片条与会话树同步显示运行中/待审批状态圆点。
 - 2026-12-21: 新增通用多维度答案契约（`answer_dimensions`，支持如中英文/三字母/单字母等多维切换，短答案 `<=3` 自动关闭模糊容错防误判）与可复用「视觉平铺匹配」模板（`VisualGridMatchPlayer`：平铺全部图片、顶部出题、选对边框闪绿后切下一题恢复原样防排除法）。
@@ -23,6 +25,7 @@
 - 2026-12-21: 会话管理左侧树节点（模块/文件夹/工作区）折叠状态持久化到 `localStorage`（`heron.sessionsTreeExpanded.v1`），切换模块标签页后完整保留。
 
 ### Fixed
+- 2026-12-21: 修复 Memory Quiz 主界面勾选框选中时同时出现勾和黄色填充（统一使用全局黄色小方块风格），并修复卡片选中时外阴影消失的问题（改为保留并同步切换为黄色硬阴影）。
 - 2026-12-21: 修复桌面端 Quiz JSON 导入选择本地 `.json` 文件后提示不支持直读的问题（新增 `POST /api/modules/quiz/importers/json/read-local` 并在 `QuizImportModal` 选完文件后自动载入 JSON 内容）。
 - 2026-12-21: 修复氨基酸等 Quiz 的 SVG 图片无法显示（`quizAssetUtils.ts` 删除 `width`/`height` 叠加 `inline-flex` 容器导致 Chromium/WebView2 中 inline SVG 塌陷为 `0×0 px`）。
 - 2026-12-21: 修复 Quiz 作答页小卡抽屉白字贴浅底看不见以及顶栏标题、缩放栏无底色裸贴背景的样式错误（补齐 `.quiz-player-shell` 面板表面底色与前景色约束）。
