@@ -76,8 +76,13 @@ export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
         </div>
       )}
 
-      {item.asset_ref && (
-        <QuizAssetViewer assetRef={item.asset_ref} deckId={deckId} alt={item.prompt} />
+      {Boolean(item.asset_ref || (item.payload && (item.payload.chem || item.payload.smiles))) && (
+        <QuizAssetViewer
+          assetRef={item.asset_ref}
+          payload={item.payload}
+          deckId={deckId}
+          alt={item.prompt}
+        />
       )}
 
       {hint && !result && (

@@ -12,6 +12,7 @@ import {
   type ReasoningTrace,
 } from "../../api";
 import { useI18n } from "../../i18n";
+import { renderChemFenceToHtml } from "../../utils/chemRenderer";
 
 interface ApprovalMeta {
   approvalId: string;
@@ -45,7 +46,13 @@ function renderMarkdownWithKatex(raw: string): string {
   };
 
   const codeStash: string[] = [];
-  let text = raw.replace(/```[\s\S]*?```|`[^`\n]+`/g, (m) => {
+  let text = raw.replace(/```([a-zA-Z0-9_-]*)[ \t]*\r?\n([\s\S]*?)```|`[^`\n]+`/g, (m, fenceLang?: string, fenceBody?: string) => {
+    if (fenceLang && typeof fenceBody === "string") {
+      const chemHtml = renderChemFenceToHtml(fenceLang, fenceBody);
+      if (chemHtml) {
+        return stash(chemHtml);
+      }
+    }
     const idx = codeStash.length;
     codeStash.push(m);
     return `@@HERON_CODE_${idx}@@`;

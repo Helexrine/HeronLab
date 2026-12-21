@@ -3,6 +3,7 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { marked } from "marked";
 import { useI18n } from "../i18n";
+import { renderChemFenceToHtml } from "../utils/chemRenderer";
 
 interface MarkdownReaderProps {
   markdown: string;
@@ -29,9 +30,16 @@ function renderMarkdownWithKatex(raw: string): string {
     return `@@HERON_MATH_${idx}@@`;
   };
 
-  // Protect fenced code blocks and inline code before math substitution
+  // Protect fenced code blocks and inline code before math substitution;
+  // render fenced chemical blocks (```smiles / ```chem / ```molfile / ```idcode) via OpenChemLib.
   const codeStash: string[] = [];
-  let text = body.replace(/```[\s\S]*?```|`[^`\n]+`/g, (m) => {
+  let text = body.replace(/```([a-zA-Z0-9_-]*)[ \t]*\r?\n([\s\S]*?)```|`[^`\n]+`/g, (m, fenceLang?: string, fenceBody?: string) => {
+    if (fenceLang && typeof fenceBody === "string") {
+      const chemHtml = renderChemFenceToHtml(fenceLang, fenceBody);
+      if (chemHtml) {
+        return stash(chemHtml);
+      }
+    }
     const idx = codeStash.length;
     codeStash.push(m);
     return `@@HERON_CODE_${idx}@@`;

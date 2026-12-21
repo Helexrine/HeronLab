@@ -83,7 +83,12 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const hasAssetItems = useMemo(
     () =>
       activeDeck.question_type === "text_recall" &&
-      items.some((it) => Boolean(it.asset_ref && it.asset_ref.trim())),
+      items.some((it) =>
+        Boolean(
+          (it.asset_ref && it.asset_ref.trim()) ||
+            (it.payload && (it.payload.chem || it.payload.smiles))
+        )
+      ),
     [activeDeck.question_type, items]
   );
 
@@ -1017,9 +1022,15 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                     {currentDueEntry.item.prompt}
                   </div>
 
-                  {currentDueEntry.item.asset_ref && (
+                  {Boolean(
+                    currentDueEntry.item.asset_ref ||
+                      (currentDueEntry.item.payload &&
+                        (currentDueEntry.item.payload.chem ||
+                          currentDueEntry.item.payload.smiles))
+                  ) && (
                     <QuizAssetViewer
                       assetRef={currentDueEntry.item.asset_ref}
+                      payload={currentDueEntry.item.payload}
                       deckId={deck.id}
                       alt={currentDueEntry.item.prompt}
                     />

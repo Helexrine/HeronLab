@@ -7046,3 +7046,101 @@ button.tb-ref-link:hover:not(:disabled) {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Global OpenChemLib chemical structure viewer (MarkdownReader, Chat, Quiz) */
+.heron-chem-block {
+  margin: 10px 0;
+  padding: 12px 14px;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.heron-chem-block--multi {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.heron-chem-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  background: #ffffff;
+  min-width: 150px;
+}
+
+.heron-chem-svg,
+.heron-chem-svg-host {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.heron-chem-svg svg,
+.heron-chem-svg-host svg {
+  width: 100%;
+  height: auto;
+  max-width: 420px;
+  max-height: 260px;
+  display: block;
+}
+
+.heron-chem-viewer {
+  width: 100%;
+  max-width: 440px;
+  min-height: 120px;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.heron-chem-viewer--compact {
+  max-width: 100%;
+  min-height: 96px;
+  padding: 6px 8px;
+  border: none;
+  background: #ffffff;
+}
+
+.heron-chem-viewer--compact .heron-chem-svg-host svg {
+  max-width: 100%;
+  max-height: 150px;
+}
+
+.heron-chem-caption {
+  font-size: 12px;
+  color: #475569;
+  text-align: center;
+  line-height: 1.35;
+}
+
+.heron-chem-error {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--color-danger, #dc2626);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}

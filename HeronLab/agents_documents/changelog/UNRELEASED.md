@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- 2026-12-21: 引入 `openchemlib` 全局化学结构式矢量渲染引擎（`chemRenderer.ts` + `ChemStructureViewer.tsx`）：支持 `MarkdownReader` 与对话区 `HarnessChatView` 自动渲染 ```` ```smiles ```` / ```` ```chem ```` / ```` ```molfile ```` / ```` ```idcode ```` 围栏代码块；Memory Quiz 后端 `schema.py`/`ingestion.py` 与前端 `QuizAssetViewer` 原生支持零文件依赖的 `smiles:` / `ocl:` / `idcode:` 及 `payload.chem` 实时渲染，并内置 22 种天然 L-氨基酸四维度标准预设包 `presets/quiz/natural_amino_acids_22.json`。
 - 2026-12-21: 新增 `AgentRunManager` 后台对话任务引擎与全局框架级轻量通知条（`GlobalNoticeBar`）：对话切页/切会话/折叠侧栏后继续在后台运行，切回自动续接实时流与审批卡片，后台完成或待审批时顶部弹出通知条可一键跳转，会话卡片条与会话树同步显示运行中/待审批状态圆点。
 - 2026-12-21: 新增通用多维度答案契约（`answer_dimensions`，支持如中英文/三字母/单字母等多维切换，短答案 `<=3` 自动关闭模糊容错防误判）与可复用「视觉平铺匹配」模板（`VisualGridMatchPlayer`：平铺全部图片、顶部出题、选对边框闪绿后切下一题恢复原样防排除法）。
 - 2026-12-21: 新增 Quiz 模块功能设置（`GET/PUT /api/modules/quiz/settings` + `QuizSettingsPanel`），默认开启打乱题目顺序与地图点选答对自动切题；新增 Quiz 主界面文件夹原位展开格子（双击原地切换为左三角+标题与可滚动 Quiz 列表）与顶部统一批量管理栏（直角勾选框 + 移入文件夹/批量归档/导出）。

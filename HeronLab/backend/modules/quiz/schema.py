@@ -64,6 +64,19 @@ def validate_relative_asset_ref(ref: str) -> tuple[str, str]:
         raise ValueError("Asset reference must not be empty")
     if "\x00" in raw:
         raise ValueError("Asset reference contains null byte")
+
+    # Inline chemical structure descriptors rendered client-side via OpenChemLib.
+    # Must be checked BEFORE backslash path validation because SMILES uses `\` for E/Z stereochemistry.
+    lower = raw.lower()
+    for prefix in ("smiles:", "ocl:", "idcode:"):
+        if lower.startswith(prefix):
+            chem_val = raw[len(prefix) :].strip()
+            if not chem_val:
+                raise ValueError(f"Chemical asset reference must not be empty: {raw!r}")
+            if any(ord(ch) < 32 for ch in chem_val):
+                raise ValueError(f"Chemical asset reference contains control characters: {raw!r}")
+            return "chem", f"{prefix}{chem_val}"
+
     if "\\" in raw:
         raise ValueError(f"Asset reference must use forward slashes only: {raw!r}")
     if "://" in raw:
@@ -103,6 +116,8 @@ def validate_relative_asset_ref(ref: str) -> tuple[str, str]:
 
 def format_asset_ref(scope: str, rel_path: str) -> str:
     """Format a validated ``(scope, rel_path)`` back into canonical ref form."""
+    if scope == "chem":
+        return rel_path
     if scope == "shared":
         return f"shared:{rel_path}"
     return f"assets/{rel_path}"

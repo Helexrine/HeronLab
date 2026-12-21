@@ -83,7 +83,13 @@ export const VisualGridMatchPlayer: React.FC<VisualGridMatchPlayerProps> = ({
   const { t } = useI18n();
 
   const assetItems = useMemo(
-    () => items.filter((it) => Boolean(it.asset_ref && it.asset_ref.trim())),
+    () =>
+      items.filter((it) =>
+        Boolean(
+          (it.asset_ref && it.asset_ref.trim()) ||
+            (it.payload && (it.payload.chem || it.payload.smiles))
+        )
+      ),
     [items]
   );
   const assetIdsSignature = useMemo(
@@ -447,6 +453,7 @@ export const VisualGridMatchPlayer: React.FC<VisualGridMatchPlayerProps> = ({
             >
               <QuizAssetViewer
                 assetRef={tileItem.asset_ref}
+                payload={tileItem.payload}
                 deckId={deckId}
                 alt={t("quiz.asset.alt")}
                 compact

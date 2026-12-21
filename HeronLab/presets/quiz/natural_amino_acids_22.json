@@ -1,0 +1,395 @@
+{
+  "schema_version": 1,
+  "deck": {
+    "title": "22 Natural Amino Acids (OpenChemLib)",
+    "slug": "natural-amino-acids-22-openchemlib",
+    "description": "22 proteinogenic L-amino acids rendered via OpenChemLib with Chinese, English, 3-letter, and 1-letter answer dimensions.",
+    "question_type": "text_recall",
+    "tags": ["biochemistry", "amino-acids", "chemistry", "smiles"],
+    "meta": {
+      "dimensions": [
+        { "key": "zh", "label": "中文名" },
+        { "key": "en", "label": "英文名" },
+        { "key": "code3", "label": "三字母" },
+        { "key": "code1", "label": "单字母" }
+      ]
+    }
+  },
+  "items": [
+    {
+      "section_title": "Nonpolar / Aliphatic",
+      "section_order": 0,
+      "item_order": 0,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Glycine",
+      "aliases": ["甘氨酸", "Gly", "G", "glycine"],
+      "asset_ref": "smiles:NCC(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "甘氨酸", "aliases": [] },
+          "en": { "label": "英文名", "answer": "Glycine", "aliases": ["glycine"] },
+          "code3": { "label": "三字母", "answer": "Gly", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "G", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Nonpolar / Aliphatic",
+      "section_order": 0,
+      "item_order": 1,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Alanine",
+      "aliases": ["丙氨酸", "L-丙氨酸", "Ala", "A", "alanine"],
+      "asset_ref": "smiles:C[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "丙氨酸", "aliases": ["L-丙氨酸"] },
+          "en": { "label": "英文名", "answer": "Alanine", "aliases": ["alanine"] },
+          "code3": { "label": "三字母", "answer": "Ala", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "A", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Nonpolar / Aliphatic",
+      "section_order": 0,
+      "item_order": 2,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Valine",
+      "aliases": ["缬氨酸", "L-缬氨酸", "Val", "V", "valine"],
+      "asset_ref": "smiles:CC(C)[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "缬氨酸", "aliases": ["L-缬氨酸"] },
+          "en": { "label": "英文名", "answer": "Valine", "aliases": ["valine"] },
+          "code3": { "label": "三字母", "answer": "Val", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "V", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Nonpolar / Aliphatic",
+      "section_order": 0,
+      "item_order": 3,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Leucine",
+      "aliases": ["亮氨酸", "L-亮氨酸", "Leu", "L", "leucine"],
+      "asset_ref": "smiles:CC(C)C[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "亮氨酸", "aliases": ["L-亮氨酸"] },
+          "en": { "label": "英文名", "answer": "Leucine", "aliases": ["leucine"] },
+          "code3": { "label": "三字母", "answer": "Leu", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "L", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Nonpolar / Aliphatic",
+      "section_order": 0,
+      "item_order": 4,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Isoleucine",
+      "aliases": ["异亮氨酸", "L-异亮氨酸", "Ile", "I", "isoleucine"],
+      "asset_ref": "smiles:CC[C@H](C)[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "异亮氨酸", "aliases": ["L-异亮氨酸"] },
+          "en": { "label": "英文名", "answer": "Isoleucine", "aliases": ["isoleucine"] },
+          "code3": { "label": "三字母", "answer": "Ile", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "I", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Nonpolar / Aliphatic",
+      "section_order": 0,
+      "item_order": 5,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Methionine",
+      "aliases": ["蛋氨酸", "甲硫氨酸", "Met", "M", "methionine"],
+      "asset_ref": "smiles:CSCC[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "蛋氨酸", "aliases": ["甲硫氨酸", "L-蛋氨酸"] },
+          "en": { "label": "英文名", "answer": "Methionine", "aliases": ["methionine"] },
+          "code3": { "label": "三字母", "answer": "Met", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "M", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Nonpolar / Aliphatic",
+      "section_order": 0,
+      "item_order": 6,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Proline",
+      "aliases": ["脯氨酸", "L-脯氨酸", "Pro", "P", "proline"],
+      "asset_ref": "smiles:O=C(O)[C@@H]1CCCN1",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "脯氨酸", "aliases": ["L-脯氨酸"] },
+          "en": { "label": "英文名", "answer": "Proline", "aliases": ["proline"] },
+          "code3": { "label": "三字母", "answer": "Pro", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "P", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Aromatic",
+      "section_order": 1,
+      "item_order": 0,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Phenylalanine",
+      "aliases": ["苯丙氨酸", "L-苯丙氨酸", "Phe", "F", "phenylalanine"],
+      "asset_ref": "smiles:N[C@@H](Cc1ccccc1)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "苯丙氨酸", "aliases": ["L-苯丙氨酸"] },
+          "en": { "label": "英文名", "answer": "Phenylalanine", "aliases": ["phenylalanine"] },
+          "code3": { "label": "三字母", "answer": "Phe", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "F", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Aromatic",
+      "section_order": 1,
+      "item_order": 1,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Tyrosine",
+      "aliases": ["酪氨酸", "L-酪氨酸", "Tyr", "Y", "tyrosine"],
+      "asset_ref": "smiles:N[C@@H](Cc1ccc(O)cc1)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "酪氨酸", "aliases": ["L-酪氨酸"] },
+          "en": { "label": "英文名", "answer": "Tyrosine", "aliases": ["tyrosine"] },
+          "code3": { "label": "三字母", "answer": "Tyr", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "Y", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Aromatic",
+      "section_order": 1,
+      "item_order": 2,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Tryptophan",
+      "aliases": ["色氨酸", "L-色氨酸", "Trp", "W", "tryptophan"],
+      "asset_ref": "smiles:N[C@@H](Cc1c[nH]c2ccccc12)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "色氨酸", "aliases": ["L-色氨酸"] },
+          "en": { "label": "英文名", "answer": "Tryptophan", "aliases": ["tryptophan"] },
+          "code3": { "label": "三字母", "answer": "Trp", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "W", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Polar Uncharged",
+      "section_order": 2,
+      "item_order": 0,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Serine",
+      "aliases": ["丝氨酸", "L-丝氨酸", "Ser", "S", "serine"],
+      "asset_ref": "smiles:N[C@@H](CO)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "丝氨酸", "aliases": ["L-丝氨酸"] },
+          "en": { "label": "英文名", "answer": "Serine", "aliases": ["serine"] },
+          "code3": { "label": "三字母", "answer": "Ser", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "S", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Polar Uncharged",
+      "section_order": 2,
+      "item_order": 1,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Threonine",
+      "aliases": ["苏氨酸", "L-苏氨酸", "Thr", "T", "threonine"],
+      "asset_ref": "smiles:C[C@@H](O)[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "苏氨酸", "aliases": ["L-苏氨酸"] },
+          "en": { "label": "英文名", "answer": "Threonine", "aliases": ["threonine"] },
+          "code3": { "label": "三字母", "answer": "Thr", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "T", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Polar Uncharged",
+      "section_order": 2,
+      "item_order": 2,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Cysteine",
+      "aliases": ["半胱氨酸", "L-半胱氨酸", "Cys", "C", "cysteine"],
+      "asset_ref": "smiles:N[C@@H](CS)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "半胱氨酸", "aliases": ["L-半胱氨酸"] },
+          "en": { "label": "英文名", "answer": "Cysteine", "aliases": ["cysteine"] },
+          "code3": { "label": "三字母", "answer": "Cys", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "C", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Polar Uncharged",
+      "section_order": 2,
+      "item_order": 3,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Asparagine",
+      "aliases": ["天冬酰胺", "L-天冬酰胺", "Asn", "N", "asparagine"],
+      "asset_ref": "smiles:NC(=O)C[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "天冬酰胺", "aliases": ["L-天冬酰胺"] },
+          "en": { "label": "英文名", "answer": "Asparagine", "aliases": ["asparagine"] },
+          "code3": { "label": "三字母", "answer": "Asn", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "N", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Polar Uncharged",
+      "section_order": 2,
+      "item_order": 4,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Glutamine",
+      "aliases": ["谷氨酰胺", "L-谷氨酰胺", "Gln", "Q", "glutamine"],
+      "asset_ref": "smiles:NC(=O)CC[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "谷氨酰胺", "aliases": ["L-谷氨酰胺"] },
+          "en": { "label": "英文名", "answer": "Glutamine", "aliases": ["glutamine"] },
+          "code3": { "label": "三字母", "answer": "Gln", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "Q", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Acidic",
+      "section_order": 3,
+      "item_order": 0,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Aspartic acid",
+      "aliases": ["天冬氨酸", "天门冬氨酸", "Asp", "D", "aspartate", "aspartic acid"],
+      "asset_ref": "smiles:N[C@@H](CC(=O)O)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "天冬氨酸", "aliases": ["天门冬氨酸", "天冬氨酸盐"] },
+          "en": { "label": "英文名", "answer": "Aspartic acid", "aliases": ["aspartate", "aspartic acid"] },
+          "code3": { "label": "三字母", "answer": "Asp", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "D", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Acidic",
+      "section_order": 3,
+      "item_order": 1,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Glutamic acid",
+      "aliases": ["谷氨酸", "谷氨酸盐", "Glu", "E", "glutamate", "glutamic acid"],
+      "asset_ref": "smiles:N[C@@H](CCC(=O)O)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "谷氨酸", "aliases": ["谷氨酸盐", "L-谷氨酸"] },
+          "en": { "label": "英文名", "answer": "Glutamic acid", "aliases": ["glutamate", "glutamic acid"] },
+          "code3": { "label": "三字母", "answer": "Glu", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "E", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Basic",
+      "section_order": 4,
+      "item_order": 0,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Lysine",
+      "aliases": ["赖氨酸", "L-赖氨酸", "Lys", "K", "lysine"],
+      "asset_ref": "smiles:NCCCC[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "赖氨酸", "aliases": ["L-赖氨酸"] },
+          "en": { "label": "英文名", "answer": "Lysine", "aliases": ["lysine"] },
+          "code3": { "label": "三字母", "answer": "Lys", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "K", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Basic",
+      "section_order": 4,
+      "item_order": 1,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Arginine",
+      "aliases": ["精氨酸", "L-精氨酸", "Arg", "R", "arginine"],
+      "asset_ref": "smiles:NC(=N)NCCC[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "精氨酸", "aliases": ["L-精氨酸"] },
+          "en": { "label": "英文名", "answer": "Arginine", "aliases": ["arginine"] },
+          "code3": { "label": "三字母", "answer": "Arg", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "R", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Basic",
+      "section_order": 4,
+      "item_order": 2,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Histidine",
+      "aliases": ["组氨酸", "L-组氨酸", "His", "H", "histidine"],
+      "asset_ref": "smiles:N[C@@H](Cc1c[nH]cn1)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "组氨酸", "aliases": ["L-组氨酸"] },
+          "en": { "label": "英文名", "answer": "Histidine", "aliases": ["histidine"] },
+          "code3": { "label": "三字母", "answer": "His", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "H", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Special",
+      "section_order": 5,
+      "item_order": 0,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Selenocysteine",
+      "aliases": ["硒代半胱氨酸", "硒半胱氨酸", "Sec", "U", "selenocysteine"],
+      "asset_ref": "smiles:N[C@@H](C[SeH])C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "硒代半胱氨酸", "aliases": ["硒半胱氨酸"] },
+          "en": { "label": "英文名", "answer": "Selenocysteine", "aliases": ["selenocysteine"] },
+          "code3": { "label": "三字母", "answer": "Sec", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "U", "aliases": [] }
+        }
+      }
+    },
+    {
+      "section_title": "Special",
+      "section_order": 5,
+      "item_order": 1,
+      "prompt": "Identify this amino acid from its structure",
+      "answer_canonical": "Pyrrolysine",
+      "aliases": ["吡咯赖氨酸", "L-吡咯赖氨酸", "Pyl", "O", "pyrrolysine"],
+      "asset_ref": "smiles:C[C@@H]1CC=N[C@H]1C(=O)NCCCC[C@H](N)C(=O)O",
+      "payload": {
+        "answer_dimensions": {
+          "zh": { "label": "中文名", "answer": "吡咯赖氨酸", "aliases": ["L-吡咯赖氨酸"] },
+          "en": { "label": "英文名", "answer": "Pyrrolysine", "aliases": ["pyrrolysine"] },
+          "code3": { "label": "三字母", "answer": "Pyl", "aliases": [] },
+          "code1": { "label": "单字母", "answer": "O", "aliases": [] }
+        }
+      }
+    }
+  ],
+  "assets": []
+}

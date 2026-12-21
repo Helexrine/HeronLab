@@ -427,3 +427,74 @@ def test_deck_backup_create_list_restore_preserves_fsrs() -> None:
     assert len(backups) == 3
     assert backups[0]["reason"] == "pre_restore"
     assert backups[0]["created_at"] >= backups[1]["created_at"] >= backups[2]["created_at"]
+
+
+def test_chem_smiles_asset_ref_validation_and_ingestion(tmp_path: Path, monkeypatch):
+    """OpenChemLib inline chem asset_refs (smiles:/ocl:/idcode:) validate and ingest without disk files."""
+    from backend.modules.quiz.ingestion import ingest_payload
+    from backend.modules.quiz.schema import (
+        QuizImportPayload,
+        format_asset_ref,
+        validate_relative_asset_ref,
+    )
+
+    monkeypatch.setenv("HERON_DATA_ROOT", str(tmp_path))
+    reset_db_singleton()
+    db = HeronDB(tmp_path / "heron.db")
+
+    # E/Z stereochemistry contains backslashes (`\`) — must be accepted for smiles:
+    scope, val = validate_relative_asset_ref(r"smiles:C/C=C\C")
+    assert scope == "chem"
+    assert val == r"smiles:C/C=C\C"
+    assert format_asset_ref(scope, val) == r"smiles:C/C=C\C"
+
+    payload = QuizImportPayload.model_validate(
+        {
+            "schema_version": 1,
+            "deck": {
+                "title": "Amino Acid SMILES Test",
+                "slug": "amino-acid-smiles-test",
+                "question_type": "text_recall",
+                "meta": {
+                    "dimensions": [
+                        {"key": "zh", "label": "中文名"},
+                        {"key": "code3", "label": "三字母"},
+                        {"key": "code1", "label": "单字母"},
+                    ]
+                },
+            },
+            "items": [
+                {
+                    "prompt": "Identify this amino acid",
+                    "answer_canonical": "Alanine",
+                    "aliases": ["丙氨酸", "Ala", "A"],
+                    "asset_ref": "smiles:C[C@H](N)C(=O)O",
+                    "payload": {
+                        "answer_dimensions": {
+                            "zh": {"label": "中文名", "answer": "丙氨酸", "aliases": ["L-丙氨酸"]},
+                            "code3": {"label": "三字母", "answer": "Ala", "aliases": []},
+                            "code1": {"label": "单字母", "answer": "A", "aliases": []},
+                        }
+                    },
+                }
+            ],
+            "assets": [],
+        }
+    )
+
+    res = ingest_payload(db, payload, mode="commit", conflict_policy="create_new", channel="api")
+    assert res.status == "committed"
+    assert res.deck_id is not None
+    items = list_deck_items(db, res.deck_id)
+    assert len(items) == 1
+    assert items[0]["asset_ref"] == "smiles:C[C@H](N)C(=O)O"
+
+    # Also verify bundled 22-amino-acid preset JSON validates & commits cleanly
+    preset_path = Path(__file__).resolve().parents[1] / "presets" / "quiz" / "natural_amino_acids_22.json"
+    preset_payload = QuizImportPayload.model_validate(json.loads(preset_path.read_text(encoding="utf-8")))
+    res2 = ingest_payload(db, preset_payload, mode="commit", conflict_policy="create_new", channel="api")
+    assert res2.status == "committed"
+    assert res2.deck_id is not None
+    aa_items = list_deck_items(db, res2.deck_id)
+    assert len(aa_items) == 22
+    assert all(it["asset_ref"].startswith("smiles:") for it in aa_items)

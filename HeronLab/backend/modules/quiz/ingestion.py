@@ -713,6 +713,8 @@ def validate_payload(
                         )
                     )
                 else:
+                    if scope == "chem":
+                        continue
                     in_payload = canonical_ref in declared_assets
                     on_shared_disk = scope == "shared" and _shared_asset_exists(
                         db, rel, asset_ref=canonical_ref

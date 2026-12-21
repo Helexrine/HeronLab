@@ -12,6 +12,7 @@
   "dependencies": {
     "katex": "^0.19.1",
     "marked": "^18.4.2",
+    "openchemlib": "^9.26.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

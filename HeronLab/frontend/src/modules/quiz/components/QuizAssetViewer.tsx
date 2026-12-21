@@ -1,10 +1,18 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { hostBridge } from "../../../api/hostBridge";
+import { ChemStructureViewer } from "../../../components/ChemStructureViewer";
 import { useI18n } from "../../../i18n";
+import {
+  extractChemSpecFromPayload,
+  parseChemAssetRef,
+  type ChemSpec,
+} from "../../../utils/chemRenderer";
 import { isSvgAssetRef, resolveQuizAssetUrl, sanitizeSvgString } from "./quizAssetUtils";
 
 export interface QuizAssetViewerProps {
   assetRef?: string | null;
+  chem?: ChemSpec | null;
+  payload?: Record<string, unknown> | null;
   deckId?: string;
   alt?: string;
   compact?: boolean;
@@ -13,6 +21,8 @@ export interface QuizAssetViewerProps {
 
 export const QuizAssetViewer: React.FC<QuizAssetViewerProps> = ({
   assetRef,
+  chem,
+  payload,
   deckId,
   alt,
   compact = false,
@@ -20,7 +30,11 @@ export const QuizAssetViewer: React.FC<QuizAssetViewerProps> = ({
 }) => {
   const { t } = useI18n();
   const trimmedRef = (assetRef || "").trim();
-  const isSvg = isSvgAssetRef(trimmedRef);
+  const chemSpec = useMemo(
+    () => chem || parseChemAssetRef(trimmedRef) || extractChemSpecFromPayload(payload),
+    [chem, trimmedRef, payload]
+  );
+  const isSvg = !chemSpec && isSvgAssetRef(trimmedRef);
 
   const svgHostRef = useRef<HTMLDivElement | null>(null);
   const [resolvedUrl, setResolvedUrl] = useState("");
@@ -34,7 +48,7 @@ export const QuizAssetViewer: React.FC<QuizAssetViewerProps> = ({
     if (svgHostRef.current) {
       svgHostRef.current.innerHTML = "";
     }
-    if (!trimmedRef) {
+    if (chemSpec || !trimmedRef) {
       setLoading(false);
       return;
     }
@@ -65,7 +79,7 @@ export const QuizAssetViewer: React.FC<QuizAssetViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [trimmedRef, deckId, isSvg]);
+  }, [chemSpec, trimmedRef, deckId, isSvg]);
 
   useEffect(() => {
     if (!isSvg || !resolvedUrl) return;
@@ -107,6 +121,21 @@ export const QuizAssetViewer: React.FC<QuizAssetViewerProps> = ({
       cancelled = true;
     };
   }, [isSvg, resolvedUrl, alt]);
+
+  if (chemSpec) {
+    return (
+      <div className={`quiz-asset-viewer${compact ? " quiz-asset-viewer--compact" : ""}`}>
+        <ChemStructureViewer
+          smiles={chemSpec.smiles}
+          molfile={chemSpec.molfile}
+          idcode={chemSpec.idcode}
+          label={chemSpec.label}
+          alt={alt}
+          compact={compact}
+        />
+      </div>
+    );
+  }
 
   if (!trimmedRef) return null;
 
