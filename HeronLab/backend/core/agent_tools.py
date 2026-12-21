@@ -418,9 +418,13 @@ def get_openai_tools(
             }
         )
     if module_type == "quiz":
-        from backend.modules.quiz.mcp_service import get_quiz_openai_tools
+        from backend.modules.quiz.mcp_service import (
+            get_quiz_agent_dock_tools,
+            get_quiz_openai_tools,
+        )
 
         tools.extend(get_quiz_openai_tools())
+        tools.extend(get_quiz_agent_dock_tools())
     return tools
 
 
@@ -432,6 +436,7 @@ def execute_tool(
     module_type: str,
     workspace_id: str,
     ws_root: Path,
+    session_id: str | None = None,
 ) -> str:
     """Execute a sandboxed workspace tool by name."""
     if name == "list_files":
@@ -464,10 +469,27 @@ def execute_tool(
     if name == "run_command":
         return tool_run_command(ws_root, command=str(args["command"]))
     if module_type == "quiz":
-        from backend.modules.quiz.mcp_service import execute_quiz_mcp_tool
+        from backend.modules.quiz.mcp_service import (
+            AGENT_DOCK_QUIZ_TOOLS,
+            execute_quiz_agent_dock_tool,
+            execute_quiz_mcp_tool,
+        )
         from backend.modules.quiz.schema import MCP_WHITELIST_TOOLS
 
         if name in MCP_WHITELIST_TOOLS:
             result = execute_quiz_mcp_tool(db, name, args, channel="agent_dock")
             return _truncate(json.dumps(result, ensure_ascii=False, indent=2), MAX_TOOL_OUTPUT_CHARS)
+        if name in AGENT_DOCK_QUIZ_TOOLS:
+            result = execute_quiz_agent_dock_tool(
+                db,
+                name,
+                args,
+                deck_id=workspace_id,
+                session_id=session_id,
+            )
+            encoded = json.dumps(result, ensure_ascii=False, indent=2)
+            # Keep mutation/restore payloads intact so agent_harness can parse workspace_mutated JSON.
+            if name in ("quiz_edit_deck", "quiz_restore_backup"):
+                return encoded
+            return _truncate(encoded, MAX_TOOL_OUTPUT_CHARS)
     raise ValueError(f"Unknown tool: {name}")

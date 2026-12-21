@@ -15,6 +15,8 @@
 - [x] 会话树左侧栏（实验性）：贴边全高、右侧分隔线、折叠至 48px、拖拽调宽，宽度与折叠状态持久化到 `localStorage` 的 `heron.sessionsSidebar.v1`
 - [x] 会话树节点折叠状态持久化：模块/文件夹/工作区三级展开状态持久化到 `localStorage` 的 `heron.sessionsTreeExpanded.v1`，切换标签页返回后保持原状
 - [x] 流式对话智能贴底滚动：`HarnessChatView` 监听容器滚动位置，仅在贴底时即时跟随，用户上滚阅读不被强行拉回，并提供轻量「回到底部」按钮
+- [x] 后台持续运行与全局通知：`AgentRunManager` 解耦独立后台 `asyncio.Task`，切页/切会话不断流、切回自动续接实时流与审批卡片；会话卡片/树显示运行中与待审批圆点，配合全局 `GlobalNoticeBar` 轻量通知跳转
+- [x] 分层 Token 展示与步数配置：每轮回复下方以单行灰字展示本轮 Token，输入框上方展示当前会话总消耗；支持全局设置 `agent_max_steps`（默认 12、0 不限）及触顶一键「继续执行」
 
 ## 已知坑点与边界限制（Gotchas）
 

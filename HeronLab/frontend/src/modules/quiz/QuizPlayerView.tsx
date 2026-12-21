@@ -3,16 +3,20 @@ import {
   api,
   type QuizAnswerCheckResult,
   type QuizDeckSummary,
+  type QuizDimensionSpec,
   type QuizItemRecord,
   type QuizReviewQueueResponse,
+  type QuizToolSettings,
 } from "../../api";
 import { useI18n } from "../../i18n";
 import { SideCardDrawer } from "./SideCardDrawer";
 import { QuizAssetViewer } from "./components/QuizAssetViewer";
 import { SvgMapPlayer } from "./plugins/SvgMapPlayer";
 import { TextRecallPlayer } from "./plugins/TextRecallPlayer";
+import { VisualGridMatchPlayer } from "./plugins/VisualGridMatchPlayer";
 
 export type QuizPlayerMode = "quiz" | "anki" | "retired";
+type QuizPlayStyle = "sequential_card" | "visual_grid";
 
 interface QuizPlayerViewProps {
   deck: QuizDeckSummary;
@@ -26,6 +30,11 @@ interface RoundRecord {
   result: QuizAnswerCheckResult;
 }
 
+const DEFAULT_QUIZ_SETTINGS: QuizToolSettings = {
+  default_shuffle: true,
+  auto_advance_on_locate_correct: true,
+};
+
 function shuffleArray<T>(arr: T[]): T[] {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i -= 1) {
@@ -35,6 +44,13 @@ function shuffleArray<T>(arr: T[]): T[] {
   return copy;
 }
 
+function formatDuration(sec: number): string {
+  const clamped = Math.max(0, Math.floor(sec));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   deck,
   initialMode,
@@ -42,8 +58,17 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   onDeckStatsChanged,
 }) => {
   const { t } = useI18n();
+  const [activeDeck, setActiveDeck] = useState<QuizDeckSummary>(deck);
   const [mode, setMode] = useState<QuizPlayerMode>(initialMode);
+  const [playStyle, setPlayStyle] = useState<QuizPlayStyle>("sequential_card");
   const [items, setItems] = useState<QuizItemRecord[]>([]);
+  const [dimensions, setDimensions] = useState<QuizDimensionSpec[]>(
+    deck.dimensions || []
+  );
+  const [activeDimensionKey, setActiveDimensionKey] = useState<string>("");
+  const [quizSettings, setQuizSettings] = useState<QuizToolSettings>(
+    DEFAULT_QUIZ_SETTINGS
+  );
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [feedbackMsg, setFeedbackMsg] = useState("");
@@ -52,52 +77,163 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeCardId, setActiveCardId] = useState("");
   const [mapCardUnlocked, setMapCardUnlocked] = useState(false);
+  const [gridCardUnlocked, setGridCardUnlocked] = useState(false);
 
-  const isMapDeck = deck.question_type === "svg_map_click";
+  const isMapDeck = activeDeck.question_type === "svg_map_click";
+  const hasAssetItems = useMemo(
+    () =>
+      activeDeck.question_type === "text_recall" &&
+      items.some((it) => Boolean(it.asset_ref && it.asset_ref.trim())),
+    [activeDeck.question_type, items]
+  );
 
   // Normal Quiz mode state
-  const [shuffleOrder, setShuffleOrder] = useState(false);
+  const [shuffleOrder, setShuffleOrder] = useState<boolean>(
+    DEFAULT_QUIZ_SETTINGS.default_shuffle
+  );
   const [roundItems, setRoundItems] = useState<QuizItemRecord[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [currentResult, setCurrentResult] = useState<QuizAnswerCheckResult | null>(null);
+  const [currentResult, setCurrentResult] =
+    useState<QuizAnswerCheckResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [roundRecords, setRoundRecords] = useState<RoundRecord[]>([]);
   const [roundFinished, setRoundFinished] = useState(false);
-  const roundStartRef = useRef<number>(Date.now());
   const [enrolledItemIds, setEnrolledItemIds] = useState<Set<string>>(new Set());
+
+  // F5: Lazy timer (starts only on first submitted answer, whether right or wrong)
+  const roundStartRef = useRef<number | null>(null);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
 
   // Anki / FSRS-5 mode state
   const [queueData, setQueueData] = useState<QuizReviewQueueResponse | null>(null);
   const [ankiRevealed, setAnkiRevealed] = useState(false);
   const [ankiBusy, setAnkiBusy] = useState(false);
 
-  const loadDeckItems = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    setErrorMsg("");
-    try {
-      const res = await api.listQuizDeckItems(deck.id);
-      setItems(res.items);
-      const enrolled = new Set<string>();
-      for (const it of res.items) {
-        if (it.review_card && it.review_card.status === "active") {
-          enrolled.add(it.id);
-        }
-      }
-      setEnrolledItemIds(enrolled);
-      if (!silent) {
-        setRoundItems(shuffleOrder ? shuffleArray(res.items) : res.items);
-        setCurrentIndex(0);
-        setCurrentResult(null);
-        setRoundRecords([]);
-        setRoundFinished(false);
-        roundStartRef.current = Date.now();
-      }
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (!silent) setLoading(false);
+  useEffect(() => {
+    setActiveDeck(deck);
+    if (deck.dimensions && deck.dimensions.length > 0) {
+      setDimensions(deck.dimensions);
     }
-  }, [deck.id, shuffleOrder]);
+  }, [deck]);
+
+  const startTimerIfNeeded = useCallback(() => {
+    if (roundStartRef.current === null) {
+      roundStartRef.current = Date.now();
+      setTimerRunning(true);
+    }
+  }, []);
+
+  const resetTimer = useCallback(() => {
+    roundStartRef.current = null;
+    setTimerRunning(false);
+    setElapsedSec(0);
+  }, []);
+
+  const stopTimer = useCallback(() => {
+    if (roundStartRef.current !== null) {
+      setElapsedSec(Math.floor((Date.now() - roundStartRef.current) / 1000));
+    }
+    setTimerRunning(false);
+  }, []);
+
+  useEffect(() => {
+    if (!timerRunning || mode !== "quiz" || isMapDeck) return;
+    if (playStyle === "sequential_card" && roundFinished) return;
+    const timer = window.setInterval(() => {
+      if (roundStartRef.current !== null) {
+        setElapsedSec(Math.floor((Date.now() - roundStartRef.current) / 1000));
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [timerRunning, mode, isMapDeck, playStyle, roundFinished]);
+
+  const syncDimensions = useCallback((nextDims: QuizDimensionSpec[]) => {
+    setDimensions(nextDims);
+    setActiveDimensionKey((prev) => {
+      if (nextDims.length === 0) return "";
+      if (prev && nextDims.some((d) => d.key === prev)) return prev;
+      return nextDims[0].key;
+    });
+  }, []);
+
+  const loadDeckItems = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setErrorMsg("");
+      try {
+        const [res, settingsRes, deckRes] = await Promise.all([
+          api.listQuizDeckItems(deck.id),
+          silent
+            ? Promise.resolve(null)
+            : api.getQuizSettings().catch(() => DEFAULT_QUIZ_SETTINGS),
+          silent ? api.getQuizDeck(deck.id).catch(() => null) : Promise.resolve(null),
+        ]);
+
+        if (deckRes) {
+          setActiveDeck(deckRes);
+        }
+
+        const effectiveSettings = settingsRes || quizSettings;
+        if (settingsRes) {
+          setQuizSettings(settingsRes);
+          setShuffleOrder(settingsRes.default_shuffle);
+        }
+
+        setItems(res.items);
+        const enrolled = new Set<string>();
+        for (const it of res.items) {
+          if (it.review_card && it.review_card.status === "active") {
+            enrolled.add(it.id);
+          }
+        }
+        setEnrolledItemIds(enrolled);
+
+        const nextDims =
+          (Array.isArray(res.dimensions) && res.dimensions) ||
+          deckRes?.dimensions ||
+          deck.dimensions ||
+          [];
+        syncDimensions(nextDims);
+
+        if (!silent) {
+          setRoundItems(
+            effectiveSettings.default_shuffle
+              ? shuffleArray(res.items)
+              : res.items
+          );
+          setCurrentIndex(0);
+          setCurrentResult(null);
+          setRoundRecords([]);
+          setRoundFinished(false);
+          resetTimer();
+          setGridCardUnlocked(false);
+        } else {
+          // Silently update existing round items without wiping active progress
+          const byId = new Map<string, QuizItemRecord>();
+          for (const it of res.items) byId.set(it.id, it);
+          setRoundItems((prev) => {
+            if (prev.length === 0) {
+              return shuffleOrder ? shuffleArray(res.items) : res.items;
+            }
+            const updated = prev
+              .map((it) => byId.get(it.id))
+              .filter((it): it is QuizItemRecord => Boolean(it));
+            const seen = new Set(updated.map((it) => it.id));
+            for (const it of res.items) {
+              if (!seen.has(it.id)) updated.push(it);
+            }
+            return updated;
+          });
+        }
+      } catch (err: unknown) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [deck.id, deck.dimensions, quizSettings, resetTimer, shuffleOrder, syncDimensions]
+  );
 
   const loadReviewQueue = useCallback(async () => {
     setErrorMsg("");
@@ -110,26 +246,58 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     }
   }, [deck.id]);
 
+  // Initial load for this deck (avoid re-running when shuffleOrder changes)
+  const initialLoadRef = useRef<string>("");
   useEffect(() => {
-    void loadDeckItems();
+    if (initialLoadRef.current === deck.id) return;
+    initialLoadRef.current = deck.id;
+    setPlayStyle("sequential_card");
+    setMapCardUnlocked(false);
+    setGridCardUnlocked(false);
+    void loadDeckItems(false);
     void loadReviewQueue();
-  }, [loadDeckItems, loadReviewQueue]);
+  }, [deck.id, loadDeckItems, loadReviewQueue]);
 
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
 
+  // Reset playStyle to sequential_card if deck loses asset items
   useEffect(() => {
-    setMapCardUnlocked(false);
-  }, [deck.id]);
+    if (playStyle === "visual_grid" && !hasAssetItems) {
+      setPlayStyle("sequential_card");
+    }
+  }, [playStyle, hasAssetItems]);
+
+  // N5: Listen for workspace mutation events targeting this quiz deck
+  useEffect(() => {
+    const onWorkspaceMutated = (e: Event) => {
+      const detail = (e as CustomEvent<{ moduleType?: string; workspaceId?: string }>)
+        .detail;
+      if (detail?.moduleType === "quiz" && detail?.workspaceId === deck.id) {
+        void loadDeckItems(true);
+        void loadReviewQueue();
+        onDeckStatsChanged();
+      }
+    };
+    window.addEventListener("heron:workspace-mutated", onWorkspaceMutated);
+    return () => {
+      window.removeEventListener("heron:workspace-mutated", onWorkspaceMutated);
+    };
+  }, [deck.id, loadDeckItems, loadReviewQueue, onDeckStatsChanged]);
 
   const currentQuizItem = roundItems[currentIndex] || null;
   const currentDueEntry = queueData?.due_cards[0] || null;
+  const activeDimensionSpec = useMemo(
+    () => dimensions.find((d) => d.key === activeDimensionKey) || null,
+    [dimensions, activeDimensionKey]
+  );
 
   // Anti-spoiler lock: locked until current Quiz item is answered/revealed OR current Anki card is revealed
   const isCardLocked = useMemo(() => {
     if (mode === "quiz") {
       if (isMapDeck) return !mapCardUnlocked;
+      if (playStyle === "visual_grid") return !gridCardUnlocked;
       if (roundFinished) return false;
       return currentResult === null;
     }
@@ -138,16 +306,32 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       return !ankiRevealed;
     }
     return false;
-  }, [isMapDeck, mapCardUnlocked, mode, roundFinished, currentResult, currentDueEntry, ankiRevealed]);
+  }, [
+    isMapDeck,
+    mapCardUnlocked,
+    playStyle,
+    gridCardUnlocked,
+    mode,
+    roundFinished,
+    currentResult,
+    currentDueEntry,
+    ankiRevealed,
+  ]);
 
   // Sync activeCardId when switching current item
   useEffect(() => {
-    if (mode === "quiz" && !isMapDeck && !roundFinished && currentQuizItem) {
+    if (
+      mode === "quiz" &&
+      !isMapDeck &&
+      playStyle === "sequential_card" &&
+      !roundFinished &&
+      currentQuizItem
+    ) {
       setActiveCardId(currentQuizItem.card_id || "");
     } else if (mode === "anki" && currentDueEntry) {
       setActiveCardId(currentDueEntry.item.card_id || "");
     }
-  }, [mode, isMapDeck, roundFinished, currentQuizItem, currentDueEntry]);
+  }, [mode, isMapDeck, playStyle, roundFinished, currentQuizItem, currentDueEntry]);
 
   const handleStartNewRound = (nextShuffle: boolean) => {
     setShuffleOrder(nextShuffle);
@@ -156,16 +340,31 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     setCurrentResult(null);
     setRoundRecords([]);
     setRoundFinished(false);
-    roundStartRef.current = Date.now();
+    resetTimer();
     setFeedbackMsg("");
+  };
+
+  const handleSwitchPlayStyle = (nextStyle: QuizPlayStyle) => {
+    if (nextStyle === playStyle) return;
+    setPlayStyle(nextStyle);
+    setGridCardUnlocked(false);
+    setCurrentResult(null);
+    setRoundFinished(false);
+    resetTimer();
   };
 
   const handleSubmitQuizAnswer = async (userInput: string) => {
     if (!currentQuizItem) return;
+    startTimerIfNeeded();
     setSubmitting(true);
     setErrorMsg("");
     try {
-      const res = await api.checkQuizAnswer(deck.id, currentQuizItem.id, userInput);
+      const res = await api.checkQuizAnswer(
+        deck.id,
+        currentQuizItem.id,
+        userInput,
+        activeDimensionKey || undefined
+      );
       setCurrentResult(res);
       setRoundRecords((prev) => [...prev, { item: currentQuizItem, result: res }]);
       if (res.card_id) {
@@ -185,8 +384,12 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       return;
     }
     setRoundFinished(true);
+    stopTimer();
     const correctCount = roundRecords.filter((r) => r.result.correct).length;
-    const durationSec = Math.max(0.1, (Date.now() - roundStartRef.current) / 1000);
+    const durationSec =
+      roundStartRef.current !== null
+        ? Math.max(0.1, (Date.now() - roundStartRef.current) / 1000)
+        : 0.1;
     try {
       await api.createQuizAttempt(deck.id, {
         mode: shuffleOrder ? "quiz_shuffle" : "quiz",
@@ -194,6 +397,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         total: roundItems.length,
         duration_sec: Math.round(durationSec * 10) / 10,
         detail: {
+          dimension_key: activeDimensionKey || null,
           wrong_item_ids: roundRecords
             .filter((r) => !r.result.correct)
             .map((r) => r.item.id),
@@ -204,6 +408,29 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       // Non-blocking: round summary still displays
     }
   };
+
+  const handleRecordGridAttempt = useCallback(
+    async (score: number, total: number, detail: Record<string, unknown>) => {
+      stopTimer();
+      const durationSec =
+        roundStartRef.current !== null
+          ? Math.max(0.1, (Date.now() - roundStartRef.current) / 1000)
+          : 0.1;
+      try {
+        await api.createQuizAttempt(deck.id, {
+          mode: "visual_grid_match",
+          score,
+          total,
+          duration_sec: Math.round(durationSec * 10) / 10,
+          detail,
+        });
+        onDeckStatsChanged();
+      } catch {
+        // Non-blocking: round summary still displays
+      }
+    },
+    [deck.id, onDeckStatsChanged, stopTimer]
+  );
 
   const handleEnqueueItems = async (itemIds: string[] | null) => {
     setAnkiBusy(true);
@@ -274,6 +501,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
 
   const handleOpenCard = useCallback((cardId: string) => {
     setActiveCardId(cardId);
+    setGridCardUnlocked(true);
     setDrawerOpen(true);
   }, []);
 
@@ -355,10 +583,26 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
           <button type="button" className="quiz-compact-btn" onClick={onBack}>
             ← {t("quiz.player.backToHub")}
           </button>
-          <strong style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {deck.title}
+          <strong
+            style={{
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              color: "var(--text-primary)",
+            }}
+          >
+            {activeDeck.title}
           </strong>
-          <span className="badge">{deck.question_type}</span>
+          <span className="badge">{activeDeck.question_type}</span>
+          {mode === "quiz" && !isMapDeck && (
+            <span
+              className="badge"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+              title={t("quiz.player.timerLabel")}
+            >
+              {formatDuration(elapsedSec)}
+            </span>
+          )}
         </div>
 
         <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -404,6 +648,48 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         </div>
       </div>
 
+      {/* N6: Multi-dimension switcher & Visual Grid Match toggle (zero domain hardcoding) */}
+      {mode === "quiz" && !isMapDeck && (dimensions.length > 0 || hasAssetItems) && (
+        <div className="quiz-dimension-bar">
+          {dimensions.length > 0 && (
+            <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <span className="muted">{t("quiz.player.dimensionLabel")}:</span>
+              <div className="quiz-segmented-bar">
+                {dimensions.map((dim) => (
+                  <button
+                    key={dim.key}
+                    type="button"
+                    className={activeDimensionKey === dim.key ? "active" : ""}
+                    onClick={() => setActiveDimensionKey(dim.key)}
+                  >
+                    {dim.label || dim.key}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {hasAssetItems && (
+            <div className="quiz-segmented-bar" style={{ marginLeft: "auto" }}>
+              <button
+                type="button"
+                className={playStyle === "sequential_card" ? "active" : ""}
+                onClick={() => handleSwitchPlayStyle("sequential_card")}
+              >
+                {t("quiz.player.styleCard")}
+              </button>
+              <button
+                type="button"
+                className={playStyle === "visual_grid" ? "active" : ""}
+                onClick={() => handleSwitchPlayStyle("visual_grid")}
+              >
+                {t("quiz.player.styleVisualGrid")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {errorMsg && <div className="status-inline status-inline--error">{errorMsg}</div>}
       {feedbackMsg && <div className="status-inline status-inline--success">{feedbackMsg}</div>}
 
@@ -418,24 +704,63 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
               </div>
             ) : isMapDeck ? (
               <SvgMapPlayer
-                deck={deck}
+                deck={activeDeck}
                 mode="quiz"
                 items={items}
                 enrolledItemIds={enrolledItemIds}
+                defaultShuffle={quizSettings.default_shuffle}
+                autoAdvanceOnLocateCorrect={
+                  quizSettings.auto_advance_on_locate_correct
+                }
                 onEnrollItem={(itemId) => void handleEnqueueItems([itemId])}
                 onOpenCard={handleOpenCard}
                 onRecordAttempt={handleRecordMapAttempt}
                 onItemsChanged={handleMapItemsChanged}
                 onUnlockCard={setMapCardUnlocked}
               />
+            ) : playStyle === "visual_grid" && hasAssetItems ? (
+              <VisualGridMatchPlayer
+                deckId={deck.id}
+                items={items}
+                shuffle={shuffleOrder}
+                activeDimensionKey={activeDimensionKey || undefined}
+                activeDimensionLabel={activeDimensionSpec?.label || undefined}
+                elapsedSec={elapsedSec}
+                enrolledItemIds={enrolledItemIds}
+                ankiBusy={ankiBusy}
+                onFirstAnswer={startTimerIfNeeded}
+                onResetRound={resetTimer}
+                onToggleShuffle={() => setShuffleOrder((v) => !v)}
+                onEnrollItems={(ids) => void handleEnqueueItems(ids)}
+                onOpenCard={handleOpenCard}
+                onRecordAttempt={handleRecordGridAttempt}
+              />
             ) : roundFinished ? (
               <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <div
+                  className="row"
+                  style={{
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 8,
+                  }}
+                >
                   <div>
                     <h3 style={{ margin: 0 }}>{t("quiz.player.roundSummary")}</h3>
                     <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                      {t("quiz.player.scoreLabel")}: <strong>{correctCount} / {roundItems.length}</strong> (
-                      {roundItems.length > 0 ? Math.round((correctCount / roundItems.length) * 100) : 0}%)
+                      {t("quiz.player.scoreLabel")}:{" "}
+                      <strong>
+                        {correctCount} / {roundItems.length}
+                      </strong>{" "}
+                      (
+                      {roundItems.length > 0
+                        ? Math.round((correctCount / roundItems.length) * 100)
+                        : 0}
+                      %) · {t("quiz.player.timerLabel")}:{" "}
+                      <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {formatDuration(elapsedSec)}
+                      </span>
                     </div>
                   </div>
                   <div className="row" style={{ gap: 8 }}>
@@ -473,7 +798,8 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ fontWeight: 600 }}>{item.prompt}</div>
                             <div className="muted" style={{ fontSize: 12.5 }}>
-                              {t("quiz.player.canonicalAnswer")}: <strong>{result.expected_canonical}</strong>
+                              {t("quiz.player.canonicalAnswer")}:{" "}
+                              <strong>{result.expected_canonical}</strong>
                             </div>
                           </div>
                           <div className="row" style={{ gap: 6 }}>
@@ -506,13 +832,19 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
               </div>
             ) : currentQuizItem ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", fontSize: 13 }}>
-                  <div className="row" style={{ gap: 12 }}>
-                    <span>
+                <div className="quiz-player-status-bar">
+                  <div className="row" style={{ gap: 12, alignItems: "center" }}>
+                    <span style={{ fontWeight: 600 }}>
                       {currentIndex + 1} / {roundItems.length}
                     </span>
                     <span className="muted">
                       {t("quiz.player.scoreLabel")}: {correctCount}
+                    </span>
+                    <span
+                      className="muted"
+                      style={{ fontVariantNumeric: "tabular-nums" }}
+                    >
+                      {formatDuration(elapsedSec)}
                     </span>
                   </div>
                   <div className="row" style={{ gap: 8 }}>
@@ -521,7 +853,9 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       className="quiz-compact-btn"
                       onClick={() => handleStartNewRound(!shuffleOrder)}
                     >
-                      {shuffleOrder ? t("quiz.player.orderShuffle") : t("quiz.player.orderSequential")}
+                      {shuffleOrder
+                        ? t("quiz.player.orderShuffle")
+                        : t("quiz.player.orderSequential")}
                     </button>
                   </div>
                 </div>
@@ -529,6 +863,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 <TextRecallPlayer
                   deckId={deck.id}
                   item={currentQuizItem}
+                  dimensionLabel={activeDimensionSpec?.label || undefined}
                   result={currentResult}
                   submitting={submitting}
                   onSubmitAnswer={(val) => void handleSubmitQuizAnswer(val)}
@@ -537,7 +872,10 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 />
 
                 {currentResult && (
-                  <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                  <div
+                    className="row"
+                    style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}
+                  >
                     <div className="row" style={{ gap: 8 }}>
                       <button
                         type="button"
@@ -569,10 +907,19 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
           ) : mode === "anki" ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               {stats && (
-                <div className="row" style={{ gap: 10, flexWrap: "wrap", fontSize: 13 }}>
-                  <span className="badge">{t("quiz.anki.dueLabel")}: {stats.due_count}</span>
-                  <span className="badge">{t("quiz.anki.activeLabel")}: {stats.active_count}</span>
-                  <span className="badge">{t("quiz.anki.retiredLabel")}: {stats.retired_count}</span>
+                <div
+                  className="row"
+                  style={{ gap: 10, flexWrap: "wrap", fontSize: 13 }}
+                >
+                  <span className="badge">
+                    {t("quiz.anki.dueLabel")}: {stats.due_count}
+                  </span>
+                  <span className="badge">
+                    {t("quiz.anki.activeLabel")}: {stats.active_count}
+                  </span>
+                  <span className="badge">
+                    {t("quiz.anki.retiredLabel")}: {stats.retired_count}
+                  </span>
                   {stats.enrolled_count < stats.total_items && (
                     <button
                       type="button"
@@ -580,14 +927,24 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       disabled={ankiBusy}
                       onClick={() => void handleEnqueueItems(null)}
                     >
-                      {t("quiz.anki.enrollWholeDeck")} ({stats.total_items - stats.enrolled_count})
+                      {t("quiz.anki.enrollWholeDeck")} (
+                      {stats.total_items - stats.enrolled_count})
                     </button>
                   )}
                 </div>
               )}
 
               {!stats || stats.active_count === 0 ? (
-                <div className="panel" style={{ padding: 24, display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start" }}>
+                <div
+                  className="panel"
+                  style={{
+                    padding: 24,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 12,
+                    alignItems: "flex-start",
+                  }}
+                >
                   <div className="muted">{t("quiz.anki.emptyQueue")}</div>
                   {items.length > 0 && (
                     <button
@@ -609,13 +966,17 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 </div>
               ) : isMapDeck ? (
                 <SvgMapPlayer
-                  deck={deck}
+                  deck={activeDeck}
                   mode="anki"
                   items={items}
                   enrolledItemIds={enrolledItemIds}
                   currentDueEntry={currentDueEntry}
                   ankiRevealed={ankiRevealed}
                   ankiBusy={ankiBusy}
+                  defaultShuffle={quizSettings.default_shuffle}
+                  autoAdvanceOnLocateCorrect={
+                    quizSettings.auto_advance_on_locate_correct
+                  }
                   onRevealAnki={() => setAnkiRevealed(true)}
                   onRateAnki={(rating) =>
                     void handleRateAnki(rating as 1 | 2 | 3 | 4)
@@ -629,9 +990,18 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 />
               ) : (
                 <div className="quiz-question-card">
-                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <div
+                    className="row"
+                    style={{
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      marginBottom: 8,
+                    }}
+                  >
                     <span className="muted" style={{ fontSize: 12 }}>
-                      {currentDueEntry.item.section_title || deck.title} · {currentDueEntry.review_card.state} · reps {currentDueEntry.review_card.reps}
+                      {currentDueEntry.item.section_title || activeDeck.title} ·{" "}
+                      {currentDueEntry.review_card.state} · reps{" "}
+                      {currentDueEntry.review_card.reps}
                     </span>
                     <button
                       type="button"
@@ -643,7 +1013,9 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                     </button>
                   </div>
 
-                  <div className="quiz-prompt-text">{currentDueEntry.item.prompt}</div>
+                  <div className="quiz-prompt-text">
+                    {currentDueEntry.item.prompt}
+                  </div>
 
                   {currentDueEntry.item.asset_ref && (
                     <QuizAssetViewer
@@ -664,17 +1036,26 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       </button>
                     </div>
                   ) : (
-                    <div style={{ marginTop: 20, display: "flex", flexDirection: "column", gap: 14 }}>
+                    <div
+                      style={{
+                        marginTop: 20,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 14,
+                      }}
+                    >
                       <div className="quiz-anki-answer-box">
                         <div style={{ fontSize: 20, fontWeight: 700 }}>
                           {currentDueEntry.item.answer_canonical}
                         </div>
                         {currentDueEntry.item.aliases.length > 0 && (
                           <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                            {t("quiz.player.aliasesLabel")}: {currentDueEntry.item.aliases.join(", ")}
+                            {t("quiz.player.aliasesLabel")}:{" "}
+                            {currentDueEntry.item.aliases.join(", ")}
                           </div>
                         )}
-                        {typeof currentDueEntry.item.payload?.explanation === "string" &&
+                        {typeof currentDueEntry.item.payload?.explanation ===
+                          "string" &&
                           currentDueEntry.item.payload.explanation && (
                             <div style={{ fontSize: 13, marginTop: 8 }}>
                               {currentDueEntry.item.payload.explanation}
@@ -698,25 +1079,27 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       )}
 
                       <div className="quiz-fsrs-rating-bar">
-                        {(["again", "hard", "good", "easy"] as const).map((key, idx) => {
-                          const preview = currentDueEntry.rating_previews[key];
-                          return (
-                            <button
-                              key={key}
-                              type="button"
-                              disabled={ankiBusy}
-                              className={`quiz-fsrs-btn quiz-fsrs-btn--${key}`}
-                              onClick={() => void handleRateAnki(key)}
-                            >
-                              <span style={{ fontWeight: 600 }}>
-                                {t(`quiz.anki.rate.${key}`)} ({idx + 1})
-                              </span>
-                              <span className="muted" style={{ fontSize: 12 }}>
-                                {preview?.interval_label ?? ""}
-                              </span>
-                            </button>
-                          );
-                        })}
+                        {(["again", "hard", "good", "easy"] as const).map(
+                          (key, idx) => {
+                            const preview = currentDueEntry.rating_previews[key];
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                disabled={ankiBusy}
+                                className={`quiz-fsrs-btn quiz-fsrs-btn--${key}`}
+                                onClick={() => void handleRateAnki(key)}
+                              >
+                                <span style={{ fontWeight: 600 }}>
+                                  {t(`quiz.anki.rate.${key}`)} ({idx + 1})
+                                </span>
+                                <span className="muted" style={{ fontSize: 12 }}>
+                                  {preview?.interval_label ?? ""}
+                                </span>
+                              </button>
+                            );
+                          }
+                        )}
                       </div>
                     </div>
                   )}
@@ -735,9 +1118,12 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 queueData.retired_cards.map((entry) => (
                   <div key={entry.item.id} className="quiz-summary-row">
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600 }}>{entry.item.answer_canonical}</div>
+                      <div style={{ fontWeight: 600 }}>
+                        {entry.item.answer_canonical}
+                      </div>
                       <div className="muted" style={{ fontSize: 12.5 }}>
-                        {entry.item.prompt} · reps {entry.review_card.reps} · S={entry.review_card.stability.toFixed(1)}d
+                        {entry.item.prompt} · reps {entry.review_card.reps} · S=
+                        {entry.review_card.stability.toFixed(1)}d
                       </div>
                     </div>
                     <button

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, LLMProfile, ReasoningTrace } from "./api";
+import { api, type AgentActiveRun, LLMProfile, ReasoningTrace } from "./api";
 import { AgentDockPanel } from "./components/framework/AgentDockPanel";
 import { DirectorySidebar } from "./components/framework/DirectorySidebar";
+import { GlobalNoticeBar } from "./components/framework/GlobalNoticeBar";
 import { LeftModuleRail } from "./components/framework/LeftModuleRail";
 import { TopModuleBar } from "./components/framework/TopModuleBar";
 import type {
@@ -175,6 +176,13 @@ const AppContent: React.FC<{
     tabId: string;
     workspaceId: string;
   } | null>(null);
+  const [pendingSessionJump, setPendingSessionJump] = useState<{
+    tabId: string;
+    workspaceId: string;
+    sessionId: string;
+  } | null>(null);
+  const [activeRuns, setActiveRuns] = useState<AgentActiveRun[]>([]);
+  const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
   const [workspaceSize, setWorkspaceSize] = useState<WorkspaceSize>("wide");
   const workspaceRef = useRef<HTMLElement | null>(null);
 
@@ -266,6 +274,27 @@ const AppContent: React.FC<{
     setPendingWorkspaceJump(null);
   }, []);
 
+  const handleConsumeInitialSession = useCallback(() => {
+    setPendingSessionJump(null);
+  }, []);
+
+  const handleNavigateToSession = useCallback(
+    (moduleType: string, workspaceId: string, sessionId: string) => {
+      const tabId = moduleType;
+      setPendingWorkspaceJump({ tabId, workspaceId });
+      setPendingSessionJump({ tabId, workspaceId, sessionId });
+      setActiveTab(tabId);
+      onUpdateSettings({ agentDockOpen: true });
+    },
+    [onUpdateSettings]
+  );
+
+  const handleWorkspaceMutated = useCallback((moduleType: string, workspaceId: string) => {
+    window.dispatchEvent(
+      new CustomEvent("heron:workspace-mutated", { detail: { moduleType, workspaceId } })
+    );
+  }, []);
+
   const ActiveComponent = current.component;
   const isLeftNav = settings.navLayout === "left";
 
@@ -320,6 +349,12 @@ const AppContent: React.FC<{
         />
       )}
 
+      <GlobalNoticeBar
+        activeSessionId={focusedSessionId}
+        onNavigateToSession={handleNavigateToSession}
+        onActiveRunsChange={setActiveRuns}
+      />
+
       <div className={`app-body ${isLeftNav ? "app-body--left-nav" : "app-body--top-nav"}`}>
         {isLeftNav && (
           <LeftModuleRail
@@ -373,9 +408,20 @@ const AppContent: React.FC<{
             width={settings.agentDockWidth}
             activeWorkspace={activeWorkspace}
             liveTraces={reasoningTraces}
+            activeRuns={activeRuns}
             llmProfiles={llmProfiles}
             defaultModelId={settings.agentDefaultModelId}
             commandPolicy={settings.agentCommandPolicy}
+            initialSessionId={
+              pendingSessionJump &&
+              pendingSessionJump.tabId === current.id &&
+              activeWorkspace?.workspaceId === pendingSessionJump.workspaceId
+                ? pendingSessionJump.sessionId
+                : undefined
+            }
+            onConsumeInitialSession={handleConsumeInitialSession}
+            onActiveSessionChange={setFocusedSessionId}
+            onWorkspaceMutated={handleWorkspaceMutated}
             onToggleOpen={() =>
               onUpdateSettings({ agentDockOpen: !settings.agentDockOpen })
             }

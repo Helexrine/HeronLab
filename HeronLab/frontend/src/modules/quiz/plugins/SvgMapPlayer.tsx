@@ -27,6 +27,8 @@ export interface SvgMapPlayerProps {
   onRateAnki?: (rating: number) => void;
   onRetireAnki?: () => void;
   // Shared callbacks
+  defaultShuffle?: boolean;
+  autoAdvanceOnLocateCorrect?: boolean;
   onEnrollItem: (itemId: string) => void;
   onOpenCard: (cardId: string) => void;
   onRecordAttempt: (
@@ -52,8 +54,13 @@ const RATING_OPTIONS: Array<{ key: RatingKey; rating: number; shortcut: number }
 
 const SHAPE_SELECTOR = "path, polygon, polyline, rect, circle, ellipse";
 const MIN_ZOOM = 0.5;
-const MAX_ZOOM = 5;
+const MAX_ZOOM = 16;
 const ZOOM_STEP = 0.25;
+const DRAG_THRESHOLD_PX = 8;
+const MICRO_REGION_THRESHOLD = 16;
+const MICRO_HIT_RADIUS = 10;
+const AUTO_ADVANCE_DELAY_MS = 420;
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 const SCOPED_MAP_CSS = `
 :root,
@@ -117,6 +124,37 @@ const SCOPED_MAP_CSS = `
   stroke: #78350f !important;
   stroke-width: 0.9;
 }
+.heron-svg-map-canvas .quiz-map-micro-hit {
+  transition: fill 0.14s ease, stroke 0.14s ease, opacity 0.14s ease;
+  opacity: 0;
+  pointer-events: none;
+}
+.heron-svg-map-canvas svg[data-heron-view="quiz"][data-heron-mode="click_to_locate"] .quiz-map-micro-hit {
+  opacity: 1;
+  pointer-events: all;
+  cursor: pointer;
+}
+.heron-svg-map-canvas svg[data-heron-view="quiz"][data-heron-mode="click_to_locate"] .quiz-map-micro-hit[data-heron-state="default"] {
+  fill: rgba(56, 189, 248, 0.22);
+  stroke: #0284c7;
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+.heron-svg-map-canvas svg[data-heron-view="quiz"][data-heron-mode="click_to_locate"] .quiz-map-micro-hit[data-heron-clickable="1"][data-heron-state="default"]:hover {
+  fill: rgba(255, 195, 0, 0.48) !important;
+  stroke: #ffc300 !important;
+  stroke-width: 1.6;
+  stroke-dasharray: none;
+}
+.heron-svg-map-canvas svg[data-heron-view="quiz"][data-heron-mode="type_to_fill"] .quiz-map-micro-hit[data-heron-clickable="1"] {
+  opacity: 0.85;
+  pointer-events: all;
+  cursor: pointer;
+}
+.heron-svg-map-canvas svg[data-heron-view="anki"] .quiz-map-micro-hit[data-heron-state="target"] {
+  opacity: 0.9;
+  pointer-events: none;
+}
 `;
 
 function normalizeText(raw: string): string {
@@ -162,7 +200,7 @@ function formatDuration(sec: number): string {
   const clamped = Math.max(0, Math.floor(sec));
   const m = Math.floor(clamped / 60);
   const s = clamped % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function applyStateToElement(el: Element, state: RegionVisualState, clickable: boolean): void {
@@ -206,6 +244,8 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   onRevealAnki,
   onRateAnki,
   onRetireAnki,
+  defaultShuffle,
+  autoAdvanceOnLocateCorrect,
   onEnrollItem,
   onOpenCard,
   onRecordAttempt,
@@ -250,21 +290,81 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   const [missedIds, setMissedIds] = useState<Set<string>>(new Set());
   const [gaveUp, setGaveUp] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string>("");
+  // F5: Lazy timer (starts only when the first answer is submitted, right or wrong)
   const [elapsedSec, setElapsedSec] = useState(0);
-  const roundStartRef = useRef<number>(Date.now());
+  const [timerRunning, setTimerRunning] = useState(false);
+  const roundStartRef = useRef<number | null>(null);
   const attemptRecordedRef = useRef(false);
   const typeInputRef = useRef<HTMLInputElement | null>(null);
+  const autoAdvanceTimerRef = useRef<number | null>(null);
+
+  // N3: Settings fallback when props are omitted
+  const [localDefaultShuffle, setLocalDefaultShuffle] = useState<boolean>(true);
+  const [localAutoAdvance, setLocalAutoAdvance] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (defaultShuffle !== undefined && autoAdvanceOnLocateCorrect !== undefined) {
+      return;
+    }
+    let cancelled = false;
+    api
+      .getQuizSettings()
+      .then((cfg) => {
+        if (cancelled) return;
+        setLocalDefaultShuffle(cfg.default_shuffle);
+        setLocalAutoAdvance(cfg.auto_advance_on_locate_correct);
+      })
+      .catch(() => {
+        // Keep defaults (true)
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [defaultShuffle, autoAdvanceOnLocateCorrect]);
+
+  const effectiveDefaultShuffle = defaultShuffle ?? localDefaultShuffle;
+  const effectiveAutoAdvance = autoAdvanceOnLocateCorrect ?? localAutoAdvance;
 
   // click_to_locate state
   const [locateOrder, setLocateOrder] = useState<QuizItemRecord[]>([]);
   const [locateIndex, setLocateIndex] = useState(0);
-  const [locateShuffle, setLocateShuffle] = useState(false);
+  const [locateShuffle, setLocateShuffle] = useState<boolean>(effectiveDefaultShuffle);
+  const shuffleTouchedRef = useRef(false);
   const [locateResult, setLocateResult] = useState<QuizAnswerCheckResult | null>(null);
   const [locateClickedRegion, setLocateClickedRegion] = useState<string>("");
   const [locateBusy, setLocateBusy] = useState(false);
   const [locateCorrectIds, setLocateCorrectIds] = useState<Set<string>>(new Set());
   const [locateWrongIds, setLocateWrongIds] = useState<Set<string>>(new Set());
   const [locateFinished, setLocateFinished] = useState(false);
+
+  const clearAutoAdvanceTimer = useCallback(() => {
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearAutoAdvanceTimer, [clearAutoAdvanceTimer]);
+
+  const startTimerIfNeeded = useCallback(() => {
+    if (roundStartRef.current === null) {
+      roundStartRef.current = Date.now();
+      setTimerRunning(true);
+    }
+  }, []);
+
+  const resetTimer = useCallback(() => {
+    roundStartRef.current = null;
+    setTimerRunning(false);
+    setElapsedSec(0);
+  }, []);
+
+  // Sync default shuffle from settings until user manually toggles it in this session
+  useEffect(() => {
+    if (!shuffleTouchedRef.current) {
+      setLocateShuffle(effectiveDefaultShuffle);
+    }
+  }, [effectiveDefaultShuffle]);
 
   // Local Item Editor state
   const [editorOpen, setEditorOpen] = useState(false);
@@ -311,6 +411,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
 
   // Reset locateOrder when items or shuffle changes
   useEffect(() => {
+    clearAutoAdvanceTimer();
     setLocateOrder(locateShuffle ? shuffleItems(items) : items);
     setLocateIndex(0);
     setLocateResult(null);
@@ -319,10 +420,12 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     setLocateWrongIds(new Set());
     setLocateFinished(false);
     attemptRecordedRef.current = false;
-  }, [items, locateShuffle]);
+  }, [items, locateShuffle, clearAutoAdvanceTimer]);
 
   // Reset quiz progress when switching deck
   useEffect(() => {
+    clearAutoAdvanceTimer();
+    shuffleTouchedRef.current = false;
     setMatchedIds(new Set());
     setMissedIds(new Set());
     setGaveUp(false);
@@ -336,10 +439,9 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     setLocateFinished(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    roundStartRef.current = Date.now();
-    setElapsedSec(0);
+    resetTimer();
     attemptRecordedRef.current = false;
-  }, [deck.id]);
+  }, [deck.id, clearAutoAdvanceTimer, resetTimer]);
 
   // Sync editor rows when items update
   useEffect(() => {
@@ -407,16 +509,18 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   const typeRoundComplete =
     items.length > 0 && (gaveUp || matchedIds.size >= items.length);
 
-  // Elapsed timer for active Quiz session
+  // Elapsed timer for active Quiz session (lazy: only ticks after first submitted answer)
   useEffect(() => {
-    if (mode !== "quiz") return;
+    if (mode !== "quiz" || !timerRunning) return;
     if (subMode === "type_to_fill" && typeRoundComplete) return;
     if (subMode === "click_to_locate" && locateFinished) return;
     const timer = window.setInterval(() => {
-      setElapsedSec(Math.floor((Date.now() - roundStartRef.current) / 1000));
+      if (roundStartRef.current !== null) {
+        setElapsedSec(Math.floor((Date.now() - roundStartRef.current) / 1000));
+      }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [mode, subMode, typeRoundComplete, locateFinished]);
+  }, [mode, subMode, timerRunning, typeRoundComplete, locateFinished]);
 
   // Notify parent about anti-spoiler lock state
   useEffect(() => {
@@ -448,10 +552,13 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     onUnlockCard,
   ]);
 
-  // Apply SVG visual states whenever game state or SVG updates
+  // Apply SVG visual states & inject micro-region hit overlays whenever game state or SVG updates
   useEffect(() => {
     const svgEl = svgElRef.current;
     if (!svgEl) return;
+
+    svgEl.setAttribute("data-heron-view", mode);
+    svgEl.setAttribute("data-heron-mode", subMode);
 
     const findElementsForRegionId = (regionId: string): Element[] => {
       const found: Element[] = [];
@@ -566,6 +673,65 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
         }
       });
     }
+
+    // F4: Auto-inject circular hit overlays for micro-regions (max(w, h) < 16 SVG units)
+    const oldOverlays = svgEl.querySelector("g.quiz-map-hit-overlays");
+    if (oldOverlays) oldOverlays.remove();
+
+    const overlayGroup = document.createElementNS(SVG_NS, "g");
+    overlayGroup.setAttribute("class", "quiz-map-hit-overlays");
+
+    for (const [, entry] of regionLookup.lower.entries()) {
+      const rid = entry.canonicalId;
+      const els = findElementsForRegionId(rid);
+      if (els.length === 0) continue;
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+
+      for (const el of els) {
+        if (!(el instanceof SVGGraphicsElement)) continue;
+        try {
+          const bbox = el.getBBox();
+          if (bbox.width <= 0 && bbox.height <= 0) continue;
+          if (bbox.x < minX) minX = bbox.x;
+          if (bbox.y < minY) minY = bbox.y;
+          if (bbox.x + bbox.width > maxX) maxX = bbox.x + bbox.width;
+          if (bbox.y + bbox.height > maxY) maxY = bbox.y + bbox.height;
+        } catch {
+          // Ignore elements without measurable bbox
+        }
+      }
+
+      if (!Number.isFinite(minX)) continue;
+      const width = maxX - minX;
+      const height = maxY - minY;
+      if (Math.max(width, height) >= MICRO_REGION_THRESHOLD) continue;
+
+      const cx = minX + width / 2;
+      const cy = minY + height / 2;
+      const state = regionStates.get(rid.toLowerCase()) || "default";
+      const clickable = isClickableRegion(rid);
+
+      const circle = document.createElementNS(SVG_NS, "circle");
+      circle.setAttribute("cx", String(cx));
+      circle.setAttribute("cy", String(cy));
+      circle.setAttribute("r", String(MICRO_HIT_RADIUS));
+      circle.setAttribute("data-region-id", rid);
+      circle.setAttribute("class", "quiz-map-micro-hit");
+      circle.setAttribute("data-heron-region", "1");
+      circle.setAttribute("data-heron-state", state);
+      if (clickable) {
+        circle.setAttribute("data-heron-clickable", "1");
+      }
+      overlayGroup.appendChild(circle);
+    }
+
+    if (overlayGroup.childNodes.length > 0) {
+      svgEl.appendChild(overlayGroup);
+    }
   }, [
     svgVersion,
     mode,
@@ -590,7 +756,11 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     async (score: number, total: number, detail: Record<string, unknown>) => {
       if (attemptRecordedRef.current) return;
       attemptRecordedRef.current = true;
-      const duration = Math.max(0.1, Math.round(((Date.now() - roundStartRef.current) / 1000) * 10) / 10);
+      setTimerRunning(false);
+      const duration =
+        roundStartRef.current !== null
+          ? Math.max(0.1, Math.round(((Date.now() - roundStartRef.current) / 1000) * 10) / 10)
+          : 0.1;
       setElapsedSec(Math.floor(duration));
       try {
         await onRecordAttempt(score, total, duration, detail);
@@ -704,6 +874,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   const handleTypeSubmit = async (rawValue: string, isAuto: boolean) => {
     const trimmed = rawValue.trim();
     if (!trimmed || typeBusy || typeRoundComplete) return;
+    startTimerIfNeeded();
     setTypeBusy(true);
     try {
       let matched: string[] = [];
@@ -762,20 +933,22 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   };
 
   const handleRestartTypeMode = () => {
+    clearAutoAdvanceTimer();
     setMatchedIds(new Set());
     setMissedIds(new Set());
     setGaveUp(false);
     setSelectedItemId("");
     setTypeInput("");
     setTypeFeedback(null);
-    roundStartRef.current = Date.now();
-    setElapsedSec(0);
+    resetTimer();
     attemptRecordedRef.current = false;
     onUnlockCard?.(false);
     typeInputRef.current?.focus();
   };
 
   const handleRestartLocateMode = (nextShuffle = locateShuffle) => {
+    clearAutoAdvanceTimer();
+    shuffleTouchedRef.current = true;
     setLocateShuffle(nextShuffle);
     setLocateOrder(nextShuffle ? shuffleItems(items) : items);
     setLocateIndex(0);
@@ -784,36 +957,48 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     setLocateCorrectIds(new Set());
     setLocateWrongIds(new Set());
     setLocateFinished(false);
-    roundStartRef.current = Date.now();
-    setElapsedSec(0);
+    resetTimer();
     attemptRecordedRef.current = false;
     onUnlockCard?.(false);
   };
 
+  const advanceLocateItem = useCallback(
+    (correctSnapshot: Set<string>, wrongSnapshot: Set<string>) => {
+      clearAutoAdvanceTimer();
+      if (locateIndex + 1 < locateOrder.length) {
+        setLocateIndex((i) => i + 1);
+        setLocateResult(null);
+        setLocateClickedRegion("");
+        onUnlockCard?.(false);
+        return;
+      }
+      setLocateFinished(true);
+      onUnlockCard?.(true);
+      void recordAttemptOnce(correctSnapshot.size, locateOrder.length, {
+        sub_mode: "click_to_locate",
+        correct_item_ids: Array.from(correctSnapshot),
+        wrong_item_ids: Array.from(wrongSnapshot),
+      });
+    },
+    [clearAutoAdvanceTimer, locateIndex, locateOrder.length, onUnlockCard, recordAttemptOnce]
+  );
+
   const handleNextLocateItem = () => {
-    if (locateIndex + 1 < locateOrder.length) {
-      setLocateIndex((i) => i + 1);
-      setLocateResult(null);
-      setLocateClickedRegion("");
-      onUnlockCard?.(false);
-      return;
-    }
-    setLocateFinished(true);
-    onUnlockCard?.(true);
-    void recordAttemptOnce(locateCorrectIds.size, locateOrder.length, {
-      sub_mode: "click_to_locate",
-      correct_item_ids: Array.from(locateCorrectIds),
-      wrong_item_ids: Array.from(locateWrongIds),
-    });
+    advanceLocateItem(locateCorrectIds, locateWrongIds);
   };
 
-  // Resolve clicked SVG element id (preferring known region ids while walking up)
+  // Resolve clicked SVG element id (prioritizing data-region-id on micro-hit overlays)
   const resolveClickedRegionId = (target: EventTarget | null): string => {
     const svgEl = svgElRef.current;
     if (!(target instanceof Element) || !svgEl) return "";
     let node: Element | null = target;
     let firstId = "";
     while (node && node !== svgEl) {
+      const dataRid = node.getAttribute("data-region-id");
+      if (dataRid && dataRid.trim()) {
+        const key = dataRid.trim().toLowerCase();
+        return regionLookup.lower.get(key)?.canonicalId || dataRid.trim();
+      }
       if (node.id) {
         if (!firstId) firstId = node.id;
         if (regionLookup.lower.has(node.id.toLowerCase())) {
@@ -849,6 +1034,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
 
     // click_to_locate
     if (locateFinished || locateResult || locateBusy || !currentLocateItem) return;
+    startTimerIfNeeded();
     setLocateBusy(true);
     setLocateClickedRegion(clickedId);
     try {
@@ -859,7 +1045,17 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
       );
       setLocateResult(res);
       if (res.correct) {
-        setLocateCorrectIds((prev) => new Set(prev).add(currentLocateItem.id));
+        const nextCorrect = new Set(locateCorrectIds);
+        nextCorrect.add(currentLocateItem.id);
+        setLocateCorrectIds(nextCorrect);
+        if (effectiveAutoAdvance) {
+          clearAutoAdvanceTimer();
+          const wrongSnap = new Set(locateWrongIds);
+          autoAdvanceTimerRef.current = window.setTimeout(() => {
+            autoAdvanceTimerRef.current = null;
+            advanceLocateItem(nextCorrect, wrongSnap);
+          }, AUTO_ADVANCE_DELAY_MS);
+        }
       } else {
         setLocateWrongIds((prev) => new Set(prev).add(currentLocateItem.id));
       }
@@ -891,7 +1087,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+    if (Math.abs(dx) > DRAG_THRESHOLD_PX || Math.abs(dy) > DRAG_THRESHOLD_PX) {
       dragRef.current.moved = true;
       setPan({ x: dragRef.current.originX + dx, y: dragRef.current.originY + dy });
     }
@@ -993,23 +1189,34 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     Boolean(selectedItem) &&
     (matchedIds.has(selectedItem!.id) || missedIds.has(selectedItem!.id) || gaveUp);
 
-  const missedList = items.filter((it) => missedIds.has(it.id));
-  const foundList = items.filter((it) => matchedIds.has(it.id));
+  // N2: Deterministic sorted sections for JetPunk-style multi-column aligned answer grid
+  const orderedSections = useMemo(() => {
+    const sorted = [...items].sort((a, b) => {
+      const sDiff = (a.section_order ?? 0) - (b.section_order ?? 0);
+      if (sDiff !== 0) return sDiff;
+      return (a.item_order ?? 0) - (b.item_order ?? 0);
+    });
+    const groups: Array<{ title: string; entries: Array<{ item: QuizItemRecord; slotNo: number }> }> = [];
+    const indexByTitle = new Map<string, number>();
+    sorted.forEach((item, idx) => {
+      const key = (item.section_title || "").trim();
+      let gi = indexByTitle.get(key);
+      if (gi === undefined) {
+        gi = groups.length;
+        indexByTitle.set(key, gi);
+        groups.push({ title: key, entries: [] });
+      }
+      groups[gi].entries.push({ item, slotNo: idx + 1 });
+    });
+    return groups;
+  }, [items]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <style>{SCOPED_MAP_CSS}</style>
 
-      {/* Top Toolbar */}
-      <div
-        className="row"
-        style={{
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 8,
-        }}
-      >
+      {/* Top Toolbar (F2: explicit surface & text colors) */}
+      <div className="quiz-map-toolbar">
         {mode === "quiz" ? (
           <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <div className="quiz-segmented-bar">
@@ -1017,6 +1224,8 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                 type="button"
                 className={subMode === "type_to_fill" ? "active" : ""}
                 onClick={() => {
+                  clearAutoAdvanceTimer();
+                  resetTimer();
                   setSubMode("type_to_fill");
                   setTypeFeedback(null);
                 }}
@@ -1027,6 +1236,8 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                 type="button"
                 className={subMode === "click_to_locate" ? "active" : ""}
                 onClick={() => {
+                  clearAutoAdvanceTimer();
+                  resetTimer();
                   setSubMode("click_to_locate");
                   setTypeFeedback(null);
                 }}
@@ -1039,7 +1250,10 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                 ? `${matchedIds.size} / ${items.length}`
                 : `${locateCorrectIds.size} / ${locateOrder.length}`}
             </span>
-            <span className="muted" style={{ fontSize: 12.5, fontVariantNumeric: "tabular-nums" }}>
+            <span
+              className="muted"
+              style={{ fontSize: 12.5, fontVariantNumeric: "tabular-nums", fontWeight: 600 }}
+            >
               {formatDuration(elapsedSec)}
             </span>
           </div>
@@ -1055,7 +1269,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
           </div>
         )}
 
-        <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        <div className="quiz-map-zoom-bar">
           <button
             type="button"
             className="quiz-compact-btn"
@@ -1068,8 +1282,13 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
             −
           </button>
           <span
-            className="muted"
-            style={{ fontSize: 12, minWidth: 42, textAlign: "center", fontVariantNumeric: "tabular-nums" }}
+            style={{
+              fontSize: 12,
+              minWidth: 44,
+              textAlign: "center",
+              fontVariantNumeric: "tabular-nums",
+              color: "var(--text-primary)",
+            }}
           >
             {Math.round(zoom * 100)}%
           </span>
@@ -1441,50 +1660,67 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
         </div>
       )}
 
-      {/* Found / Missed Compact Chip Lists (type_to_fill) */}
-      {mode === "quiz" && subMode === "type_to_fill" && (foundList.length > 0 || missedList.length > 0) && (
-        <div
-          className="panel"
-          style={{ padding: 10, maxHeight: 160, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}
-        >
-          {foundList.length > 0 && (
-            <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-              <span className="muted" style={{ fontSize: 12 }}>
-                {tr("quiz.map.foundList", "Found")} ({foundList.length}):
+      {/* N2: JetPunk-style multi-column aligned answer grid (type_to_fill) */}
+      {mode === "quiz" && subMode === "type_to_fill" && items.length > 0 && (
+        <div className="quiz-map-answer-table-wrap">
+          <div
+            className="row"
+            style={{ justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12.5 }}
+          >
+            <strong>
+              {tr("quiz.map.answerTableTitle", "Answer Table")} ({matchedIds.size} /{" "}
+              {items.length})
+            </strong>
+            {missedIds.size > 0 && (
+              <span style={{ color: "var(--color-danger-text)", fontWeight: 600 }}>
+                {tr("quiz.map.missedList", "Missed")}: {missedIds.size}
               </span>
-              {foundList.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`quiz-compact-btn quiz-map-chip quiz-map-chip--found ${
-                    selectedItemId === item.id ? "is-selected" : ""
-                  }`}
-                  onClick={() => setSelectedItemId(item.id)}
-                >
-                  {item.answer_canonical}
-                </button>
-              ))}
+            )}
+          </div>
+
+          {orderedSections.map((group, gi) => (
+            <div key={group.title || `sec-${gi}`}>
+              {group.title && orderedSections.length > 1 && (
+                <div className="quiz-map-answer-section-title">{group.title}</div>
+              )}
+              <div className="quiz-map-answer-grid">
+                {group.entries.map(({ item, slotNo }) => {
+                  const isFound = matchedIds.has(item.id);
+                  const isMissed = missedIds.has(item.id);
+                  const isRevealed = isFound || isMissed;
+                  const cellClass = `quiz-map-answer-cell${
+                    isFound ? " quiz-map-answer-cell--found" : ""
+                  }${isMissed ? " quiz-map-answer-cell--missed" : ""}${
+                    selectedItemId === item.id ? " is-selected" : ""
+                  }`;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={cellClass}
+                      disabled={!isRevealed}
+                      title={isRevealed ? item.answer_canonical : undefined}
+                      onClick={() => {
+                        if (!isRevealed) return;
+                        setSelectedItemId(item.id);
+                        onUnlockCard?.(true);
+                        if (item.card_id) onOpenCard(item.card_id);
+                      }}
+                    >
+                      <span className="quiz-map-answer-idx">{slotNo}.</span>
+                      {isRevealed ? (
+                        <span className="quiz-map-answer-text">
+                          {item.answer_canonical}
+                        </span>
+                      ) : (
+                        <span className="quiz-map-answer-blank" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          )}
-          {missedList.length > 0 && (
-            <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-              <span className="muted" style={{ fontSize: 12 }}>
-                {tr("quiz.map.missedList", "Missed")} ({missedList.length}):
-              </span>
-              {missedList.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`quiz-compact-btn quiz-map-chip quiz-map-chip--missed ${
-                    selectedItemId === item.id ? "is-selected" : ""
-                  }`}
-                  onClick={() => setSelectedItemId(item.id)}
-                >
-                  {item.answer_canonical}
-                </button>
-              ))}
-            </div>
-          )}
+          ))}
         </div>
       )}
 

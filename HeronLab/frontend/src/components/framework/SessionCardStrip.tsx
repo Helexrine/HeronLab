@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { ChatSession, ReasoningTrace } from "../../api";
+import type { AgentRunStatus, ChatSession, ReasoningTrace } from "../../api";
 import { useI18n } from "../../i18n";
 import "./SessionCardStrip.css";
 
@@ -105,6 +105,7 @@ interface SessionCardStripProps {
   sessions: ChatSession[];
   selectedId: string;
   liveTraces?: ReasoningTrace[];
+  sessionStatuses?: Record<string, AgentRunStatus>;
   layout?: "strip" | "grid";
   collapsible?: boolean;
   onSelect: (id: string) => void;
@@ -118,6 +119,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   sessions,
   selectedId,
   liveTraces = [],
+  sessionStatuses = {},
   layout = "strip",
   collapsible = false,
   onSelect,
@@ -406,6 +408,8 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
       {sessions.map((s) => {
         const isSelected = selectedId === s.id;
         const isEditing = editingId === s.id;
+        const runStatus = sessionStatuses[s.id];
+        const showRunDot = runStatus === "running" || runStatus === "waiting_approval";
 
         return (
           <div
@@ -427,6 +431,21 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
             }}
             title={s.title || t("agent.newSession")}
           >
+            {showRunDot && (
+              <span
+                className={`session-run-dot session-run-dot--card status-${runStatus}`}
+                title={
+                  runStatus === "waiting_approval"
+                    ? t("agent.runStatus.waiting_approval")
+                    : t("agent.runStatus.running")
+                }
+                aria-label={
+                  runStatus === "waiting_approval"
+                    ? t("agent.runStatus.waiting_approval")
+                    : t("agent.runStatus.running")
+                }
+              />
+            )}
             {isEditing ? (
               <input
                 type="text"

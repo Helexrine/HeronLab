@@ -395,6 +395,158 @@ def register_item_payload_validator(question_type: str, validator: ItemPayloadVa
     _ITEM_VALIDATORS[question_type] = validator
 
 
+def validate_answer_dimensions(
+    payload: dict[str, Any] | None, index: int = 0
+) -> list[ValidationIssue]:
+    """Validate optional ``payload.answer_dimensions`` multi-dimension answer contract.
+
+    Expected shape::
+
+        {
+            "<dim_key>": {
+                "label": "Display Label",   # optional str
+                "answer": "Canonical",      # required non-empty str
+                "aliases": ["Alt 1", ...]   # optional list[str]
+            }
+        }
+    """
+    issues: list[ValidationIssue] = []
+    if not isinstance(payload, dict):
+        return issues
+    raw_dims = payload.get("answer_dimensions")
+    if raw_dims is None:
+        return issues
+    if not isinstance(raw_dims, dict):
+        issues.append(
+            ValidationIssue(
+                level="error",
+                path=f"items[{index}].payload.answer_dimensions",
+                code="INVALID_FIELD_TYPE",
+                message="payload.answer_dimensions must be an object mapping dimension keys to specs",
+            )
+        )
+        return issues
+
+    for dim_key, spec in raw_dims.items():
+        if not isinstance(dim_key, str) or not dim_key.strip():
+            issues.append(
+                ValidationIssue(
+                    level="error",
+                    path=f"items[{index}].payload.answer_dimensions",
+                    code="INVALID_DIMENSION_KEY",
+                    message="answer_dimensions keys must be non-empty strings",
+                )
+            )
+            continue
+        dim_path = f"items[{index}].payload.answer_dimensions.{dim_key}"
+        if not isinstance(spec, dict):
+            issues.append(
+                ValidationIssue(
+                    level="error",
+                    path=dim_path,
+                    code="INVALID_FIELD_TYPE",
+                    message=f"answer_dimensions.{dim_key} must be an object",
+                )
+            )
+            continue
+        ans = spec.get("answer")
+        if not isinstance(ans, str) or not ans.strip():
+            issues.append(
+                ValidationIssue(
+                    level="error",
+                    path=f"{dim_path}.answer",
+                    code="INVALID_FIELD_TYPE",
+                    message=f"answer_dimensions.{dim_key}.answer must be a non-empty string",
+                )
+            )
+        label = spec.get("label")
+        if label is not None and not isinstance(label, str):
+            issues.append(
+                ValidationIssue(
+                    level="error",
+                    path=f"{dim_path}.label",
+                    code="INVALID_FIELD_TYPE",
+                    message=f"answer_dimensions.{dim_key}.label must be a string",
+                )
+            )
+        aliases = spec.get("aliases")
+        if aliases is not None:
+            if not isinstance(aliases, list) or not all(isinstance(a, str) for a in aliases):
+                issues.append(
+                    ValidationIssue(
+                        level="error",
+                        path=f"{dim_path}.aliases",
+                        code="INVALID_FIELD_TYPE",
+                        message=f"answer_dimensions.{dim_key}.aliases must be a list of strings",
+                    )
+                )
+    return issues
+
+
+def extract_deck_dimensions(
+    deck_meta: dict[str, Any] | None,
+    items: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Derive ordered ``[{"key": ..., "label": ...}]`` dimension list for a deck.
+
+    Ordering prefers ``deck.meta.dimensions`` when present, then appends any
+    additional dimension keys discovered across item payloads in order of first
+    appearance.
+    """
+    discovered: dict[str, str] = {}
+    for item in items:
+        payload = item.get("payload") if isinstance(item, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        dims = payload.get("answer_dimensions")
+        if not isinstance(dims, dict):
+            continue
+        for raw_key, spec in dims.items():
+            key = str(raw_key or "").strip()
+            if not key or not isinstance(spec, dict):
+                continue
+            if not str(spec.get("answer") or "").strip():
+                continue
+            label = str(spec.get("label") or "").strip() or key
+            if key not in discovered:
+                discovered[key] = label
+
+    ordered: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    meta_dims = (
+        deck_meta.get("dimensions")
+        if isinstance(deck_meta, dict)
+        else None
+    )
+    if isinstance(meta_dims, list):
+        for entry in meta_dims:
+            if isinstance(entry, dict):
+                key = str(entry.get("key") or "").strip()
+                if not key or key in seen:
+                    continue
+                label = (
+                    str(entry.get("label") or "").strip()
+                    or discovered.get(key)
+                    or key
+                )
+                seen.add(key)
+                ordered.append({"key": key, "label": label})
+            elif isinstance(entry, str):
+                key = entry.strip()
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                ordered.append({"key": key, "label": discovered.get(key) or key})
+
+    for key, label in discovered.items():
+        if key not in seen:
+            seen.add(key)
+            ordered.append({"key": key, "label": label})
+
+    return ordered
+
+
 def _default_validate_text_recall(item: QuizItemInput, index: int) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
     case_sensitive = item.payload.get("case_sensitive")
@@ -407,6 +559,7 @@ def _default_validate_text_recall(item: QuizItemInput, index: int) -> list[Valid
                 message="payload.case_sensitive must be a boolean",
             )
         )
+    issues.extend(validate_answer_dimensions(item.payload, index))
     return issues
 
 

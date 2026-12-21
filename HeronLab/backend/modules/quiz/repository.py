@@ -51,6 +51,8 @@ def _row_to_deck(row: Any) -> dict[str, Any]:
     d = dict(row)
     d["tags"] = _loads_list(d.pop("tags_json", "[]"))
     d["meta"] = _loads_dict(d.pop("meta_json", "{}"))
+    d["folder_id"] = str(d.get("folder_id") or "")
+    d["sort_order"] = int(d.get("sort_order") or 0)
     return d
 
 
@@ -114,6 +116,7 @@ def create_deck(
     meta: dict[str, Any] | None = None,
     slug: str | None = None,
     deck_id: str | None = None,
+    folder_id: str = "",
     workspace_path: Path | None = None,
     create_dir: bool = True,
 ) -> dict[str, Any]:
@@ -135,6 +138,7 @@ def create_deck(
     now = utc_now()
     tags_list = [str(t).strip() for t in (tags or []) if str(t).strip()]
     meta_dict = dict(meta) if isinstance(meta, dict) else {}
+    clean_folder_id = (folder_id or "").strip()
 
     with db.connect() as conn:
         conn.execute(
@@ -144,7 +148,7 @@ def create_deck(
                 source_ref, version, workspace_path, tags_json, status,
                 meta_json, folder_id, sort_order, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             """,
             (
                 final_id,
@@ -159,6 +163,7 @@ def create_deck(
                 json.dumps(tags_list, ensure_ascii=False),
                 (status or "active").strip() or "active",
                 json.dumps(meta_dict, ensure_ascii=False),
+                clean_folder_id,
                 now,
                 now,
             ),
@@ -306,4 +311,70 @@ def archive_deck(db: "HeronDB", deck_id: str) -> dict[str, Any]:
         "deleted": True,
         "id": deck_id,
         "archived_to": str(archived_path) if archived_path is not None else "",
+    }
+
+
+def move_decks_to_folder(
+    db: "HeronDB", deck_ids: list[str], folder_id: str = ""
+) -> dict[str, Any]:
+    """Move one or more quiz decks into a quiz folder (or top-level when folder_id='')."""
+    cleaned_ids = list(
+        dict.fromkeys(str(did).strip() for did in (deck_ids or []) if str(did).strip())
+    )
+    target_folder = str(folder_id or "").strip()
+    if target_folder:
+        folder = db.get_folder(target_folder)
+        if folder is None or folder.get("module_type") != "quiz":
+            raise KeyError(f"Quiz folder not found: {target_folder}")
+
+    if not cleaned_ids:
+        return {"moved": 0, "deck_ids": [], "folder_id": target_folder}
+
+    now = utc_now()
+    placeholders = ", ".join("?" for _ in cleaned_ids)
+    with db.connect() as conn:
+        found_rows = conn.execute(
+            f"SELECT id FROM quiz_decks WHERE id IN ({placeholders})",
+            tuple(cleaned_ids),
+        ).fetchall()
+        found_ids = [str(r["id"]) for r in found_rows]
+        if found_ids:
+            found_ph = ", ".join("?" for _ in found_ids)
+            conn.execute(
+                f"UPDATE quiz_decks SET folder_id = ?, updated_at = ? WHERE id IN ({found_ph})",
+                (target_folder, now, *found_ids),
+            )
+
+    return {
+        "moved": len(found_ids),
+        "deck_ids": found_ids,
+        "folder_id": target_folder,
+    }
+
+
+def batch_archive_decks(db: "HeronDB", deck_ids: list[str]) -> dict[str, Any]:
+    """Safely archive multiple quiz decks reusing ``archive_deck``."""
+    cleaned_ids = list(
+        dict.fromkeys(str(did).strip() for did in (deck_ids or []) if str(did).strip())
+    )
+    archived: list[dict[str, Any]] = []
+    not_found: list[str] = []
+    errors: list[dict[str, str]] = []
+
+    for did in cleaned_ids:
+        try:
+            res = archive_deck(db, did)
+            archived.append(
+                {"id": did, "archived_to": str(res.get("archived_to") or "")}
+            )
+        except KeyError:
+            not_found.append(did)
+        except OSError as exc:
+            errors.append({"id": did, "error": str(exc)})
+
+    return {
+        "archived_count": len(archived),
+        "archived": archived,
+        "not_found": not_found,
+        "errors": errors,
     }

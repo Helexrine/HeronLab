@@ -7,14 +7,16 @@ Security invariants:
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import copy
 import importlib
 import json
+import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from backend.core.db import HeronDB
+from backend.core.db import HeronDB, utc_now
 
 from .schema import (
     CONFLICT_POLICIES,
@@ -24,9 +26,14 @@ from .schema import (
     QuizConflictError,
     QuizError,
     QuizIntegrityError,
+    QuizItemInput,
     QuizNotFoundError,
     QuizValidationError,
     ValidationIssue,
+    extract_deck_dimensions,
+    format_asset_ref,
+    validate_item_payload_for_type,
+    validate_relative_asset_ref,
 )
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -248,6 +255,154 @@ _TOOL_SPECS: tuple[dict[str, Any], ...] = (
 if tuple(spec["name"] for spec in _TOOL_SPECS) != MCP_WHITELIST_TOOLS:
     raise RuntimeError("MCP tool specifications drifted from schema.MCP_WHITELIST_TOOLS")
 
+# Workspace-bound AgentDock-only tools (NEVER exposed on external stdio/http MCP channels).
+AGENT_DOCK_QUIZ_TOOLS: tuple[str, ...] = (
+    "quiz_get_current_deck",
+    "quiz_backup_deck",
+    "quiz_edit_deck",
+    "quiz_restore_backup",
+)
+_AGENT_DOCK_TOOL_SET: frozenset[str] = frozenset(AGENT_DOCK_QUIZ_TOOLS)
+
+_AGENT_DOCK_TOOL_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "quiz_get_current_deck",
+        "description": (
+            "Read metadata, answer dimensions, paginated items, and available backup snapshots "
+            "of the currently bound Memory Quiz deck (read-only). No deck_id needed."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_items": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Whether to include paginated quiz items (default true).",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "0-based pagination offset for items (default 0).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "default": 100,
+                    "description": "Maximum number of items to return (1-200, default 100).",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "quiz_backup_deck",
+        "description": (
+            "Create a timestamped JSON snapshot backup of the currently bound Memory Quiz deck "
+            "in its backups/ directory."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "default": "agent_manual",
+                    "description": "Short reason label embedded in the backup filename and metadata.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "quiz_edit_deck",
+        "description": (
+            "Apply a localized edit to the currently bound Memory Quiz deck (deck metadata patch, "
+            "item upserts with partial payload merge preserving FSRS review history, or item deletions). "
+            "Always prompts the user for approval first and automatically creates a 'pre_agent_edit' "
+            "backup snapshot before writing."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string",
+                    "description": "Concise human-readable summary of the planned edit (shown on the approval card).",
+                },
+                "deck_patch": {
+                    "type": "object",
+                    "description": (
+                        "Optional deck metadata patch. Allowed fields: title, description, tags, meta "
+                        "(meta keys are merged into existing deck.meta, e.g. meta.dimensions)."
+                    ),
+                    "properties": {
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "meta": {"type": "object"},
+                    },
+                    "additionalProperties": False,
+                },
+                "items_upsert": {
+                    "type": "array",
+                    "description": (
+                        "Optional list of items to update (when 'id' matches an existing item) or insert "
+                        "(when 'id' is omitted). On update, 'payload' is partially merged into the existing "
+                        "payload (including merging keys inside 'answer_dimensions')."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string"},
+                            "section_name": {"type": "string"},
+                            "section_title": {"type": "string"},
+                            "section_order": {"type": "integer"},
+                            "item_order": {"type": "integer"},
+                            "prompt": {"type": "string"},
+                            "answer_canonical": {"type": "string"},
+                            "aliases": {"type": "array", "items": {"type": "string"}},
+                            "asset_ref": {"type": "string"},
+                            "payload": {"type": "object"},
+                            "card_id": {"type": "string"},
+                        },
+                    },
+                },
+                "items_delete_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of existing item IDs to delete from the current deck.",
+                },
+            },
+            "required": ["summary"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "quiz_restore_backup",
+        "description": (
+            "Restore the currently bound Memory Quiz deck from a previously saved backup snapshot. "
+            "Always prompts the user for approval first and automatically creates a 'pre_restore' "
+            "safety snapshot before restoring."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "backup_filename": {
+                    "type": "string",
+                    "description": "Bare .json backup filename from quiz_get_current_deck().backups.",
+                },
+                "summary": {
+                    "type": "string",
+                    "default": "从备份快照恢复当前 Quiz",
+                    "description": "Human-readable restore summary shown on the approval card.",
+                },
+            },
+            "required": ["backup_filename"],
+            "additionalProperties": False,
+        },
+    },
+)
+
 
 def get_quiz_mcp_tools() -> list[dict[str, Any]]:
     """Return MCP ``tools/list`` definitions for the strict 3-tool whitelist."""
@@ -255,7 +410,7 @@ def get_quiz_mcp_tools() -> list[dict[str, Any]]:
 
 
 def get_quiz_openai_tools() -> list[dict[str, Any]]:
-    """Return OpenAI function-calling tool schemas for AgentDock injection."""
+    """Return OpenAI function-calling tool schemas for the strict 3-tool MCP whitelist."""
     return [
         {
             "type": "function",
@@ -266,6 +421,21 @@ def get_quiz_openai_tools() -> list[dict[str, Any]]:
             },
         }
         for spec in _TOOL_SPECS
+    ]
+
+
+def get_quiz_agent_dock_tools() -> list[dict[str, Any]]:
+    """Return OpenAI function-calling schemas for the 4 workspace-bound AgentDock quiz tools."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": spec["name"],
+                "description": spec["description"],
+                "parameters": copy.deepcopy(spec["inputSchema"]),
+            },
+        }
+        for spec in _AGENT_DOCK_TOOL_SPECS
     ]
 
 
@@ -825,3 +995,824 @@ def handle_mcp_jsonrpc(
         return None
 
     return _jsonrpc_error(req_id, _JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}")
+
+
+# ---------------------------------------------------------------------------
+# Workspace-bound AgentDock-only Quiz Tools (N5)
+# ---------------------------------------------------------------------------
+
+_ALLOWED_DECK_PATCH_KEYS: frozenset[str] = frozenset({"title", "description", "tags", "meta"})
+
+
+def _merge_item_payload(existing: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """Partially merge ``patch`` into ``existing`` item payload (preserving unrelated keys & dimensions)."""
+    merged = copy.deepcopy(existing) if isinstance(existing, dict) else {}
+    for key, value in patch.items():
+        if (
+            key == "answer_dimensions"
+            and isinstance(value, dict)
+            and isinstance(merged.get("answer_dimensions"), dict)
+        ):
+            dims = dict(merged["answer_dimensions"])
+            for dim_key, dim_val in value.items():
+                if dim_val is None:
+                    dims.pop(dim_key, None)
+                else:
+                    dims[dim_key] = copy.deepcopy(dim_val)
+            merged["answer_dimensions"] = dims
+        elif value is None:
+            merged.pop(key, None)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def _validate_agent_item(
+    question_type: str, item_data: dict[str, Any], index: int
+) -> tuple[QuizItemInput | None, list[dict[str, Any]]]:
+    from pydantic import ValidationError
+
+    try:
+        item_input = QuizItemInput(**item_data)
+    except ValidationError as exc:
+        issues = [
+            ValidationIssue(
+                level="error",
+                path=f"items_upsert[{index}]." + ".".join(str(p) for p in err.get("loc", ())),
+                code="SCHEMA_ERROR",
+                message=str(err.get("msg") or "Invalid item field"),
+            ).model_dump()
+            for err in exc.errors()
+        ]
+        return None, issues
+
+    issues = validate_item_payload_for_type(question_type, item_input, index)
+    errors = [i.model_dump() for i in issues if i.level == "error"]
+    if errors:
+        return None, errors
+    return item_input, []
+
+
+def _resolve_session_and_loop(
+    *,
+    session_id: str | None,
+    module_type: str,
+    workspace_id: str,
+) -> tuple[str, asyncio.AbstractEventLoop | None]:
+    from backend.core.agent_run_manager import agent_run_manager
+
+    clean_sid = str(session_id or "").strip()
+    if clean_sid:
+        run = agent_run_manager.get_run(clean_sid)
+        loop = (
+            run.task.get_loop()
+            if run is not None and run.task is not None and not run.task.done()
+            else None
+        )
+        return clean_sid, loop
+
+    for run in list(agent_run_manager._runs.values()):
+        if (
+            run.is_active()
+            and run.module_type == module_type
+            and run.workspace_id == workspace_id
+        ):
+            loop = (
+                run.task.get_loop()
+                if run.task is not None and not run.task.done()
+                else None
+            )
+            return run.session_id, loop
+
+    return "", None
+
+
+def _request_approval_sync(
+    *,
+    session_id: str | None,
+    module_type: str,
+    workspace_id: str,
+    tool_name: str,
+    title: str,
+    summary: str,
+    details: dict[str, Any],
+) -> tuple[bool, str | None]:
+    """Bridge synchronous worker-thread tool execution to async ``agent_harness.request_tool_approval``."""
+    from backend.core import agent_harness
+
+    resolved_sid, main_loop = _resolve_session_and_loop(
+        session_id=session_id,
+        module_type=module_type,
+        workspace_id=workspace_id,
+    )
+    if not resolved_sid:
+        return False, "NO_ACTIVE_SESSION"
+
+    approval_id = f"apr-{uuid.uuid4().hex[:8]}"
+    coro = agent_harness.request_tool_approval(
+        session_id=resolved_sid,
+        approval_id=approval_id,
+        tool_name=tool_name,
+        title=title,
+        summary=summary,
+        details=details,
+    )
+
+    if main_loop is not None and main_loop.is_running():
+        fut = asyncio.run_coroutine_threadsafe(coro, main_loop)
+        return bool(fut.result()), None
+
+    return bool(asyncio.run(coro)), None
+
+
+def _tool_quiz_get_current_deck(
+    db: HeronDB, deck_id: str, args: dict[str, Any]
+) -> dict[str, Any]:
+    from .deck_backup import list_deck_backups
+    from .repository import get_deck
+    from .runtime import list_deck_items
+
+    clean_deck_id = str(deck_id or "").strip()
+    deck = get_deck(db, clean_deck_id) if clean_deck_id else None
+    if deck is None:
+        return {
+            "ok": False,
+            "error": "DECK_NOT_FOUND",
+            "message": f"Current quiz deck not found: {clean_deck_id!r}",
+        }
+
+    include_items_raw = args.get("include_items", True)
+    include_items = bool(include_items_raw) if include_items_raw is not None else True
+    try:
+        offset = max(0, int(args.get("offset", 0) or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = max(1, min(int(args.get("limit", 100) or 100), 200))
+    except (TypeError, ValueError):
+        limit = 100
+
+    all_items = list_deck_items(db, clean_deck_id)
+    dimensions = extract_deck_dimensions(deck.get("meta"), all_items)
+    backups = list_deck_backups(db, clean_deck_id)
+
+    page_items: list[dict[str, Any]] = []
+    if include_items:
+        for item in all_items[offset : offset + limit]:
+            page_items.append(
+                {
+                    "id": item["id"],
+                    "section_name": item.get("section_title") or "",
+                    "section_order": int(item.get("section_order") or 0),
+                    "item_order": int(item.get("item_order") or 0),
+                    "prompt": item.get("prompt") or "",
+                    "answer_canonical": item.get("answer_canonical") or "",
+                    "aliases": list(item.get("aliases") or []),
+                    "asset_ref": item.get("asset_ref") or "",
+                    "payload": dict(item.get("payload") or {}),
+                    "card_id": item.get("card_id") or "",
+                }
+            )
+
+    return {
+        "ok": True,
+        "deck": {
+            "id": deck["id"],
+            "slug": deck.get("slug") or "",
+            "title": deck.get("title") or "",
+            "description": deck.get("description") or "",
+            "question_type": deck.get("question_type") or "text_recall",
+            "source_type": deck.get("source_type") or "",
+            "source_ref": deck.get("source_ref") or "",
+            "version": int(deck.get("version") or 1),
+            "status": deck.get("status") or "active",
+            "tags": list(deck.get("tags") or []),
+            "meta": dict(deck.get("meta") or {}),
+            "dimensions": dimensions,
+        },
+        "total_items": len(all_items),
+        "offset": offset,
+        "limit": limit,
+        "items": page_items,
+        "backups": backups,
+    }
+
+
+def _tool_quiz_backup_deck(
+    db: HeronDB, deck_id: str, args: dict[str, Any]
+) -> dict[str, Any]:
+    from .deck_backup import create_deck_backup
+
+    clean_deck_id = str(deck_id or "").strip()
+    if not clean_deck_id:
+        return {
+            "ok": False,
+            "error": "DECK_NOT_FOUND",
+            "message": "No quiz deck is bound to this workspace",
+        }
+    reason_raw = args.get("reason", "agent_manual")
+    reason = str(reason_raw or "agent_manual").strip() or "agent_manual"
+    try:
+        backup = create_deck_backup(db, clean_deck_id, reason=reason)
+    except QuizError as exc:
+        return {"ok": False, "error": exc.code, "message": str(exc)}
+    return {
+        "ok": True,
+        "deck_id": clean_deck_id,
+        "backup": backup,
+    }
+
+
+def _tool_quiz_edit_deck(
+    db: HeronDB,
+    deck_id: str,
+    args: dict[str, Any],
+    *,
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    from .deck_backup import create_deck_backup
+    from .repository import get_deck
+    from .runtime import list_deck_items
+    from .storage import resolve_deck_dir, write_deck_manifest
+
+    clean_deck_id = str(deck_id or "").strip()
+    deck = get_deck(db, clean_deck_id) if clean_deck_id else None
+    if deck is None:
+        return {
+            "ok": False,
+            "error": "DECK_NOT_FOUND",
+            "message": f"Current quiz deck not found: {clean_deck_id!r}",
+        }
+
+    raw_summary = args.get("summary")
+    if not isinstance(raw_summary, str) or not raw_summary.strip():
+        return {
+            "ok": False,
+            "error": "VALIDATION_ERROR",
+            "message": "Argument 'summary' must be a non-empty string",
+        }
+    clean_summary = raw_summary.strip()
+
+    raw_deck_patch = args.get("deck_patch")
+    if raw_deck_patch is not None and not isinstance(raw_deck_patch, dict):
+        return {
+            "ok": False,
+            "error": "VALIDATION_ERROR",
+            "message": "Argument 'deck_patch' must be a JSON object",
+        }
+    deck_patch: dict[str, Any] = dict(raw_deck_patch) if isinstance(raw_deck_patch, dict) else {}
+    unknown_patch_keys = sorted(set(deck_patch.keys()) - _ALLOWED_DECK_PATCH_KEYS)
+    if unknown_patch_keys:
+        return {
+            "ok": False,
+            "error": "VALIDATION_ERROR",
+            "message": f"Unsupported deck_patch fields: {unknown_patch_keys}; allowed: {sorted(_ALLOWED_DECK_PATCH_KEYS)}",
+        }
+
+    new_title = str(deck.get("title") or "")
+    new_desc = str(deck.get("description") or "")
+    new_tags = list(deck.get("tags") or [])
+    new_meta = copy.deepcopy(deck.get("meta") if isinstance(deck.get("meta"), dict) else {})
+
+    if "title" in deck_patch:
+        if not isinstance(deck_patch["title"], str) or not deck_patch["title"].strip():
+            return {
+                "ok": False,
+                "error": "VALIDATION_ERROR",
+                "message": "deck_patch.title must be a non-empty string",
+            }
+        new_title = deck_patch["title"].strip()
+    if "description" in deck_patch:
+        if not isinstance(deck_patch["description"], str):
+            return {
+                "ok": False,
+                "error": "VALIDATION_ERROR",
+                "message": "deck_patch.description must be a string",
+            }
+        new_desc = deck_patch["description"].strip()
+    if "tags" in deck_patch:
+        raw_tags = deck_patch["tags"]
+        if not isinstance(raw_tags, list) or not all(isinstance(t, str) for t in raw_tags):
+            return {
+                "ok": False,
+                "error": "VALIDATION_ERROR",
+                "message": "deck_patch.tags must be a list of strings",
+            }
+        new_tags = [t.strip() for t in raw_tags if t.strip()]
+    if "meta" in deck_patch:
+        raw_meta = deck_patch["meta"]
+        if not isinstance(raw_meta, dict):
+            return {
+                "ok": False,
+                "error": "VALIDATION_ERROR",
+                "message": "deck_patch.meta must be a JSON object",
+            }
+        for mk, mv in raw_meta.items():
+            if mv is None:
+                new_meta.pop(mk, None)
+            else:
+                new_meta[mk] = copy.deepcopy(mv)
+
+    raw_upsert = args.get("items_upsert")
+    if raw_upsert is not None and not isinstance(raw_upsert, list):
+        return {
+            "ok": False,
+            "error": "VALIDATION_ERROR",
+            "message": "Argument 'items_upsert' must be a list",
+        }
+    items_upsert = list(raw_upsert) if isinstance(raw_upsert, list) else []
+
+    raw_delete_ids = args.get("items_delete_ids")
+    if raw_delete_ids is not None and not isinstance(raw_delete_ids, list):
+        return {
+            "ok": False,
+            "error": "VALIDATION_ERROR",
+            "message": "Argument 'items_delete_ids' must be a list of strings",
+        }
+
+    existing_items = list_deck_items(db, clean_deck_id)
+    existing_by_id: dict[str, dict[str, Any]] = {str(it["id"]): it for it in existing_items}
+    next_item_order = max((int(it.get("item_order") or 0) for it in existing_items), default=-1) + 1
+    qtype = str(deck.get("question_type") or "text_recall")
+
+    updates_plan: list[tuple[str, QuizItemInput, str]] = []
+    inserts_plan: list[tuple[QuizItemInput, str]] = []
+    seen_update_ids: set[str] = set()
+
+    for idx, raw_entry in enumerate(items_upsert):
+        if not isinstance(raw_entry, dict):
+            return {
+                "ok": False,
+                "error": "VALIDATION_ERROR",
+                "message": f"items_upsert[{idx}] must be a JSON object",
+            }
+        raw_id = raw_entry.get("id")
+        clean_id = str(raw_id).strip() if isinstance(raw_id, str) and raw_id.strip() else ""
+        if raw_id is not None and not isinstance(raw_id, str):
+            return {
+                "ok": False,
+                "error": "VALIDATION_ERROR",
+                "message": f"items_upsert[{idx}].id must be a string",
+            }
+
+        if clean_id:
+            if clean_id not in existing_by_id:
+                return {
+                    "ok": False,
+                    "error": "ITEM_NOT_FOUND",
+                    "message": f"Item {clean_id!r} not found in current deck {clean_deck_id!r}",
+                }
+            if clean_id in seen_update_ids:
+                return {
+                    "ok": False,
+                    "error": "VALIDATION_ERROR",
+                    "message": f"Duplicate item id {clean_id!r} in items_upsert",
+                }
+            seen_update_ids.add(clean_id)
+            cur = existing_by_id[clean_id]
+
+            if "payload" in raw_entry and raw_entry["payload"] is not None:
+                if not isinstance(raw_entry["payload"], dict):
+                    return {
+                        "ok": False,
+                        "error": "VALIDATION_ERROR",
+                        "message": f"items_upsert[{idx}].payload must be a JSON object",
+                    }
+                merged_payload = _merge_item_payload(cur.get("payload") or {}, raw_entry["payload"])
+            else:
+                merged_payload = copy.deepcopy(cur.get("payload") or {})
+
+            sec_title = cur.get("section_title") or ""
+            if "section_name" in raw_entry:
+                sec_title = "" if raw_entry["section_name"] is None else str(raw_entry["section_name"])
+            elif "section_title" in raw_entry:
+                sec_title = "" if raw_entry["section_title"] is None else str(raw_entry["section_title"])
+
+            candidate = {
+                "id": clean_id,
+                "section_title": sec_title,
+                "section_order": (
+                    cur.get("section_order", 0)
+                    if raw_entry.get("section_order") is None
+                    else raw_entry["section_order"]
+                ),
+                "item_order": (
+                    cur.get("item_order", 0)
+                    if raw_entry.get("item_order") is None
+                    else raw_entry["item_order"]
+                ),
+                "prompt": (
+                    cur.get("prompt", "")
+                    if "prompt" not in raw_entry
+                    else raw_entry["prompt"]
+                ),
+                "answer_canonical": (
+                    cur.get("answer_canonical", "")
+                    if "answer_canonical" not in raw_entry
+                    else raw_entry["answer_canonical"]
+                ),
+                "aliases": (
+                    cur.get("aliases", [])
+                    if "aliases" not in raw_entry
+                    else (raw_entry["aliases"] if raw_entry["aliases"] is not None else [])
+                ),
+                "payload": merged_payload,
+                "asset_ref": (
+                    cur.get("asset_ref", "")
+                    if "asset_ref" not in raw_entry
+                    else (raw_entry["asset_ref"] if raw_entry["asset_ref"] is not None else "")
+                ),
+                "card_id": (
+                    cur.get("card_id", "")
+                    if "card_id" not in raw_entry
+                    else (raw_entry["card_id"] if raw_entry["card_id"] is not None else "")
+                ),
+            }
+            validated, issues = _validate_agent_item(qtype, candidate, idx)
+            if validated is None:
+                return {
+                    "ok": False,
+                    "error": "VALIDATION_ERROR",
+                    "message": issues[0]["message"] if issues else "Invalid item update",
+                    "issues": issues,
+                }
+            final_asset_ref = validated.asset_ref
+            if final_asset_ref:
+                scope, rel = validate_relative_asset_ref(final_asset_ref)
+                final_asset_ref = format_asset_ref(scope, rel)
+            updates_plan.append((clean_id, validated, final_asset_ref))
+        else:
+            sec_title = ""
+            if "section_name" in raw_entry and raw_entry["section_name"] is not None:
+                sec_title = str(raw_entry["section_name"])
+            elif "section_title" in raw_entry and raw_entry["section_title"] is not None:
+                sec_title = str(raw_entry["section_title"])
+
+            if raw_entry.get("item_order") is not None:
+                resolved_order = raw_entry["item_order"]
+            else:
+                resolved_order = next_item_order
+                next_item_order += 1
+
+            raw_payload = raw_entry.get("payload")
+            if raw_payload is not None and not isinstance(raw_payload, dict):
+                return {
+                    "ok": False,
+                    "error": "VALIDATION_ERROR",
+                    "message": f"items_upsert[{idx}].payload must be a JSON object",
+                }
+            candidate = {
+                "id": None,
+                "section_title": sec_title,
+                "section_order": 0 if raw_entry.get("section_order") is None else raw_entry["section_order"],
+                "item_order": resolved_order,
+                "prompt": raw_entry.get("prompt", ""),
+                "answer_canonical": raw_entry.get("answer_canonical", ""),
+                "aliases": [] if raw_entry.get("aliases") is None else raw_entry["aliases"],
+                "payload": dict(raw_payload) if isinstance(raw_payload, dict) else {},
+                "asset_ref": "" if raw_entry.get("asset_ref") is None else raw_entry["asset_ref"],
+                "card_id": "" if raw_entry.get("card_id") is None else raw_entry["card_id"],
+            }
+            validated, issues = _validate_agent_item(qtype, candidate, idx)
+            if validated is None:
+                return {
+                    "ok": False,
+                    "error": "VALIDATION_ERROR",
+                    "message": issues[0]["message"] if issues else "Invalid new item",
+                    "issues": issues,
+                }
+            final_asset_ref = validated.asset_ref
+            if final_asset_ref:
+                scope, rel = validate_relative_asset_ref(final_asset_ref)
+                final_asset_ref = format_asset_ref(scope, rel)
+            inserts_plan.append((validated, final_asset_ref))
+
+    delete_ids: list[str] = []
+    seen_delete_ids: set[str] = set()
+    if isinstance(raw_delete_ids, list):
+        for raw_del in raw_delete_ids:
+            if not isinstance(raw_del, str) or not raw_del.strip():
+                return {
+                    "ok": False,
+                    "error": "VALIDATION_ERROR",
+                    "message": "items_delete_ids entries must be non-empty strings",
+                }
+            did = raw_del.strip()
+            if did not in existing_by_id:
+                return {
+                    "ok": False,
+                    "error": "ITEM_NOT_FOUND",
+                    "message": f"Item to delete {did!r} not found in current deck {clean_deck_id!r}",
+                }
+            if did in seen_update_ids:
+                return {
+                    "ok": False,
+                    "error": "VALIDATION_ERROR",
+                    "message": f"Item {did!r} cannot be both updated and deleted in the same call",
+                }
+            if did not in seen_delete_ids:
+                seen_delete_ids.add(did)
+                delete_ids.append(did)
+
+    if not deck_patch and not updates_plan and not inserts_plan and not delete_ids:
+        return {
+            "ok": False,
+            "error": "EMPTY_EDIT",
+            "message": "No changes specified in deck_patch, items_upsert, or items_delete_ids",
+        }
+
+    details = {
+        "deck_id": clean_deck_id,
+        "deck_title": deck.get("title") or "",
+        "deck_patch_fields": sorted(deck_patch.keys()),
+        "affected_items_count": len(updates_plan) + len(inserts_plan) + len(delete_ids),
+        "updated_count": len(updates_plan),
+        "inserted_count": len(inserts_plan),
+        "deleted_count": len(delete_ids),
+    }
+
+    approved, approval_err = _request_approval_sync(
+        session_id=session_id,
+        module_type="quiz",
+        workspace_id=clean_deck_id,
+        tool_name="quiz_edit_deck",
+        title="确认编辑当前 Quiz",
+        summary=clean_summary,
+        details=details,
+    )
+    if approval_err == "NO_ACTIVE_SESSION":
+        return {
+            "ok": False,
+            "rejected": True,
+            "error": "NO_ACTIVE_SESSION",
+            "message": "无法发起用户审批：当前未绑定活跃 Agent 会话",
+        }
+    if not approved:
+        return {
+            "ok": False,
+            "rejected": True,
+            "message": "用户拒绝了本次 Quiz 编辑操作",
+        }
+
+    # Approved: ALWAYS create a pre_agent_edit safety backup first.
+    backup_info = create_deck_backup(db, clean_deck_id, reason="pre_agent_edit")
+    now = utc_now()
+    updated_item_ids: list[str] = []
+    inserted_item_ids: list[str] = []
+
+    with db.connect() as conn:
+        if deck_patch:
+            conn.execute(
+                """
+                UPDATE quiz_decks
+                SET title = ?,
+                    description = ?,
+                    tags_json = ?,
+                    meta_json = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    new_title,
+                    new_desc,
+                    json.dumps(new_tags, ensure_ascii=False),
+                    json.dumps(new_meta, ensure_ascii=False),
+                    now,
+                    clean_deck_id,
+                ),
+            )
+        else:
+            conn.execute(
+                "UPDATE quiz_decks SET updated_at = ? WHERE id = ?",
+                (now, clean_deck_id),
+            )
+
+        for iid, validated, final_asset_ref in updates_plan:
+            clean_aliases = [str(a).strip() for a in validated.aliases if str(a).strip()]
+            conn.execute(
+                """
+                UPDATE quiz_items
+                SET section_title = ?,
+                    section_order = ?,
+                    item_order = ?,
+                    prompt = ?,
+                    answer_canonical = ?,
+                    aliases_json = ?,
+                    payload_json = ?,
+                    asset_ref = ?,
+                    card_id = ?,
+                    updated_at = ?
+                WHERE id = ? AND deck_id = ?
+                """,
+                (
+                    validated.section_title,
+                    int(validated.section_order),
+                    int(validated.item_order),
+                    validated.prompt,
+                    validated.answer_canonical,
+                    json.dumps(clean_aliases, ensure_ascii=False),
+                    json.dumps(validated.payload, ensure_ascii=False),
+                    final_asset_ref,
+                    validated.card_id,
+                    now,
+                    iid,
+                    clean_deck_id,
+                ),
+            )
+            updated_item_ids.append(iid)
+
+        for validated, final_asset_ref in inserts_plan:
+            new_id = f"item-{uuid.uuid4().hex[:10]}"
+            clean_aliases = [str(a).strip() for a in validated.aliases if str(a).strip()]
+            conn.execute(
+                """
+                INSERT INTO quiz_items (
+                    id, deck_id, section_title, section_order, item_order,
+                    prompt, answer_canonical, aliases_json, payload_json,
+                    asset_ref, card_id, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_id,
+                    clean_deck_id,
+                    validated.section_title,
+                    int(validated.section_order),
+                    int(validated.item_order),
+                    validated.prompt,
+                    validated.answer_canonical,
+                    json.dumps(clean_aliases, ensure_ascii=False),
+                    json.dumps(validated.payload, ensure_ascii=False),
+                    final_asset_ref,
+                    validated.card_id,
+                    now,
+                    now,
+                ),
+            )
+            inserted_item_ids.append(new_id)
+
+        if delete_ids:
+            ph = ", ".join("?" for _ in delete_ids)
+            conn.execute(
+                f"DELETE FROM review_cards WHERE item_id IN ({ph})",
+                tuple(delete_ids),
+            )
+            conn.execute(
+                f"DELETE FROM quiz_items WHERE deck_id = ? AND id IN ({ph})",
+                (clean_deck_id, *delete_ids),
+            )
+
+    updated_deck = get_deck(db, clean_deck_id)
+    deck_dir = resolve_deck_dir(db, clean_deck_id, create=True)
+    if updated_deck is not None and deck_dir is not None:
+        write_deck_manifest(deck_dir, updated_deck)
+
+    return {
+        "ok": True,
+        "workspace_mutated": True,
+        "deck_id": clean_deck_id,
+        "backup": backup_info,
+        "updated_count": len(updated_item_ids),
+        "inserted_count": len(inserted_item_ids),
+        "deleted_count": len(delete_ids),
+        "updated_item_ids": updated_item_ids,
+        "inserted_item_ids": inserted_item_ids,
+        "deleted_item_ids": delete_ids,
+    }
+
+
+def _tool_quiz_restore_backup(
+    db: HeronDB,
+    deck_id: str,
+    args: dict[str, Any],
+    *,
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    from .deck_backup import (
+        BACKUPS_DIRNAME,
+        _validate_backup_filename,
+        restore_deck_backup,
+    )
+    from .repository import get_deck
+    from .storage import resolve_deck_dir
+
+    clean_deck_id = str(deck_id or "").strip()
+    deck = get_deck(db, clean_deck_id) if clean_deck_id else None
+    if deck is None:
+        return {
+            "ok": False,
+            "error": "DECK_NOT_FOUND",
+            "message": f"Current quiz deck not found: {clean_deck_id!r}",
+        }
+
+    raw_filename = args.get("backup_filename")
+    if not isinstance(raw_filename, str) or not raw_filename.strip():
+        return {
+            "ok": False,
+            "error": "VALIDATION_ERROR",
+            "message": "Argument 'backup_filename' must be a non-empty string",
+        }
+    try:
+        safe_name = _validate_backup_filename(raw_filename)
+    except QuizValidationError as exc:
+        return {"ok": False, "error": exc.code, "message": str(exc)}
+
+    deck_dir = resolve_deck_dir(db, clean_deck_id, create=False)
+    if deck_dir is None:
+        return {
+            "ok": False,
+            "error": "NOT_FOUND",
+            "message": f"Backup not found: {safe_name}",
+        }
+    backups_dir = (deck_dir / BACKUPS_DIRNAME).resolve()
+    target = (backups_dir / safe_name).resolve()
+    if (
+        not backups_dir.is_dir()
+        or target.parent != backups_dir
+        or not target.is_relative_to(backups_dir)
+        or not target.is_file()
+    ):
+        return {
+            "ok": False,
+            "error": "NOT_FOUND",
+            "message": f"Backup not found: {safe_name}",
+        }
+
+    raw_summary = args.get("summary")
+    clean_summary = (
+        raw_summary.strip()
+        if isinstance(raw_summary, str) and raw_summary.strip()
+        else "从备份快照恢复当前 Quiz"
+    )
+    details = {
+        "deck_id": clean_deck_id,
+        "deck_title": deck.get("title") or "",
+        "backup_filename": safe_name,
+    }
+
+    approved, approval_err = _request_approval_sync(
+        session_id=session_id,
+        module_type="quiz",
+        workspace_id=clean_deck_id,
+        tool_name="quiz_restore_backup",
+        title="确认从备份恢复当前 Quiz",
+        summary=clean_summary,
+        details=details,
+    )
+    if approval_err == "NO_ACTIVE_SESSION":
+        return {
+            "ok": False,
+            "rejected": True,
+            "error": "NO_ACTIVE_SESSION",
+            "message": "无法发起用户审批：当前未绑定活跃 Agent 会话",
+        }
+    if not approved:
+        return {
+            "ok": False,
+            "rejected": True,
+            "message": "用户拒绝了本次 Quiz 备份恢复操作",
+        }
+
+    try:
+        resumed = restore_deck_backup(db, clean_deck_id, safe_name)
+    except QuizError as exc:
+        return {"ok": False, "error": exc.code, "message": str(exc)}
+
+    return {
+        "ok": True,
+        "workspace_mutated": True,
+        **resumed,
+    }
+
+
+def execute_quiz_agent_dock_tool(
+    db: HeronDB,
+    tool_name: str,
+    arguments: dict[str, Any] | None,
+    *,
+    deck_id: str,
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    """Execute one of the 4 workspace-bound AgentDock-only Memory Quiz tools."""
+    clean_name = str(tool_name or "").strip()
+    if clean_name not in _AGENT_DOCK_TOOL_SET:
+        raise ValueError(
+            f"Tool {clean_name!r} is not a workspace-bound AgentDock quiz tool; "
+            f"expected one of {list(AGENT_DOCK_QUIZ_TOOLS)}"
+        )
+
+    args = {} if arguments is None else arguments
+    if not isinstance(args, dict):
+        return {
+            "ok": False,
+            "error": "INVALID_ARGUMENT",
+            "message": "Tool arguments must be a JSON object",
+        }
+
+    if clean_name == "quiz_get_current_deck":
+        return _tool_quiz_get_current_deck(db, deck_id, args)
+    if clean_name == "quiz_backup_deck":
+        return _tool_quiz_backup_deck(db, deck_id, args)
+    if clean_name == "quiz_edit_deck":
+        return _tool_quiz_edit_deck(db, deck_id, args, session_id=session_id)
+    return _tool_quiz_restore_backup(db, deck_id, args, session_id=session_id)

@@ -42,6 +42,10 @@ class StorageSettingsPayload(BaseModel):
     obsidian_vault_path: str = ""
 
 
+class AgentSettingsPayload(BaseModel):
+    agent_max_steps: int = Field(default=12, ge=0, le=1000)
+
+
 class StorageMigratePayload(BaseModel):
     target_path: str = Field(..., min_length=1)
 
@@ -94,6 +98,29 @@ def update_storage_settings(payload: StorageSettingsPayload) -> dict[str, Any]:
     db.set_global_setting("obsidian_vault_path", vault_str)
 
     return get_storage_settings()
+
+
+def _read_agent_max_steps() -> int:
+    raw = str(get_db().get_global_settings().get("agent_max_steps", "")).strip()
+    if raw != "":
+        try:
+            val = int(raw)
+            if val >= 0:
+                return val
+        except ValueError:
+            pass
+    return 12
+
+
+@router.get("/agent")
+def get_agent_settings() -> dict[str, int]:
+    return {"agent_max_steps": _read_agent_max_steps()}
+
+
+@router.put("/agent")
+def update_agent_settings(payload: AgentSettingsPayload) -> dict[str, int]:
+    get_db().set_global_setting("agent_max_steps", str(payload.agent_max_steps))
+    return {"agent_max_steps": _read_agent_max_steps()}
 
 
 @router.post("/storage/migrate-data-root")

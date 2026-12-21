@@ -47,5 +47,5 @@
 
 ## 6. 受控领域 MCP 双通道契约
 
-- **白名单工具（仅 3 个）**：`quiz_validate_payload`、`quiz_upsert_deck`、`quiz_card_upsert`（直接薄封装 `ingestion.py` 与 `cards.py`，零代码执行与路径穿越）。
-- **双通道**：侧边栏 `AgentDock`（`agent_tools.py` 在 `module_type == "quiz"` 注入）+ 外部 MCP 客户端（`scripts/heron_quiz_mcp_stdio.py` JSON-RPC 2.0 stdio 自动读 `data_root_pointer.json` 直连 SQLite WAL；另挂 FastAPI `/api/mcp/quiz` HTTP 端点供开发调试）。
+- **外部白名单工具（仅 3 个）**：`quiz_validate_payload`、`quiz_upsert_deck`、`quiz_card_upsert`（直接薄封装 `ingestion.py` 与 `cards.py`，零代码执行与路径穿越），面向 `scripts/heron_quiz_mcp_stdio.py`（JSON-RPC 2.0 stdio）与 `/api/mcp/quiz` HTTP 端点。
+- **侧边栏 `AgentDock` 绑定当前 Deck 受控工具（额外 4 个）**：`quiz_get_current_deck`（只读）、`quiz_backup_deck`（在 `<deck>/backups/` 落盘时间戳 JSON 快照）、`quiz_edit_deck` 与 `quiz_restore_backup`（均经 `agent_harness.request_tool_approval` 强制审批，确认后先自动备份留底再单事务应用变更并触发 `workspace_mutated` 前端实时刷新）。

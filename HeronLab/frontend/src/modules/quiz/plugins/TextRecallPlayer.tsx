@@ -6,6 +6,7 @@ import { QuizAssetViewer } from "../components/QuizAssetViewer";
 interface TextRecallPlayerProps {
   deckId?: string;
   item: QuizItemRecord;
+  dimensionLabel?: string;
   result: QuizAnswerCheckResult | null;
   submitting: boolean;
   onSubmitAnswer: (userInput: string) => void;
@@ -16,6 +17,7 @@ interface TextRecallPlayerProps {
 export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
   deckId,
   item,
+  dimensionLabel,
   result,
   submitting,
   onSubmitAnswer,
@@ -49,9 +51,21 @@ export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
 
   return (
     <div className="quiz-question-card">
-      {item.section_title && (
-        <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-          {item.section_title}
+      {(item.section_title || dimensionLabel) && (
+        <div
+          className="row"
+          style={{ gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}
+        >
+          {item.section_title && (
+            <span className="muted" style={{ fontSize: 12 }}>
+              {item.section_title}
+            </span>
+          )}
+          {dimensionLabel && (
+            <span className="badge">
+              {t("quiz.player.dimensionLabel")}: {dimensionLabel}
+            </span>
+          )}
         </div>
       )}
 

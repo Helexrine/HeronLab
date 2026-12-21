@@ -20,7 +20,7 @@
 | `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 26 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
 | `mapping_store.py` | 跨模块共享映射仓储（`ADR-007`）：统一收口 `knowledge_mappings` 的 `upsert_mappings`、`get_mapping`、`list_by_target`、`list_by_source`、`update_status`、`mark_chapter_mappings_stale`、`delete_by_target`、`delete_by_source`、`migrate_target` 与 `summarize_source_references`。 |
 | `module_registry.py` | `ModuleManifest` 与 `ModuleRestoreHandler` 内置模块注册表（`textbook`、`syllabus`、`quiz`、`sessions`、`modules`），统一声明 `role`、`api_prefix`、能力标志、工作区列表、只读/读写目录解析器、归档根目录与可插拔冲突/恢复处理器（详见 `decisions/ADR-005`、`ADR-008`）。 |
-| `agent_harness.py` & `agent_tools.py` | 工作区级多轮流式 SSE Agent（`MAX_AGENT_STEPS=12`）：将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加 `PRESET_GOALS`（工作区级优先），含命令审批 Future 机制（`APPROVAL_TIMEOUT_SECONDS=180`），且出站历史消息剥离 CoT/Reasoning；每步模型 usage 经 SSE `usage` 事件推送并随助手消息持久化。 |
+| `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加 `PRESET_GOALS`（工作区级优先），含通用工具审批 Future 机制（`request_tool_approval`，覆盖 `run_command` 与 Quiz 写工具）、`workspace_mutated` 实时刷新透传与出站历史剥离 CoT；每步 usage 经 SSE `usage` 事件推送并持久化。 |
 | `llm_client.py` | 统一 OpenAI-compatible 异步/同步调用与并发控制。 |
 | `ocr_providers.py` & `mineru_manager.py` | 多 OCR 引擎适配（含 MinerU 4.1.7 `middle_json` 解析与本地服务进程生命周期管理，在 `lifespan` 关闭时 `stop_all()`）。 |
 | `jobs.py` | 内存异步任务队列与实时 Reasoning Trace 缓冲。 |

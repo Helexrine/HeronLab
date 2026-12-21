@@ -15,6 +15,7 @@ from .plugins import (
     get_question_type_plugin,
     list_question_type_plugins,
 )
+from .plugins.text_recall import TextRecallPlugin
 from .repository import get_deck
 from .scheduler import (
     FsrsCardState,
@@ -23,7 +24,12 @@ from .scheduler import (
     parse_utc_iso,
     preview_fsrs5_ratings,
 )
-from .schema import QuizError, QuizNotFoundError, QuizValidationError
+from .schema import (
+    QuizError,
+    QuizNotFoundError,
+    QuizValidationError,
+    extract_deck_dimensions,
+)
 
 if TYPE_CHECKING:
     from backend.core.db import HeronDB
@@ -179,6 +185,34 @@ def list_deck_items(db: "HeronDB", deck_id: str) -> list[dict[str, Any]]:
     return items
 
 
+def get_deck_dimensions(
+    db: "HeronDB",
+    deck_id: str,
+    *,
+    deck_meta: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Derive available answer dimensions for a deck without touching the filesystem."""
+    meta = deck_meta
+    if meta is None:
+        deck = get_deck(db, deck_id)
+        if deck is None:
+            raise QuizNotFoundError(f"Quiz deck not found: {deck_id}")
+        meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+
+    with db.connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT payload_json FROM quiz_items
+            WHERE deck_id = ?
+            ORDER BY section_order ASC, item_order ASC, created_at ASC
+            """,
+            (deck_id,),
+        ).fetchall()
+
+    pseudo_items = [{"payload": _loads_dict(r["payload_json"])} for r in rows]
+    return extract_deck_dimensions(meta, pseudo_items)
+
+
 # ---------------------------------------------------------------------------
 # Normal Quiz runtime (answer checking & attempts)
 # ---------------------------------------------------------------------------
@@ -189,6 +223,8 @@ def check_item_answer(
     deck_id: str,
     item_id: str,
     user_input: str,
+    *,
+    dimension_key: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate a user's answer for a single quiz item using its QuestionTypePlugin."""
     deck = get_deck(db, deck_id)
@@ -212,17 +248,42 @@ def check_item_answer(
     except KeyError as exc:
         raise QuizValidationError(str(exc)) from exc
 
-    check = plugin.check_answer(
-        user_input,
-        answer_canonical=item["answer_canonical"],
-        aliases=item["aliases"],
-        payload=item["payload"],
-    )
+    clean_dim_key = str(dimension_key or "").strip() or None
+    if isinstance(plugin, TextRecallPlugin):
+        check = plugin.check_answer(
+            user_input,
+            answer_canonical=item["answer_canonical"],
+            aliases=item["aliases"],
+            payload=item["payload"],
+            dimension_key=clean_dim_key,
+        )
+    else:
+        check = plugin.check_answer(
+            user_input,
+            answer_canonical=item["answer_canonical"],
+            aliases=item["aliases"],
+            payload=item["payload"],
+        )
+
+    effective_aliases = item["aliases"]
+    if clean_dim_key:
+        dims = item["payload"].get("answer_dimensions")
+        if isinstance(dims, dict) and isinstance(dims.get(clean_dim_key), dict):
+            dim_spec = dims[clean_dim_key]
+            if str(dim_spec.get("answer") or "").strip():
+                raw_dim_aliases = dim_spec.get("aliases")
+                effective_aliases = (
+                    [str(a) for a in raw_dim_aliases]
+                    if isinstance(raw_dim_aliases, list)
+                    else []
+                )
+
     return {
         **check.model_dump(),
         "item_id": item["id"],
         "deck_id": deck_id,
-        "aliases": item["aliases"],
+        "dimension_key": clean_dim_key,
+        "aliases": effective_aliases,
         "card_id": item["card_id"],
         "has_card": item["has_card"],
         "explanation": str(item["payload"].get("explanation") or ""),
@@ -648,6 +709,7 @@ def _raise_http(exc: QuizError) -> None:
 class CheckAnswerRequest(BaseModel):
     item_id: str
     user_input: str
+    dimension_key: str | None = None
 
 
 class CreateAttemptRequest(BaseModel):
@@ -678,8 +740,13 @@ def api_list_plugins() -> dict[str, Any]:
 @runtime_router.get("/decks/{deck_id}/items")
 def api_list_deck_items(deck_id: str) -> dict[str, Any]:
     try:
-        items = list_deck_items(get_db(), deck_id)
-        return {"deck_id": deck_id, "items": items}
+        db = get_db()
+        deck = get_deck(db, deck_id)
+        if deck is None:
+            raise QuizNotFoundError(f"Quiz deck not found: {deck_id}")
+        items = list_deck_items(db, deck_id)
+        dimensions = extract_deck_dimensions(deck.get("meta"), items)
+        return {"deck_id": deck_id, "items": items, "dimensions": dimensions}
     except QuizError as exc:
         _raise_http(exc)
 
@@ -687,7 +754,13 @@ def api_list_deck_items(deck_id: str) -> dict[str, Any]:
 @runtime_router.post("/decks/{deck_id}/check-answer")
 def api_check_answer(deck_id: str, body: CheckAnswerRequest) -> dict[str, Any]:
     try:
-        return check_item_answer(get_db(), deck_id, body.item_id, body.user_input)
+        return check_item_answer(
+            get_db(),
+            deck_id,
+            body.item_id,
+            body.user_input,
+            dimension_key=body.dimension_key,
+        )
     except QuizError as exc:
         _raise_http(exc)
 

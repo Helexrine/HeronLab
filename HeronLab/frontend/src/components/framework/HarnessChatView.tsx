@@ -4,6 +4,7 @@ import { marked } from "marked";
 import {
   api,
   type AgentCommandPolicy,
+  type AgentStreamEvent,
   type ChatMessage,
   type ChatSession,
   type ChatToolCall,
@@ -11,6 +12,14 @@ import {
   type ReasoningTrace,
 } from "../../api";
 import { useI18n } from "../../i18n";
+
+interface ApprovalMeta {
+  approvalId: string;
+  toolName: string;
+  title?: string;
+  summary?: string;
+  details?: Record<string, unknown>;
+}
 
 interface HarnessChatViewProps {
   moduleType: string;
@@ -24,6 +33,7 @@ interface HarnessChatViewProps {
   onChangeCommandPolicy: (p: AgentCommandPolicy) => void;
   onSessionCreated?: (s: ChatSession) => void;
   onSessionUpdated?: () => void;
+  onWorkspaceMutated?: (moduleType: string, workspaceId: string) => void;
 }
 
 function renderMarkdownWithKatex(raw: string): string {
@@ -106,16 +116,7 @@ function normalizeTokenCount(value: unknown): number | null {
   return Math.round(value);
 }
 
-function summarizeTurnUsage(messages: ChatMessage[]): UsageTotals | null {
-  let lastUserIndex = -1;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].role === "user") {
-      lastUserIndex = i;
-      break;
-    }
-  }
-  if (lastUserIndex === -1) return null;
-
+function aggregateMessagesUsage(messages: ChatMessage[]): UsageTotals | null {
   const totals: UsageTotals = {
     prompt_tokens: null,
     completion_tokens: null,
@@ -125,8 +126,7 @@ function summarizeTurnUsage(messages: ChatMessage[]): UsageTotals | null {
   };
   let sawUsage = false;
 
-  for (let i = lastUserIndex + 1; i < messages.length; i += 1) {
-    const message = messages[i];
+  for (const message of messages) {
     if (message.role !== "assistant" || !message.usage) continue;
     sawUsage = true;
 
@@ -164,6 +164,37 @@ function summarizeTurnUsage(messages: ChatMessage[]): UsageTotals | null {
     totals.total_tokens = totals.prompt_tokens + totals.completion_tokens;
   }
   return Object.values(totals).some((value) => value !== null) ? totals : null;
+}
+
+function buildTurnUsageByMessageId(messages: ChatMessage[]): Map<string, UsageTotals> {
+  const map = new Map<string, UsageTotals>();
+  let turnAssistants: ChatMessage[] = [];
+
+  const flushTurn = () => {
+    if (turnAssistants.length === 0) return;
+    const lastAsst = turnAssistants[turnAssistants.length - 1];
+    if (lastAsst.status === "streaming") return;
+    const totals = aggregateMessagesUsage(turnAssistants);
+    if (totals) {
+      map.set(lastAsst.id, totals);
+    }
+  };
+
+  for (const msg of messages) {
+    if (msg.role === "user") {
+      flushTurn();
+      turnAssistants = [];
+    } else if (msg.role === "assistant") {
+      turnAssistants.push(msg);
+    }
+  }
+  flushTurn();
+  return map;
+}
+
+function isStepLimitMessage(content: string | undefined): boolean {
+  if (!content) return false;
+  return content.includes("已达到单轮最大执行步数上限");
 }
 
 function computeCacheHitRate(totals: UsageTotals | null): number | null {
@@ -233,13 +264,22 @@ const ToolCallStrip: React.FC<{
   toolCall: ChatToolCall;
   pairedResult?: ChatMessage;
   approvalId?: string;
+  approvalMeta?: ApprovalMeta;
   onApprove?: (approvalId: string, approved: boolean) => void;
-}> = ({ toolCall, pairedResult, approvalId, onApprove }) => {
+}> = ({ toolCall, pairedResult, approvalId, approvalMeta, onApprove }) => {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState<boolean>(false);
   const status = toolCall.status || (pairedResult ? "done" : "pending");
   const output = toolCall.output ?? pairedResult?.content ?? "";
   const isAwaiting = status === "awaiting_approval";
+  const isCommand = (approvalMeta?.toolName || toolCall.name) === "run_command";
+  const approvalTitle =
+    approvalMeta?.title || (isCommand ? t("agent.awaitingApproval") : t("agent.awaitingToolApproval"));
+  const approvalSummary = approvalMeta?.summary || "";
+  const hasExtraDetails =
+    !isCommand &&
+    approvalMeta?.details &&
+    Object.keys(approvalMeta.details).length > 0;
 
   return (
     <div className={`chat-tool-block status-${status}`}>
@@ -255,7 +295,17 @@ const ToolCallStrip: React.FC<{
 
       {isAwaiting && approvalId && onApprove && (
         <div className="chat-approval-bar">
-          <span className="chat-approval-hint">{t("agent.awaitingApproval")}</span>
+          <div className="chat-approval-meta">
+            <span className="chat-approval-hint">{approvalTitle}</span>
+            {approvalSummary && (
+              <span className="chat-approval-summary">{approvalSummary}</span>
+            )}
+            {hasExtraDetails && (
+              <pre className="chat-approval-details">
+                {JSON.stringify(approvalMeta?.details, null, 2)}
+              </pre>
+            )}
+          </div>
           <div className="chat-approval-actions">
             <button
               type="button"
@@ -337,6 +387,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   onChangeCommandPolicy,
   onSessionCreated,
   onSessionUpdated,
+  onWorkspaceMutated,
 }) => {
   const { t, lang } = useI18n();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -344,6 +395,8 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [loadingMessages, setLoadingMessages] = useState<boolean>(false);
   const [approvalMap, setApprovalMap] = useState<Record<string, string>>({});
+  const [approvalMetaMap, setApprovalMetaMap] = useState<Record<string, ApprovalMeta>>({});
+  const [stepLimitSessionId, setStepLimitSessionId] = useState<string>("");
   const [composerHeight, setComposerHeight] = useState<number>(84);
   const [modelMenuOpen, setModelMenuOpen] = useState<boolean>(false);
   const [policyMenuOpen, setPolicyMenuOpen] = useState<boolean>(false);
@@ -351,6 +404,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
   const [hasNewContentBelow, setHasNewContentBelow] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
+  const activeSessionIdRef = useRef<string>(session?.id || "");
   const skipNextLoadSessionIdRef = useRef<string>("");
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const isStickyBottomRef = useRef<boolean>(true);
@@ -358,6 +412,11 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   const policyMenuRef = useRef<HTMLDivElement | null>(null);
   const tokenMenuRef = useRef<HTMLDivElement | null>(null);
   const composerDragRef = useRef<{ startY: number; startH: number } | null>(null);
+  const onWorkspaceMutatedRef = useRef(onWorkspaceMutated);
+  const onSessionUpdatedRef = useRef(onSessionUpdated);
+  onWorkspaceMutatedRef.current = onWorkspaceMutated;
+  onSessionUpdatedRef.current = onSessionUpdated;
+  activeSessionIdRef.current = session?.id || "";
 
   useEffect(() => {
     const onMouseDown = (e: MouseEvent) => {
@@ -394,31 +453,325 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     };
   }, []);
 
+  const applyStreamEvent = (
+    targetSessionId: string,
+    ev: AgentStreamEvent,
+    assistantPlaceholderId?: string
+  ) => {
+    // Strictly isolate events per session so switching sessions never leaks deltas.
+    if (activeSessionIdRef.current !== targetSessionId) return;
+
+    if (ev.type === "workspace_mutated") {
+      onWorkspaceMutatedRef.current?.(
+        ev.module_type || moduleType,
+        ev.workspace_id || workspaceId
+      );
+      return;
+    }
+
+    if (ev.type === "message_start" && ev.message_id) {
+      const startedMessageId = ev.message_id;
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === startedMessageId)) return prev;
+        let replacedPlaceholder = false;
+        const renamed = prev.map((m) => {
+          if (
+            assistantPlaceholderId &&
+            !replacedPlaceholder &&
+            m.id === assistantPlaceholderId
+          ) {
+            replacedPlaceholder = true;
+            return { ...m, id: startedMessageId };
+          }
+          return m;
+        });
+        if (replacedPlaceholder) return renamed;
+        const nextMessage: ChatMessage = {
+          id: startedMessageId,
+          session_id: targetSessionId,
+          role: "assistant",
+          content: "",
+          reasoning: "",
+          tool_calls: [],
+          status: "streaming",
+          created_at: new Date().toISOString(),
+        };
+        return [
+          ...renamed.map((m) =>
+            m.role === "assistant" && m.status === "streaming" ? { ...m, status: "done" } : m
+          ),
+          nextMessage,
+        ];
+      });
+      return;
+    }
+    if (ev.type === "reasoning_delta" && ev.delta) {
+      const delta = ev.delta;
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.role !== "assistant") return m;
+          if (ev.message_id ? m.id === ev.message_id : m.status === "streaming") {
+            return { ...m, reasoning: `${m.reasoning}${delta}` };
+          }
+          return m;
+        })
+      );
+      return;
+    }
+    if (ev.type === "content_delta" && ev.delta) {
+      const delta = ev.delta;
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.role !== "assistant") return m;
+          if (ev.message_id ? m.id === ev.message_id : m.status === "streaming") {
+            return { ...m, content: `${m.content}${delta}` };
+          }
+          return m;
+        })
+      );
+      return;
+    }
+    if (ev.type === "usage" && ev.usage) {
+      const eventUsage = ev.usage;
+      setMessages((prev) => {
+        if (ev.message_id) {
+          return prev.map((m) => (m.id === ev.message_id ? { ...m, usage: eventUsage } : m));
+        }
+        for (let i = prev.length - 1; i >= 0; i -= 1) {
+          if (prev[i].role === "assistant") {
+            const next = [...prev];
+            next[i] = { ...next[i], usage: eventUsage };
+            return next;
+          }
+        }
+        return prev;
+      });
+      return;
+    }
+    if (ev.type === "tool_call" && ev.tool_call) {
+      const tc = ev.tool_call;
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.role !== "assistant") return m;
+          const matches = ev.message_id ? m.id === ev.message_id : m.status === "streaming";
+          if (!matches) return m;
+          const exists = m.tool_calls.some((item) => item.id === tc.id);
+          return {
+            ...m,
+            tool_calls: exists
+              ? m.tool_calls.map((item) => (item.id === tc.id ? { ...item, ...tc } : item))
+              : [...m.tool_calls, tc],
+          };
+        })
+      );
+      return;
+    }
+    if (ev.type === "tool_result" && ev.tool_call) {
+      const tc = ev.tool_call;
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.role !== "assistant") return m;
+          return {
+            ...m,
+            tool_calls: m.tool_calls.map((item) =>
+              item.id === tc.id ? { ...item, ...tc } : item
+            ),
+          };
+        })
+      );
+      return;
+    }
+    if (ev.type === "command_approval_required" || ev.type === "tool_approval_required") {
+      const approvalId = ev.approval_id || ev.tool_call?.id || "";
+      const callId = ev.tool_call?.id || approvalId;
+      const toolName =
+        ev.tool_name ||
+        ev.tool_call?.name ||
+        (ev.type === "command_approval_required" ? "run_command" : "tool");
+      if (approvalId && callId) {
+        setApprovalMap((prev) => ({ ...prev, [callId]: approvalId }));
+        setApprovalMetaMap((prev) => ({
+          ...prev,
+          [callId]: {
+            approvalId,
+            toolName,
+            title: ev.title,
+            summary: ev.summary || ev.command,
+            details: ev.details,
+          },
+        }));
+      }
+      setMessages((prev) => {
+        const targetIdx = (() => {
+          if (ev.message_id) {
+            const idx = prev.findIndex((m) => m.id === ev.message_id);
+            if (idx !== -1) return idx;
+          }
+          for (let i = prev.length - 1; i >= 0; i -= 1) {
+            if (prev[i].role === "assistant") return i;
+          }
+          return -1;
+        })();
+        if (targetIdx === -1) return prev;
+        const nextTc: ChatToolCall = ev.tool_call || {
+          id: callId,
+          name: toolName,
+          arguments:
+            ev.details ||
+            (ev.command ? { command: ev.command, cwd: ev.cwd || "" } : {}),
+          status: "awaiting_approval",
+        };
+        const targetMsg = prev[targetIdx];
+        const exists = targetMsg.tool_calls.some((item) => item.id === callId);
+        const updatedMsg: ChatMessage = {
+          ...targetMsg,
+          tool_calls: exists
+            ? targetMsg.tool_calls.map((item) =>
+                item.id === callId ? { ...item, ...nextTc, status: "awaiting_approval" } : item
+              )
+            : [...targetMsg.tool_calls, { ...nextTc, status: "awaiting_approval" }],
+        };
+        const next = [...prev];
+        next[targetIdx] = updatedMsg;
+        return next;
+      });
+      return;
+    }
+    if (ev.type === "done") {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.status === "streaming" && m.role === "assistant" ? { ...m, status: "done" } : m
+        )
+      );
+      if (ev.step_limit_reached) {
+        setStepLimitSessionId(targetSessionId);
+      } else {
+        setStepLimitSessionId((prev) => (prev === targetSessionId ? "" : prev));
+      }
+      onSessionUpdatedRef.current?.();
+      return;
+    }
+    if (ev.type === "error") {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.status === "streaming" && m.role === "assistant"
+            ? { ...m, status: "error", error: ev.error || "Unknown error" }
+            : m
+        )
+      );
+    }
+  };
+
   useEffect(() => {
+    // Switching session or unmounting only aborts local fetch reader; NEVER calls /cancel.
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsStreaming(false);
+
     if (liveTrace || !session?.id) {
       if (!session?.id) setMessages([]);
       return;
     }
-    if (skipNextLoadSessionIdRef.current === session.id) {
+    const targetSessionId = session.id;
+    activeSessionIdRef.current = targetSessionId;
+    if (skipNextLoadSessionIdRef.current === targetSessionId) {
       skipNextLoadSessionIdRef.current = "";
       return;
     }
+
     let cancelled = false;
     setLoadingMessages(true);
-    api
-      .listAgentMessages(session.id)
-      .then((list) => {
-        if (!cancelled) setMessages(list);
+    setApprovalMap({});
+    setApprovalMetaMap({});
+
+    Promise.all([
+      api.listAgentMessages(targetSessionId),
+      api.listActiveAgentRuns().catch(() => []),
+    ])
+      .then(async ([list, activeRuns]) => {
+        if (cancelled || activeSessionIdRef.current !== targetSessionId) return;
+        const activeRun = activeRuns.find(
+          (r) =>
+            r.session_id === targetSessionId &&
+            (r.status === "running" || r.status === "waiting_approval")
+        );
+        if (!activeRun) {
+          setMessages(list);
+          setLoadingMessages(false);
+          return;
+        }
+
+        // Seed history up through the last user message and replay the active run from seq=0
+        // so live deltas and approval cards resume cleanly without duplication.
+        let lastUserIdx = -1;
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          if (list[i].role === "user") {
+            lastUserIdx = i;
+            break;
+          }
+        }
+        const baseHistory = lastUserIdx >= 0 ? list.slice(0, lastUserIdx + 1) : list;
+        setMessages(baseHistory);
+        if (activeRun.pending_approval?.approval_id) {
+          const pa = activeRun.pending_approval;
+          const callId = pa.tool_call?.id || pa.approval_id;
+          setApprovalMap({ [callId]: pa.approval_id });
+          setApprovalMetaMap({
+            [callId]: {
+              approvalId: pa.approval_id,
+              toolName: pa.tool_name || "tool",
+              title: pa.title,
+              summary: pa.summary || pa.command,
+              details: pa.details,
+            },
+          });
+        }
+        setLoadingMessages(false);
+
+        const controller = new AbortController();
+        abortRef.current = controller;
+        setIsStreaming(true);
+        try {
+          await api.resumeAgentStream(
+            targetSessionId,
+            0,
+            (ev) => applyStreamEvent(targetSessionId, ev),
+            controller.signal
+          );
+          if (!cancelled && activeSessionIdRef.current === targetSessionId) {
+            const refreshed = await api.listAgentMessages(targetSessionId);
+            if (!cancelled && activeSessionIdRef.current === targetSessionId) {
+              setMessages(refreshed);
+              onSessionUpdatedRef.current?.();
+            }
+          }
+        } catch (err: unknown) {
+          if ((err as { name?: string })?.name !== "AbortError" && !cancelled) {
+            const refreshed = await api.listAgentMessages(targetSessionId).catch(() => null);
+            if (refreshed && !cancelled && activeSessionIdRef.current === targetSessionId) {
+              setMessages(refreshed);
+            }
+          }
+        } finally {
+          if (!cancelled && activeSessionIdRef.current === targetSessionId) {
+            setIsStreaming(false);
+            abortRef.current = null;
+          }
+        }
       })
       .catch(() => {
-        if (!cancelled) setMessages([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingMessages(false);
+        if (!cancelled && activeSessionIdRef.current === targetSessionId) {
+          setMessages([]);
+          setLoadingMessages(false);
+        }
       });
+
     return () => {
       cancelled = true;
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.id, liveTrace]);
 
   const isNearBottom = (el: HTMLDivElement) =>
@@ -484,15 +837,34 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     return map;
   }, [messages]);
 
-  const turnUsage = useMemo(() => summarizeTurnUsage(messages), [messages]);
-  const cacheHitRate = useMemo(() => computeCacheHitRate(turnUsage), [turnUsage]);
+  const turnUsageByMsgId = useMemo(() => buildTurnUsageByMessageId(messages), [messages]);
+  const sessionUsage = useMemo(() => aggregateMessagesUsage(messages), [messages]);
+  const cacheHitRate = useMemo(() => computeCacheHitRate(sessionUsage), [sessionUsage]);
+
+  const isStepLimitPaused = useMemo(() => {
+    if (!session?.id || isStreaming || liveTrace) return false;
+    if (stepLimitSessionId === session.id) return true;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.role === "tool") continue;
+      if (m.role === "assistant") return isStepLimitMessage(m.content);
+      return false;
+    }
+    return false;
+  }, [session?.id, isStreaming, liveTrace, stepLimitSessionId, messages]);
 
   const effectiveModelId =
     selectedModelId || session?.model_profile_id || llmProfiles[0]?.id || "";
   const effectiveProfile = llmProfiles.find((p) => p.id === effectiveModelId) || null;
 
   const handleStop = () => {
+    const sid = activeSessionIdRef.current;
     abortRef.current?.abort();
+    if (sid) {
+      void api.cancelAgentRun(sid).catch(() => {
+        // ignore cancel failure if run already completed
+      });
+    }
   };
 
   const handleApproveCommand = async (approvalId: string, approved: boolean) => {
@@ -558,6 +930,10 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
       created_at: nowIso,
     };
 
+    const targetSessionId = activeSession.id;
+    activeSessionIdRef.current = targetSessionId;
+    setStepLimitSessionId((prev) => (prev === targetSessionId ? "" : prev));
+
     isStickyBottomRef.current = true;
     setShowScrollBottom(false);
     setHasNewContentBelow(false);
@@ -570,182 +946,34 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
 
     try {
       await api.streamAgentChat(
-        activeSession.id,
+        targetSessionId,
         {
           message: trimmed,
           model_profile_id: effectiveModelId,
           command_policy: commandPolicy,
           ...(presetGoalId ? { preset_goal_id: presetGoalId } : {}),
         },
-        (ev) => {
-          if (ev.type === "message_start" && ev.message_id) {
-            const startedMessageId = ev.message_id;
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === startedMessageId)) return prev;
-              let replacedPlaceholder = false;
-              const renamed = prev.map((m) => {
-                if (!replacedPlaceholder && m.id === assistantMsgId) {
-                  replacedPlaceholder = true;
-                  return { ...m, id: startedMessageId };
-                }
-                return m;
-              });
-              if (replacedPlaceholder) return renamed;
-              // Tool-calling turns emit one message_start per model step.
-              const nextMessage: ChatMessage = {
-                id: startedMessageId,
-                session_id: activeSession.id,
-                role: "assistant",
-                content: "",
-                reasoning: "",
-                tool_calls: [],
-                status: "streaming",
-                created_at: new Date().toISOString(),
-              };
-              return [
-                ...renamed.map((m) =>
-                  m.role === "assistant" && m.status === "streaming"
-                    ? { ...m, status: "done" }
-                    : m
-                ),
-                nextMessage,
-              ];
-            });
-            return;
-          }
-          if (ev.type === "reasoning_delta" && ev.delta) {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.status === "streaming" && m.role === "assistant"
-                  ? { ...m, reasoning: `${m.reasoning}${ev.delta}` }
-                  : m
-              )
-            );
-            return;
-          }
-          if (ev.type === "content_delta" && ev.delta) {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.status === "streaming" && m.role === "assistant"
-                  ? { ...m, content: `${m.content}${ev.delta}` }
-                  : m
-              )
-            );
-            return;
-          }
-          if (ev.type === "usage" && ev.usage) {
-            const eventUsage = ev.usage;
-            setMessages((prev) => {
-              if (ev.message_id) {
-                return prev.map((m) =>
-                  m.id === ev.message_id ? { ...m, usage: eventUsage } : m
-                );
-              }
-              for (let i = prev.length - 1; i >= 0; i -= 1) {
-                if (prev[i].role === "assistant") {
-                  const next = [...prev];
-                  next[i] = { ...next[i], usage: eventUsage };
-                  return next;
-                }
-              }
-              return prev;
-            });
-            return;
-          }
-          if (ev.type === "tool_call" && ev.tool_call) {
-            const tc = ev.tool_call;
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.status !== "streaming" || m.role !== "assistant") return m;
-                const exists = m.tool_calls.some((item) => item.id === tc.id);
-                return {
-                  ...m,
-                  tool_calls: exists
-                    ? m.tool_calls.map((item) => (item.id === tc.id ? { ...item, ...tc } : item))
-                    : [...m.tool_calls, tc],
-                };
-              })
-            );
-            return;
-          }
-          if (ev.type === "tool_result" && ev.tool_call) {
-            const tc = ev.tool_call;
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.role !== "assistant") return m;
-                return {
-                  ...m,
-                  tool_calls: m.tool_calls.map((item) =>
-                    item.id === tc.id ? { ...item, ...tc } : item
-                  ),
-                };
-              })
-            );
-            return;
-          }
-          if (ev.type === "command_approval_required") {
-            const approvalId = ev.approval_id || ev.tool_call?.id || "";
-            const callId = ev.tool_call?.id || approvalId;
-            if (approvalId && callId) {
-              setApprovalMap((prev) => ({ ...prev, [callId]: approvalId }));
-            }
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.status !== "streaming" || m.role !== "assistant") return m;
-                const exists = m.tool_calls.some((item) => item.id === callId);
-                const nextTc: ChatToolCall = ev.tool_call || {
-                  id: callId,
-                  name: "run_command",
-                  arguments: { command: ev.command || "", cwd: ev.cwd || "" },
-                  status: "awaiting_approval",
-                };
-                return {
-                  ...m,
-                  tool_calls: exists
-                    ? m.tool_calls.map((item) =>
-                        item.id === callId ? { ...item, ...nextTc, status: "awaiting_approval" } : item
-                      )
-                    : [...m.tool_calls, { ...nextTc, status: "awaiting_approval" }],
-                };
-              })
-            );
-            return;
-          }
-          if (ev.type === "done") {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.status === "streaming" && m.role === "assistant" ? { ...m, status: "done" } : m
-              )
-            );
-            onSessionUpdated?.();
-            return;
-          }
-          if (ev.type === "error") {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.status === "streaming" && m.role === "assistant"
-                  ? { ...m, status: "error", error: ev.error || "Unknown error" }
-                  : m
-              )
-            );
-          }
-        },
+        (ev) => applyStreamEvent(targetSessionId, ev, assistantMsgId),
         controller.signal
       );
 
-      if (activeSession?.id) {
-        const refreshed = await api.listAgentMessages(activeSession.id);
-        setMessages(refreshed);
-        onSessionUpdated?.();
+      if (activeSessionIdRef.current === targetSessionId) {
+        const refreshed = await api.listAgentMessages(targetSessionId);
+        if (activeSessionIdRef.current === targetSessionId) {
+          setMessages(refreshed);
+          onSessionUpdated?.();
+        }
       }
     } catch (err: unknown) {
       if ((err as { name?: string })?.name === "AbortError") {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.status === "streaming" && m.role === "assistant" ? { ...m, status: "done" } : m
-          )
-        );
-      } else {
+        if (activeSessionIdRef.current === targetSessionId) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.status === "streaming" && m.role === "assistant" ? { ...m, status: "done" } : m
+            )
+          );
+        }
+      } else if (activeSessionIdRef.current === targetSessionId) {
         const errMsg = err instanceof Error ? err.message : String(err);
         setMessages((prev) =>
           prev.map((m) =>
@@ -756,8 +984,10 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
         );
       }
     } finally {
-      setIsStreaming(false);
-      abortRef.current = null;
+      if (activeSessionIdRef.current === targetSessionId) {
+        setIsStreaming(false);
+        abortRef.current = null;
+      }
     }
   };
 
@@ -828,6 +1058,30 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
             }
 
             const msgStreaming = msg.status === "streaming";
+            const msgTurnUsage = turnUsageByMsgId.get(msg.id) || null;
+            const usageParts: string[] = [];
+            if (msgTurnUsage) {
+              if (msgTurnUsage.prompt_tokens !== null) {
+                usageParts.push(
+                  `${t("agent.turnUsage.input")} ${formatCompactTokens(msgTurnUsage.prompt_tokens)}`
+                );
+              }
+              if (msgTurnUsage.completion_tokens !== null) {
+                usageParts.push(
+                  `${t("agent.turnUsage.output")} ${formatCompactTokens(msgTurnUsage.completion_tokens)}`
+                );
+              }
+              if (msgTurnUsage.cache_hit_tokens !== null) {
+                usageParts.push(
+                  `${t("agent.turnUsage.cacheHit")} ${formatCompactTokens(msgTurnUsage.cache_hit_tokens)}`
+                );
+              }
+              if (msgTurnUsage.total_tokens !== null) {
+                usageParts.push(
+                  `${t("agent.turnUsage.total")} ${formatCompactTokens(msgTurnUsage.total_tokens)}`
+                );
+              }
+            }
             return (
               <div key={msg.id} className="chat-msg chat-msg--assistant">
                 <ReasoningBlock reasoning={msg.reasoning || ""} isStreaming={msgStreaming} />
@@ -839,6 +1093,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
                         toolCall={tc}
                         pairedResult={toolResultByCallId.get(tc.id)}
                         approvalId={approvalMap[tc.id] || tc.id}
+                        approvalMeta={approvalMetaMap[tc.id]}
                         onApprove={handleApproveCommand}
                       />
                     ))}
@@ -848,9 +1103,25 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
                   <MarkdownContent content={msg.content} className="chat-output-text" />
                 )}
                 {msg.error && <div className="chat-error-text">{msg.error}</div>}
+                {usageParts.length > 0 && (
+                  <div className="chat-turn-usage">
+                    {`${t("agent.turnUsage.prefix")} · ${usageParts.join(" · ")}`}
+                  </div>
+                )}
               </div>
             );
           })
+        )}
+        {isStepLimitPaused && (
+          <div className="chat-step-continue-bar">
+            <button
+              type="button"
+              className="chat-step-continue-btn primary"
+              onClick={() => void sendMessage("继续")}
+            >
+              {t("agent.continueRun")}
+            </button>
+          </div>
         )}
         </div>
         {showScrollBottom && (isStreaming || Boolean(liveTrace) || hasNewContentBelow) && (
@@ -993,11 +1264,13 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
                 type="button"
                 className="harness-compact-trigger harness-compact-trigger--token"
                 aria-expanded={tokenMenuOpen}
-                aria-label={lang === "zh" ? "本轮 Token 用量" : "Turn token usage"}
-                title={lang === "zh" ? "本轮 Token 用量" : "Turn token usage"}
+                aria-label={lang === "zh" ? "会话累计 Token 用量" : "Session total token usage"}
+                title={lang === "zh" ? "会话累计 Token 用量" : "Session total token usage"}
                 onClick={() => setTokenMenuOpen((v) => !v)}
               >
-                <span>{formatCompactTokens(turnUsage?.total_tokens ?? null)}</span>
+                <span>
+                  {`${t("agent.sessionTotal")} ${formatCompactTokens(sessionUsage?.total_tokens ?? null)}`}
+                </span>
                 <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor" aria-hidden="true">
                   <polygon points="4,7 20,7 12,18" />
                 </svg>
@@ -1005,20 +1278,28 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
               {tokenMenuOpen && (
                 <div className="harness-popover-menu harness-popover-menu--right harness-token-popover" role="dialog">
                   <div className="harness-token-row">
+                    <span>{lang === "zh" ? "累计输入" : "Input Tokens"}</span>
+                    <span>{formatTokenCount(sessionUsage?.prompt_tokens ?? null)}</span>
+                  </div>
+                  <div className="harness-token-row">
+                    <span>{lang === "zh" ? "累计输出" : "Output Tokens"}</span>
+                    <span>{formatTokenCount(sessionUsage?.completion_tokens ?? null)}</span>
+                  </div>
+                  <div className="harness-token-row">
                     <span>{lang === "zh" ? "缓存命中" : "Cache Hit"}</span>
-                    <span>{formatTokenCount(turnUsage?.cache_hit_tokens ?? null)}</span>
+                    <span>{formatTokenCount(sessionUsage?.cache_hit_tokens ?? null)}</span>
                   </div>
                   <div className="harness-token-row">
                     <span>{lang === "zh" ? "缓存未命中写入" : "Cache Miss / Write"}</span>
-                    <span>{formatTokenCount(turnUsage?.cache_miss_tokens ?? null)}</span>
-                  </div>
-                  <div className="harness-token-row">
-                    <span>{lang === "zh" ? "输出 Token" : "Output Tokens"}</span>
-                    <span>{formatTokenCount(turnUsage?.completion_tokens ?? null)}</span>
+                    <span>{formatTokenCount(sessionUsage?.cache_miss_tokens ?? null)}</span>
                   </div>
                   <div className="harness-token-row">
                     <span>{lang === "zh" ? "缓存命中率" : "Cache Hit Rate"}</span>
                     <span>{formatCacheHitRate(cacheHitRate)}</span>
+                  </div>
+                  <div className="harness-token-row">
+                    <span>{lang === "zh" ? "累计合计" : "Total"}</span>
+                    <span>{formatTokenCount(sessionUsage?.total_tokens ?? null)}</span>
                   </div>
                 </div>
               )}

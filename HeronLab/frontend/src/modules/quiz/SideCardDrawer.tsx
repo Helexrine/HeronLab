@@ -160,7 +160,7 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
                     }}
                   />
                 )}
-                <h4 style={{ margin: 0 }}>{card.canonical_name}</h4>
+                <h4 style={{ margin: 0, color: "var(--text-primary)" }}>{card.canonical_name}</h4>
                 <span className="badge">{card.card_type}</span>
                 {isoCode && (
                   <span className="badge">

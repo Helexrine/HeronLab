@@ -1587,6 +1587,7 @@ class HeronDB:
         with self.connect() as conn:
             conn.execute("UPDATE workspaces SET folder_id = '' WHERE folder_id = ?", (folder_id,))
             conn.execute("UPDATE syllabi SET folder_id = '' WHERE folder_id = ?", (folder_id,))
+            conn.execute("UPDATE quiz_decks SET folder_id = '' WHERE folder_id = ?", (folder_id,))
             cur = conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
             return cur.rowcount > 0
 
@@ -1603,7 +1604,12 @@ class HeronDB:
                     "UPDATE folders SET sort_order=?, updated_at=? WHERE id=? AND module_type=?",
                     (int(fo.get("sort_order", 0)), now, str(fo["id"]), module_type),
                 )
-            table = "syllabi" if module_type == "syllabus" else "workspaces"
+            if module_type == "syllabus":
+                table = "syllabi"
+            elif module_type == "quiz":
+                table = "quiz_decks"
+            else:
+                table = "workspaces"
             for io in item_orders:
                 conn.execute(
                     f"UPDATE {table} SET folder_id=?, sort_order=?, updated_at=? WHERE id=?",

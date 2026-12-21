@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  type AgentActiveRun,
   type AgentCommandPolicy,
+  type AgentRunStatus,
   type ChatSession,
   type LLMProfile,
   type ReasoningTrace,
@@ -17,9 +19,14 @@ interface AgentDockPanelProps {
   width: number;
   activeWorkspace: ActiveWorkspaceRef | null;
   liveTraces: ReasoningTrace[];
+  activeRuns?: AgentActiveRun[];
   llmProfiles: LLMProfile[];
   defaultModelId: string;
   commandPolicy: AgentCommandPolicy;
+  initialSessionId?: string;
+  onConsumeInitialSession?: () => void;
+  onActiveSessionChange?: (sessionId: string | null) => void;
+  onWorkspaceMutated?: (moduleType: string, workspaceId: string) => void;
   onToggleOpen: () => void;
   onWidthChange: (w: number) => void;
   onChangeDefaultModel: (id: string) => void;
@@ -31,9 +38,14 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
   width,
   activeWorkspace,
   liveTraces,
+  activeRuns = [],
   llmProfiles,
   defaultModelId,
   commandPolicy,
+  initialSessionId,
+  onConsumeInitialSession,
+  onActiveSessionChange,
+  onWorkspaceMutated,
   onToggleOpen,
   onWidthChange,
   onChangeDefaultModel,
@@ -55,9 +67,31 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
     return matching;
   }, [liveTraces, activeWorkspace]);
 
+  const sessionStatusMap = useMemo(() => {
+    const map: Record<string, AgentRunStatus> = {};
+    for (const run of activeRuns) {
+      map[run.session_id] = run.status;
+    }
+    return map;
+  }, [activeRuns]);
+
+  const hasActiveRun = useMemo(
+    () =>
+      activeRuns.some(
+        (r) =>
+          (r.status === "running" || r.status === "waiting_approval") &&
+          (!activeWorkspace ||
+            (r.module_type === activeWorkspace.moduleType &&
+              r.workspace_id === activeWorkspace.workspaceId))
+      ),
+    [activeRuns, activeWorkspace]
+  );
+
   const hasActiveThinking = useMemo(
-    () => liveTraces.some((tr) => tr.status === "thinking" || tr.status === "answering"),
-    [liveTraces]
+    () =>
+      hasActiveRun ||
+      liveTraces.some((tr) => tr.status === "thinking" || tr.status === "answering"),
+    [liveTraces, hasActiveRun]
   );
 
   const loadSessions = useCallback(async () => {
@@ -123,6 +157,18 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
     if (selectedId === "__live__") return null;
     return sessions.find((s) => s.id === selectedId) || null;
   }, [sessions, selectedId]);
+
+  useEffect(() => {
+    if (!initialSessionId || !activeWorkspace) return;
+    if (sessions.some((s) => s.id === initialSessionId)) {
+      setSelectedId(initialSessionId);
+      onConsumeInitialSession?.();
+    }
+  }, [initialSessionId, activeWorkspace, sessions, onConsumeInitialSession]);
+
+  useEffect(() => {
+    onActiveSessionChange?.(open && selectedSession ? selectedSession.id : null);
+  }, [open, selectedSession, onActiveSessionChange]);
 
   const handleCreateSession = async () => {
     if (!activeWorkspace) return;
@@ -221,6 +267,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
               sessions={sessions}
               selectedId={selectedId}
               liveTraces={workspaceTraces}
+              sessionStatuses={sessionStatusMap}
               layout="strip"
               onSelect={setSelectedId}
               onCreateSession={() => void handleCreateSession()}
@@ -243,6 +290,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
                 setSelectedId(created.id);
               }}
               onSessionUpdated={() => void loadSessions()}
+              onWorkspaceMutated={onWorkspaceMutated}
             />
           </>
         )}

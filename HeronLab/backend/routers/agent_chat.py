@@ -11,8 +11,9 @@ from pydantic import BaseModel, Field
 from backend.core.agent_harness import (
     list_preset_goals,
     resolve_command_approval,
-    run_agent_turn_stream,
+    resolve_tool_approval,
 )
+from backend.core.agent_run_manager import agent_run_manager
 from backend.core.agent_tools import (
     get_agents_md_path,
     get_folder_agents_md_path,
@@ -187,6 +188,28 @@ def approve_command(session_id: str, payload: ApproveCommandPayload) -> dict[str
     return {"ok": True}
 
 
+@router.post("/sessions/{session_id}/approve-tool")
+def approve_tool(session_id: str, payload: ApproveCommandPayload) -> dict[str, bool]:
+    ok = resolve_tool_approval(session_id, payload.approval_id, payload.approved)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Pending tool approval not found")
+    return {"ok": True}
+
+
+@router.get("/runs/active")
+def list_active_runs() -> list[dict[str, Any]]:
+    return agent_run_manager.list_active_runs()
+
+
+@router.post("/sessions/{session_id}/cancel")
+async def cancel_agent_run(session_id: str) -> dict[str, bool]:
+    db = get_db()
+    if not db.get_chat_session(session_id):
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    cancelled = await agent_run_manager.cancel_run(session_id)
+    return {"ok": True, "cancelled": cancelled}
+
+
 @router.get("/presets")
 def get_presets(module_type: str = Query(..., min_length=1)) -> list[dict[str, Any]]:
     return list_preset_goals(module_type)
@@ -279,15 +302,43 @@ async def stream_agent_chat(session_id: str, payload: StreamChatPayload) -> Stre
 
     policy = payload.command_policy if payload.command_policy in ("ask", "auto", "disabled") else "ask"
 
-    async def _event_gen():
-        async for ev in run_agent_turn_stream(
+    try:
+        agent_run_manager.start_run(
             db=db,
             session_id=session_id,
             user_message=payload.message,
             model_profile_id=payload.model_profile_id,
             command_policy=policy,
             preset_goal_id=payload.preset_goal_id,
-        ):
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    async def _event_gen():
+        async for ev in agent_run_manager.subscribe(session_id, after_seq=0):
+            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/sessions/{session_id}/stream")
+async def resume_agent_chat_stream(
+    session_id: str,
+    after_seq: int = Query(default=0, ge=0),
+) -> StreamingResponse:
+    db = get_db()
+    if not db.get_chat_session(session_id):
+        raise HTTPException(status_code=404, detail="Chat session not found")
+
+    async def _event_gen():
+        async for ev in agent_run_manager.subscribe(session_id, after_seq=after_seq):
             yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(

@@ -60,6 +60,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     obsidian_vault_exists: false,
   });
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
+  const [agentMaxSteps, setAgentMaxSteps] = useState<string>("12");
+  const [savingAgentSteps, setSavingAgentSteps] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [testResults, setTestResults] = useState<Record<string, string>>({});
@@ -86,12 +88,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const loadBackendSettings = async () => {
     try {
-      const [st, profs] = await Promise.all([api.getStorage(), api.listLLMProfiles()]);
+      const [st, profs, agentCfg] = await Promise.all([
+        api.getStorage(),
+        api.listLLMProfiles(),
+        api.getAgentSettings().catch(() => ({ agent_max_steps: 12 })),
+      ]);
       setStorage(st);
       setProfiles(profs);
+      setAgentMaxSteps(String(agentCfg.agent_max_steps));
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       setStatusMsg(msg);
+    }
+  };
+
+  const handleSaveAgentSteps = async () => {
+    const parsed = Number.parseInt(agentMaxSteps, 10);
+    const value = Number.isFinite(parsed) && parsed >= 0 ? Math.min(1000, parsed) : 12;
+    setSavingAgentSteps(true);
+    setErrorMsg("");
+    try {
+      const saved = await api.updateAgentSettings({ agent_max_steps: value });
+      setAgentMaxSteps(String(saved.agent_max_steps));
+      setStatusMsg(t("settings.agent.saved"));
+    } catch (err: unknown) {
+      setStatusMsg("");
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingAgentSteps(false);
     }
   };
 
@@ -321,6 +345,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 ))}
               </div>
+
+              <hr className="panel-divider" />
+
+              <h3 style={{ marginTop: 0 }}>{t("settings.agent.title")}</h3>
+              <label className="field" style={{ marginBottom: 4 }}>
+                {t("settings.agent.maxSteps")}
+                <div className="row" style={{ alignItems: "center" }}>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    step={1}
+                    value={agentMaxSteps}
+                    style={{ width: 120 }}
+                    onChange={(e) => setAgentMaxSteps(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleSaveAgentSteps();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={savingAgentSteps}
+                    onClick={() => void handleSaveAgentSteps()}
+                  >
+                    {t("common.save")}
+                  </button>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {t("settings.agent.maxStepsHint")}
+                  </span>
+                </div>
+              </label>
 
               <hr className="panel-divider" />
 

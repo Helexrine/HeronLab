@@ -152,18 +152,36 @@ export function sanitizeSvgString(
     }
   }
 
-  if (!root.getAttribute("viewBox")) {
+  let vbWidth = 0;
+  let vbHeight = 0;
+  const existingViewBox = (root.getAttribute("viewBox") || "").trim();
+  if (existingViewBox) {
+    const parts = existingViewBox.split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && Number.isFinite(parts[2]) && Number.isFinite(parts[3]) && parts[2] > 0 && parts[3] > 0) {
+      vbWidth = parts[2];
+      vbHeight = parts[3];
+    }
+  } else {
     const w = parseFloat(root.getAttribute("width") || "");
     const h = parseFloat(root.getAttribute("height") || "");
     if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+      vbWidth = w;
+      vbHeight = h;
       root.setAttribute("viewBox", `0 0 ${w} ${h}`);
     }
   }
 
+  root.setAttribute("preserveAspectRatio", "xMidYMid meet");
+
   if (options?.preserveDimensions) {
-    // Allow CSS max-width / max-height to scale cleanly while keeping aspect ratio.
-    root.removeAttribute("width");
-    root.removeAttribute("height");
+    // Keep explicit intrinsic dimensions from viewBox so SVGs never collapse to 0x0 inside flex containers.
+    if (vbWidth > 0 && vbHeight > 0) {
+      root.setAttribute("width", String(vbWidth));
+      root.setAttribute("height", String(vbHeight));
+    } else {
+      root.setAttribute("width", "100%");
+      root.removeAttribute("height");
+    }
   } else {
     root.setAttribute("width", "100%");
     root.setAttribute("height", "100%");

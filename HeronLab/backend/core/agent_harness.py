@@ -24,6 +24,19 @@ MAX_AGENT_STEPS = 12
 MAX_HISTORY_TOOL_CHARS = 4000
 APPROVAL_TIMEOUT_SECONDS = 180.0
 
+
+def get_configured_max_steps(db: HeronDB) -> int:
+    """Read `agent_max_steps` from global_settings (`0` = unlimited); fall back to MAX_AGENT_STEPS."""
+    try:
+        raw = str(db.get_global_settings().get("agent_max_steps", "")).strip()
+        if raw != "":
+            val = int(raw)
+            if val >= 0:
+                return val
+    except Exception:
+        pass
+    return MAX_AGENT_STEPS
+
 PRESET_GOALS: list[dict[str, Any]] = [
     {
         "id": "tb-summary-md",
@@ -76,7 +89,8 @@ def get_preset_goal(preset_goal_id: str | None) -> dict[str, Any] | None:
     return None
 
 
-def resolve_command_approval(session_id: str, approval_id: str, approved: bool) -> bool:
+def resolve_tool_approval(session_id: str, approval_id: str, approved: bool) -> bool:
+    """Resolve a pending approval Future for any tool belonging to `session_id`."""
     entry = _pending_approvals.get(approval_id)
     if not entry:
         return False
@@ -85,7 +99,127 @@ def resolve_command_approval(session_id: str, approval_id: str, approved: bool) 
         return False
     if not fut.done():
         fut.set_result(bool(approved))
+    try:
+        from .agent_run_manager import agent_run_manager
+
+        agent_run_manager.clear_waiting_approval(session_id, approval_id)
+    except Exception:
+        pass
     return True
+
+
+def resolve_command_approval(session_id: str, approval_id: str, approved: bool) -> bool:
+    """Backward-compatible wrapper for command approval resolution."""
+    return resolve_tool_approval(session_id, approval_id, approved)
+
+
+def cancel_pending_approvals(session_id: str) -> int:
+    """Cancel and remove all pending tool approval Futures owned by `session_id`."""
+    cancelled = 0
+    for approval_id, (owner_session_id, fut) in list(_pending_approvals.items()):
+        if owner_session_id != session_id:
+            continue
+        _pending_approvals.pop(approval_id, None)
+        if not fut.done():
+            fut.cancel()
+            cancelled += 1
+    try:
+        from .agent_run_manager import agent_run_manager
+
+        agent_run_manager.clear_waiting_approval(session_id)
+    except Exception:
+        pass
+    return cancelled
+
+
+async def request_tool_approval(
+    session_id: str,
+    approval_id: str,
+    tool_name: str,
+    title: str,
+    summary: str,
+    details: dict[str, Any] | None = None,
+    *,
+    timeout_seconds: float = APPROVAL_TIMEOUT_SECONDS,
+    emit_event: bool = True,
+    message_id: str | None = None,
+    tool_call: dict[str, Any] | None = None,
+) -> bool:
+    """Generic approval gate for any tool. Blocks until user allows/denies or times out."""
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future[bool] = loop.create_future()
+    _pending_approvals[approval_id] = (session_id, fut)
+    safe_details = dict(details or {})
+
+    approval_event: dict[str, Any] = {
+        "type": "tool_approval_required",
+        "approval_id": approval_id,
+        "tool_name": tool_name,
+        "title": title,
+        "summary": summary,
+        "details": safe_details,
+    }
+    if message_id:
+        approval_event["message_id"] = message_id
+    if tool_call is not None:
+        approval_event["tool_call"] = dict(tool_call)
+
+    try:
+        from .agent_run_manager import agent_run_manager
+
+        if emit_event:
+            agent_run_manager.emit_external_event(session_id, approval_event)
+        else:
+            agent_run_manager.set_waiting_approval(
+                session_id,
+                {
+                    "approval_id": approval_id,
+                    "tool_name": tool_name,
+                    "title": title,
+                    "summary": summary,
+                    "details": safe_details,
+                    "message_id": message_id or "",
+                    "tool_call": dict(tool_call) if tool_call is not None else None,
+                },
+            )
+    except Exception:
+        pass
+
+    try:
+        return bool(await asyncio.wait_for(fut, timeout=timeout_seconds))
+    except asyncio.TimeoutError:
+        return False
+    finally:
+        _pending_approvals.pop(approval_id, None)
+        try:
+            from .agent_run_manager import agent_run_manager
+
+            agent_run_manager.clear_waiting_approval(session_id, approval_id)
+        except Exception:
+            pass
+
+
+def emit_workspace_mutated(
+    session_id: str,
+    module_type: str,
+    workspace_id: str,
+    *,
+    tool_name: str = "",
+) -> bool:
+    """Broadcast a `workspace_mutated` SSE event to subscribers of an active session run."""
+    try:
+        from .agent_run_manager import agent_run_manager
+
+        event: dict[str, Any] = {
+            "type": "workspace_mutated",
+            "module_type": module_type,
+            "workspace_id": workspace_id,
+        }
+        if tool_name:
+            event["tool_name"] = tool_name
+        return agent_run_manager.emit_external_event(session_id, event)
+    except Exception:
+        return False
 
 
 def _truncate_tool_content(text: str, limit: int = MAX_HISTORY_TOOL_CHARS) -> str:
@@ -441,8 +575,11 @@ async def run_agent_turn_stream(
 
     hit_step_limit = True
     last_finish_reason: str | None = None
+    max_steps = get_configured_max_steps(db)
+    step = 0
 
-    for _step in range(MAX_AGENT_STEPS):
+    while max_steps == 0 or step < max_steps:
+        step += 1
         history = db.list_chat_messages(session_id)
         _, folder_agents_content = read_folder_agents_md_for_workspace(
             db, session["module_type"], session["workspace_id"]
@@ -620,26 +757,31 @@ async def run_agent_turn_stream(
                     tc_status = "denied"
                 elif command_policy == "ask":
                     approval_id = f"apr-{uuid.uuid4().hex[:8]}"
-                    loop = asyncio.get_running_loop()
-                    fut: asyncio.Future[bool] = loop.create_future()
-                    _pending_approvals[approval_id] = (session_id, fut)
                     tc["status"] = "awaiting_approval"
                     yield {
                         "type": "command_approval_required",
                         "message_id": msg_id,
                         "approval_id": approval_id,
+                        "tool_name": "run_command",
+                        "title": "确认执行命令",
+                        "summary": cmd_str,
+                        "details": {"command": cmd_str, "cwd": str(ws_root)},
                         "command": cmd_str,
                         "cwd": str(ws_root),
                         "tool_call": dict(tc),
                     }
-                    try:
-                        approved = await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT_SECONDS)
-                    except asyncio.TimeoutError:
-                        approved = False
-                        output = f"Command approval timed out after {int(APPROVAL_TIMEOUT_SECONDS)}s."
-                        tc_status = "denied"
-                    finally:
-                        _pending_approvals.pop(approval_id, None)
+                    approved = await request_tool_approval(
+                        session_id=session_id,
+                        approval_id=approval_id,
+                        tool_name="run_command",
+                        title="确认执行命令",
+                        summary=cmd_str,
+                        details={"command": cmd_str, "cwd": str(ws_root)},
+                        timeout_seconds=APPROVAL_TIMEOUT_SECONDS,
+                        emit_event=False,
+                        message_id=msg_id,
+                        tool_call=dict(tc),
+                    )
 
                     if approved:
                         try:
@@ -655,7 +797,7 @@ async def run_agent_turn_stream(
                         except Exception as exc:
                             output = f"Tool error ({type(exc).__name__}): {exc}"
                             tc_status = "error"
-                    elif not output:
+                    else:
                         output = "Command execution denied by user."
                         tc_status = "denied"
                 else:
@@ -700,10 +842,22 @@ async def run_agent_turn_stream(
                 status=tc_status,
             )
             yield {"type": "tool_result", "message_id": msg_id, "tool_call": dict(tc)}
+            if tc_status == "done" and output:
+                try:
+                    parsed_out = json.loads(output)
+                    if isinstance(parsed_out, dict) and parsed_out.get("workspace_mutated") is True:
+                        yield {
+                            "type": "workspace_mutated",
+                            "module_type": session["module_type"],
+                            "workspace_id": session["workspace_id"],
+                            "tool_name": tc["name"],
+                        }
+                except Exception:
+                    pass
 
-    if hit_step_limit:
+    if hit_step_limit and max_steps > 0:
         limit_notice = (
-            f"已达到单轮最大执行步数上限（{MAX_AGENT_STEPS} 步），当前任务已暂停。"
+            f"已达到单轮最大执行步数上限（{max_steps} 步），当前任务已暂停。"
             "你可以发送“继续”让 Agent 继续完成剩余步骤。"
         )
         limit_msg = db.add_chat_message(
@@ -719,6 +873,7 @@ async def run_agent_turn_stream(
     done_event: dict[str, Any] = {"type": "done", "session": final_session}
     if last_finish_reason:
         done_event["finish_reason"] = last_finish_reason
-    if hit_step_limit:
+    if hit_step_limit and max_steps > 0:
         done_event["step_limit_reached"] = True
+        done_event["max_steps"] = max_steps
     yield done_event

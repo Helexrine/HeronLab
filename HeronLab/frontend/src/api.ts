@@ -498,6 +498,40 @@ export interface FolderReorderPayload {
 
 export type AgentCommandPolicy = "ask" | "auto" | "disabled";
 
+export interface AgentSettings {
+  agent_max_steps: number;
+}
+
+export type AgentRunStatus = "running" | "waiting_approval" | "done" | "error" | "cancelled";
+
+export interface AgentPendingApproval {
+  approval_id: string;
+  tool_name: string;
+  title?: string;
+  summary?: string;
+  details?: Record<string, unknown>;
+  command?: string;
+  cwd?: string;
+  message_id?: string;
+  tool_call?: ChatToolCall | null;
+}
+
+export interface AgentActiveRun {
+  run_id: string;
+  session_id: string;
+  module_type: string;
+  workspace_id: string;
+  workspace_title: string;
+  session_title: string;
+  status: AgentRunStatus;
+  started_at: string;
+  finished_at: string | null;
+  last_seq: number;
+  step_limit_reached?: boolean;
+  error?: string;
+  pending_approval?: AgentPendingApproval | null;
+}
+
 export interface ChatSession {
   id: string;
   module_type: string;
@@ -550,15 +584,28 @@ export interface AgentStreamEvent {
     | "tool_call"
     | "tool_result"
     | "command_approval_required"
+    | "tool_approval_required"
+    | "workspace_mutated"
     | "usage"
     | "done"
     | "error";
+  seq?: number;
   message_id?: string;
   delta?: string;
   tool_call?: ChatToolCall;
   approval_id?: string;
+  tool_name?: string;
+  title?: string;
+  summary?: string;
+  details?: Record<string, unknown>;
   command?: string;
   cwd?: string;
+  module_type?: string;
+  workspace_id?: string;
+  step_limit_reached?: boolean;
+  max_steps?: number;
+  cancelled?: boolean;
+  finish_reason?: string;
   error?: string;
   session?: ChatSession;
   usage?: TokenUsage | null;
@@ -681,6 +728,16 @@ export interface ModuleItemsResponse {
   archived: ModuleArchivedItem[];
 }
 
+export interface QuizDimensionSpec {
+  key: string;
+  label: string;
+}
+
+export interface QuizToolSettings {
+  default_shuffle: boolean;
+  auto_advance_on_locate_correct: boolean;
+}
+
 export interface QuizDeckSummary {
   id: string;
   slug: string;
@@ -691,8 +748,10 @@ export interface QuizDeckSummary {
   source_ref: string;
   version: number;
   workspace_path: string;
+  folder_id?: string;
   tags: string[];
   status: string;
+  dimensions?: QuizDimensionSpec[];
   item_count: number;
   enrolled_count?: number;
   active_review_count?: number;
@@ -753,6 +812,7 @@ export interface QuizAnswerCheckResult {
   card_id: string;
   has_card: boolean;
   explanation: string;
+  dimension_key?: string | null;
   review_card: QuizReviewCard | null;
 }
 
@@ -966,9 +1026,73 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+async function consumeAgentSseStream(
+  res: Response,
+  onEvent: (ev: AgentStreamEvent) => void
+): Promise<void> {
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const err = await res.json();
+      msg = err.detail || JSON.stringify(err);
+    } catch {
+      msg = await res.text();
+    }
+    throw new Error(msg);
+  }
+  if (!res.body) return;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  const emitBlock = (rawBlock: string) => {
+    const block = rawBlock.trim();
+    if (!block) return;
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("data:")) {
+        const raw = line.slice(5).trim();
+        if (!raw) continue;
+        try {
+          onEvent(JSON.parse(raw) as AgentStreamEvent);
+        } catch {
+          // ignore malformed SSE line
+        }
+      }
+    }
+  };
+  const drainBuffer = (flushAll = false) => {
+    let sepIdx = buf.search(/\r?\n\r?\n/);
+    while (sepIdx !== -1) {
+      const sepMatch = buf.slice(sepIdx).match(/^\r?\n\r?\n/);
+      const sepLen = sepMatch ? sepMatch[0].length : 2;
+      emitBlock(buf.slice(0, sepIdx));
+      buf = buf.slice(sepIdx + sepLen);
+      sepIdx = buf.search(/\r?\n\r?\n/);
+    }
+    if (flushAll && buf.trim()) {
+      emitBlock(buf);
+      buf = "";
+    }
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    drainBuffer(false);
+  }
+  buf += decoder.decode();
+  drainBuffer(true);
+}
+
 export const api = {
   // Global Settings
   getStorage: () => req<StorageSettings>("/api/global/storage"),
+  getAgentSettings: () => req<AgentSettings>("/api/global/agent"),
+  updateAgentSettings: (body: AgentSettings) =>
+    req<AgentSettings>("/api/global/agent", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   updateStorage: (body: { data_root: string; obsidian_vault_path: string }) =>
     req<StorageSettings>("/api/global/storage", {
       method: "PUT",
@@ -1046,9 +1170,36 @@ export const api = {
     ),
 
   // Memory Quiz
+  getQuizSettings: () => req<QuizToolSettings>("/api/modules/quiz/settings"),
+  updateQuizSettings: (body: Partial<QuizToolSettings>) =>
+    req<QuizToolSettings>("/api/modules/quiz/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   listQuizDecks: () => req<QuizDeckSummary[]>("/api/modules/quiz/decks"),
   getQuizDeck: (deckId: string) =>
     req<QuizDeckSummary>(`/api/modules/quiz/decks/${encodeURIComponent(deckId)}`),
+  moveQuizDecks: (deckIds: string[], folderId: string) =>
+    req<{ moved: number; deck_ids: string[]; folder_id: string }>(
+      "/api/modules/quiz/decks/move",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deck_ids: deckIds, folder_id: folderId }),
+      }
+    ),
+  batchArchiveQuizDecks: (deckIds: string[]) =>
+    req<{
+      archived_count: number;
+      archived: Array<{ id: string; archived_to: string }>;
+      not_found: string[];
+      errors: Array<{ id: string; error: string }>;
+    }>("/api/modules/quiz/decks/batch-archive", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deck_ids: deckIds }),
+    }),
   createQuizDeck: (body: {
     title: string;
     description?: string;
@@ -1070,7 +1221,7 @@ export const api = {
       `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/export?include_cards=${includeCards ? "true" : "false"}`
     ),
   listQuizDeckItems: (deckId: string) =>
-    req<{ deck_id: string; items: QuizItemRecord[] }>(
+    req<{ deck_id: string; items: QuizItemRecord[]; dimensions?: QuizDimensionSpec[] }>(
       `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items`
     ),
   createQuizDeckItem: (
@@ -1173,13 +1324,22 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-  checkQuizAnswer: (deckId: string, itemId: string, userInput: string) =>
+  checkQuizAnswer: (
+    deckId: string,
+    itemId: string,
+    userInput: string,
+    dimensionKey?: string
+  ) =>
     req<QuizAnswerCheckResult>(
       `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/check-answer`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ item_id: itemId, user_input: userInput }),
+        body: JSON.stringify(
+          dimensionKey
+            ? { item_id: itemId, user_input: userInput, dimension_key: dimensionKey }
+            : { item_id: itemId, user_input: userInput }
+        ),
       }
     ),
   createQuizAttempt: (
@@ -1833,6 +1993,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ approval_id: approvalId, approved }),
     }),
+  listActiveAgentRuns: () => req<AgentActiveRun[]>("/api/agent/runs/active"),
+  cancelAgentRun: (sessionId: string) =>
+    req<{ ok: boolean; cancelled: boolean }>(
+      `/api/agent/sessions/${encodeURIComponent(sessionId)}/cancel`,
+      { method: "POST" }
+    ),
   listAgentPresets: (moduleType: string) =>
     req<AgentPresetGoal[]>(`/api/agent/presets?module_type=${encodeURIComponent(moduleType)}`),
   getAgentsMd: (moduleType: string, workspaceId: string) =>
@@ -1877,56 +2043,24 @@ export const api = {
       body: JSON.stringify(body),
       signal,
     });
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`;
-      try {
-        const err = await res.json();
-        msg = err.detail || JSON.stringify(err);
-      } catch {
-        msg = await res.text();
+    await consumeAgentSseStream(res, onEvent);
+  },
+  async resumeAgentStream(
+    sessionId: string,
+    afterSeq: number,
+    onEvent: (ev: AgentStreamEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const base = await hostBridge.getBackendUrl();
+    const res = await fetch(
+      `${base}/api/agent/sessions/${encodeURIComponent(sessionId)}/stream?after_seq=${encodeURIComponent(
+        String(Math.max(0, afterSeq))
+      )}`,
+      {
+        method: "GET",
+        signal,
       }
-      throw new Error(msg);
-    }
-    if (!res.body) return;
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    const emitBlock = (rawBlock: string) => {
-      const block = rawBlock.trim();
-      if (!block) return;
-      for (const line of block.split(/\r?\n/)) {
-        if (line.startsWith("data:")) {
-          const raw = line.slice(5).trim();
-          if (!raw) continue;
-          try {
-            onEvent(JSON.parse(raw) as AgentStreamEvent);
-          } catch {
-            // ignore malformed SSE line
-          }
-        }
-      }
-    };
-    const drainBuffer = (flushAll = false) => {
-      let sepIdx = buf.search(/\r?\n\r?\n/);
-      while (sepIdx !== -1) {
-        const sepMatch = buf.slice(sepIdx).match(/^\r?\n\r?\n/);
-        const sepLen = sepMatch ? sepMatch[0].length : 2;
-        emitBlock(buf.slice(0, sepIdx));
-        buf = buf.slice(sepIdx + sepLen);
-        sepIdx = buf.search(/\r?\n\r?\n/);
-      }
-      if (flushAll && buf.trim()) {
-        emitBlock(buf);
-        buf = "";
-      }
-    };
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      drainBuffer(false);
-    }
-    buf += decoder.decode();
-    drainBuffer(true);
+    );
+    await consumeAgentSseStream(res, onEvent);
   },
 };

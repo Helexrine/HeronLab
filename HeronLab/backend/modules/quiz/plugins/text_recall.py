@@ -5,7 +5,7 @@ import re
 import unicodedata
 from typing import Any
 
-from ..schema import QuizItemInput, ValidationIssue
+from ..schema import QuizItemInput, ValidationIssue, validate_answer_dimensions
 from .base import AnswerCheckResult, QuestionTypePlugin
 
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -112,6 +112,8 @@ class TextRecallPlugin(QuestionTypePlugin):
                     )
                 )
 
+        issues.extend(validate_answer_dimensions(payload, index))
+
         return issues
 
     def normalize_answer(
@@ -133,18 +135,38 @@ class TextRecallPlugin(QuestionTypePlugin):
         answer_canonical: str,
         aliases: list[str] | None = None,
         payload: dict[str, Any] | None = None,
+        dimension_key: str | None = None,
     ) -> AnswerCheckResult:
         opts = payload or {}
+        effective_canonical = answer_canonical
+        effective_aliases: list[str] | None = aliases
+
+        dim_key = str(dimension_key or "").strip()
+        if dim_key:
+            dims = opts.get("answer_dimensions")
+            if isinstance(dims, dict):
+                dim_spec = dims.get(dim_key)
+                if isinstance(dim_spec, dict):
+                    dim_answer = str(dim_spec.get("answer") or "").strip()
+                    if dim_answer:
+                        effective_canonical = dim_answer
+                        raw_dim_aliases = dim_spec.get("aliases")
+                        effective_aliases = (
+                            [str(a) for a in raw_dim_aliases]
+                            if isinstance(raw_dim_aliases, list)
+                            else []
+                        )
+
         case_sensitive = bool(opts.get("case_sensitive", False))
         norm_input = self.normalize_answer(user_input, payload=opts)
-        norm_canonical = self.normalize_answer(answer_canonical, payload=opts)
+        norm_canonical = self.normalize_answer(effective_canonical, payload=opts)
 
         if not norm_input:
             return AnswerCheckResult(
                 correct=False,
                 matched_answer="",
                 normalized_input="",
-                expected_canonical=answer_canonical,
+                expected_canonical=effective_canonical,
                 match_type="none",
                 similarity=0.0,
                 feedback="",
@@ -153,15 +175,15 @@ class TextRecallPlugin(QuestionTypePlugin):
         if norm_input == norm_canonical:
             return AnswerCheckResult(
                 correct=True,
-                matched_answer=answer_canonical,
+                matched_answer=effective_canonical,
                 normalized_input=norm_input,
-                expected_canonical=answer_canonical,
+                expected_canonical=effective_canonical,
                 match_type="exact",
                 similarity=1.0,
                 feedback="",
             )
 
-        alias_list = [str(a).strip() for a in (aliases or []) if str(a).strip()]
+        alias_list = [str(a).strip() for a in (effective_aliases or []) if str(a).strip()]
         norm_aliases: list[tuple[str, str]] = []
         for alias in alias_list:
             norm_a = self.normalize_answer(alias, payload=opts)
@@ -172,21 +194,25 @@ class TextRecallPlugin(QuestionTypePlugin):
                     correct=True,
                     matched_answer=alias,
                     normalized_input=norm_input,
-                    expected_canonical=answer_canonical,
+                    expected_canonical=effective_canonical,
                     match_type="alias",
                     similarity=1.0,
                     feedback="",
                 )
             norm_aliases.append((alias, norm_a))
 
-        # Lenient spelling tolerance (disabled when case_sensitive=True or tolerance=0)
+        # Lenient spelling tolerance (disabled when case_sensitive=True, tolerance=0,
+        # or short target answer length <= 3 to prevent false positives like "A" vs "G")
         raw_tol = opts.get("fuzzy_tolerance")
         if raw_tol is None:
             max_dist = 0 if case_sensitive else 1
         else:
             max_dist = max(0, min(3, int(raw_tol)))
 
-        candidates: list[tuple[str, str]] = [(answer_canonical, norm_canonical), *norm_aliases]
+        if len(norm_canonical) <= 3:
+            max_dist = 0
+
+        candidates: list[tuple[str, str]] = [(effective_canonical, norm_canonical), *norm_aliases]
         best_similarity = 0.0
         best_match: tuple[str, int, float] | None = None
 
@@ -198,8 +224,8 @@ class TextRecallPlugin(QuestionTypePlugin):
             sim = max(0.0, 1.0 - (dist / max_len)) if max_len > 0 else 0.0
             if sim > best_similarity:
                 best_similarity = sim
-            # Only allow fuzzy spelling match for targets with >= 5 characters
-            if max_dist > 0 and len(norm_target) >= 5 and dist <= max_dist:
+            # Never allow fuzzy match for short targets (<= 3 chars); require >= 5 chars
+            if max_dist > 0 and len(norm_target) > 3 and len(norm_target) >= 5 and dist <= max_dist:
                 if best_match is None or dist < best_match[1]:
                     best_match = (raw_target, dist, sim)
 
@@ -209,17 +235,17 @@ class TextRecallPlugin(QuestionTypePlugin):
                 correct=True,
                 matched_answer=matched_raw,
                 normalized_input=norm_input,
-                expected_canonical=answer_canonical,
+                expected_canonical=effective_canonical,
                 match_type="fuzzy",
                 similarity=round(sim, 4),
-                feedback=f"Accepted with minor typo (canonical: {answer_canonical})",
+                feedback=f"Accepted with minor typo (canonical: {effective_canonical})",
             )
 
         return AnswerCheckResult(
             correct=False,
             matched_answer="",
             normalized_input=norm_input,
-            expected_canonical=answer_canonical,
+            expected_canonical=effective_canonical,
             match_type="none",
             similarity=round(best_similarity, 4),
             feedback="",

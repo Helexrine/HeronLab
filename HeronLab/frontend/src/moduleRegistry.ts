@@ -5,6 +5,7 @@ import type {
 } from "./components/framework/types";
 import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
+import { QuizSettingsPanel } from "./modules/quiz/QuizSettingsPanel";
 import { QuizToolPage } from "./modules/quiz/QuizToolPage";
 import { SessionManagerPage } from "./modules/sessions/SessionManagerPage";
 import { SyllabusSettingsPanel } from "./modules/syllabus/SyllabusSettingsPanel";
@@ -79,6 +80,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     component: QuizToolPage,
+    settingsComponent: QuizSettingsPanel,
   },
   {
     id: "sessions",

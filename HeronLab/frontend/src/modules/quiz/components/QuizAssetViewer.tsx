@@ -7,12 +7,16 @@ export interface QuizAssetViewerProps {
   assetRef?: string | null;
   deckId?: string;
   alt?: string;
+  compact?: boolean;
+  hideErrorRef?: boolean;
 }
 
 export const QuizAssetViewer: React.FC<QuizAssetViewerProps> = ({
   assetRef,
   deckId,
   alt,
+  compact = false,
+  hideErrorRef = false,
 }) => {
   const { t } = useI18n();
   const trimmedRef = (assetRef || "").trim();
@@ -107,11 +111,11 @@ export const QuizAssetViewer: React.FC<QuizAssetViewerProps> = ({
   if (!trimmedRef) return null;
 
   return (
-    <div className="quiz-asset-viewer">
+    <div className={`quiz-asset-viewer${compact ? " quiz-asset-viewer--compact" : ""}`}>
       {loadError ? (
         <div className="quiz-asset-error" role="alert">
           <span>{t("quiz.asset.loadFailed")}</span>
-          <span className="muted quiz-asset-error-ref">{trimmedRef}</span>
+          {!hideErrorRef && <span className="muted quiz-asset-error-ref">{trimmedRef}</span>}
         </div>
       ) : isSvg ? (
         <div className="quiz-asset-svg-frame">

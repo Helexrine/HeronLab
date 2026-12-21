@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   api,
   type AgentCommandPolicy,
+  type AgentRunStatus,
   type AgentsMdPayload,
   type ChatSession,
   type FolderAgentsMdPayload,
@@ -148,6 +149,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   const [detailTab, setDetailTab] = useState<"chat" | "agentsMd">("chat");
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [sessionStatusMap, setSessionStatusMap] = useState<Record<string, AgentRunStatus>>({});
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
 
@@ -185,6 +187,29 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
       .listLLMProfiles()
       .then(setLlmProfiles)
       .catch(() => setLlmProfiles([]));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const pollRuns = async () => {
+      try {
+        const runs = await api.listActiveAgentRuns();
+        if (cancelled) return;
+        const map: Record<string, AgentRunStatus> = {};
+        for (const r of runs) {
+          map[r.session_id] = r.status;
+        }
+        setSessionStatusMap(map);
+      } catch {
+        // ignore transient polling errors
+      }
+    };
+    void pollRuns();
+    const timer = window.setInterval(() => void pollRuns(), 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -451,6 +476,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
       <SessionCardStrip
         sessions={sessions}
         selectedId={selectedSessionId}
+        sessionStatuses={sessionStatusMap}
         layout="grid"
         collapsible
         onSelect={setSelectedSessionId}
@@ -528,6 +554,8 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
           <div className="sessions-tree-session-list">
             {ws.sessions.map((s) => {
               const isSessionActive = isSelectedWs && selectedSessionId === s.id;
+              const runStatus = sessionStatusMap[s.id];
+              const showRunDot = runStatus === "running" || runStatus === "waiting_approval";
               return (
                 <button
                   key={s.id}
@@ -538,6 +566,12 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
                   onClick={() => handleSelectWorkspace(moduleType, ws, s.id)}
                   title={s.title || t("agent.newSession")}
                 >
+                  {showRunDot && (
+                    <span
+                      className={`session-run-dot status-${runStatus}`}
+                      aria-hidden="true"
+                    />
+                  )}
                   <span className="sessions-tree-session-title">
                     {s.title || t("agent.newSession")}
                   </span>

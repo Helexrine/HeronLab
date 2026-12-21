@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.core.db import get_db
 
@@ -17,14 +17,21 @@ from .importers.json_package import export_deck_as_payload
 from .importers.wordbook_ocr import wordbook_router
 from .repository import (
     archive_deck,
+    batch_archive_decks,
     count_deck_items,
     create_deck,
     get_deck,
     list_decks,
+    move_decks_to_folder,
 )
-from .runtime import get_deck_stats_map, runtime_router
+from .runtime import get_deck_dimensions, get_deck_stats_map, runtime_router
 from .schema import QuizNotFoundError
 from .storage import resolve_deck_dir
+
+DEFAULT_QUIZ_SETTINGS: dict[str, bool] = {
+    "default_shuffle": True,
+    "auto_advance_on_locate_correct": True,
+}
 
 router = APIRouter(prefix="/api/modules/quiz", tags=["quiz"])
 router.include_router(cards_router)
@@ -44,6 +51,55 @@ class CreateDeckPayload(BaseModel):
     source_ref: str = ""
     tags: list[str] = Field(default_factory=list)
     slug: str | None = None
+    folder_id: str = ""
+
+
+class MoveDecksPayload(BaseModel):
+    deck_ids: list[str] = Field(default_factory=list)
+    folder_id: str = ""
+
+
+class BatchArchiveDecksPayload(BaseModel):
+    deck_ids: list[str] = Field(default_factory=list)
+
+
+class QuizSettingsUpdate(BaseModel):
+    default_shuffle: bool | None = None
+    auto_advance_on_locate_correct: bool | None = None
+
+    @field_validator("default_shuffle", "auto_advance_on_locate_correct", mode="before")
+    @classmethod
+    def _validate_strict_bool(cls, value: Any) -> Any:
+        if value is not None and not isinstance(value, bool):
+            raise ValueError("Quiz setting value must be a boolean")
+        return value
+
+
+def _load_quiz_settings() -> dict[str, bool]:
+    db = get_db()
+    raw = db.get_tool_settings("quiz", DEFAULT_QUIZ_SETTINGS)
+    return {
+        key: bool(raw.get(key, default_val))
+        for key, default_val in DEFAULT_QUIZ_SETTINGS.items()
+    }
+
+
+@router.get("/settings")
+def api_get_quiz_settings() -> dict[str, bool]:
+    return _load_quiz_settings()
+
+
+@router.put("/settings")
+def api_update_quiz_settings(payload: QuizSettingsUpdate) -> dict[str, bool]:
+    db = get_db()
+    current = _load_quiz_settings()
+    for key in DEFAULT_QUIZ_SETTINGS:
+        if key in payload.model_fields_set:
+            val = getattr(payload, key)
+            if val is not None:
+                current[key] = bool(val)
+    db.save_tool_settings("quiz", current)
+    return _load_quiz_settings()
 
 
 @router.get("/decks")
@@ -76,6 +132,7 @@ def api_create_deck(payload: CreateDeckPayload) -> dict[str, Any]:
             source_ref=payload.source_ref,
             tags=payload.tags,
             slug=payload.slug,
+            folder_id=payload.folder_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -89,6 +146,21 @@ def api_create_deck(payload: CreateDeckPayload) -> dict[str, Any]:
     deck["attempt_count"] = 0
     deck["last_attempt_at"] = ""
     return deck
+
+
+@router.post("/decks/move")
+def api_move_decks(payload: MoveDecksPayload) -> dict[str, Any]:
+    db = get_db()
+    try:
+        return move_decks_to_folder(db, payload.deck_ids, payload.folder_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/decks/batch-archive")
+def api_batch_archive_decks(payload: BatchArchiveDecksPayload) -> dict[str, Any]:
+    db = get_db()
+    return batch_archive_decks(db, payload.deck_ids)
 
 
 @router.get("/decks/{deck_id}")
@@ -108,6 +180,7 @@ def api_get_deck(deck_id: str) -> dict[str, Any]:
     deck["retired_count"] = stats.get("retired_count", 0)
     deck["attempt_count"] = stats.get("attempt_count", 0)
     deck["last_attempt_at"] = stats.get("last_attempt_at", "")
+    deck["dimensions"] = get_deck_dimensions(db, deck_id, deck_meta=deck.get("meta"))
     return deck
 
 
