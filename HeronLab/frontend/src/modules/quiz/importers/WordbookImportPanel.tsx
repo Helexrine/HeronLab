@@ -189,14 +189,7 @@ export const WordbookImportPanel: React.FC<WordbookImportPanelProps> = ({
       )}
 
       {profilesError && (
-        <div
-          className="panel"
-          style={{
-            padding: "8px 10px",
-            fontSize: 12.5,
-            color: "var(--warning, #d97706)",
-          }}
-        >
+        <div className="quiz-warning-inline">
           {t("quiz.wordbook.profilesError")} ({profilesError})
         </div>
       )}
@@ -391,7 +384,7 @@ export const WordbookImportPanel: React.FC<WordbookImportPanelProps> = ({
               style={{
                 margin: "4px 0 0",
                 paddingLeft: 18,
-                color: "var(--warning, #d97706)",
+                color: "var(--color-warning)",
                 fontSize: 12.5,
               }}
             >

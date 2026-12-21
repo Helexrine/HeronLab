@@ -9,11 +9,11 @@
 
 | 域 / 模块 | 当前状态（一句话客观描述） | 文档入口 |
 | --- | --- | --- |
-| `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽与展开/收起过渡、顶部标签长按排序、SnapBoard 分栏、AgentDock 流式 Harness（Token 用量真实采集并随消息持久化）、OCR/LLM 池、存储迁移与桌面端原生 `pick_file` 均已实现；已完成 M1-1/M1-2 内置模块契约与独立「模块管理」框架页、M2-1 共享映射表 `knowledge_mappings` 与 `backend/core/mapping_store.py` 仓储，以及 M2-5 全量旧路由/shim 清理与回归验证。pending条目：(0) | `project_architecture.md` |
+| `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽与展开/收起过渡、顶部标签长按排序、SnapBoard 分栏、AgentDock 流式 Harness（Token 用量持久化、智能贴底滚动、跨 chunk `<think>` 解析、`finish_reason="length"` 与步数上限显式提示及 SSE 尾包 flush）、OCR/LLM 池、存储迁移与桌面端原生 `pick_file` 均已实现；已完成 M1-1/M1-2 内置模块契约与独立「模块管理」框架页、M2-1 共享映射表 `knowledge_mappings` 与 `backend/core/mapping_store.py` 仓储，以及 M2-5 全量旧路由/shim 清理与回归验证。pending条目：(0) | `project_architecture.md` |
 | `textbook`（教材解构） | 已彻底解除考纲强绑定并回归纯粹材料加工模块，并落地「浏览态 / 维护态」分离（有章节/精炼产物时默认全宽直读笔记与版本切换，空工作区自动进维护态 `SnapBoard`）：支持无考纲工作区创建、PDF/本地教材导入与 TOC 切分、按章子 Agent 精炼、多版本自动归档预览与激活回滚、`stale` 传播、顶部极简只读引用摘要条及教材章节 Obsidian 发布。pending条目：(0) | `modules/textbook/README.md` |
 | `syllabus`（考纲库与解析） | 已物理独立为 `backend/modules/syllabus/`（扁平化 `/api/modules/syllabus*` 路由，M2-5 已移除旧 `legacy_router`）与独立设置 `tool_settings['syllabus']`（含 `mapping_profile_id`）；已完成 M1-4 三层考纲模型、M1-5 考点删除迁移与前端「浏览态 / 维护态」重构，以及 M2-3/M2-4 考纲前后端 Mapping 主场（多选教材粗/细映射与 `stale` 重算、逐书独立证据审核与考纲侧 Obsidian 大纲发布）。pending条目：(0) | `modules/syllabus/README.md` |
-| `sessions`（会话管理） | 已实现跨工作区会话树浏览、归档筛选、会话新建/重命名/归档/删除、统一尺寸的底部拖拽吸附行数会话卡片条（新建首格、1 栏滚轮横向浏览、拖拽虚线对齐多栏并按实际所需行数封顶）、独立滚动条流式对话与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑；会话树已改为贴边全高、可折叠（48px）/可调宽的左侧栏（实验性），切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(0) | `modules/sessions/README.md` |
-| `quiz`（Memory Quiz） | 已完成 `M3-1`~`M3-5` 全部开发与桌面打包：落地底座契约、统一入库闸门/私有小卡/受控 MCP、纯 Python FSRS-5 消费端闭环、`svg_map_click` 地图作答插件与本地编辑/只读素材服务、JetPunk 地图适配器（URL + 反爬回退本地 HTML）及单词书 OCR+LLM 适配器，全仓回归测试通过，待人工核验。pending条目：(0) | `modules/quiz/README.md` |
+| `sessions`（会话管理） | 已实现跨工作区会话树浏览（折叠状态持久化至 `heron.sessionsTreeExpanded.v1`）、归档筛选、会话新建/重命名/归档/删除、统一尺寸的底部拖拽吸附行数会话卡片条（新建首格、1 栏滚轮横向浏览、拖拽虚线对齐多栏并按实际所需行数封顶）、独立滚动条流式对话（智能贴底不抢滚）与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑；会话树已改为贴边全高、可折叠（48px）/可调宽的左侧栏（实验性），切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(0) | `modules/sessions/README.md` |
+| `quiz`（Memory Quiz） | 已完成 `M3-1`~`M3-5` 全部开发与后续体验修复：落地底座契约、统一入库闸门/私有小卡/受控 MCP（支持 `workspace_source_path` 低 Token 安全挂图）、纯 Python FSRS-5 消费端闭环、文本/Anki 题目挂图安全渲染（`QuizAssetViewer`）、`svg_map_click` 地图作答与自适应滚轮交互、JetPunk 多题型统一导入器（Map / Text 表格 / Picture 看图 + 暂不支持题型明确提示）、单词书 OCR+LLM 适配器及暗色/窄屏/控件对齐 UI 修复，全仓 215 项测试与前端构建全绿通过。pending条目：(0) | `modules/quiz/README.md` |
 | `past_papers` / `video_notes` / `knowledge_hub` | 仅在 `backend/core/config.py` 与 `db.py` 中预留了工作区目录骨架及 `question_items` / `vault_documents` 表，尚未开始业务代码开发。 | — |
 
 ## 当前主线任务（Active Workstreams）

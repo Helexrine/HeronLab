@@ -647,3 +647,178 @@ def test_stdio_script_subprocess_smoke() -> None:
     assert msgs[1]["id"] == 2
     assert msgs[2]["id"] == 3
     assert tuple(t["name"] for t in msgs[2]["result"]["tools"]) == MCP_WHITELIST_TOOLS
+
+
+def test_mcp_tool_schemas_document_assets_and_workspace_source_path() -> None:
+    mcp_tools = get_quiz_mcp_tools()
+    for tool_name in ("quiz_validate_payload", "quiz_upsert_deck"):
+        spec = next(t for t in mcp_tools if t["name"] == tool_name)
+        payload_schema = spec["inputSchema"]["properties"]["payload"]
+        props = payload_schema["properties"]
+        assert "asset_ref" in props["items"]["items"]["properties"]
+        asset_props = props["assets"]["items"]["properties"]
+        assert {"ref", "content_text", "content_base64", "workspace_source_path", "mime_type"} <= set(
+            asset_props.keys()
+        )
+
+
+def test_mcp_real_ingestion_inline_svg_and_workspace_source_path() -> None:
+    db = _fresh_db("mcp_real_assets")
+    ws_dir = TMP_ROOT / "mcp_real_assets" / "agent_ws"
+    (ws_dir / "figs").mkdir(parents=True, exist_ok=True)
+
+    inline_svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'
+    ws_svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="4"/></svg>'
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    (ws_dir / "figs" / "chem.svg").write_text(ws_svg, encoding="utf-8")
+    (ws_dir / "figs" / "diagram.png").write_bytes(png_bytes)
+
+    payload = {
+        "schema_version": 1,
+        "deck": {
+            "title": "Visual Deck",
+            "slug": "visual-deck",
+            "question_type": "text_recall",
+        },
+        "items": [
+            {
+                "prompt": "Inline SVG item",
+                "answer_canonical": "Square",
+                "asset_ref": "assets/inline.svg",
+            },
+            {
+                "prompt": "Workspace SVG item",
+                "answer_canonical": "Circle",
+                "asset_ref": "assets/chem.svg",
+            },
+            {
+                "prompt": "Workspace PNG item",
+                "answer_canonical": "Diagram",
+                "asset_ref": "assets/diagram.png",
+            },
+        ],
+        "assets": [
+            {"ref": "assets/inline.svg", "content_text": inline_svg, "mime_type": "image/svg+xml"},
+            {"ref": "assets/chem.svg", "workspace_source_path": "figs/chem.svg"},
+            {"ref": "assets/diagram.png", "workspace_source_path": "figs/diagram.png"},
+        ],
+    }
+
+    val = execute_quiz_mcp_tool(
+        db,
+        "quiz_validate_payload",
+        {"payload": payload},
+        channel="agent_dock",
+        workspace_dir=ws_dir,
+    )
+    assert val["valid"] is True
+    assert val["errors"] == []
+
+    res = execute_quiz_mcp_tool(
+        db,
+        "quiz_upsert_deck",
+        {"payload": payload, "mode": "commit", "conflict_policy": "reject"},
+        channel="agent_dock",
+        workspace_dir=ws_dir,
+    )
+    assert res["status"] == "committed"
+    assert res["items_imported"] == 3
+
+    deck_dir = db.get_data_root() / "workspaces" / "quiz" / res["slug"]
+    assert (deck_dir / "assets" / "inline.svg").read_text(encoding="utf-8") == inline_svg
+    assert (deck_dir / "assets" / "chem.svg").read_text(encoding="utf-8") == ws_svg
+    assert (deck_dir / "assets" / "diagram.png").read_bytes() == png_bytes
+
+
+def test_mcp_workspace_source_path_security_guards() -> None:
+    db = _fresh_db("mcp_asset_guards")
+    base = TMP_ROOT / "mcp_asset_guards"
+    ws_dir = base / "ws"
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    (base / "outside.svg").write_text("<svg/>", encoding="utf-8")
+    (ws_dir / "ok.svg").write_text("<svg/>", encoding="utf-8")
+    (ws_dir / "secret.py").write_text("print('no')", encoding="utf-8")
+
+    def _make_payload(asset: dict[str, Any], item_asset_ref: str = "assets/a.svg") -> dict[str, Any]:
+        return {
+            "schema_version": 1,
+            "deck": {"title": "Guard Deck", "slug": "guard-deck", "question_type": "text_recall"},
+            "items": [{"prompt": "Q", "answer_canonical": "A", "asset_ref": item_asset_ref}],
+            "assets": [asset],
+        }
+
+    # 1. workspace_source_path rejected when workspace_dir is None (external MCP channel)
+    p_ok = _make_payload({"ref": "assets/a.svg", "workspace_source_path": "ok.svg"})
+    val_no_ws = execute_quiz_mcp_tool(db, "quiz_validate_payload", {"payload": p_ok}, channel="mcp_http")
+    assert val_no_ws["valid"] is False
+    assert any(e["code"] == "WORKSPACE_ASSET_NOT_ALLOWED" for e in val_no_ws["errors"])
+    with pytest.raises(QuizIntegrityError):
+        execute_quiz_mcp_tool(
+            db,
+            "quiz_upsert_deck",
+            {"payload": p_ok, "mode": "commit"},
+            channel="mcp_http",
+        )
+
+    # 2. Path traversal & absolute paths blocked
+    for bad_path in ("../outside.svg", "sub/../../outside.svg", str(base / "outside.svg"), "a\\b.svg"):
+        p_trav = _make_payload({"ref": "assets/a.svg", "workspace_source_path": bad_path})
+        val_trav = execute_quiz_mcp_tool(
+            db, "quiz_validate_payload", {"payload": p_trav}, channel="agent_dock", workspace_dir=ws_dir
+        )
+        assert val_trav["valid"] is False
+        assert any(e["code"] == "ASSET_PATH_ESCAPE" for e in val_trav["errors"])
+        with pytest.raises(QuizIntegrityError):
+            execute_quiz_mcp_tool(
+                db,
+                "quiz_upsert_deck",
+                {"payload": p_trav, "mode": "commit"},
+                channel="agent_dock",
+                workspace_dir=ws_dir,
+            )
+
+    # 3. Disallowed extension (.py) blocked
+    p_ext = _make_payload({"ref": "assets/a.svg", "workspace_source_path": "secret.py"})
+    val_ext = execute_quiz_mcp_tool(
+        db, "quiz_validate_payload", {"payload": p_ext}, channel="agent_dock", workspace_dir=ws_dir
+    )
+    assert val_ext["valid"] is False
+    assert any(e["code"] == "INVALID_ASSET_TYPE" for e in val_ext["errors"])
+
+    # 4. External URLs blocked in both item.asset_ref and workspace_source_path
+    p_url_item = {
+        "schema_version": 1,
+        "deck": {"title": "URL Deck", "slug": "url-deck", "question_type": "text_recall"},
+        "items": [{"prompt": "Q", "answer_canonical": "A", "asset_ref": "https://evil.example/a.png"}],
+        "assets": [],
+    }
+    val_url = execute_quiz_mcp_tool(
+        db, "quiz_validate_payload", {"payload": p_url_item}, channel="agent_dock", workspace_dir=ws_dir
+    )
+    assert val_url["valid"] is False
+    assert any(e["code"] == "INVALID_ASSET_REF" for e in val_url["errors"])
+
+    p_url_ws = _make_payload({"ref": "assets/a.svg", "workspace_source_path": "https://evil.example/a.svg"})
+    val_url_ws = execute_quiz_mcp_tool(
+        db, "quiz_validate_payload", {"payload": p_url_ws}, channel="agent_dock", workspace_dir=ws_dir
+    )
+    assert val_url_ws["valid"] is False
+    assert any(e["code"] == "ASSET_PATH_ESCAPE" for e in val_url_ws["errors"])
+
+    # 5. Missing workspace file blocked
+    p_missing = _make_payload({"ref": "assets/a.svg", "workspace_source_path": "does_not_exist.svg"})
+    val_missing = execute_quiz_mcp_tool(
+        db, "quiz_validate_payload", {"payload": p_missing}, channel="agent_dock", workspace_dir=ws_dir
+    )
+    assert val_missing["valid"] is False
+    assert any(e["code"] == "MISSING_ASSET" for e in val_missing["errors"])
+
+    # 6. Mutually exclusive content_text + workspace_source_path blocked
+    p_both = _make_payload(
+        {"ref": "assets/a.svg", "content_text": "<svg/>", "workspace_source_path": "ok.svg"}
+    )
+    val_both = execute_quiz_mcp_tool(
+        db, "quiz_validate_payload", {"payload": p_both}, channel="agent_dock", workspace_dir=ws_dir
+    )
+    assert val_both["valid"] is False
+    assert any(e["code"] == "INVALID_ASSET_SOURCE" for e in val_both["errors"])

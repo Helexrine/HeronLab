@@ -99,6 +99,7 @@ interface UsageTotals {
 }
 
 const EMPTY_TOKEN_VALUE = "--";
+const SCROLL_STICKY_THRESHOLD = 48;
 
 function normalizeTokenCount(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
@@ -347,9 +348,12 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   const [modelMenuOpen, setModelMenuOpen] = useState<boolean>(false);
   const [policyMenuOpen, setPolicyMenuOpen] = useState<boolean>(false);
   const [tokenMenuOpen, setTokenMenuOpen] = useState<boolean>(false);
+  const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
+  const [hasNewContentBelow, setHasNewContentBelow] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
   const skipNextLoadSessionIdRef = useRef<string>("");
-  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const isStickyBottomRef = useRef<boolean>(true);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const policyMenuRef = useRef<HTMLDivElement | null>(null);
   const tokenMenuRef = useRef<HTMLDivElement | null>(null);
@@ -417,8 +421,51 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     };
   }, [session?.id, liveTrace]);
 
+  const isNearBottom = (el: HTMLDivElement) =>
+    el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_STICKY_THRESHOLD;
+
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const nearBottom = isNearBottom(el);
+    isStickyBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setShowScrollBottom(false);
+      setHasNewContentBelow(false);
+    } else if (isStreaming || Boolean(liveTrace)) {
+      setShowScrollBottom(true);
+    }
+  };
+
+  const handleScrollToBottom = () => {
+    isStickyBottomRef.current = true;
+    setShowScrollBottom(false);
+    setHasNewContentBelow(false);
+    const el = messagesContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  };
+
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    isStickyBottomRef.current = true;
+    setShowScrollBottom(false);
+    setHasNewContentBelow(false);
+    const el = messagesContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [session?.id]);
+
+  useEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    if (isStickyBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    } else if (!isNearBottom(el)) {
+      setHasNewContentBelow(true);
+      setShowScrollBottom(true);
+    }
   }, [messages, liveTrace?.reasoning, liveTrace?.content_preview]);
 
   useEffect(() => {
@@ -511,6 +558,9 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
       created_at: nowIso,
     };
 
+    isStickyBottomRef.current = true;
+    setShowScrollBottom(false);
+    setHasNewContentBelow(false);
     setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
     if (!presetGoalId) setInputText("");
 
@@ -713,7 +763,20 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
 
   return (
     <div className="harness-chat-view">
-      <div className="harness-messages">
+      <div
+        style={{
+          position: "relative",
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
+        <div
+          ref={messagesContainerRef}
+          className="harness-messages"
+          onScroll={handleMessagesScroll}
+        >
         {liveTrace ? (
           <div className="harness-live-trace">
             <div className="harness-live-trace-header">
@@ -789,7 +852,49 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
             );
           })
         )}
-        <div ref={scrollEndRef} />
+        </div>
+        {showScrollBottom && (isStreaming || Boolean(liveTrace) || hasNewContentBelow) && (
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 10,
+              display: "flex",
+              justifyContent: "center",
+              pointerEvents: "none",
+              zIndex: 5,
+            }}
+          >
+            <button
+              type="button"
+              onClick={handleScrollToBottom}
+              aria-label={lang === "zh" ? "回到底部" : "Back to bottom"}
+              style={{
+                pointerEvents: "auto",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                margin: 0,
+                padding: "4px 10px",
+                fontSize: 12,
+                lineHeight: 1.2,
+                background: "var(--bg-surface-alt)",
+                color: "var(--text-primary)",
+                border: "1px solid var(--color-border)",
+                borderRadius: 0,
+                boxShadow: "none",
+                transform: "none",
+                cursor: "pointer",
+              }}
+            >
+              <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor" aria-hidden="true">
+                <polygon points="4,7 20,7 12,18" />
+              </svg>
+              <span>{lang === "zh" ? "回到底部" : "Back to bottom"}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {!liveTrace && (

@@ -782,3 +782,396 @@ def test_data_migration_preserves_folder_agents_md() -> None:
         assert folder_content == rule
     finally:
         reset_db_singleton(None)
+
+
+def test_think_tag_stream_parser_cross_chunk_and_unclosed() -> None:
+    from backend.core.llm_client import ThinkTagStreamParser
+
+    # 1. Cross-chunk <think> and </think> at start of stream
+    p1 = ThinkTagStreamParser()
+    events1 = []
+    for chunk in ("<thi", "nk>step 1 ", "step 2</th", "ink>Final ", "answer"):
+        events1.extend(p1.feed(chunk))
+    events1.extend(p1.flush())
+    reasoning1 = "".join(t for k, t in events1 if k == "reasoning")
+    content1 = "".join(t for k, t in events1 if k == "content")
+    assert reasoning1 == "step 1 step 2"
+    assert content1 == "Final answer"
+
+    # 2. Mid-content unclosed <think> must NOT swallow subsequent prose
+    p2 = ThinkTagStreamParser()
+    events2 = []
+    for chunk in ("Here is ", "<thi", "nk> tag in prose ", "with more text"):
+        events2.extend(p2.feed(chunk))
+    events2.extend(p2.flush())
+    reasoning2 = "".join(t for k, t in events2 if k == "reasoning")
+    content2 = "".join(t for k, t in events2 if k == "content")
+    assert reasoning2 == ""
+    assert content2 == "Here is <think> tag in prose with more text"
+
+    # 3. Mid-content paired <think>...</think> routes inner text to reasoning
+    p3 = ThinkTagStreamParser()
+    events3 = []
+    for chunk in ("Part 1. <thi", "nk>inner ", "thought</th", "ink> Part 2."):
+        events3.extend(p3.feed(chunk))
+    events3.extend(p3.flush())
+    reasoning3 = "".join(t for k, t in events3 if k == "reasoning")
+    content3 = "".join(t for k, t in events3 if k == "content")
+    assert reasoning3 == "inner thought"
+    assert content3 == "Part 1.  Part 2."
+
+    # 4. Trailing '<' at EOF is flushed as content
+    p4 = ThinkTagStreamParser()
+    events4 = p4.feed("x <") + p4.flush()
+    assert "".join(t for k, t in events4 if k == "content") == "x <"
+
+
+def test_agent_harness_finish_reason_length_and_truncated_tool_call() -> None:
+    import asyncio
+
+    tmp = _fresh_dir("harness_length_truncation")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Chemistry", "subject": "Chem"},
+        ).json()
+        prof = db.create_llm_profile(
+            {
+                "name": "Mock",
+                "base_url": "https://example.com/v1",
+                "api_key": "sk-mock123456",
+                "model": "mock-model",
+            }
+        )
+
+        # Case A: Text output truncated with finish_reason="length"
+        ses_a = db.create_chat_session("textbook", ws["id"], title="Truncated Text", model_profile_id=prof["id"])
+
+        async def fake_create_text_trunc(**_kwargs):
+            async def _gen():
+                yield SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(content="Partial answer...", reasoning_content="", tool_calls=None),
+                            finish_reason=None,
+                        )
+                    ]
+                )
+                yield SimpleNamespace(
+                    choices=[SimpleNamespace(delta=None, finish_reason="length")]
+                )
+
+            return _gen()
+
+        async def _run_a():
+            events = []
+            with patch("backend.core.agent_harness.AsyncOpenAI") as mock_oai:
+                mock_oai.return_value.chat.completions.create = fake_create_text_trunc
+                async for ev in run_agent_turn_stream(
+                    db=db,
+                    session_id=ses_a["id"],
+                    user_message="Explain everything",
+                    model_profile_id=prof["id"],
+                    command_policy="disabled",
+                ):
+                    events.append(ev)
+            return events
+
+        events_a = asyncio.run(_run_a())
+        done_a = next(e for e in events_a if e["type"] == "done")
+        assert done_a["finish_reason"] == "length"
+        msgs_a = db.list_chat_messages(ses_a["id"])
+        asst_a = [m for m in msgs_a if m["role"] == "assistant"][-1]
+        assert "Partial answer..." in asst_a["content"]
+        assert "finish_reason=length" in asst_a["content"]
+
+        # Case B: Tool call JSON truncated with finish_reason="length" -> clear tool error -> recovery
+        ses_b = db.create_chat_session("textbook", ws["id"], title="Truncated Tool", model_profile_id=prof["id"])
+        call_count = 0
+
+        async def fake_create_tool_trunc(**_kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                async def _gen_trunc():
+                    yield SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(
+                                    content="",
+                                    reasoning_content="",
+                                    tool_calls=[
+                                        SimpleNamespace(
+                                            index=0,
+                                            id="tc-trunc-1",
+                                            function=SimpleNamespace(
+                                                name="write_file",
+                                                arguments='{"path": "a.md", "content": "cut off',
+                                            ),
+                                        )
+                                    ],
+                                ),
+                                finish_reason="length",
+                            )
+                        ]
+                    )
+
+                return _gen_trunc()
+
+            async def _gen_recover():
+                yield SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(
+                                content="Recovered after truncation.",
+                                reasoning_content="",
+                                tool_calls=None,
+                            ),
+                            finish_reason="stop",
+                        )
+                    ]
+                )
+
+            return _gen_recover()
+
+        async def _run_b():
+            events = []
+            with patch("backend.core.agent_harness.AsyncOpenAI") as mock_oai:
+                mock_oai.return_value.chat.completions.create = fake_create_tool_trunc
+                async for ev in run_agent_turn_stream(
+                    db=db,
+                    session_id=ses_b["id"],
+                    user_message="Write big file",
+                    model_profile_id=prof["id"],
+                    command_policy="disabled",
+                ):
+                    events.append(ev)
+            return events
+
+        events_b = asyncio.run(_run_b())
+        tool_results = [e for e in events_b if e["type"] == "tool_result"]
+        assert len(tool_results) == 1
+        assert tool_results[0]["tool_call"]["status"] == "error"
+        assert "finish_reason='length'" in tool_results[0]["tool_call"]["output"]
+        assert call_count == 2
+    finally:
+        reset_db_singleton(None)
+
+
+def test_agent_harness_max_steps_limit_notice() -> None:
+    import asyncio
+
+    tmp = _fresh_dir("harness_max_steps")
+    try:
+        client, db = _make_client(tmp)
+        ws = client.post(
+            "/api/modules/textbook/workspaces",
+            json={"title": "Physics", "subject": "Phys"},
+        ).json()
+        prof = db.create_llm_profile(
+            {
+                "name": "Mock",
+                "base_url": "https://example.com/v1",
+                "api_key": "sk-mock123456",
+                "model": "mock-model",
+            }
+        )
+        ses = db.create_chat_session("textbook", ws["id"], title="Step Limit", model_profile_id=prof["id"])
+
+        async def fake_loop_tool(**_kwargs):
+            async def _gen():
+                yield SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(
+                                content="",
+                                reasoning_content="",
+                                tool_calls=[
+                                    SimpleNamespace(
+                                        index=0,
+                                        id="tc-loop",
+                                        function=SimpleNamespace(name="list_files", arguments='{"path": "."}'),
+                                    )
+                                ],
+                            ),
+                            finish_reason="tool_calls",
+                        )
+                    ]
+                )
+
+            return _gen()
+
+        async def _run():
+            events = []
+            with patch("backend.core.agent_harness.MAX_AGENT_STEPS", 2), patch(
+                "backend.core.agent_harness.AsyncOpenAI"
+            ) as mock_oai:
+                mock_oai.return_value.chat.completions.create = fake_loop_tool
+                async for ev in run_agent_turn_stream(
+                    db=db,
+                    session_id=ses["id"],
+                    user_message="Keep looping",
+                    model_profile_id=prof["id"],
+                    command_policy="disabled",
+                ):
+                    events.append(ev)
+            return events
+
+        events = asyncio.run(_run())
+        done_ev = next(e for e in events if e["type"] == "done")
+        assert done_ev["step_limit_reached"] is True
+        msgs = db.list_chat_messages(ses["id"])
+        last_msg = msgs[-1]
+        assert last_msg["role"] == "assistant"
+        assert "最大执行步数上限" in last_msg["content"]
+    finally:
+        reset_db_singleton(None)
+
+
+def test_agent_harness_quiz_workspace_source_path_end_to_end() -> None:
+    import asyncio
+    import json as _json
+
+    tmp = _fresh_dir("harness_quiz_ws_asset")
+    try:
+        client, db = _make_client(tmp)
+        deck = client.post(
+            "/api/modules/quiz/decks",
+            json={"title": "Organic Chem", "question_type": "text_recall"},
+        ).json()
+        prof = db.create_llm_profile(
+            {
+                "name": "Mock",
+                "base_url": "https://example.com/v1",
+                "api_key": "sk-mock123456",
+                "model": "mock-model",
+            }
+        )
+        ses = db.create_chat_session("quiz", deck["id"], title="Quiz Asset Push", model_profile_id=prof["id"])
+
+        svg_markup = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>'
+        step = 0
+
+        async def fake_create(**_kwargs):
+            nonlocal step
+            step += 1
+            if step == 1:
+                async def _gen1():
+                    yield SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(
+                                    content="",
+                                    reasoning_content="",
+                                    tool_calls=[
+                                        SimpleNamespace(
+                                            index=0,
+                                            id="tc-write-svg",
+                                            function=SimpleNamespace(
+                                                name="write_file",
+                                                arguments=_json.dumps(
+                                                    {"path": "draft_assets/benzene.svg", "content": svg_markup}
+                                                ),
+                                            ),
+                                        )
+                                    ],
+                                ),
+                                finish_reason="tool_calls",
+                            )
+                        ]
+                    )
+
+                return _gen1()
+            if step == 2:
+                payload = {
+                    "schema_version": 1,
+                    "deck": {
+                        "title": "Organic Chem Structures",
+                        "slug": "organic-chem-structures",
+                        "question_type": "text_recall",
+                    },
+                    "items": [
+                        {
+                            "prompt": "Identify this aromatic ring",
+                            "answer_canonical": "Benzene",
+                            "asset_ref": "assets/benzene.svg",
+                        }
+                    ],
+                    "assets": [
+                        {
+                            "ref": "assets/benzene.svg",
+                            "workspace_source_path": "draft_assets/benzene.svg",
+                        }
+                    ],
+                }
+
+                async def _gen2():
+                    yield SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(
+                                    content="",
+                                    reasoning_content="",
+                                    tool_calls=[
+                                        SimpleNamespace(
+                                            index=0,
+                                            id="tc-upsert-deck",
+                                            function=SimpleNamespace(
+                                                name="quiz_upsert_deck",
+                                                arguments=_json.dumps(
+                                                    {
+                                                        "payload": payload,
+                                                        "mode": "commit",
+                                                        "conflict_policy": "create_new",
+                                                    }
+                                                ),
+                                            ),
+                                        )
+                                    ],
+                                ),
+                                finish_reason="tool_calls",
+                            )
+                        ]
+                    )
+
+                return _gen2()
+
+            async def _gen3():
+                yield SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(content="Deck created with SVG!", reasoning_content="", tool_calls=None),
+                            finish_reason="stop",
+                        )
+                    ]
+                )
+
+            return _gen3()
+
+        async def _run():
+            events = []
+            with patch("backend.core.agent_harness.AsyncOpenAI") as mock_oai:
+                mock_oai.return_value.chat.completions.create = fake_create
+                async for ev in run_agent_turn_stream(
+                    db=db,
+                    session_id=ses["id"],
+                    user_message="Create a benzene structure deck",
+                    model_profile_id=prof["id"],
+                    command_policy="disabled",
+                ):
+                    events.append(ev)
+            return events
+
+        events = asyncio.run(_run())
+        tool_results = [e for e in events if e["type"] == "tool_result"]
+        assert len(tool_results) == 2
+        assert tool_results[1]["tool_call"]["status"] == "done"
+        upsert_out = _json.loads(tool_results[1]["tool_call"]["output"])
+        assert upsert_out["status"] == "committed"
+        new_deck_dir = db.get_data_root() / "workspaces" / "quiz" / upsert_out["slug"]
+        written_svg = new_deck_dir / "assets" / "benzene.svg"
+        assert written_svg.is_file()
+        assert written_svg.read_text(encoding="utf-8") == svg_markup
+    finally:
+        reset_db_singleton(None)

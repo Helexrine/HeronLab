@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { QuizAnswerCheckResult, QuizItemRecord } from "../../../api";
 import { useI18n } from "../../../i18n";
+import { QuizAssetViewer } from "../components/QuizAssetViewer";
 
 interface TextRecallPlayerProps {
+  deckId?: string;
   item: QuizItemRecord;
   result: QuizAnswerCheckResult | null;
   submitting: boolean;
@@ -12,6 +14,7 @@ interface TextRecallPlayerProps {
 }
 
 export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
+  deckId,
   item,
   result,
   submitting,
@@ -59,6 +62,10 @@ export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
         </div>
       )}
 
+      {item.asset_ref && (
+        <QuizAssetViewer assetRef={item.asset_ref} deckId={deckId} alt={item.prompt} />
+      )}
+
       {hint && !result && (
         <div style={{ marginTop: 10 }}>
           {showHint ? (
@@ -77,7 +84,7 @@ export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="row" style={{ gap: 8, marginTop: 18 }}>
+      <form onSubmit={handleSubmit} className="row" style={{ gap: 8, marginTop: 18, alignItems: "center" }}>
         <input
           ref={inputRef}
           type="text"
@@ -85,19 +92,18 @@ export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
           disabled={Boolean(result) || submitting}
           placeholder={t("quiz.player.inputPlaceholder")}
           onChange={(e) => setInput(e.target.value)}
-          style={{ flex: 1, height: 38 }}
+          style={{ flex: 1, height: 36, boxSizing: "border-box", margin: 0 }}
         />
         {!result ? (
           <button
             type="submit"
-            className="primary"
+            className="primary quiz-action-btn"
             disabled={submitting || !input.trim()}
-            style={{ height: 38 }}
           >
             {t("quiz.player.submitAnswer")}
           </button>
         ) : (
-          <button type="submit" className="primary" style={{ height: 38 }}>
+          <button type="submit" className="primary quiz-action-btn">
             {isLast ? t("quiz.player.finishRound") : t("quiz.player.nextItem")}
           </button>
         )}

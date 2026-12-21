@@ -29,12 +29,64 @@ const AGENTS_MD_TEMPLATE = `# Workspace Agent Instructions
 `;
 
 const SESSIONS_SIDEBAR_STORAGE_KEY = "heron.sessionsSidebar.v1";
+const SESSIONS_TREE_EXPANDED_STORAGE_KEY = "heron.sessionsTreeExpanded.v1";
 const SESSIONS_SIDEBAR_COLLAPSED_WIDTH = 48;
 const SESSIONS_SIDEBAR_DEFAULT_WIDTH = 300;
 
 interface SessionsSidebarPrefs {
   width: number;
   collapsed: boolean;
+}
+
+interface SessionsTreeExpandedPrefs {
+  modules: Record<string, boolean>;
+  folders: Record<string, boolean>;
+  workspaces: Record<string, boolean>;
+}
+
+const DEFAULT_EXPANDED_MODULES: Record<string, boolean> = {
+  textbook: true,
+  syllabus: true,
+};
+
+function sanitizeBooleanMap(
+  value: unknown,
+  fallback: Record<string, boolean> = {}
+): Record<string, boolean> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { ...fallback };
+  }
+  const result: Record<string, boolean> = { ...fallback };
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof entry === "boolean") {
+      result[key] = entry;
+    }
+  }
+  return result;
+}
+
+function loadSessionsTreeExpandedPrefs(): SessionsTreeExpandedPrefs {
+  try {
+    const raw = window.localStorage.getItem(SESSIONS_TREE_EXPANDED_STORAGE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        return {
+          modules: sanitizeBooleanMap(record.modules, DEFAULT_EXPANDED_MODULES),
+          folders: sanitizeBooleanMap(record.folders),
+          workspaces: sanitizeBooleanMap(record.workspaces),
+        };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    modules: { ...DEFAULT_EXPANDED_MODULES },
+    folders: {},
+    workspaces: {},
+  };
 }
 
 function loadSessionsSidebarPrefs(): SessionsSidebarPrefs {
@@ -84,12 +136,12 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   const [showArchived, setShowArchived] = useState<boolean>(false);
   const [loadingTree, setLoadingTree] = useState<boolean>(false);
 
-  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({
-    textbook: true,
-    syllabus: true,
-  });
-  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
-  const [expandedWorkspaces, setExpandedWorkspaces] = useState<Record<string, boolean>>({});
+  const [treeExpanded, setTreeExpanded] = useState<SessionsTreeExpandedPrefs>(
+    loadSessionsTreeExpandedPrefs
+  );
+  const expandedModules = treeExpanded.modules;
+  const expandedFolders = treeExpanded.folders;
+  const expandedWorkspaces = treeExpanded.workspaces;
 
   const [selectedTarget, setSelectedTarget] = useState<SelectedTarget | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string>("");
@@ -145,6 +197,17 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
       // ignore storage errors
     }
   }, [sidebarPrefs]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        SESSIONS_TREE_EXPANDED_STORAGE_KEY,
+        JSON.stringify(treeExpanded)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [treeExpanded]);
 
   useEffect(() => {
     return () => {
@@ -440,7 +503,10 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
             className="sessions-tree-caret"
             onClick={(e) => {
               e.stopPropagation();
-              setExpandedWorkspaces((prev) => ({ ...prev, [wsKey]: !isWsExpanded }));
+              setTreeExpanded((prev) => ({
+                ...prev,
+                workspaces: { ...prev.workspaces, [wsKey]: !isWsExpanded },
+              }));
             }}
             aria-label={ws.title}
           >
@@ -561,9 +627,12 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
                     type="button"
                     className="sessions-tree-module-row"
                     onClick={() =>
-                      setExpandedModules((prev) => ({
+                      setTreeExpanded((prev) => ({
                         ...prev,
-                        [mod.module_type]: !isModExpanded,
+                        modules: {
+                          ...prev.modules,
+                          [mod.module_type]: !isModExpanded,
+                        },
                       }))
                     }
                   >
@@ -610,9 +679,12 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
                                 className="sessions-tree-caret"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setExpandedFolders((prev) => ({
+                                  setTreeExpanded((prev) => ({
                                     ...prev,
-                                    [fKey]: !isFolderExpanded,
+                                    folders: {
+                                      ...prev.folders,
+                                      [fKey]: !isFolderExpanded,
+                                    },
                                   }));
                                 }}
                                 aria-label={folder.name}

@@ -4,6 +4,8 @@ import {
   type QuizDraftRecord,
   type QuizValidationResult,
 } from "../../api";
+import { CustomSelect } from "../../components/CustomSelect";
+import { FilePickerInput } from "../../components/FilePickerInput";
 import { useI18n } from "../../i18n";
 import { JetPunkImportPanel } from "./importers/JetPunkImportPanel";
 import { WordbookImportPanel } from "./importers/WordbookImportPanel";
@@ -98,12 +100,45 @@ interface EditableItem {
   prompt: string;
   answer_canonical: string;
   aliases: string[];
+  aliasesText: string;
   payload: Record<string, unknown>;
   asset_ref: string;
   card_id: string;
   card_ref: string;
   card_type: string;
   disambiguation_hint: string;
+}
+
+function parseAliasesText(raw: string): string[] {
+  return raw
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function mapRawDraftItems(rawItems: unknown[]): EditableItem[] {
+  return rawItems.map((entry, idx: number) => {
+    const raw = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+    const aliases = Array.isArray(raw.aliases) ? raw.aliases.map(String) : [];
+    return {
+      section_title: String(raw.section_title ?? ""),
+      section_order: Number(raw.section_order ?? 0),
+      item_order: Number(raw.item_order ?? idx),
+      prompt: String(raw.prompt ?? ""),
+      answer_canonical: String(raw.answer_canonical ?? ""),
+      aliases,
+      aliasesText: aliases.join(", "),
+      payload:
+        raw.payload && typeof raw.payload === "object"
+          ? (raw.payload as Record<string, unknown>)
+          : {},
+      asset_ref: String(raw.asset_ref ?? ""),
+      card_id: String(raw.card_id ?? ""),
+      card_ref: String(raw.card_ref ?? ""),
+      card_type: String(raw.card_type ?? ""),
+      disambiguation_hint: String(raw.disambiguation_hint ?? ""),
+    };
+  });
 }
 
 export const QuizImportModal: React.FC<QuizImportModalProps> = ({
@@ -116,6 +151,8 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
   const { t } = useI18n();
   const [tab, setTab] = useState<QuizImportModalTab>(initialTab);
   const [rawJson, setRawJson] = useState("");
+  const [jsonFile, setJsonFile] = useState<File | null>(null);
+  const [jsonPath, setJsonPath] = useState("");
   const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>("reject");
   const [validation, setValidation] = useState<QuizValidationResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -178,25 +215,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
     setDraftTitle(activeDraft.title);
     const payload = activeDraft.payload || {};
     const items = Array.isArray(payload.items) ? payload.items : [];
-    setDraftItems(
-      items.map((raw: Record<string, unknown>, idx: number) => ({
-        section_title: String(raw.section_title ?? ""),
-        section_order: Number(raw.section_order ?? 0),
-        item_order: Number(raw.item_order ?? idx),
-        prompt: String(raw.prompt ?? ""),
-        answer_canonical: String(raw.answer_canonical ?? ""),
-        aliases: Array.isArray(raw.aliases) ? raw.aliases.map(String) : [],
-        payload:
-          raw.payload && typeof raw.payload === "object"
-            ? (raw.payload as Record<string, unknown>)
-            : {},
-        asset_ref: String(raw.asset_ref ?? ""),
-        card_id: String(raw.card_id ?? ""),
-        card_ref: String(raw.card_ref ?? ""),
-        card_type: String(raw.card_type ?? ""),
-        disambiguation_hint: String(raw.disambiguation_hint ?? ""),
-      }))
-    );
+    setDraftItems(mapRawDraftItems(items));
     setDraftRawJson(JSON.stringify(payload, null, 2));
   }, [activeDraft]);
 
@@ -268,19 +287,75 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
     }
   };
 
-  const handleLoadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleJsonFileChange = (file: File | null) => {
+    setJsonFile(file);
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setRawJson(reader.result);
+    setJsonPath("");
+    file
+      .text()
+      .then((text) => {
+        setRawJson(text);
         setValidation(null);
         setErrorMsg("");
-      }
+      })
+      .catch((err: unknown) => {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      });
+  };
+
+  const handleJsonPathChange = (nextPath: string | null) => {
+    const cleaned = (nextPath || "").trim();
+    setJsonPath(cleaned);
+    if (cleaned) {
+      setJsonFile(null);
+      setStatusMsg(t("quiz.import.desktopPathHint").replace("{path}", cleaned));
+      setErrorMsg("");
+    }
+  };
+
+  const serializeTableDraftPayload = (): Record<string, unknown> => {
+    const base = activeDraft?.payload || {};
+    const deck =
+      base.deck && typeof base.deck === "object"
+        ? { ...(base.deck as Record<string, unknown>), title: draftTitle.trim() }
+        : { title: draftTitle.trim() };
+    return {
+      ...base,
+      deck,
+      items: draftItems.map(({ aliasesText, ...rest }, idx) => ({
+        ...rest,
+        aliases: parseAliasesText(aliasesText),
+        item_order: idx,
+      })),
     };
-    reader.readAsText(file, "utf-8");
-    e.target.value = "";
+  };
+
+  const handleToggleDraftRawMode = () => {
+    setErrorMsg("");
+    if (!draftRawMode) {
+      setDraftRawJson(JSON.stringify(serializeTableDraftPayload(), null, 2));
+      setDraftRawMode(true);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(draftRawJson);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        setErrorMsg(t("quiz.import.invalidJsonObject"));
+        return;
+      }
+      const obj = parsed as Record<string, unknown>;
+      const deckObj = obj.deck && typeof obj.deck === "object" ? (obj.deck as Record<string, unknown>) : null;
+      if (deckObj && typeof deckObj.title === "string") {
+        setDraftTitle(deckObj.title);
+      }
+      const items = Array.isArray(obj.items) ? obj.items : [];
+      setDraftItems(mapRawDraftItems(items));
+      setDraftRawMode(false);
+    } catch (err: unknown) {
+      setErrorMsg(
+        `${t("quiz.import.invalidJson")}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   };
 
   const buildEditedDraftPayload = (): Record<string, unknown> | null => {
@@ -300,16 +375,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
         return null;
       }
     }
-    const base = activeDraft.payload || {};
-    const deck =
-      base.deck && typeof base.deck === "object"
-        ? { ...(base.deck as Record<string, unknown>), title: draftTitle.trim() }
-        : { title: draftTitle.trim() };
-    return {
-      ...base,
-      deck,
-      items: draftItems.map((it, idx) => ({ ...it, item_order: idx })),
-    };
+    return serializeTableDraftPayload();
   };
 
   const handleSaveDraft = async () => {
@@ -434,15 +500,15 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
         </div>
 
         {errorMsg && <div className="status-inline status-inline--error" style={{ marginBottom: 10 }}>{errorMsg}</div>}
-        {statusMsg && <div className="status-inline status-inline--ok" style={{ marginBottom: 10 }}>{statusMsg}</div>}
+        {statusMsg && <div className="status-inline status-inline--success" style={{ marginBottom: 10 }}>{statusMsg}</div>}
 
         {tab === "json" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: 1, minHeight: 0, overflow: "auto" }}>
-            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-              <div className="row" style={{ gap: 8 }}>
+            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+              <div className="row" style={{ gap: 8, flex: "1 1 320px", minWidth: 0, alignItems: "center", flexWrap: "wrap" }}>
                 <button
                   type="button"
-                  className="quiz-compact-btn"
+                  className="quiz-action-btn"
                   onClick={() => {
                     setRawJson(JSON.stringify(SAMPLE_JSON_PAYLOAD, null, 2));
                     setValidation(null);
@@ -451,28 +517,31 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
                 >
                   {t("quiz.import.loadSample")}
                 </button>
-                <label className="quiz-compact-btn" style={{ cursor: "pointer", display: "inline-flex", alignItems: "center" }}>
-                  {t("quiz.import.loadFile")}
-                  <input
-                    type="file"
-                    accept=".json,application/json"
-                    style={{ display: "none" }}
-                    onChange={handleLoadFile}
+                <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+                  <FilePickerInput
+                    file={jsonFile}
+                    path={jsonPath}
+                    accept=".json"
+                    disabled={busy}
+                    onChange={handleJsonFileChange}
+                    onPathChange={handleJsonPathChange}
                   />
-                </label>
+                </div>
               </div>
-              <label className="row" style={{ gap: 6, alignItems: "center", fontSize: 13 }}>
+              <div className="row" style={{ gap: 6, alignItems: "center", fontSize: 13 }}>
                 <span className="muted">{t("quiz.import.conflictPolicy")}</span>
-                <select
+                <CustomSelect
+                  className="quiz-policy-select"
                   value={conflictPolicy}
-                  onChange={(e) => setConflictPolicy(e.target.value as ConflictPolicy)}
-                  style={{ height: 32 }}
-                >
-                  <option value="reject">{t("quiz.import.policyReject")}</option>
-                  <option value="create_new">{t("quiz.import.policyCreateNew")}</option>
-                  <option value="new_version">{t("quiz.import.policyNewVersion")}</option>
-                </select>
-              </label>
+                  onChange={(val) => setConflictPolicy(val as ConflictPolicy)}
+                  ariaLabel={t("quiz.import.conflictPolicy")}
+                  options={[
+                    { value: "reject", label: t("quiz.import.policyReject") },
+                    { value: "create_new", label: t("quiz.import.policyCreateNew") },
+                    { value: "new_version", label: t("quiz.import.policyNewVersion") },
+                  ]}
+                />
+              </div>
             </div>
 
             <textarea
@@ -498,7 +567,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
                   {validation.valid ? t("quiz.import.validOk") : t("quiz.import.validFail")}
                 </div>
                 {validation.errors.length > 0 && (
-                  <ul style={{ margin: "4px 0", paddingLeft: 18, color: "var(--danger)" }}>
+                  <ul style={{ margin: "4px 0", paddingLeft: 18, color: "var(--color-danger-text)" }}>
                     {validation.errors.map((err, i) => (
                       <li key={i}>
                         <code>{err.path || "payload"}</code>: {err.message}
@@ -507,7 +576,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
                   </ul>
                 )}
                 {validation.warnings.length > 0 && (
-                  <ul style={{ margin: "4px 0", paddingLeft: 18, color: "var(--warning, #d97706)" }}>
+                  <ul style={{ margin: "4px 0", paddingLeft: 18, color: "var(--color-warning)" }}>
                     {validation.warnings.map((w, i) => (
                       <li key={i}>
                         <code>{w.path || "payload"}</code>: {w.message}
@@ -518,10 +587,10 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
               </div>
             )}
 
-            <div className="row" style={{ justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+            <div className="quiz-modal-footer quiz-modal-footer--end">
               <button
                 type="button"
-                className="quiz-compact-btn"
+                className="quiz-action-btn"
                 disabled={busy || !rawJson.trim()}
                 onClick={() => void handleValidate()}
               >
@@ -529,7 +598,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
               </button>
               <button
                 type="button"
-                className="quiz-compact-btn"
+                className="quiz-action-btn"
                 disabled={busy || !rawJson.trim()}
                 onClick={() => void handleIngest("draft")}
               >
@@ -537,7 +606,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
               </button>
               <button
                 type="button"
-                className="primary"
+                className="primary quiz-action-btn"
                 disabled={busy || !rawJson.trim()}
                 onClick={() => void handleIngest("commit")}
               >
@@ -592,24 +661,24 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
                 </div>
               ) : (
                 <>
-                  <div className="row" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                  <div className="row" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                     <input
                       type="text"
                       value={draftTitle}
                       onChange={(e) => setDraftTitle(e.target.value)}
-                      style={{ flex: "1 1 200px", height: 34 }}
+                      style={{ flex: "1 1 200px", height: 36, boxSizing: "border-box", margin: 0 }}
                     />
                     <button
                       type="button"
-                      className="quiz-compact-btn"
-                      onClick={() => setDraftRawMode((v) => !v)}
+                      className="quiz-action-btn"
+                      onClick={handleToggleDraftRawMode}
                     >
                       {draftRawMode ? t("quiz.draft.tableView") : t("quiz.draft.jsonView")}
                     </button>
                   </div>
 
                   {activeDraft.warnings.length > 0 && (
-                    <div className="panel" style={{ padding: 8, fontSize: 12, color: "var(--warning, #d97706)" }}>
+                    <div className="quiz-warning-inline">
                       {activeDraft.warnings.map((w, i) => (
                         <div key={i}>{w.path ? `${w.path}: ` : ""}{w.message}</div>
                       ))}
@@ -676,17 +745,14 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
                               <td>
                                 <input
                                   type="text"
-                                  value={it.aliases.join(", ")}
+                                  value={it.aliasesText}
                                   onChange={(e) =>
                                     setDraftItems((prev) =>
                                       prev.map((row, i) =>
                                         i === idx
                                           ? {
                                               ...row,
-                                              aliases: e.target.value
-                                                .split(",")
-                                                .map((s) => s.trim())
-                                                .filter(Boolean),
+                                              aliasesText: e.target.value,
                                             }
                                           : row
                                       )
@@ -713,28 +779,30 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
                     </div>
                   )}
 
-                  <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                  <div className="quiz-modal-footer">
                     <button
                       type="button"
-                      className="danger quiz-compact-btn"
+                      className="danger quiz-action-btn"
                       disabled={busy}
                       onClick={() => void handleDiscardDraft()}
                     >
                       {t("quiz.draft.discardBtn")}
                     </button>
-                    <div className="row" style={{ gap: 8, alignItems: "center" }}>
-                      <select
+                    <div className="quiz-modal-footer-group">
+                      <CustomSelect
+                        className="quiz-policy-select"
                         value={draftPolicy}
-                        onChange={(e) => setDraftPolicy(e.target.value as ConflictPolicy)}
-                        style={{ height: 32 }}
-                      >
-                        <option value="reject">{t("quiz.import.policyReject")}</option>
-                        <option value="create_new">{t("quiz.import.policyCreateNew")}</option>
-                        <option value="new_version">{t("quiz.import.policyNewVersion")}</option>
-                      </select>
+                        onChange={(val) => setDraftPolicy(val as ConflictPolicy)}
+                        ariaLabel={t("quiz.import.conflictPolicy")}
+                        options={[
+                          { value: "reject", label: t("quiz.import.policyReject") },
+                          { value: "create_new", label: t("quiz.import.policyCreateNew") },
+                          { value: "new_version", label: t("quiz.import.policyNewVersion") },
+                        ]}
+                      />
                       <button
                         type="button"
-                        className="quiz-compact-btn"
+                        className="quiz-action-btn"
                         disabled={busy}
                         onClick={() => void handleSaveDraft()}
                       >
@@ -742,7 +810,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        className="primary"
+                        className="primary quiz-action-btn"
                         disabled={busy}
                         onClick={() => void handleCommitDraft()}
                       >

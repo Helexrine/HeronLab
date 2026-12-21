@@ -1891,27 +1891,42 @@ export const api = {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
+    const emitBlock = (rawBlock: string) => {
+      const block = rawBlock.trim();
+      if (!block) return;
+      for (const line of block.split(/\r?\n/)) {
+        if (line.startsWith("data:")) {
+          const raw = line.slice(5).trim();
+          if (!raw) continue;
+          try {
+            onEvent(JSON.parse(raw) as AgentStreamEvent);
+          } catch {
+            // ignore malformed SSE line
+          }
+        }
+      }
+    };
+    const drainBuffer = (flushAll = false) => {
+      let sepIdx = buf.search(/\r?\n\r?\n/);
+      while (sepIdx !== -1) {
+        const sepMatch = buf.slice(sepIdx).match(/^\r?\n\r?\n/);
+        const sepLen = sepMatch ? sepMatch[0].length : 2;
+        emitBlock(buf.slice(0, sepIdx));
+        buf = buf.slice(sepIdx + sepLen);
+        sepIdx = buf.search(/\r?\n\r?\n/);
+      }
+      if (flushAll && buf.trim()) {
+        emitBlock(buf);
+        buf = "";
+      }
+    };
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
-      let sepIdx = buf.indexOf("\n\n");
-      while (sepIdx !== -1) {
-        const block = buf.slice(0, sepIdx).trim();
-        buf = buf.slice(sepIdx + 2);
-        for (const line of block.split(/\r?\n/)) {
-          if (line.startsWith("data:")) {
-            const raw = line.slice(5).trim();
-            if (!raw) continue;
-            try {
-              onEvent(JSON.parse(raw) as AgentStreamEvent);
-            } catch {
-              // ignore malformed SSE line
-            }
-          }
-        }
-        sepIdx = buf.indexOf("\n\n");
-      }
+      drainBuffer(false);
     }
+    buf += decoder.decode();
+    drainBuffer(true);
   },
 };

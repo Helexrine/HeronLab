@@ -8,6 +8,11 @@ import {
 } from "../../../api";
 import { hostBridge } from "../../../api/hostBridge";
 import { useI18n } from "../../../i18n";
+import {
+  cleanAssetRelPath,
+  encodeAssetRelPath,
+  sanitizeSvgString,
+} from "../components/quizAssetUtils";
 
 export interface SvgMapPlayerProps {
   deck: QuizDeckSummary;
@@ -46,12 +51,22 @@ const RATING_OPTIONS: Array<{ key: RatingKey; rating: number; shortcut: number }
 ];
 
 const SHAPE_SELECTOR = "path, polygon, polyline, rect, circle, ellipse";
-const BLOCKED_SVG_TAGS = new Set(["script", "foreignobject", "iframe", "object", "embed", "title"]);
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 5;
 const ZOOM_STEP = 0.25;
 
 const SCOPED_MAP_CSS = `
+:root,
+[data-theme="night"] {
+  --map-region-default: #33518c;
+  --map-region-stroke: #020617;
+  --map-region-hover: #4f78c4;
+}
+:root[data-theme="day"] {
+  --map-region-default: #cbd5e1;
+  --map-region-stroke: #334155;
+  --map-region-hover: #93c5fd;
+}
 .heron-svg-map-canvas {
   width: 100%;
   height: 100%;
@@ -75,12 +90,12 @@ const SCOPED_MAP_CSS = `
   cursor: pointer;
 }
 .heron-svg-map-canvas [data-heron-state="default"] {
-  fill: var(--map-region-default, #cbd5e1);
-  stroke: var(--map-region-stroke, #475569);
+  fill: var(--map-region-default);
+  stroke: var(--map-region-stroke);
   stroke-width: 0.6;
 }
 .heron-svg-map-canvas [data-heron-clickable="1"][data-heron-state="default"]:hover {
-  fill: var(--map-region-hover, #93c5fd);
+  fill: var(--map-region-hover);
 }
 .heron-svg-map-canvas [data-heron-state="matched"] {
   fill: #22c55e !important;
@@ -88,8 +103,8 @@ const SCOPED_MAP_CSS = `
   stroke-width: 0.9;
 }
 .heron-svg-map-canvas [data-heron-state="target"] {
-  fill: var(--accent, #2563eb) !important;
-  stroke: var(--accent-strong, #1e3a8a) !important;
+  fill: var(--color-accent) !important;
+  stroke: var(--color-border) !important;
   stroke-width: 1.2;
 }
 .heron-svg-map-canvas [data-heron-state="wrong"] {
@@ -132,70 +147,6 @@ function getItemRegionIds(item: QuizItemRecord): string[] {
   }
   push(payload.region_id);
   return result;
-}
-
-function cleanAssetRelPath(rawRef: string): string {
-  const parts = rawRef
-    .replace(/\\/g, "/")
-    .replace(/^\.?\//, "")
-    .split("/")
-    .filter((seg) => seg && seg !== ".");
-  if (parts.length === 0 || parts.includes("..")) return "";
-  return parts.join("/");
-}
-
-function sanitizeSvgString(rawSvg: string): SVGSVGElement {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(rawSvg, "image/svg+xml");
-  const parseErr = doc.querySelector("parsererror");
-  if (parseErr) {
-    throw new Error("Invalid SVG markup");
-  }
-  const root = doc.documentElement;
-  if (!root || root.tagName.toLowerCase() !== "svg") {
-    throw new Error("Asset is not a valid SVG document");
-  }
-
-  const allNodes = Array.from(root.querySelectorAll("*"));
-  for (const node of allNodes) {
-    if (BLOCKED_SVG_TAGS.has(node.tagName.toLowerCase())) {
-      node.remove();
-      continue;
-    }
-    const attrs = Array.from(node.attributes);
-    for (const attr of attrs) {
-      const nameLower = attr.name.toLowerCase();
-      const valLower = attr.value.trim().toLowerCase();
-      if (nameLower.startsWith("on")) {
-        node.removeAttribute(attr.name);
-      } else if (
-        (nameLower === "href" || nameLower === "xlink:href") &&
-        (valLower.startsWith("javascript:") || valLower.startsWith("data:"))
-      ) {
-        node.removeAttribute(attr.name);
-      } else if (nameLower === "style" && /javascript:|expression\s*\(/i.test(attr.value)) {
-        node.removeAttribute(attr.name);
-      }
-    }
-  }
-
-  for (const attr of Array.from(root.attributes)) {
-    if (attr.name.toLowerCase().startsWith("on")) {
-      root.removeAttribute(attr.name);
-    }
-  }
-
-  if (!root.getAttribute("viewBox")) {
-    const w = parseFloat(root.getAttribute("width") || "");
-    const h = parseFloat(root.getAttribute("height") || "");
-    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
-      root.setAttribute("viewBox", `0 0 ${w} ${h}`);
-    }
-  }
-  root.setAttribute("width", "100%");
-  root.setAttribute("height", "100%");
-
-  return document.importNode(root, true) as unknown as SVGSVGElement;
 }
 
 function shuffleItems<T>(list: T[]): T[] {
@@ -271,6 +222,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   );
 
   // SVG loading & container refs
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
   const svgElRef = useRef<SVGSVGElement | null>(null);
   const [svgLoading, setSvgLoading] = useState(false);
@@ -412,17 +364,16 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
       setSvgError("");
       try {
         const base = await hostBridge.getBackendUrl();
-        const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+        const normalized = cleaned.startsWith("assets/")
+          ? cleaned.slice("assets/".length)
+          : cleaned;
         let res = await fetch(
-          `${base}/api/modules/quiz/decks/${encodeURIComponent(deck.id)}/assets/${encodePath(cleaned)}`
+          `${base}/api/modules/quiz/decks/${encodeURIComponent(deck.id)}/assets/${encodeAssetRelPath(normalized)}`
         );
-        if (res.status === 404 && cleaned.startsWith("assets/")) {
-          const stripped = cleaned.slice("assets/".length);
-          if (stripped) {
-            res = await fetch(
-              `${base}/api/modules/quiz/decks/${encodeURIComponent(deck.id)}/assets/${encodePath(stripped)}`
-            );
-          }
+        if (res.status === 404 && normalized !== cleaned) {
+          res = await fetch(
+            `${base}/api/modules/quiz/decks/${encodeURIComponent(deck.id)}/assets/${encodeAssetRelPath(cleaned)}`
+          );
         }
         if (!res.ok) {
           throw new Error(`HTTP ${res.status} (${cleaned})`);
@@ -950,12 +901,24 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     dragRef.current.active = false;
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
-    setZoom((z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round((z + delta) * 100) / 100)));
-  };
+  // Native non-passive wheel listener to prevent zooming from scrolling the outer page
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
+      setZoom((z) =>
+        Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round((z + delta) * 100) / 100))
+      );
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, []);
 
   // Local Item Editor handlers
   const handleSaveEditorRow = async (item: QuizItemRecord) => {
@@ -1202,24 +1165,16 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
 
           {typeFeedback && (
             <div
-              className={`status-inline ${
-                typeFeedback.kind === "ok"
-                  ? "status-inline--ok"
-                  : typeFeedback.kind === "error"
-                    ? "status-inline--error"
-                    : ""
-              }`}
-              style={
+              className={
                 typeFeedback.kind === "warn"
-                  ? {
-                      color: "#b45309",
-                      background: "rgba(245, 158, 11, 0.12)",
-                      border: "1px solid rgba(245, 158, 11, 0.35)",
-                      padding: "6px 10px",
-                      fontSize: 12.5,
-                    }
-                  : { padding: "6px 10px", fontSize: 12.5 }
+                  ? "quiz-warning-inline"
+                  : `status-inline ${
+                      typeFeedback.kind === "ok"
+                        ? "status-inline--success"
+                        : "status-inline--error"
+                    }`
               }
+              style={{ padding: "6px 10px", fontSize: 12.5, margin: 0 }}
             >
               {typeFeedback.text}
             </div>
@@ -1379,20 +1334,15 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
 
       {/* SVG Map Viewport */}
       <div
-        className="panel"
+        ref={viewportRef}
+        className="panel quiz-map-viewport"
         style={{
-          position: "relative",
-          height: 440,
-          overflow: "hidden",
-          padding: 0,
-          background: "var(--bg-subtle, rgba(148, 163, 184, 0.08))",
           cursor: zoom > 1 ? "grab" : "default",
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
-        onWheel={handleWheel}
       >
         {svgLoading && (
           <div
@@ -1506,15 +1456,9 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  className="quiz-compact-btn"
-                  style={{
-                    boxShadow: "none",
-                    transform: "none",
-                    borderColor: selectedItemId === item.id ? "var(--accent, #2563eb)" : "#16a34a",
-                    color: "#15803d",
-                    fontSize: 12,
-                    padding: "2px 8px",
-                  }}
+                  className={`quiz-compact-btn quiz-map-chip quiz-map-chip--found ${
+                    selectedItemId === item.id ? "is-selected" : ""
+                  }`}
                   onClick={() => setSelectedItemId(item.id)}
                 >
                   {item.answer_canonical}
@@ -1531,15 +1475,9 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  className="quiz-compact-btn"
-                  style={{
-                    boxShadow: "none",
-                    transform: "none",
-                    borderColor: selectedItemId === item.id ? "var(--accent, #2563eb)" : "#d97706",
-                    color: "#b45309",
-                    fontSize: 12,
-                    padding: "2px 8px",
-                  }}
+                  className={`quiz-compact-btn quiz-map-chip quiz-map-chip--missed ${
+                    selectedItemId === item.id ? "is-selected" : ""
+                  }`}
                   onClick={() => setSelectedItemId(item.id)}
                 >
                   {item.answer_canonical}
@@ -1666,7 +1604,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
           {editorMsg && (
             <div
               className={`status-inline ${
-                editorMsg.kind === "ok" ? "status-inline--ok" : "status-inline--error"
+                editorMsg.kind === "ok" ? "status-inline--success" : "status-inline--error"
               }`}
               style={{ fontSize: 12.5, padding: "6px 10px" }}
             >

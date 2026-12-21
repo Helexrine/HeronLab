@@ -147,6 +147,123 @@ def _get_semaphore(profile_id: str, limit: int) -> asyncio.Semaphore:
     return _semaphores[key]
 
 
+def _tail_tag_prefix_len(text: str, tag: str) -> int:
+    """Return length of the longest non-empty suffix of ``text`` that is a strict prefix of ``tag``."""
+    max_len = min(len(text), len(tag) - 1)
+    for k in range(max_len, 0, -1):
+        if text.endswith(tag[:k]):
+            return k
+    return 0
+
+
+class ThinkTagStreamParser:
+    """Streaming parser for inline ``<think>...</think>`` tags with cross-chunk boundary safety.
+
+    Rules:
+    - Handles ``<think>`` and ``</think>`` split across arbitrary chunk boundaries via tail carry.
+    - When ``<think>`` opens at the start of the stream (before any non-whitespace content),
+      inner text streams immediately as ``reasoning``.
+    - When ``<think>`` appears after non-whitespace content has already been emitted, inner text
+      is buffered speculatively and only classified as ``reasoning`` if a matching ``</think>``
+      closes it; if the stream ends without a closing tag, ``flush()`` emits the literal
+      ``<think>...`` back as ``content`` so subsequent prose is never swallowed.
+    """
+
+    _OPEN_TAG = "<think>"
+    _CLOSE_TAG = "</think>"
+
+    def __init__(self) -> None:
+        self._in_think = False
+        self._speculative_think = False
+        self._speculative_buf = ""
+        self._seen_content = False
+        self._pending = ""
+
+    def _emit_content(self, out: list[tuple[str, str]], text: str) -> None:
+        if not text:
+            return
+        if text.strip():
+            self._seen_content = True
+        out.append(("content", text))
+
+    def _emit_reasoning(self, out: list[tuple[str, str]], text: str) -> None:
+        if not text:
+            return
+        out.append(("reasoning", text))
+
+    def feed(self, delta: str) -> list[tuple[str, str]]:
+        if not delta:
+            return []
+        out: list[tuple[str, str]] = []
+        buf = self._pending + delta
+        self._pending = ""
+
+        while buf:
+            if self._in_think or self._speculative_think:
+                end_idx = buf.find(self._CLOSE_TAG)
+                if end_idx != -1:
+                    part = buf[:end_idx]
+                    if self._speculative_think:
+                        self._speculative_buf += part
+                        self._emit_reasoning(out, self._speculative_buf)
+                        self._speculative_buf = ""
+                        self._speculative_think = False
+                    else:
+                        self._emit_reasoning(out, part)
+                        self._in_think = False
+                    buf = buf[end_idx + len(self._CLOSE_TAG) :]
+                    continue
+
+                carry = _tail_tag_prefix_len(buf, self._CLOSE_TAG)
+                safe = buf[: len(buf) - carry] if carry else buf
+                self._pending = buf[len(buf) - carry :] if carry else ""
+                if self._speculative_think:
+                    self._speculative_buf += safe
+                else:
+                    self._emit_reasoning(out, safe)
+                break
+            else:
+                start_idx = buf.find(self._OPEN_TAG)
+                if start_idx != -1:
+                    before = buf[:start_idx]
+                    self._emit_content(out, before)
+                    if not self._seen_content:
+                        self._in_think = True
+                    else:
+                        self._speculative_think = True
+                        self._speculative_buf = ""
+                    buf = buf[start_idx + len(self._OPEN_TAG) :]
+                    continue
+
+                carry = _tail_tag_prefix_len(buf, self._OPEN_TAG)
+                safe = buf[: len(buf) - carry] if carry else buf
+                self._pending = buf[len(buf) - carry :] if carry else ""
+                self._emit_content(out, safe)
+                break
+
+        return out
+
+    def flush(self) -> list[tuple[str, str]]:
+        out: list[tuple[str, str]] = []
+        if self._speculative_think:
+            # Unclosed <think> after content: restore literal tag + buffered text as content.
+            restored = self._OPEN_TAG + self._speculative_buf + self._pending
+            self._speculative_buf = ""
+            self._speculative_think = False
+            self._pending = ""
+            self._emit_content(out, restored)
+            return out
+
+        if self._pending:
+            tail = self._pending
+            self._pending = ""
+            if self._in_think:
+                self._emit_reasoning(out, tail)
+            else:
+                self._emit_content(out, tail)
+        return out
+
+
 def extract_json_payload(raw_text: str) -> Any:
     """Parse JSON from LLM output, stripping markdown code fences if present."""
     text = (raw_text or "").strip()
@@ -276,7 +393,7 @@ class LLMClient:
 
                 if hasattr(resp, "__aiter__"):
                     content_parts: list[str] = []
-                    in_think = False
+                    think_parser = ThinkTagStreamParser()
                     async for chunk in resp:
                         choices = getattr(chunk, "choices", None) or []
                         if not choices:
@@ -290,31 +407,18 @@ class LLMClient:
                         c_delta = getattr(delta, "content", None) or ""
                         if not c_delta:
                             continue
-                        # Parse inline <think>...</think> tags if emitted inside content
-                        buf = c_delta
-                        while buf:
-                            if in_think:
-                                end_idx = buf.find("</think>")
-                                if end_idx == -1:
-                                    reasoning_tracker.append_reasoning(trace_id, buf)
-                                    buf = ""
-                                else:
-                                    reasoning_tracker.append_reasoning(trace_id, buf[:end_idx])
-                                    in_think = False
-                                    buf = buf[end_idx + len("</think>") :]
+                        for kind, text in think_parser.feed(c_delta):
+                            if kind == "reasoning":
+                                reasoning_tracker.append_reasoning(trace_id, text)
                             else:
-                                start_idx = buf.find("<think>")
-                                if start_idx == -1:
-                                    content_parts.append(buf)
-                                    reasoning_tracker.append_content(trace_id, buf)
-                                    buf = ""
-                                else:
-                                    before = buf[:start_idx]
-                                    if before:
-                                        content_parts.append(before)
-                                        reasoning_tracker.append_content(trace_id, before)
-                                    in_think = True
-                                    buf = buf[start_idx + len("<think>") :]
+                                content_parts.append(text)
+                                reasoning_tracker.append_content(trace_id, text)
+                    for kind, text in think_parser.flush():
+                        if kind == "reasoning":
+                            reasoning_tracker.append_reasoning(trace_id, text)
+                        else:
+                            content_parts.append(text)
+                            reasoning_tracker.append_content(trace_id, text)
                     content = "".join(content_parts)
                 else:
                     msg = resp.choices[0].message

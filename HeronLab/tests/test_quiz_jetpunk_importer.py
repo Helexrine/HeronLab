@@ -677,4 +677,396 @@ def test_router_svg_missing_and_explicit_svg_path(
     )
     assert resp_sibling.status_code == 200, resp_sibling.text
     assert resp_sibling.json()["items_count"] == 5
+    assert resp_sibling.json()["detected_quiz_kind"] == "map"
     assert any("europe.svg" in w for w in resp_sibling.json()["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# Multi-type JetPunk Importer: Text Table, Picture, and Unsupported Quiz Types
+# ---------------------------------------------------------------------------
+
+TEXT_TABLE_JSON_HTML = """<!DOCTYPE html>
+<html>
+<head><title>Periodic Table Elements Quiz - JetPunk</title></head>
+<body>
+  <h1>First Four Elements</h1>
+  <script>
+    var _page = {"data": {"quiz": {
+      "type": "text",
+      "columns": [
+        {"text": "Category"},
+        {"text": "Atomic #"},
+        {"text": "Symbol"},
+        {"text": "Hint"},
+        {"text": "Element"}
+      ],
+      "answers": [
+        {
+          "id": 1,
+          "display": "Hydrogen",
+          "cols": ["Nonmetal", "1", "H", "Lightest element", "Hydrogen"],
+          "typeins": ["H2", "^hydrogen$"],
+          "alt": "Protium"
+        },
+        {
+          "id": 2,
+          "display": "Helium",
+          "cols": ["Noble Gas", "2", "He", "Used in balloons", "Helium"],
+          "typeins": ["He"]
+        },
+        {
+          "id": 3,
+          "display": "Lithium",
+          "cols": ["Alkali Metal", "3", "Li", "", "Lithium"],
+          "hint": "Battery metal"
+        },
+        {
+          "id": 4,
+          "display": "Beryllium",
+          "cols": ["Alkaline Earth", "4", "Be", "Found in emeralds", "Beryllium"]
+        }
+      ]
+    }, "recommendedTypeins": {
+      "HYDROGEN": [
+        {"val": "HYDROGEN GAS", "mode": "s"},
+        {"val": "^(THE)?HYDROGEN", "mode": "r"}
+      ],
+      "LITHIUM": [
+        {"val": "^LI$", "mode": "r"}
+      ]
+    }}};
+  </script>
+</body>
+</html>
+"""
+
+TEXT_TABLE_HTML_ONLY = """<!DOCTYPE html>
+<html>
+<head><title>World Capitals Table - JetPunk</title></head>
+<body>
+  <h1>World Capitals</h1>
+  <table>
+    <tr><th>Continent</th><th>Country</th><th>Hint</th><th>Answer</th><th>Aliases</th></tr>
+    <tr><td>Europe</td><td>France</td><td>Seine River</td><td>Paris</td><td>City of Light</td></tr>
+    <tr><td>Asia</td><td>Japan</td><td>Honshu</td><td>Tokyo</td><td>Edo</td></tr>
+  </table>
+</body>
+</html>
+"""
+
+PICTURE_QUIZ_LOCAL_HTML = """<!DOCTYPE html>
+<html>
+<head><title>Famous Landmarks Picture Quiz - JetPunk</title></head>
+<body>
+  <h1>Famous Landmarks</h1>
+  <script>
+    var _page = {"data": {"quiz": {
+      "type": "picture",
+      "answers": [
+        {
+          "id": 1,
+          "display": "Eiffel Tower",
+          "image": "https://www.jetpunk.com/img/user-photo-library/eiffel.png",
+          "prompt": "Paris, France",
+          "hint": "Built in 1889",
+          "typeins": ["Tour Eiffel"]
+        },
+        {
+          "id": 2,
+          "display": "Japan Flag",
+          "image": "https://www.jetpunk.com/img/flags/jp.svg",
+          "prompt": "East Asia",
+          "typeins": ["Nisshoki", "Hinomaru"]
+        },
+        {
+          "id": 3,
+          "display": "Secret Escape Test",
+          "image": "../../outside_secret.png",
+          "prompt": "Should block path traversal"
+        }
+      ]
+    }}};
+  </script>
+</body>
+</html>
+"""
+
+MULTIPLE_CHOICE_HTML = """<!DOCTYPE html>
+<html>
+<head><title>History Multiple Choice - JetPunk</title></head>
+<body>
+  <h1>History Multiple Choice</h1>
+  <div class="multiple-choice-quiz"></div>
+  <script>
+    var _page = {"data": {"quiz": {
+      "type": "multiple-choice",
+      "multipleChoice": true,
+      "questions": [
+        {"prompt": "Year of Magna Carta?", "choices": ["1066", "1215", "1492", "1776"]}
+      ]
+    }}};
+  </script>
+</body>
+</html>
+"""
+
+TILE_SELECT_HTML = """<!DOCTYPE html>
+<html>
+<head><title>European Countries Tile Select - JetPunk</title></head>
+<body>
+  <h1>Tile Select Demo</h1>
+  <div data-quiz-type="tile-select" class="tile-select-grid">
+    <button class="tile">France</button>
+    <button class="tile">Brazil</button>
+  </div>
+  <script>
+    var _page = {"data": {"quiz": {
+      "quizType": "tile_select",
+      "tiles": ["France", "Brazil", "Japan"]
+    }}};
+  </script>
+</body>
+</html>
+"""
+
+# Minimal valid 1x1 PNG bytes
+_TINY_PNG_BYTES = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+    b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+def test_text_table_quiz_extraction_commit_and_router(isolated_db, client: TestClient, tmp_path: Path):
+    importer = JetPunkImporter()
+    payload, warnings = importer.parse_html(TEXT_TABLE_JSON_HTML)
+
+    assert payload.deck.title == "First Four Elements"
+    assert payload.deck.question_type == "text_recall"
+    assert payload.deck.source_type == "jetpunk"
+    assert payload.deck.meta["detected_quiz_kind"] == "text_table"
+    assert payload.source_meta["detected_quiz_kind"] == "text_table"
+    assert payload.assets == []
+    assert len(payload.items) == 4
+    assert len(payload.cards) == 4
+    assert warnings == []
+
+    # Every item and card must use card_type="generic" (never "country")
+    assert all(it.card_type == "generic" for it in payload.items)
+    assert all(c.card_type == "generic" for c in payload.cards)
+
+    by_name = {it.answer_canonical: it for it in payload.items}
+    assert by_name["Hydrogen"].prompt == "1 · H"
+    assert by_name["Hydrogen"].section_title == "Nonmetal"
+    assert by_name["Hydrogen"].payload["hint"] == "Lightest element"
+    assert "H2" in by_name["Hydrogen"].aliases
+    assert "Protium" in by_name["Hydrogen"].aliases
+    assert "HYDROGEN GAS" in by_name["Hydrogen"].aliases
+    assert "Hydrogen" not in by_name["Hydrogen"].aliases
+    assert all("^" not in a for a in by_name["Hydrogen"].aliases)
+
+    assert by_name["Lithium"].section_title == "Alkali Metal"
+    assert by_name["Lithium"].payload["hint"] == "Battery metal"
+    assert "LI" in by_name["Lithium"].aliases
+
+    # Validate -> stage -> commit
+    validation = validate_payload(isolated_db, payload)
+    assert validation.valid, validation.errors
+    draft_res = ingest_payload(
+        isolated_db, payload, mode="draft", channel="importer:jetpunk", tool_name="test_text"
+    )
+    commit_res = commit_draft(isolated_db, draft_res.draft_id, conflict_policy="reject")
+    assert commit_res.status == "committed"
+    assert commit_res.items_imported == 4
+
+    generic_cards = list_cards(isolated_db, card_type="generic")
+    assert len(generic_cards) == 4
+    assert list_cards(isolated_db, card_type="country") == []
+
+    # Pure HTML table fallback without embedded JSON
+    table_payload, table_warnings = importer.parse_html(TEXT_TABLE_HTML_ONLY)
+    assert table_payload.deck.question_type == "text_recall"
+    assert table_payload.source_meta["detected_quiz_kind"] == "text_table"
+    assert len(table_payload.items) == 2
+    assert table_payload.items[0].answer_canonical == "Paris"
+    assert table_payload.items[0].prompt == "France"
+    assert table_payload.items[0].section_title == "Europe"
+    assert table_payload.items[0].payload["hint"] == "Seine River"
+    assert table_payload.items[0].aliases == ["City of Light"]
+    assert any("table" in w.lower() for w in table_warnings)
+
+    # Router response includes detected_quiz_kind
+    html_file = tmp_path / "elements.html"
+    html_file.write_text(TEXT_TABLE_JSON_HTML, encoding="utf-8")
+    resp = client.post(
+        "/importers/jetpunk/import-local",
+        json={"file_path": str(html_file)},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["detected_quiz_kind"] == "text_table"
+    assert data["items_count"] == 4
+    draft = get_draft(isolated_db, data["draft_id"])
+    assert draft is not None
+    assert draft["payload"]["source_meta"]["detected_quiz_kind"] == "text_table"
+
+
+def test_picture_quiz_local_files_assets_and_path_traversal_guard(
+    isolated_db, client: TestClient, tmp_path: Path
+):
+    # Create a secret file outside the HTML directory to prove traversal is blocked
+    secret_file = tmp_path / "outside_secret.png"
+    secret_file.write_bytes(_TINY_PNG_BYTES)
+
+    quiz_dir = tmp_path / "nested" / "saved"
+    quiz_dir.mkdir(parents=True)
+    html_file = quiz_dir / "Famous Landmarks.html"
+    html_file.write_text(PICTURE_QUIZ_LOCAL_HTML, encoding="utf-8")
+
+    files_dir = quiz_dir / "Famous Landmarks_files"
+    files_dir.mkdir()
+    (files_dir / "eiffel.png").write_bytes(_TINY_PNG_BYTES)
+    (files_dir / "jp.svg").write_text(
+        '<svg viewBox="0 0 90 60" onload="alert(1)"><script>bad()</script>'
+        '<rect width="90" height="60" fill="#fff"/><circle cx="45" cy="30" r="18" fill="#bc002d"/></svg>',
+        encoding="utf-8",
+    )
+
+    importer = JetPunkImporter()
+    payload, warnings = importer.parse_html(
+        PICTURE_QUIZ_LOCAL_HTML,
+        source_ref=str(html_file),
+        html_path=html_file,
+        allow_network_svg=False,
+    )
+
+    assert payload.deck.question_type == "text_recall"
+    assert payload.deck.meta["detected_quiz_kind"] == "picture"
+    assert payload.source_meta["detected_quiz_kind"] == "picture"
+    assert all(it.card_type == "generic" for it in payload.items)
+    assert all(c.card_type == "generic" for c in payload.cards)
+    assert len(payload.assets) == 2
+
+    by_name = {it.answer_canonical: it for it in payload.items}
+    assert by_name["Eiffel Tower"].asset_ref == "assets/eiffel.png"
+    assert by_name["Eiffel Tower"].payload["hint"] == "Built in 1889"
+    assert by_name["Japan Flag"].asset_ref == "assets/jp.svg"
+    # Traversal attempt must NOT resolve outside_secret.png
+    assert by_name["Secret Escape Test"].asset_ref == ""
+    assert any("unsafe" in w.lower() or "blocked" in w.lower() for w in warnings)
+
+    assets_by_ref = {a.ref: a for a in payload.assets}
+    png_asset = assets_by_ref["assets/eiffel.png"]
+    assert png_asset.mime_type == "image/png"
+    assert png_asset.content_base64 is not None
+    assert png_asset.content_text is None
+
+    svg_asset = assets_by_ref["assets/jp.svg"]
+    assert svg_asset.mime_type == "image/svg+xml"
+    assert svg_asset.content_text is not None
+    assert svg_asset.content_base64 is None
+    assert "<script" not in svg_asset.content_text.lower()
+    assert "onload=" not in svg_asset.content_text.lower()
+
+    # Validate, stage, commit, and verify assets materialized on disk
+    validation = validate_payload(isolated_db, payload)
+    assert validation.valid, validation.errors
+    draft_res = ingest_payload(
+        isolated_db, payload, mode="draft", channel="importer:jetpunk", tool_name="test_pic"
+    )
+    commit_res = commit_draft(isolated_db, draft_res.draft_id, conflict_policy="reject")
+    assert commit_res.status == "committed"
+
+    with isolated_db.connect() as conn:
+        deck_row = conn.execute(
+            "SELECT workspace_path FROM quiz_decks WHERE id = ?", (commit_res.deck_id,)
+        ).fetchone()
+    deck_dir = Path(deck_row["workspace_path"])
+    assert (deck_dir / "assets" / "eiffel.png").read_bytes() == _TINY_PNG_BYTES
+    assert (deck_dir / "assets" / "jp.svg").is_file()
+
+    # Router endpoint returns detected_quiz_kind="picture"
+    resp = client.post(
+        "/importers/jetpunk/import-local",
+        json={"file_path": str(html_file)},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["detected_quiz_kind"] == "picture"
+
+
+def test_picture_quiz_online_fetch_and_antibot_block(monkeypatch: pytest.MonkeyPatch):
+    online_pic_html = """<!DOCTYPE html>
+    <html><head><title>Online Flag Quiz</title></head><body>
+    <script>
+      var _page = {"data": {"quiz": {
+        "type": "picture",
+        "answers": [
+          {"id": 1, "display": "France", "image": "/img/flags/fr.png", "prompt": "Western Europe"}
+        ]
+      }}};
+    </script></body></html>
+    """
+    mock_ok = MagicMock(spec=httpx.Response)
+    mock_ok.status_code = 200
+    mock_ok.headers = {"content-type": "image/png"}
+    mock_ok.content = _TINY_PNG_BYTES
+    mock_get = MagicMock(return_value=mock_ok)
+    monkeypatch.setattr(jetpunk_mod.httpx, "get", mock_get)
+
+    importer = JetPunkImporter()
+    payload, _ = importer.parse_html(
+        online_pic_html,
+        source_ref="https://www.jetpunk.com/quizzes/flag-quiz",
+    )
+    assert payload.source_meta["detected_quiz_kind"] == "picture"
+    assert len(payload.assets) == 1
+    assert payload.items[0].asset_ref == "assets/fr.png"
+    mock_get.assert_called_once()
+    assert mock_get.call_args.args[0] == "https://www.jetpunk.com/img/flags/fr.png"
+
+    # Anti-bot 403 while fetching picture immediately raises JetPunkAntiBotError
+    mock_403 = MagicMock(spec=httpx.Response)
+    mock_403.status_code = 403
+    mock_403.headers = {"content-type": "text/html"}
+    mock_403.text = "Just a moment... cf-turnstile"
+    mock_403.content = b"Just a moment... cf-turnstile"
+    monkeypatch.setattr(jetpunk_mod.httpx, "get", MagicMock(return_value=mock_403))
+
+    with pytest.raises(JetPunkAntiBotError) as exc_info:
+        importer.parse_html(
+            online_pic_html,
+            source_ref="https://www.jetpunk.com/quizzes/flag-quiz",
+        )
+    assert exc_info.value.code == "ANTIBOT_BLOCKED"
+    assert exc_info.value.details["fallback_action"] == "local_html_import"
+
+
+def test_unsupported_quiz_types_raise_clear_validation_error_not_svg_missing(
+    client: TestClient,
+):
+    importer = JetPunkImporter()
+
+    # 1. Multiple Choice -> QuizValidationError (never JetPunkSvgMissingError)
+    with pytest.raises(QuizValidationError) as mc_exc:
+        importer.parse_html(MULTIPLE_CHOICE_HTML, allow_network_svg=False)
+    assert mc_exc.value.code == "VALIDATION_ERROR"
+    assert "Multiple Choice" in str(mc_exc.value)
+    assert any(i.code == "UNSUPPORTED_JETPUNK_QUIZ_TYPE" for i in mc_exc.value.issues)
+
+    # 2. Tile Select -> QuizValidationError (never JetPunkSvgMissingError)
+    with pytest.raises(QuizValidationError) as tile_exc:
+        importer.parse_html(TILE_SELECT_HTML, allow_network_svg=False)
+    assert tile_exc.value.code == "VALIDATION_ERROR"
+    assert "Tile Select" in str(tile_exc.value)
+    assert any(i.code == "UNSUPPORTED_JETPUNK_QUIZ_TYPE" for i in tile_exc.value.issues)
+
+    # 3. Router returns HTTP 422 VALIDATION_ERROR (not SVG_MISSING)
+    resp = client.post(
+        "/importers/jetpunk/import-local",
+        json={"html_content": MULTIPLE_CHOICE_HTML},
+    )
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert detail["code"] == "VALIDATION_ERROR"
+    assert detail["code"] != "SVG_MISSING"
+    assert "Multiple Choice" in detail["message"]

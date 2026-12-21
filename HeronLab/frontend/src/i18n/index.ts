@@ -757,6 +757,7 @@ const zh = {
   "quiz.import.tabDrafts": "待校对草案",
   "quiz.import.loadSample": "填入词卡样例",
   "quiz.import.loadFile": "选择 JSON 文件",
+  "quiz.import.desktopPathHint": "已选择本地文件：{path}。桌面端暂不支持直接从路径读取标准 JSON，请粘贴 JSON 内容或使用其他导入页签。",
   "quiz.import.conflictPolicy": "冲突策略",
   "quiz.import.policyReject": "拒绝覆盖 (reject)",
   "quiz.import.policyCreateNew": "新建副本 (create_new)",
@@ -870,6 +871,10 @@ const zh = {
   "quiz.jetpunk.deckTitle": "卡组标题（可选）",
   "quiz.jetpunk.deckTitlePlaceholder": "默认自动从页面提取",
   "quiz.jetpunk.tags": "标签（逗号分隔，可选）",
+  "quiz.jetpunk.tagsPlaceholder": "例如 geography, map",
+  "quiz.jetpunk.svgMissingTitle": "缺少地图 SVG",
+  "quiz.jetpunk.svgMissingDesc": "未在 HTML 中找到地图 SVG（可能是在点击“Start Quiz”前保存的页面）。请在浏览器点击“Start Quiz”后重新另存为 HTML，或在下方「本地地图 SVG（可选）」中选择对应的 .svg 文件后重试。",
+  "quiz.jetpunk.localSvgLabel": "本地地图 SVG（可选）",
   "quiz.jetpunk.antibotTitle": "已被 JetPunk 反爬 / 人机验证拦截",
   "quiz.jetpunk.antibotDesc": "自动抓取被 JetPunk 的反爬校验拦截。请在浏览器中打开该测验页面，按 Ctrl+S 保存为本地 .html 文件，然后在下方第 2 步导入。",
   "quiz.jetpunk.sectionUrl": "1. 从 JetPunk URL 抓取",
@@ -908,6 +913,8 @@ const zh = {
   "quiz.wordbook.profilesError": "无法加载已配置的 OCR/LLM 模型，仍可使用默认或离线选项。",
   "quiz.wordbook.profilesLoading": "正在加载 OCR 与 LLM 模型...",
   "quiz.wordbook.profilesConfigured": "已配置 {ocr} 个 OCR · {llm} 个 LLM 模型",
+  "quiz.asset.alt": "题目配图",
+  "quiz.asset.loadFailed": "题目配图加载失败",
 } as const;
 
 export type TranslationKey = keyof typeof zh;
@@ -1668,6 +1675,7 @@ const en: Record<TranslationKey, string> = {
   "quiz.import.tabDrafts": "Pending Drafts",
   "quiz.import.loadSample": "Load Sample Deck",
   "quiz.import.loadFile": "Open JSON File",
+  "quiz.import.desktopPathHint": "Selected local file: {path}. Direct JSON reading from a desktop path is not yet supported; please paste the JSON content or use another import tab.",
   "quiz.import.conflictPolicy": "Conflict Policy",
   "quiz.import.policyReject": "Reject (reject)",
   "quiz.import.policyCreateNew": "Create Copy (create_new)",
@@ -1781,6 +1789,10 @@ const en: Record<TranslationKey, string> = {
   "quiz.jetpunk.deckTitle": "Deck Title (optional)",
   "quiz.jetpunk.deckTitlePlaceholder": "Auto-detected from quiz page",
   "quiz.jetpunk.tags": "Tags (comma-separated, optional)",
+  "quiz.jetpunk.tagsPlaceholder": "e.g. geography, map",
+  "quiz.jetpunk.svgMissingTitle": "Map SVG Not Found",
+  "quiz.jetpunk.svgMissingDesc": "No map SVG was found in the HTML (the page may have been saved before clicking \"Start Quiz\"). Click \"Start Quiz\" before saving the page, or select a local .svg file in \"Local Map SVG (optional)\" below and try again.",
+  "quiz.jetpunk.localSvgLabel": "Local Map SVG (optional)",
   "quiz.jetpunk.antibotTitle": "Blocked by JetPunk Anti-Bot / CAPTCHA Protection",
   "quiz.jetpunk.antibotDesc": "Automated fetching was blocked by JetPunk's anti-bot verification. Please open the quiz page in your browser, save the page locally as an .html file (Ctrl+S), and import it using Section 2 below.",
   "quiz.jetpunk.sectionUrl": "1. Fetch from JetPunk URL",
@@ -1819,6 +1831,8 @@ const en: Record<TranslationKey, string> = {
   "quiz.wordbook.profilesError": "Could not load configured OCR/LLM profiles. Default and offline options remain available.",
   "quiz.wordbook.profilesLoading": "Loading OCR & LLM profiles...",
   "quiz.wordbook.profilesConfigured": "{ocr} OCR · {llm} LLM profiles configured",
+  "quiz.asset.alt": "Question illustration",
+  "quiz.asset.loadFailed": "Failed to load question image",
 };
 
 const DICTS: Record<AppLanguage, Record<TranslationKey, string>> = { zh, en };

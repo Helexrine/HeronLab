@@ -1,7 +1,7 @@
 # Sessions 模块 — 当前状态（State）
 
 - **当前状态（一句话客观描述）**：已实现跨模块/文件夹/工作区的三级会话树浏览、归档筛选、会话全生命周期管理、内嵌流式 Harness 对话，以及工作区级与虚拟文件夹级 `Agents.md` 在线创建与编辑；左侧会话树已改为贴边全高、可折叠、可调宽的工作区侧栏（实验性）。
-- **最后核对日期**：2026-12-18
+- **最后核对日期**：2026-12-21
 
 ## 已落地能力清单
 
@@ -13,6 +13,8 @@
 - [x] 文件夹级 `Agents.md`：文件夹行可选中并显示 `has_agents_md` 徽标，右侧复用同一编辑器完成新建/模板/保存/预览，保存后刷新树徽标
 - [x] 文件夹级 `Agents.md` 存储（`data_root/folders/<module_type>/<folder_id>/Agents.md`）、`/api/agent/folder-agents-md` 路由与 Harness 注入（工作区 `Agents.md` 优先）
 - [x] 会话树左侧栏（实验性）：贴边全高、右侧分隔线、折叠至 48px、拖拽调宽，宽度与折叠状态持久化到 `localStorage` 的 `heron.sessionsSidebar.v1`
+- [x] 会话树节点折叠状态持久化：模块/文件夹/工作区三级展开状态持久化到 `localStorage` 的 `heron.sessionsTreeExpanded.v1`，切换标签页返回后保持原状
+- [x] 流式对话智能贴底滚动：`HarnessChatView` 监听容器滚动位置，仅在贴底时即时跟随，用户上滚阅读不被强行拉回，并提供轻量「回到底部」按钮
 
 ## 已知坑点与边界限制（Gotchas）
 

@@ -1,6 +1,6 @@
 # Memory Quiz 模块状态（State）
 
-- **一句话现状**：已完成 `M3-1`~`M3-5` 全部开发与回归验收（底座契约、统一入库闸门/私有小卡/受控 MCP、FSRS-5 消费端闭环、`svg_map_click` + JetPunk 生产适配器、单词书 OCR 生产适配器与桌面打包），全仓 181 项后端测试与前端构建全绿通过。
+- **一句话现状**：已完成 `M3-1`~`M3-5` 全部开发及后续体验升级（受控 MCP `workspace_source_path` 挂图链路、前端 `QuizAssetViewer` SVG/位图安全渲染、JetPunk 多题型统一导入架构与 Quiz UI 暗色/窄屏/交互清零），全仓 215 项后端测试与前端构建全绿通过。
 
 ## 已落地能力清单
 
@@ -25,6 +25,11 @@
 - **M3-5 单词书 OCR 生产适配器与 M3 全量验收**：
   - 落地 `backend/modules/quiz/importers/wordbook_ocr.py`（PDF 复用全局 `ocr_providers.py` + `llm_client.py` 分块抽取词条与离线确定性 Markdown 回退解析，产出 `QuizImportPayload` 与 `assets/raw.md` 进通用草案流）。
   - 前端落地 `importers/WordbookImportPanel.tsx`（走 Tauri `pick_file` 选择 `.pdf`/`.md`/`.txt`，可选 OCR/LLM Profile 与页数上限并自动跳转草案校对）；新增 `tests/test_quiz_wordbook_importer.py` 验证跨词书同词共用 `card_id`、独立 FSRS-5 排程与可恢复 `retired`。
+- **挂图推送、JetPunk 多题型与 UI 全面打磨（2026-12-21）**：
+  - `mcp_service.py` 完善 `quiz_validate_payload` / `quiz_upsert_deck` 完整 JSON Schema，并在 `agent_dock` 通道新增受控 `assets[].workspace_source_path`（严格防穿越、扩展名白名单、5 MiB 上限、仅限工作区绑定通道），避免大图内联触顶截断。
+  - 前端新增 `components/quizAssetUtils.ts` 与 `components/QuizAssetViewer.tsx`，在 `TextRecallPlayer` 与 Anki 模式卡片正面安全渲染 `item.asset_ref`（SVG DOM 清洗 + 深色模式浅底托盘、位图降级提示）。
+  - `importers/jetpunk.py` 升级为「公共提取 + 题型探测 + 策略分流」，统一支持 Map（`svg_map_click`）、Text 表格打字题（`text_recall`）与 Picture 看图打字题（`text_recall` + 本地化 `assets[]`），暂不支持题型返回明确 `UNSUPPORTED_JETPUNK_QUIZ_TYPE`，并输出 `detected_quiz_kind`。
+  - 全面修复 Quiz UI：修正错误 CSS 变量与暗色适配、统一按钮/筛选栏高度与 `CustomSelect`、修复草案别名输入吞逗号、JSON 文件选择迁移至 `FilePickerInput`、补齐窄屏/容器查询堆叠与 `SvgMapPlayer` 非 passive 滚轮防穿透、全量收口 `JetPunkImportPanel` i18n。
 
 ## Pending
 

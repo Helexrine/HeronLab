@@ -8,6 +8,7 @@ import {
 } from "../../api";
 import { useI18n } from "../../i18n";
 import { SideCardDrawer } from "./SideCardDrawer";
+import { QuizAssetViewer } from "./components/QuizAssetViewer";
 import { SvgMapPlayer } from "./plugins/SvgMapPlayer";
 import { TextRecallPlayer } from "./plugins/TextRecallPlayer";
 
@@ -404,7 +405,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       </div>
 
       {errorMsg && <div className="status-inline status-inline--error">{errorMsg}</div>}
-      {feedbackMsg && <div className="status-inline status-inline--ok">{feedbackMsg}</div>}
+      {feedbackMsg && <div className="status-inline status-inline--success">{feedbackMsg}</div>}
 
       <div className="quiz-player-workspace">
         <div className="quiz-player-main">
@@ -452,7 +453,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                     )}
                     <button
                       type="button"
-                      className="primary"
+                      className="primary quiz-action-btn"
                       onClick={() => handleStartNewRound(shuffleOrder)}
                     >
                       {t("quiz.player.restartRound")}
@@ -526,6 +527,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 </div>
 
                 <TextRecallPlayer
+                  deckId={deck.id}
                   item={currentQuizItem}
                   result={currentResult}
                   submitting={submitting}
@@ -590,7 +592,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                   {items.length > 0 && (
                     <button
                       type="button"
-                      className="primary"
+                      className="primary quiz-action-btn"
                       disabled={ankiBusy}
                       onClick={() => void handleEnqueueItems(null)}
                     >
@@ -643,11 +645,19 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
 
                   <div className="quiz-prompt-text">{currentDueEntry.item.prompt}</div>
 
+                  {currentDueEntry.item.asset_ref && (
+                    <QuizAssetViewer
+                      assetRef={currentDueEntry.item.asset_ref}
+                      deckId={deck.id}
+                      alt={currentDueEntry.item.prompt}
+                    />
+                  )}
+
                   {!ankiRevealed ? (
                     <div style={{ marginTop: 24 }}>
                       <button
                         type="button"
-                        className="primary"
+                        className="primary quiz-action-btn"
                         onClick={() => setAnkiRevealed(true)}
                       >
                         {t("quiz.anki.revealBtn")} (Space)

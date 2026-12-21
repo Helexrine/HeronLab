@@ -263,7 +263,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
             type="text"
             value={tagsText}
             disabled={busy}
-            placeholder="geography, map"
+            placeholder={t("quiz.jetpunk.tagsPlaceholder")}
             onChange={(e) => setTagsText(e.target.value)}
             style={{ height: 36, boxSizing: "border-box", margin: 0 }}
           />
@@ -277,70 +277,31 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
         </div>
       )}
       {summaryMsg && (
-        <div className="status-inline status-inline--ok" style={{ fontSize: 12.5 }}>
+        <div className="status-inline status-inline--success" style={{ fontSize: 12.5 }}>
           {summaryMsg}
         </div>
       )}
 
       {/* Anti-bot warning callout (HTTP 422 ANTIBOT_BLOCKED) */}
       {antibotBlocked && (
-        <div
-          className="panel"
-          role="alert"
-          style={{
-            padding: 12,
-            borderColor: "#d97706",
-            background: "rgba(245, 158, 11, 0.12)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-            fontSize: 13,
-          }}
-        >
-          <div style={{ fontWeight: 700, color: "#b45309" }}>
-            {tr(
-              "quiz.jetpunk.antibotTitle",
-              "Blocked by JetPunk Anti-Bot / CAPTCHA Protection"
-            )}
+        <div className="quiz-warning-callout" role="alert">
+          <div className="quiz-warning-title">
+            {t("quiz.jetpunk.antibotTitle")}
           </div>
           <div style={{ lineHeight: 1.5 }}>
-            {tr(
-              "quiz.jetpunk.antibotDesc",
-              "Automated fetching was blocked by JetPunk's anti-bot verification. Please open the quiz page in your browser, save the page locally as an .html file (Ctrl+S), and import it using Section 2 below."
-            )}
+            {t("quiz.jetpunk.antibotDesc")}
           </div>
         </div>
       )}
 
       {/* Missing map SVG callout (HTTP 422 SVG_MISSING) */}
       {svgMissingInfo && (
-        <div
-          className="panel"
-          role="alert"
-          style={{
-            padding: 12,
-            borderColor: "#d97706",
-            background: "rgba(245, 158, 11, 0.12)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-            fontSize: 13,
-          }}
-        >
-          <div style={{ fontWeight: 700, color: "#b45309" }}>
-            {tr("quiz.jetpunk.svgMissingTitle", "Map SVG Not Found / 缺少地图 SVG")}
+        <div className="quiz-warning-callout" role="alert">
+          <div className="quiz-warning-title">
+            {t("quiz.jetpunk.svgMissingTitle")}
           </div>
           <div style={{ lineHeight: 1.5 }}>
-            {tr(
-              "quiz.jetpunk.svgMissingDescZh",
-              "未在 HTML 中找到地图 SVG（可能是在点击“Start Quiz”前保存的页面）。请在浏览器点击“Start Quiz”后重新另存为 HTML，或在下方「本地地图 SVG（可选）」中选择对应的 .svg 文件后重试。"
-            )}
-          </div>
-          <div style={{ lineHeight: 1.5 }} className="muted">
-            {tr(
-              "quiz.jetpunk.svgMissingDescEn",
-              'No map SVG was found in the HTML (the page may have been saved before clicking "Start Quiz"). Click "Start Quiz" before saving the page, or select a local .svg file in "Local Map SVG (optional)" below and try again.'
-            )}
+            {t("quiz.jetpunk.svgMissingDesc")}
           </div>
           {svgMissingInfo.svgUrl && (
             <div style={{ fontSize: 12, wordBreak: "break-all" }}>
@@ -371,9 +332,8 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
           />
           <button
             type="submit"
-            className="primary"
+            className="primary quiz-action-btn"
             disabled={busy || !url.trim()}
-            style={{ height: 36, boxSizing: "border-box", margin: 0, boxShadow: "none" }}
           >
             {fetchingUrl
               ? tr("quiz.jetpunk.fetching", "Fetching...")
@@ -390,7 +350,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
           display: "flex",
           flexDirection: "column",
           gap: 8,
-          borderColor: antibotBlocked || svgMissingInfo ? "#d97706" : undefined,
+          borderColor: antibotBlocked || svgMissingInfo ? "var(--color-warning)" : undefined,
         }}
       >
         <strong style={{ fontSize: 13.5 }}>
@@ -421,10 +381,9 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
           </div>
           <button
             type="button"
-            className="primary"
+            className="primary quiz-action-btn"
             disabled={!canImportLocal}
             onClick={() => void handleImportLocal()}
-            style={{ height: 36, boxSizing: "border-box", margin: 0, boxShadow: "none" }}
           >
             {importingLocal
               ? tr("quiz.jetpunk.importing", "Importing...")
@@ -433,7 +392,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span className="muted" style={{ fontSize: 12 }}>
-            {tr("quiz.jetpunk.localSvgLabel", "Local Map SVG (optional) / 本地地图 SVG（可选）")}
+            {t("quiz.jetpunk.localSvgLabel")}
           </span>
           <FilePickerInput
             file={svgFile}

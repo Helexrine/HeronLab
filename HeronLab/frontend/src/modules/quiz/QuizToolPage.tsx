@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type QuizDeckSummary } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { CustomSelect } from "../../components/CustomSelect";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { QuizImportModal } from "./QuizImportModal";
@@ -215,12 +216,12 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
 
   return (
     <div className="panel quiz-hub-shell">
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+      <div className="quiz-hub-topbar">
         <h2 style={{ margin: 0 }}>{t("quiz.title")}</h2>
-        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <div className="quiz-hub-topbar-actions">
           <button
             type="button"
-            className="primary"
+            className="primary quiz-action-btn"
             onClick={() => {
               setImportInitialTab(pendingDraftCount > 0 ? "drafts" : "json");
               setImportOpen(true);
@@ -231,14 +232,14 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
           </button>
           <button
             type="button"
-            className="quiz-compact-btn"
+            className="quiz-action-btn"
             onClick={() => setShowCreateForm((v) => !v)}
           >
             {showCreateForm ? t("common.cancel") : t("quiz.create.submit")}
           </button>
           <button
             type="button"
-            className="quiz-compact-btn"
+            className="quiz-action-btn"
             onClick={() => void loadDecks()}
             disabled={loading}
           >
@@ -299,43 +300,41 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
           value={searchText}
           placeholder={t("quiz.filter.searchPlaceholder")}
           onChange={(e) => setSearchText(e.target.value)}
-          style={{ flex: "1 1 200px", height: 34 }}
+          style={{ flex: "1 1 200px" }}
         />
-        <select
+        <CustomSelect
+          className="quiz-filter-select"
           value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-          style={{ height: 34 }}
-        >
-          <option value="all">{t("quiz.filter.allTypes")}</option>
-          {allQuestionTypes.map((qt) => (
-            <option key={qt} value={qt}>
-              {qt}
-            </option>
-          ))}
-        </select>
+          onChange={setTypeFilter}
+          ariaLabel={t("quiz.filter.allTypes")}
+          options={[
+            { value: "all", label: t("quiz.filter.allTypes") },
+            ...allQuestionTypes.map((qt) => ({ value: qt, label: qt })),
+          ]}
+        />
         {allTags.length > 0 && (
-          <select
+          <CustomSelect
+            className="quiz-filter-select"
             value={tagFilter}
-            onChange={(e) => setTagFilter(e.target.value)}
-            style={{ height: 34 }}
-          >
-            <option value="all">{t("quiz.filter.allTags")}</option>
-            {allTags.map((tg) => (
-              <option key={tg} value={tg}>
-                #{tg}
-              </option>
-            ))}
-          </select>
+            onChange={setTagFilter}
+            ariaLabel={t("quiz.filter.allTags")}
+            options={[
+              { value: "all", label: t("quiz.filter.allTags") },
+              ...allTags.map((tg) => ({ value: tg, label: `#${tg}` })),
+            ]}
+          />
         )}
-        <select
+        <CustomSelect
+          className="quiz-filter-select"
           value={groupBy}
-          onChange={(e) => setGroupBy(e.target.value as GroupByOption)}
-          style={{ height: 34 }}
-        >
-          <option value="none">{t("quiz.group.none")}</option>
-          <option value="question_type">{t("quiz.group.byType")}</option>
-          <option value="source_type">{t("quiz.group.bySource")}</option>
-        </select>
+          onChange={(val) => setGroupBy(val as GroupByOption)}
+          ariaLabel={t("quiz.group.none")}
+          options={[
+            { value: "none", label: t("quiz.group.none") },
+            { value: "question_type", label: t("quiz.group.byType") },
+            { value: "source_type", label: t("quiz.group.bySource") },
+          ]}
+        />
       </div>
 
       {errorMsg && <div className="status-inline status-inline--error">{errorMsg}</div>}
@@ -389,7 +388,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
                           {deck.item_count} {t("quiz.itemsUnit")}
                         </span>
                         <span>·</span>
-                        <span style={{ color: dueCount > 0 ? "var(--accent)" : undefined, fontWeight: dueCount > 0 ? 600 : 400 }}>
+                        <span style={{ color: dueCount > 0 ? "var(--color-accent)" : undefined, fontWeight: dueCount > 0 ? 600 : 400 }}>
                           {t("quiz.anki.dueLabel")} {dueCount}
                         </span>
                         {retiredCount > 0 && (

@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator
 from openai import AsyncOpenAI
 
 from .agent_tools import (
+    MAX_TOOL_OUTPUT_CHARS,
     execute_tool,
     get_openai_tools,
     read_agents_md,
@@ -17,6 +18,7 @@ from .agent_tools import (
     resolve_workspace_root,
 )
 from .db import HeronDB
+from .llm_client import ThinkTagStreamParser
 
 MAX_AGENT_STEPS = 12
 MAX_HISTORY_TOOL_CHARS = 4000
@@ -90,6 +92,42 @@ def _truncate_tool_content(text: str, limit: int = MAX_HISTORY_TOOL_CHARS) -> st
     if len(text) <= limit:
         return text
     return text[:limit] + f"\n... [truncated {len(text) - limit} chars]"
+
+
+def _execute_agent_tool(
+    name: str,
+    args: dict[str, Any],
+    *,
+    db: HeronDB,
+    module_type: str,
+    workspace_id: str,
+    ws_root: Path,
+) -> str:
+    """Execute a workspace tool, forwarding workspace_dir for quiz MCP tools in AgentDock."""
+    if module_type == "quiz":
+        from backend.modules.quiz.mcp_service import execute_quiz_mcp_tool
+        from backend.modules.quiz.schema import MCP_WHITELIST_TOOLS
+
+        if name in MCP_WHITELIST_TOOLS:
+            result = execute_quiz_mcp_tool(
+                db,
+                name,
+                args,
+                channel="agent_dock",
+                workspace_dir=ws_root,
+            )
+            return _truncate_tool_content(
+                json.dumps(result, ensure_ascii=False, indent=2),
+                limit=MAX_TOOL_OUTPUT_CHARS,
+            )
+    return execute_tool(
+        name,
+        args,
+        db=db,
+        module_type=module_type,
+        workspace_id=workspace_id,
+        ws_root=ws_root,
+    )
 
 
 def build_llm_messages(
@@ -401,6 +439,9 @@ async def run_agent_turn_stream(
         module_type=session["module_type"],
     )
 
+    hit_step_limit = True
+    last_finish_reason: str | None = None
+
     for _step in range(MAX_AGENT_STEPS):
         history = db.list_chat_messages(session_id)
         _, folder_agents_content = read_folder_agents_md_for_workspace(
@@ -423,7 +464,8 @@ async def run_agent_turn_stream(
         reasoning_acc = ""
         tc_builders: dict[int, dict[str, Any]] = {}
         usage_acc: dict[str, int] = {}
-        in_think = False
+        finish_reason: str | None = None
+        think_parser = ThinkTagStreamParser()
         request_kwargs = {
             "model": profile["model"],
             "messages": outbound_messages,
@@ -442,7 +484,11 @@ async def run_agent_turn_stream(
                 choices = getattr(chunk, "choices", None) or []
                 if not choices:
                     continue
-                delta = getattr(choices[0], "delta", None)
+                choice0 = choices[0]
+                chunk_fr = getattr(choice0, "finish_reason", None)
+                if chunk_fr:
+                    finish_reason = str(chunk_fr)
+                delta = getattr(choice0, "delta", None)
                 if delta is None:
                     continue
 
@@ -453,34 +499,13 @@ async def run_agent_turn_stream(
 
                 c_delta = getattr(delta, "content", None) or ""
                 if c_delta:
-                    buf = c_delta
-                    while buf:
-                        if in_think:
-                            end_idx = buf.find("</think>")
-                            if end_idx == -1:
-                                reasoning_acc += buf
-                                yield {"type": "reasoning_delta", "message_id": msg_id, "delta": buf}
-                                buf = ""
-                            else:
-                                part = buf[:end_idx]
-                                if part:
-                                    reasoning_acc += part
-                                    yield {"type": "reasoning_delta", "message_id": msg_id, "delta": part}
-                                in_think = False
-                                buf = buf[end_idx + len("</think>") :]
+                    for kind, text in think_parser.feed(c_delta):
+                        if kind == "reasoning":
+                            reasoning_acc += text
+                            yield {"type": "reasoning_delta", "message_id": msg_id, "delta": text}
                         else:
-                            start_idx = buf.find("<think>")
-                            if start_idx == -1:
-                                content_acc += buf
-                                yield {"type": "content_delta", "message_id": msg_id, "delta": buf}
-                                buf = ""
-                            else:
-                                before = buf[:start_idx]
-                                if before:
-                                    content_acc += before
-                                    yield {"type": "content_delta", "message_id": msg_id, "delta": before}
-                                in_think = True
-                                buf = buf[start_idx + len("<think>") :]
+                            content_acc += text
+                            yield {"type": "content_delta", "message_id": msg_id, "delta": text}
 
                 delta_tcs = getattr(delta, "tool_calls", None) or []
                 for dtc in delta_tcs:
@@ -497,6 +522,14 @@ async def run_agent_turn_stream(
                             builder["name"] += fn.name
                         if getattr(fn, "arguments", None):
                             builder["arguments_raw"] += fn.arguments
+
+            for kind, text in think_parser.flush():
+                if kind == "reasoning":
+                    reasoning_acc += text
+                    yield {"type": "reasoning_delta", "message_id": msg_id, "delta": text}
+                else:
+                    content_acc += text
+                    yield {"type": "content_delta", "message_id": msg_id, "delta": text}
         except Exception as exc:
             err_str = f"{type(exc).__name__}: {exc}"
             db.update_chat_message(
@@ -510,7 +543,11 @@ async def run_agent_turn_stream(
             yield {"type": "error", "message_id": msg_id, "error": err_str}
             return
 
+        if finish_reason:
+            last_finish_reason = finish_reason
+
         parsed_tool_calls: list[dict[str, Any]] = []
+        tc_parse_errors: dict[str, str] = {}
         for idx in sorted(tc_builders.keys()):
             b = tc_builders[idx]
             tc_id = b["id"] or f"tc-{uuid.uuid4().hex[:8]}"
@@ -518,8 +555,9 @@ async def run_agent_turn_stream(
                 args_obj = json.loads(b["arguments_raw"] or "{}")
                 if not isinstance(args_obj, dict):
                     args_obj = {"value": args_obj}
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
                 args_obj = {"_raw": b["arguments_raw"]}
+                tc_parse_errors[tc_id] = str(exc)
             parsed_tool_calls.append(
                 {
                     "id": tc_id,
@@ -528,6 +566,14 @@ async def run_agent_turn_stream(
                     "status": "pending",
                 }
             )
+
+        if finish_reason == "length" and not parsed_tool_calls:
+            trunc_notice = (
+                "\n\n[提示：模型输出达到最大长度上限（finish_reason=length），回复可能已被截断。"
+                "你可以发送“继续”让模型接着输出。]"
+            )
+            content_acc += trunc_notice
+            yield {"type": "content_delta", "message_id": msg_id, "delta": trunc_notice}
 
         db.update_chat_message(
             msg_id,
@@ -541,6 +587,7 @@ async def run_agent_turn_stream(
             yield {"type": "usage", "message_id": msg_id, "usage": dict(usage_acc)}
 
         if not parsed_tool_calls:
+            hit_step_limit = False
             break
 
         for tc in parsed_tool_calls:
@@ -550,7 +597,23 @@ async def run_agent_turn_stream(
             output = ""
             tc_status = "done"
 
-            if tc["name"] == "run_command":
+            parse_err = tc_parse_errors.get(tc["id"])
+            if parse_err:
+                tc_status = "error"
+                if finish_reason == "length":
+                    output = (
+                        f"Tool call arguments for '{tc['name']}' were truncated because the model "
+                        f"hit the output token limit (finish_reason='length'), producing invalid JSON ({parse_err}). "
+                        "Split the operation into smaller steps or write large payloads/assets to workspace "
+                        "files first via write_file (e.g., referencing them via assets[].workspace_source_path) "
+                        "instead of inlining everything in one tool call."
+                    )
+                else:
+                    output = (
+                        f"Tool call arguments for '{tc['name']}' could not be parsed as valid JSON "
+                        f"({parse_err}). Please retry with valid JSON arguments."
+                    )
+            elif tc["name"] == "run_command":
                 cmd_str = str(tc["arguments"].get("command") or "")
                 if command_policy == "disabled":
                     output = "Command execution is disabled by policy."
@@ -581,7 +644,7 @@ async def run_agent_turn_stream(
                     if approved:
                         try:
                             output = await asyncio.to_thread(
-                                execute_tool,
+                                _execute_agent_tool,
                                 tc["name"],
                                 tc["arguments"],
                                 db=db,
@@ -599,7 +662,7 @@ async def run_agent_turn_stream(
                     # command_policy == "auto"
                     try:
                         output = await asyncio.to_thread(
-                            execute_tool,
+                            _execute_agent_tool,
                             tc["name"],
                             tc["arguments"],
                             db=db,
@@ -613,7 +676,7 @@ async def run_agent_turn_stream(
             else:
                 try:
                     output = await asyncio.to_thread(
-                        execute_tool,
+                        _execute_agent_tool,
                         tc["name"],
                         tc["arguments"],
                         db=db,
@@ -638,5 +701,24 @@ async def run_agent_turn_stream(
             )
             yield {"type": "tool_result", "message_id": msg_id, "tool_call": dict(tc)}
 
+    if hit_step_limit:
+        limit_notice = (
+            f"已达到单轮最大执行步数上限（{MAX_AGENT_STEPS} 步），当前任务已暂停。"
+            "你可以发送“继续”让 Agent 继续完成剩余步骤。"
+        )
+        limit_msg = db.add_chat_message(
+            session_id,
+            role="assistant",
+            content=limit_notice,
+            status="done",
+        )
+        yield {"type": "message_start", "message_id": limit_msg["id"]}
+        yield {"type": "content_delta", "message_id": limit_msg["id"], "delta": limit_notice}
+
     final_session = db.get_chat_session(session_id)
-    yield {"type": "done", "session": final_session}
+    done_event: dict[str, Any] = {"type": "done", "session": final_session}
+    if last_finish_reason:
+        done_event["finish_reason"] = last_finish_reason
+    if hit_step_limit:
+        done_event["step_limit_reached"] = True
+    yield done_event

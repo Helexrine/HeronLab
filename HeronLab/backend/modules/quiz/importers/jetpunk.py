@@ -1,4 +1,9 @@
-"""JetPunk map quiz importer plugin and FastAPI sub-router (M3-4 / ADR-008).
+"""JetPunk multi-type quiz importer plugin and FastAPI sub-router (M3-4 / ADR-008).
+
+Supports:
+- Map quizzes (``svg_map_click``) via 4-tier SVG resolution and region matching
+- Text table typing quizzes (``text_recall``) with multi-column prompts, sections, and aliases
+- Picture typing quizzes (``text_recall`` + localized ``assets[]``)
 
 Strict isolation & safety boundaries:
 - Depends strictly one-way on ``QuizImportPayload`` in ``schema.py`` and the
@@ -12,14 +17,16 @@ Strict isolation & safety boundaries:
 """
 from __future__ import annotations
 
+import base64
 import html as html_lib
 import json
 import re
+from dataclasses import dataclass, field
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -29,6 +36,7 @@ from backend.core.db import get_db
 
 from ..ingestion import ingest_payload
 from ..schema import (
+    MAX_INLINE_ASSET_BYTES,
     QuizAssetInput,
     QuizCardInput,
     QuizDeckInput,
@@ -37,6 +45,7 @@ from ..schema import (
     QuizIntegrityError,
     QuizItemInput,
     QuizValidationError,
+    ValidationIssue,
     normalize_alias,
 )
 from .base import QuizImporterPlugin
@@ -219,6 +228,148 @@ _JS_ASSIGN_PATTERNS: tuple[re.Pattern[str], ...] = (
 _ANSWERS_PROP_RE = re.compile(r"""["']?answers["']?\s*:\s*\[""", re.IGNORECASE)
 _ALLOWED_LOCAL_SUFFIXES: frozenset[str] = frozenset({".html", ".htm"})
 _ALLOWED_SVG_SUFFIXES: frozenset[str] = frozenset({".svg"})
+
+_SUPPORTED_KINDS_HINT = (
+    "地图题 (Map) / 表格打字题 (Text Table) / 看图打字题 (Picture)"
+)
+_IMAGE_MIME_BY_SUFFIX: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+}
+_SUFFIX_BY_IMAGE_MIME: dict[str, str] = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/svg+xml": ".svg",
+    "image/avif": ".avif",
+    "image/bmp": ".bmp",
+}
+_MAP_ANSWER_KEYS: tuple[str, ...] = (
+    "path",
+    "paths",
+    "svg_id",
+    "svgId",
+    "svg_ids",
+    "svgIds",
+    "region_id",
+    "regionId",
+    "region_ids",
+    "regionIds",
+    "element_id",
+    "elementId",
+    "map_id",
+    "mapId",
+    "path_id",
+    "pathId",
+    "path_ids",
+    "target",
+    "targets",
+)
+_IMAGE_FIELD_KEYS: tuple[str, ...] = (
+    "image",
+    "img",
+    "imageUrl",
+    "image_url",
+    "imgUrl",
+    "img_url",
+    "picture",
+    "pictureUrl",
+    "picture_url",
+    "pic",
+    "src",
+    "thumb",
+    "thumbnail",
+    "photo",
+    "flag",
+    "flagUrl",
+    "flag_url",
+)
+_UNSUPPORTED_TYPE_LABELS: dict[str, str] = {
+    "multiplechoice": "Multiple Choice",
+    "multichoice": "Multiple Choice",
+    "mc": "Multiple Choice",
+    "choice": "Multiple Choice",
+    "choices": "Multiple Choice",
+    "tileselect": "Tile Select",
+    "tiles": "Tile Select",
+    "tile": "Tile Select",
+    "clicktiles": "Tile Select",
+    "gridselect": "Tile Select",
+    "minefield": "Tile Select",
+    "crossword": "Crossword",
+    "wordsearch": "Word Search",
+    "sudoku": "Sudoku",
+    "jigsaw": "Jigsaw",
+    "matching": "Matching",
+    "dragdrop": "Drag & Drop",
+}
+_MAP_TYPE_TOKENS: frozenset[str] = frozenset({"map", "svgmap", "mapclick", "svgmapclick", "clickablemap"})
+_PICTURE_TYPE_TOKENS: frozenset[str] = frozenset({"picture", "pictures", "image", "images", "photo", "photos", "flag", "flags"})
+_SECTION_HEADER_KEYWORDS: tuple[str, ...] = (
+    "section",
+    "group",
+    "category",
+    "continent",
+    "region",
+    "class",
+    "division",
+    "era",
+    "分组",
+    "分类",
+    "大洲",
+    "区域",
+)
+_HINT_HEADER_KEYWORDS: tuple[str, ...] = (
+    "hint",
+    "clue",
+    "note",
+    "notes",
+    "extra",
+    "info",
+    "desc",
+    "description",
+    "tip",
+    "提示",
+    "备注",
+)
+_IMG_TAG_RE = re.compile(r"<\s*img\b([^>]*)>", re.IGNORECASE | re.DOTALL)
+_DATA_URI_RE = re.compile(
+    r"^data\s*:\s*([A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+)(?:;[^,]*)?(;base64)?,(.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_QUIZ_TYPE_ATTR_RE = re.compile(
+    r"""data-quiz-type\s*=\s*["']([^"']+)["']""",
+    re.IGNORECASE,
+)
+_HTML_UNSUPPORTED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"""(?:class|id)\s*=\s*["'][^"']*(?:\bmultiple[-_]choice\b|\bmc[-_]quiz\b|\bmc[-_]question\b)""",
+            re.IGNORECASE,
+        ),
+        "Multiple Choice",
+    ),
+    (
+        re.compile(
+            r"""(?:class|id)\s*=\s*["'][^"']*(?:\btile[-_]select\b|\btile[-_]grid\b|\bquiz[-_]tiles\b)""",
+            re.IGNORECASE,
+        ),
+        "Tile Select",
+    ),
+)
+_HTML_PICTURE_CONTAINER_RE = re.compile(
+    r"""(?:data-quiz-type\s*=\s*["']picture["']|(?:class|id)\s*=\s*["'][^"']*(?:\bpicture[-_]quiz\b|\bquiz[-_]pictures?\b|\bpic[-_]quiz\b))""",
+    re.IGNORECASE,
+)
 
 
 class JetPunkAntiBotError(QuizError):
@@ -993,7 +1144,7 @@ def _extract_from_embedded_json(
 
 
 class _TableParser(HTMLParser):
-    """Lightweight HTML table extractor preserving ``data-*`` attributes."""
+    """Lightweight HTML table extractor preserving ``data-*`` attributes and ``<img>`` tags."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -1007,6 +1158,7 @@ class _TableParser(HTMLParser):
         self._cell_tag = ""
         self._cell_attrs: dict[str, str] = {}
         self._cell_text: list[str] = []
+        self._cell_images: list[dict[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         low = tag.lower()
@@ -1023,6 +1175,22 @@ class _TableParser(HTMLParser):
             self._cell_tag = low
             self._cell_attrs = attr_map
             self._cell_text = []
+            self._cell_images = []
+        elif low == "img" and self._in_cell:
+            src = (
+                attr_map.get("src")
+                or attr_map.get("data-src")
+                or attr_map.get("data-original")
+                or ""
+            ).strip()
+            if src:
+                self._cell_images.append(
+                    {
+                        "src": src,
+                        "alt": (attr_map.get("alt") or "").strip(),
+                        "title": (attr_map.get("title") or "").strip(),
+                    }
+                )
 
     def handle_data(self, data: str) -> None:
         if self._in_cell:
@@ -1037,6 +1205,7 @@ class _TableParser(HTMLParser):
                     "tag": self._cell_tag,
                     "attrs": self._cell_attrs,
                     "text": text,
+                    "images": list(self._cell_images),
                 }
             )
             self._in_cell = False
@@ -1238,7 +1407,734 @@ def _extract_title(html_text: str, title_override: str) -> str:
         t_text = re.sub(r"\s*[-|]\s*JetPunk\s*$", "", t_text, flags=re.IGNORECASE).strip()
         if t_text:
             return t_text
-    return "Imported JetPunk Map Quiz"
+    return "Imported JetPunk Quiz"
+
+
+# ---------------------------------------------------------------------------
+# Common Extraction Layer, Quiz Kind Detection & Multi-Type Helpers
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _JetPunkParsedContext:
+    html_text: str
+    title: str
+    source_ref: str
+    html_path: Path | None
+    svg_path: Path | None
+    parsed_objects: list[Any]
+    candidate_arrays: list[list[dict[str, Any]]]
+    best_answers: list[dict[str, Any]]
+    quiz_meta: dict[str, Any]
+    recommended_typeins: dict[str, list[Any]]
+    raw_svg_url: str
+    resolved_svg_url: str
+    inline_map_svg: str = ""
+    tables: list[list[dict[str, Any]]] = field(default_factory=list)
+
+
+def _normalize_type_token(raw: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(raw or "").strip().lower())
+
+
+def _extract_img_src_from_html_fragment(fragment: str) -> str:
+    if not fragment or "<img" not in fragment.lower():
+        return ""
+    match = _IMG_TAG_RE.search(fragment)
+    if not match:
+        return ""
+    attrs = _parse_attrs_lower(match.group(1))
+    return (
+        attrs.get("src")
+        or attrs.get("data-src")
+        or attrs.get("data-original")
+        or ""
+    ).strip()
+
+
+def _extract_entry_canonical(entry: dict[str, Any]) -> str:
+    for key in ("display", "answer", "name", "text", "label", "title"):
+        val = entry.get(key)
+        if isinstance(val, str) and _strip_html_text(val):
+            return _strip_html_text(val)
+    return ""
+
+
+def _extract_entry_aliases(
+    entry: dict[str, Any],
+    canonical: str,
+    recommended_typeins: dict[str, list[Any]],
+) -> list[str]:
+    raw_aliases: list[str] = []
+    for key in ("typeins", "aliases", "alt", "alts", "alternates", "accepted"):
+        val = entry.get(key)
+        if isinstance(val, list):
+            for item in val:
+                cleaned = _clean_alias_value(item)
+                if cleaned:
+                    raw_aliases.append(cleaned)
+        elif isinstance(val, str):
+            cleaned = _clean_alias_value(val)
+            if cleaned:
+                raw_aliases.append(cleaned)
+    if isinstance(entry.get("typein"), str):
+        cleaned = _clean_alias_value(entry["typein"])
+        if cleaned:
+            raw_aliases.append(cleaned)
+
+    typein_key = _compact_typein_key(canonical)
+    if typein_key and typein_key in recommended_typeins:
+        for item in recommended_typeins[typein_key]:
+            cleaned = _clean_recommended_typein_item(item)
+            if cleaned:
+                raw_aliases.append(cleaned)
+
+    return _dedupe_aliases(canonical, raw_aliases)
+
+
+def _extract_entry_image_ref(entry: dict[str, Any]) -> str:
+    for key in _IMAGE_FIELD_KEYS:
+        val = entry.get(key)
+        if isinstance(val, str) and val.strip():
+            cleaned = html_lib.unescape(val.strip())
+            if "<img" in cleaned.lower():
+                src = _extract_img_src_from_html_fragment(cleaned)
+                if src:
+                    return src
+            return cleaned
+        if isinstance(val, dict):
+            nested = val.get("src") or val.get("url") or val.get("path") or ""
+            if isinstance(nested, str) and nested.strip():
+                return html_lib.unescape(nested.strip())
+    cols = entry.get("cols")
+    if isinstance(cols, list):
+        for col in cols:
+            if isinstance(col, str) and "<img" in col.lower():
+                src = _extract_img_src_from_html_fragment(col)
+                if src:
+                    return src
+    return ""
+
+
+def _collect_quiz_dicts(node: Any) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    if isinstance(node, dict):
+        quiz_like_keys = {
+            "answers",
+            "type",
+            "quizType",
+            "quiz_type",
+            "mode",
+            "gameType",
+            "answerType",
+            "columns",
+            "headers",
+            "svgUrl",
+            "svg_url",
+            "pictures",
+            "images",
+            "tiles",
+            "choices",
+            "questions",
+            "multipleChoice",
+            "isMultipleChoice",
+            "isTileSelect",
+            "isMap",
+            "hasMap",
+            "isPicture",
+            "hasPictures",
+        }
+        if any(k in node for k in quiz_like_keys):
+            found.append(node)
+        for key in ("quiz", "data", "page", "props", "pageProps", "initialState", "table"):
+            if key in node and isinstance(node[key], (dict, list)):
+                found.extend(_collect_quiz_dicts(node[key]))
+    elif isinstance(node, list):
+        for item in node:
+            if isinstance(item, dict):
+                found.extend(_collect_quiz_dicts(item))
+    return found
+
+
+def _extract_columns_from_meta(quiz_dicts: list[dict[str, Any]]) -> list[str]:
+    for d in quiz_dicts:
+        for key in ("columns", "headers", "colHeaders", "col_headers", "cols"):
+            raw = d.get(key)
+            if not isinstance(raw, list) or not raw:
+                continue
+            headers: list[str] = []
+            for item in raw:
+                if isinstance(item, str):
+                    headers.append(_strip_html_text(item))
+                elif isinstance(item, dict):
+                    label = (
+                        item.get("text")
+                        or item.get("title")
+                        or item.get("header")
+                        or item.get("label")
+                        or item.get("name")
+                        or ""
+                    )
+                    headers.append(_strip_html_text(str(label)))
+            if any(headers):
+                return headers
+    return []
+
+
+def _extract_quiz_meta(parsed_objects: list[Any]) -> dict[str, Any]:
+    quiz_dicts: list[dict[str, Any]] = []
+    for obj in parsed_objects:
+        quiz_dicts.extend(_collect_quiz_dicts(obj))
+
+    type_tokens: list[str] = []
+    is_map = False
+    is_picture = False
+    unsupported_label = ""
+    pictures_list: list[str] = []
+    has_choices_or_tiles = False
+
+    for d in quiz_dicts:
+        for key in ("type", "quizType", "quiz_type", "mode", "gameType", "template", "answerType"):
+            val = d.get(key)
+            if isinstance(val, str) and val.strip():
+                tok = _normalize_type_token(val)
+                if tok:
+                    type_tokens.append(tok)
+                    if tok in _MAP_TYPE_TOKENS:
+                        is_map = True
+                    elif tok in _PICTURE_TYPE_TOKENS:
+                        is_picture = True
+                    elif tok in _UNSUPPORTED_TYPE_LABELS and not unsupported_label:
+                        unsupported_label = _UNSUPPORTED_TYPE_LABELS[tok]
+
+        if any(bool(d.get(k)) for k in ("isMap", "hasMap", "is_map", "has_map")):
+            is_map = True
+        if any(bool(d.get(k)) for k in ("isPicture", "hasPictures", "is_picture", "has_pictures", "hasImages")):
+            is_picture = True
+        if any(bool(d.get(k)) for k in ("multipleChoice", "isMultipleChoice", "is_multiple_choice")):
+            has_choices_or_tiles = True
+            unsupported_label = unsupported_label or "Multiple Choice"
+        if any(bool(d.get(k)) for k in ("tileSelect", "isTileSelect", "is_tile_select")):
+            has_choices_or_tiles = True
+            unsupported_label = unsupported_label or "Tile Select"
+
+        if isinstance(d.get("tiles"), list) and d["tiles"]:
+            has_choices_or_tiles = True
+            unsupported_label = unsupported_label or "Tile Select"
+
+        questions = d.get("questions")
+        if isinstance(questions, list) and questions:
+            if any(
+                isinstance(q, dict) and (isinstance(q.get("choices"), list) or isinstance(q.get("options"), list))
+                for q in questions
+            ):
+                has_choices_or_tiles = True
+                unsupported_label = unsupported_label or "Multiple Choice"
+
+        if not pictures_list:
+            for key in ("pictures", "images"):
+                pics = d.get(key)
+                if isinstance(pics, list) and pics:
+                    extracted_pics: list[str] = []
+                    for p in pics:
+                        if isinstance(p, str) and p.strip():
+                            extracted_pics.append(p.strip())
+                        elif isinstance(p, dict):
+                            ref = _extract_entry_image_ref(p)
+                            if ref:
+                                extracted_pics.append(ref)
+                    if extracted_pics:
+                        pictures_list = extracted_pics
+                        is_picture = True
+                        break
+
+    return {
+        "type_tokens": type_tokens,
+        "is_map": is_map,
+        "is_picture": is_picture,
+        "unsupported_label": unsupported_label,
+        "has_choices_or_tiles": has_choices_or_tiles,
+        "columns": _extract_columns_from_meta(quiz_dicts),
+        "pictures": pictures_list,
+    }
+
+
+def _detect_html_unsupported_label(html_text: str) -> str:
+    for m in _QUIZ_TYPE_ATTR_RE.finditer(html_text):
+        tok = _normalize_type_token(m.group(1))
+        if tok in _UNSUPPORTED_TYPE_LABELS:
+            return _UNSUPPORTED_TYPE_LABELS[tok]
+    for pat, label in _HTML_UNSUPPORTED_PATTERNS:
+        if pat.search(html_text):
+            return label
+    return ""
+
+
+def _answers_look_like_choices(answers: list[dict[str, Any]]) -> bool:
+    if not answers:
+        return False
+    choice_like = sum(
+        1
+        for entry in answers
+        if isinstance(entry.get("choices"), list)
+        or isinstance(entry.get("options"), list)
+        or isinstance(entry.get("wrongAnswers"), list)
+    )
+    return choice_like > 0 and choice_like >= max(1, len(answers) // 2)
+
+
+def _answers_have_map_keys(answers: list[dict[str, Any]]) -> bool:
+    for entry in answers:
+        for key in _MAP_ANSWER_KEYS:
+            val = entry.get(key)
+            if isinstance(val, str) and val.strip():
+                return True
+            if isinstance(val, list) and any(isinstance(v, str) and v.strip() for v in val):
+                return True
+    return False
+
+
+def _answers_have_picture_refs(answers: list[dict[str, Any]]) -> bool:
+    return any(bool(_extract_entry_image_ref(entry)) for entry in answers)
+
+
+def _tables_have_picture_rows(tables: list[list[dict[str, Any]]]) -> bool:
+    for table in tables:
+        if not table:
+            continue
+        start_idx = 1 if all(c["tag"] == "th" for c in table[0]["cells"]) else 0
+        for row in table[start_idx:]:
+            if any(c.get("images") for c in row["cells"]):
+                return True
+    return False
+
+
+def _tables_have_text_rows(tables: list[list[dict[str, Any]]]) -> bool:
+    for table in tables:
+        if not table:
+            continue
+        start_idx = 1 if all(c["tag"] == "th" for c in table[0]["cells"]) else 0
+        valid_rows = 0
+        for row in table[start_idx:]:
+            non_empty = [c["text"].strip() for c in row["cells"] if c["text"].strip()]
+            if len(non_empty) >= 2:
+                valid_rows += 1
+        if valid_rows >= 1:
+            return True
+    return False
+
+
+def _detect_quiz_kind(ctx: _JetPunkParsedContext) -> tuple[str, str]:
+    """Detect JetPunk quiz kind: ``('map' | 'picture' | 'text_table' | 'unsupported', label)``."""
+    # 1. Map quiz signals (highest priority for 100% backward compatibility).
+    if (
+        ctx.svg_path is not None
+        or bool(ctx.inline_map_svg)
+        or bool(ctx.raw_svg_url)
+        or bool(ctx.quiz_meta.get("is_map"))
+        or _answers_have_map_keys(ctx.best_answers)
+    ):
+        return "map", ""
+
+    # 2. Unsupported interactive quiz types (Multiple Choice, Tile Select, etc.).
+    unsupported_label = (
+        str(ctx.quiz_meta.get("unsupported_label") or "").strip()
+        or _detect_html_unsupported_label(ctx.html_text)
+    )
+    has_typing_answers = bool(
+        ctx.best_answers
+        and not _answers_look_like_choices(ctx.best_answers)
+        and any(_extract_entry_canonical(e) for e in ctx.best_answers)
+    )
+    if unsupported_label:
+        if (
+            ctx.quiz_meta.get("has_choices_or_tiles")
+            or _answers_look_like_choices(ctx.best_answers)
+            or not has_typing_answers
+        ):
+            return "unsupported", unsupported_label
+        # Even if a quiz declared explicit unsupported type token in JSON, reject it.
+        if ctx.quiz_meta.get("unsupported_label"):
+            return "unsupported", unsupported_label
+
+    if _answers_look_like_choices(ctx.best_answers):
+        return "unsupported", "Multiple Choice"
+
+    # 3. Picture typing quiz signals.
+    if (
+        bool(ctx.quiz_meta.get("is_picture"))
+        or _answers_have_picture_refs(ctx.best_answers)
+        or _tables_have_picture_rows(ctx.tables)
+        or bool(_HTML_PICTURE_CONTAINER_RE.search(ctx.html_text))
+    ):
+        return "picture", ""
+
+    # 4. Text table typing quiz signals.
+    if has_typing_answers or _tables_have_text_rows(ctx.tables):
+        return "text_table", ""
+
+    return "unsupported", "Unknown"
+
+
+def _infer_image_mime_and_ext(
+    *,
+    filename: str = "",
+    content_type: str = "",
+    raw_bytes: bytes = b"",
+) -> tuple[str, str]:
+    """Infer ``(mime_type, suffix)`` for an image asset."""
+    ct = str(content_type or "").split(";")[0].strip().lower()
+    if ct in _SUFFIX_BY_IMAGE_MIME:
+        return ("image/jpeg" if ct == "image/jpg" else ct), _SUFFIX_BY_IMAGE_MIME[ct]
+
+    ext = Path(filename).suffix.lower() if filename else ""
+    if ext in _IMAGE_MIME_BY_SUFFIX:
+        return _IMAGE_MIME_BY_SUFFIX[ext], (".jpg" if ext == ".jpeg" else ext)
+
+    head = raw_bytes[:64]
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png", ".png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", ".jpg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif", ".gif"
+    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp", ".webp"
+    if head.startswith(b"BM"):
+        return "image/bmp", ".bmp"
+    try:
+        snippet = raw_bytes[:512].decode("utf-8", errors="ignore").lstrip().lower()
+        if snippet.startswith("<svg") or (snippet.startswith("<?xml") and "<svg" in snippet):
+            return "image/svg+xml", ".svg"
+    except Exception:
+        pass
+    return "", ""
+
+
+def _sanitize_asset_filename(stem: str, ext: str, used_names: set[str], fallback_idx: int) -> str:
+    clean_ext = ext if ext.startswith(".") else f".{ext}" if ext else ".png"
+    safe_stem = _SAFE_FILENAME_RE.sub("_", str(stem or "").strip()).strip("._-")
+    if not safe_stem:
+        safe_stem = f"picture_{fallback_idx + 1:03d}"
+    safe_stem = safe_stem[:64]
+    candidate = f"{safe_stem}{clean_ext}"
+    counter = 1
+    while candidate.lower() in used_names:
+        candidate = f"{safe_stem}_{counter}{clean_ext}"
+        counter += 1
+    used_names.add(candidate.lower())
+    return candidate
+
+
+def _extract_text_items_from_json(
+    answers: list[dict[str, Any]],
+    *,
+    columns: list[str],
+    recommended_typeins: dict[str, list[Any]],
+    include_images: bool = False,
+    pictures_list: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    pics = pictures_list or []
+
+    for idx, entry in enumerate(answers):
+        canonical = _extract_entry_canonical(entry)
+        if not canonical:
+            continue
+        aliases = _extract_entry_aliases(entry, canonical, recommended_typeins)
+        canon_norm = normalize_alias(canonical)
+
+        section_title = ""
+        for key in ("section_title", "section", "group", "category", "continent", "region", "header"):
+            val = entry.get(key)
+            if isinstance(val, str) and _strip_html_text(val):
+                section_title = _strip_html_text(val)
+                break
+
+        hint = ""
+        for key in ("hint", "clue", "description", "desc", "note", "subtext", "extra"):
+            val = entry.get(key)
+            if isinstance(val, str) and _strip_html_text(val):
+                hint = _strip_html_text(val)
+                break
+
+        explicit_prompt = ""
+        for key in ("prompt", "question"):
+            val = entry.get(key)
+            if isinstance(val, str) and _strip_html_text(val):
+                explicit_prompt = _strip_html_text(val)
+                break
+
+        prompt_parts: list[str] = []
+        raw_cols = entry.get("cols")
+        if isinstance(raw_cols, list):
+            for col_idx, raw_col in enumerate(raw_cols):
+                col_text = _strip_html_text(str(raw_col or ""))
+                if not col_text:
+                    continue
+                if normalize_alias(col_text) == canon_norm:
+                    continue
+                col_header = columns[col_idx] if col_idx < len(columns) else ""
+                header_low = col_header.lower()
+                if col_header and any(k in header_low for k in _SECTION_HEADER_KEYWORDS):
+                    if not section_title:
+                        section_title = col_text
+                    continue
+                if col_header and any(k in header_low for k in _HINT_HEADER_KEYWORDS):
+                    if not hint:
+                        hint = col_text
+                    continue
+                prompt_parts.append(col_text)
+
+        if explicit_prompt:
+            prompt = explicit_prompt
+        elif prompt_parts:
+            prompt = " · ".join(prompt_parts)
+        elif hint:
+            prompt = hint
+        elif section_title:
+            prompt = section_title
+        else:
+            prompt = f"Identify picture #{idx + 1}" if include_images else f"Item #{idx + 1}"
+
+        image_ref = ""
+        if include_images:
+            image_ref = _extract_entry_image_ref(entry)
+            if not image_ref and idx < len(pics):
+                image_ref = pics[idx]
+
+        records.append(
+            {
+                "canonical": canonical,
+                "aliases": aliases,
+                "prompt": prompt,
+                "section_title": section_title,
+                "hint": hint,
+                "image_ref": image_ref,
+            }
+        )
+    return records
+
+
+def _extract_text_items_from_tables(
+    tables: list[list[dict[str, Any]]],
+    *,
+    include_images: bool = False,
+) -> list[dict[str, Any]]:
+    best_records: list[dict[str, Any]] = []
+    for table in tables:
+        if not table:
+            continue
+        answer_col: int | None = None
+        alias_col: int | None = None
+        section_col: int | None = None
+        hint_col: int | None = None
+
+        first_row = table[0]
+        has_header = all(c["tag"] == "th" for c in first_row["cells"])
+        if has_header:
+            for idx, cell in enumerate(first_row["cells"]):
+                header = cell["text"].lower()
+                if any(k in header for k in ("alias", "alt", "accept", "typein", "别名")):
+                    alias_col = idx
+                elif any(k in header for k in _SECTION_HEADER_KEYWORDS):
+                    section_col = idx
+                elif any(k in header for k in _HINT_HEADER_KEYWORDS):
+                    hint_col = idx
+                elif any(
+                    k in header
+                    for k in ("answer", "name", "element", "country", "capital", "word", "term", "答案")
+                ):
+                    answer_col = idx
+            data_rows = table[1:]
+        else:
+            data_rows = table
+
+        records: list[dict[str, Any]] = []
+        for row_idx, row in enumerate(data_rows):
+            cells = row["cells"]
+            if not cells:
+                continue
+            row_attrs = row["attrs"]
+
+            # Identify answer column (default: last non-alias/hint/image-only column)
+            eff_answer_col = answer_col
+            if eff_answer_col is None:
+                for c_idx in range(len(cells) - 1, -1, -1):
+                    if c_idx in (alias_col, hint_col, section_col):
+                        continue
+                    if cells[c_idx]["text"].strip():
+                        eff_answer_col = c_idx
+                        break
+
+            canonical = ""
+            if eff_answer_col is not None and eff_answer_col < len(cells):
+                canonical = cells[eff_answer_col]["text"].strip()
+            if not canonical:
+                canonical = (row_attrs.get("data-answer") or row_attrs.get("data-name") or "").strip()
+            if not canonical:
+                continue
+
+            section_title = (
+                cells[section_col]["text"].strip()
+                if section_col is not None and section_col < len(cells)
+                else ""
+            )
+            hint = (
+                cells[hint_col]["text"].strip()
+                if hint_col is not None and hint_col < len(cells)
+                else ""
+            )
+
+            raw_aliases: list[str] = []
+            if alias_col is not None and alias_col < len(cells):
+                raw_aliases.extend(
+                    part.strip()
+                    for part in re.split(r"[,;/|]", cells[alias_col]["text"])
+                    if part.strip()
+                )
+            if row_attrs.get("data-aliases"):
+                raw_aliases.extend(
+                    part.strip()
+                    for part in re.split(r"[,;/|]", row_attrs["data-aliases"])
+                    if part.strip()
+                )
+            clean_aliases = _dedupe_aliases(canonical, raw_aliases)
+
+            prompt_parts: list[str] = []
+            image_ref = ""
+            for c_idx, cell in enumerate(cells):
+                if include_images and not image_ref and cell.get("images"):
+                    image_ref = cell["images"][0]["src"]
+                if c_idx in (eff_answer_col, alias_col, section_col, hint_col):
+                    continue
+                txt = cell["text"].strip()
+                if txt and normalize_alias(txt) != normalize_alias(canonical):
+                    prompt_parts.append(txt)
+
+            if prompt_parts:
+                prompt = " · ".join(prompt_parts)
+            elif hint:
+                prompt = hint
+            elif section_title:
+                prompt = section_title
+            else:
+                prompt = f"Identify picture #{row_idx + 1}" if include_images else f"Item #{row_idx + 1}"
+
+            records.append(
+                {
+                    "canonical": canonical,
+                    "aliases": clean_aliases,
+                    "prompt": prompt,
+                    "section_title": section_title,
+                    "hint": hint,
+                    "image_ref": image_ref,
+                }
+            )
+
+        if len(records) > len(best_records):
+            best_records = records
+    return best_records
+
+
+def _extract_picture_items_from_html_blocks(html_text: str) -> list[dict[str, Any]]:
+    """Fallback extractor for non-table picture cards carrying ``data-answer`` + ``<img>``."""
+    block_re = re.compile(
+        r"<(?P<tag>div|li|figure|article)\b(?P<attrs>[^>]*)>(?P<body>.*?)</\s*(?P=tag)\s*>",
+        re.IGNORECASE | re.DOTALL,
+    )
+    records: list[dict[str, Any]] = []
+    for idx, m in enumerate(block_re.finditer(html_text)):
+        attrs = _parse_attrs_lower(m.group("attrs"))
+        canonical = (
+            attrs.get("data-answer")
+            or attrs.get("data-name")
+            or attrs.get("data-display")
+            or ""
+        ).strip()
+        if not canonical:
+            continue
+        body = m.group("body") or ""
+        img_src = _extract_img_src_from_html_fragment(body)
+        if not img_src:
+            continue
+        body_text = _strip_html_text(body)
+        prompt = (
+            attrs.get("data-prompt")
+            or attrs.get("data-hint")
+            or (body_text if body_text and normalize_alias(body_text) != normalize_alias(canonical) else "")
+            or f"Identify picture #{idx + 1}"
+        )
+        raw_aliases = [
+            p.strip()
+            for p in re.split(r"[,;/|]", attrs.get("data-aliases") or "")
+            if p.strip()
+        ]
+        records.append(
+            {
+                "canonical": canonical,
+                "aliases": _dedupe_aliases(canonical, raw_aliases),
+                "prompt": prompt,
+                "section_title": (attrs.get("data-section") or attrs.get("data-group") or "").strip(),
+                "hint": (attrs.get("data-hint") or "").strip(),
+                "image_ref": img_src,
+            }
+        )
+    return records
+
+
+def _build_generic_cards(
+    records: list[dict[str, Any]],
+    *,
+    clean_source_ref: str,
+    today_iso: str,
+) -> list[QuizCardInput]:
+    cards_by_norm: dict[str, QuizCardInput] = {}
+    for rec in records:
+        canonical = rec["canonical"]
+        aliases = list(rec.get("aliases") or [])
+        norm_key = normalize_alias(canonical)
+        if not norm_key:
+            continue
+        if norm_key not in cards_by_norm:
+            cards_by_norm[norm_key] = QuizCardInput(
+                card_type="generic",
+                canonical_name=canonical,
+                aliases=aliases,
+                structured={
+                    "facts": [
+                        {
+                            "label": "Source",
+                            "value": clean_source_ref or "JetPunk Local Copy",
+                            "as_of": today_iso,
+                            "source": "jetpunk",
+                        }
+                    ]
+                },
+            )
+        else:
+            existing = cards_by_norm[norm_key]
+            existing.aliases = _dedupe_aliases(
+                existing.canonical_name,
+                [str(a) for a in existing.aliases] + aliases,
+            )
+    return list(cards_by_norm.values())
+
+
+def _assign_section_orders(records: list[dict[str, Any]]) -> list[int]:
+    order_map: dict[str, int] = {}
+    next_order = 0
+    orders: list[int] = []
+    for rec in records:
+        sec = str(rec.get("section_title") or "").strip()
+        if not sec:
+            orders.append(0)
+            continue
+        if sec not in order_map:
+            order_map[sec] = next_order
+            next_order += 1
+        orders.append(order_map[sec])
+    return orders
 
 
 # ---------------------------------------------------------------------------
@@ -1499,54 +2395,332 @@ class JetPunkImporter(QuizImporterPlugin):
 
         raise JetPunkSvgMissingError(svg_url=svg_url)
 
-    def parse_html(
+    def _extract_common_context(
         self,
-        html: str,
+        html_text: str,
         *,
         source_ref: str = "",
         title_override: str = "",
-        tags: list[str] | None = None,
         html_path: Path | str | None = None,
         svg_path: Path | str | None = None,
-        allow_network_svg: bool = True,
-    ) -> tuple[QuizImportPayload, list[str]]:
-        """Parse JetPunk or saved local HTML into a ``QuizImportPayload`` v1."""
-        html_text = str(html or "")
-        if not html_text.strip():
-            raise QuizValidationError("HTML content is empty.")
-
-        warnings: list[str] = []
+    ) -> _JetPunkParsedContext:
         title = _extract_title(html_text, title_override)
         parsed_objects, candidate_arrays = _parse_embedded_json_objects(html_text)
+        best_answers = max(candidate_arrays, key=len) if candidate_arrays else []
+        quiz_meta = _extract_quiz_meta(parsed_objects)
+
+        recommended_typeins: dict[str, list[Any]] = {}
+        for obj in parsed_objects:
+            found = _find_recommended_typeins(obj)
+            for nk, nv in found.items():
+                recommended_typeins.setdefault(nk, []).extend(nv)
+
         raw_svg_url = _extract_svg_url_from_html(html_text, parsed_objects)
         resolved_svg_url = _resolve_svg_url(raw_svg_url, source_ref=source_ref)
+
+        inline_map_svg = ""
+        inline_blocks = _extract_svg_blocks(html_text)
+        map_candidates: list[tuple[tuple[int, int, int], str]] = []
+        for block in inline_blocks:
+            clean = self.sanitize_svg(block)
+            if _is_candidate_map_svg(clean):
+                map_candidates.append((_score_svg_block(clean), clean))
+        if map_candidates:
+            _, inline_map_svg = max(map_candidates, key=lambda item: item[0])
+
+        table_parser = _TableParser()
+        table_parser.feed(html_text)
 
         html_path_obj = Path(html_path) if html_path else None
         svg_path_str = str(svg_path or "").strip()
         svg_path_obj = Path(svg_path_str) if svg_path_str else None
 
-        clean_svg, svg_source = self._resolve_map_svg(
-            html_text,
-            svg_url=resolved_svg_url,
+        return _JetPunkParsedContext(
+            html_text=html_text,
+            title=title,
+            source_ref=source_ref,
             html_path=html_path_obj,
             svg_path=svg_path_obj,
-            allow_network_svg=allow_network_svg,
-            warnings=warnings,
+            parsed_objects=parsed_objects,
+            candidate_arrays=candidate_arrays,
+            best_answers=best_answers,
+            quiz_meta=quiz_meta,
+            recommended_typeins=recommended_typeins,
+            raw_svg_url=raw_svg_url,
+            resolved_svg_url=resolved_svg_url,
+            inline_map_svg=inline_map_svg,
+            tables=table_parser.tables,
         )
+
+    def _find_local_picture_file(
+        self,
+        raw_ref: str,
+        html_path: Path,
+        warnings: list[str],
+    ) -> Path | None:
+        """Safely locate a local image file under ``<stem>_files/`` or ``html_path.parent``."""
+        clean_ref = unquote(str(raw_ref or "").strip())
+        if not clean_ref or "\x00" in clean_ref:
+            return None
+
+        parsed = urlparse(clean_ref)
+        path_part = unquote(parsed.path or "").strip()
+        if not path_part:
+            return None
+
+        base_dir = html_path.parent.resolve()
+        files_dir = (html_path.parent / f"{html_path.stem}_files").resolve()
+
+        # 1. Explicit relative path (non-http, non-file, non-absolute) checked strictly inside base_dir.
+        if parsed.scheme == "" and not path_part.startswith("/") and ":" not in path_part:
+            rel_norm = path_part.replace("\\", "/")
+            if ".." in Path(rel_norm).parts:
+                warnings.append(
+                    f"Blocked unsafe relative image path outside HTML directory: {raw_ref!r}"
+                )
+                return None
+            candidate = (base_dir / rel_norm).resolve()
+            if not candidate.is_relative_to(base_dir):
+                warnings.append(
+                    f"Blocked image path escaping HTML directory: {raw_ref!r}"
+                )
+                return None
+            if candidate.is_file():
+                return candidate
+
+        # 2. Safe basename lookup inside <stem>_files/ first, then html_path.parent.
+        basename = Path(path_part.replace("\\", "/")).name
+        if not basename or basename in (".", ".."):
+            return None
+
+        if files_dir.is_dir():
+            direct = (files_dir / basename).resolve()
+            if direct.is_relative_to(files_dir) and direct.is_file():
+                return direct
+            low_target = basename.lower()
+            try:
+                for entry in sorted(files_dir.iterdir(), key=lambda p: p.name.lower()):
+                    if entry.is_file() and entry.name.lower() == low_target:
+                        resolved_entry = entry.resolve()
+                        if resolved_entry.is_relative_to(files_dir):
+                            return resolved_entry
+            except OSError:
+                pass
+
+        sibling = (base_dir / basename).resolve()
+        if sibling.is_relative_to(base_dir) and sibling.is_file():
+            return sibling
+        return None
+
+    def _fetch_remote_picture_bytes(
+        self,
+        img_url: str,
+        warnings: list[str],
+        *,
+        timeout: float = 10.0,
+    ) -> tuple[bytes, str] | None:
+        """Read-only HTTP GET for a JetPunk quiz picture; raises JetPunkAntiBotError on block."""
+        parsed = urlparse(img_url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            return None
+        headers = {
+            **dict(_DEFAULT_HEADERS),
+            "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        }
+        try:
+            response = httpx.get(
+                img_url,
+                timeout=timeout,
+                follow_redirects=True,
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            warnings.append(f"Failed to fetch picture from '{img_url}': {exc}")
+            return None
+
+        if response.status_code in _ANTIBOT_STATUS_CODES:
+            raise JetPunkAntiBotError(
+                url=img_url,
+                status_code=response.status_code,
+            )
+
+        content_type = str(response.headers.get("content-type") or "").strip()
+        if content_type.lower().startswith("text/") or "html" in content_type.lower():
+            text_body = response.text or ""
+            marker = _detect_antibot_marker(text_body)
+            if marker:
+                raise JetPunkAntiBotError(
+                    url=img_url,
+                    status_code=response.status_code,
+                    marker=marker,
+                )
+
+        if response.status_code >= 400:
+            warnings.append(
+                f"Picture fetch returned HTTP {response.status_code} for '{img_url}'."
+            )
+            return None
+
+        raw_bytes = bytes(response.content or b"")
+        if not raw_bytes:
+            warnings.append(f"Fetched picture is empty: '{img_url}'.")
+            return None
+
+        # Even if content-type is missing, check small text/html responses for challenge markers.
+        if len(raw_bytes) < 65536 and not content_type.lower().startswith("image/"):
+            maybe_text = raw_bytes.decode("utf-8", errors="ignore")
+            marker = _detect_antibot_marker(maybe_text)
+            if marker:
+                raise JetPunkAntiBotError(
+                    url=img_url,
+                    status_code=response.status_code,
+                    marker=marker,
+                )
+
+        return raw_bytes, content_type
+
+    def _resolve_picture_asset(
+        self,
+        raw_ref: str,
+        *,
+        ctx: _JetPunkParsedContext,
+        allow_network_assets: bool,
+        used_names: set[str],
+        cache: dict[str, str],
+        assets_out: list[QuizAssetInput],
+        fallback_idx: int,
+        warnings: list[str],
+    ) -> str:
+        """Resolve an image reference into a localized ``assets/<filename>`` entry."""
+        clean_ref = str(raw_ref or "").strip()
+        if not clean_ref:
+            return ""
+        if clean_ref in cache:
+            return cache[clean_ref]
+
+        raw_bytes: bytes | None = None
+        content_type = ""
+        hint_filename = ""
+
+        # 1. Inline data URI
+        data_match = _DATA_URI_RE.match(clean_ref)
+        if data_match:
+            content_type = data_match.group(1).strip().lower()
+            is_b64 = bool(data_match.group(2))
+            data_body = data_match.group(3) or ""
+            try:
+                raw_bytes = (
+                    base64.b64decode(data_body, validate=False)
+                    if is_b64
+                    else unquote(data_body).encode("utf-8")
+                )
+            except Exception:
+                warnings.append(f"Failed to decode inline data URI image for item #{fallback_idx + 1}.")
+                return ""
+            hint_filename = f"picture_{fallback_idx + 1:03d}"
+
+        # 2. Local file under <stem>_files/ or html_path.parent
+        if raw_bytes is None and ctx.html_path is not None:
+            local_file = self._find_local_picture_file(clean_ref, ctx.html_path, warnings)
+            if local_file is not None:
+                try:
+                    raw_bytes = local_file.read_bytes()
+                    hint_filename = local_file.name
+                except OSError as exc:
+                    warnings.append(f"Failed to read local picture '{local_file.name}': {exc}")
+                    return ""
+
+        # 3. Online read-only GET fallback
+        if raw_bytes is None and allow_network_assets:
+            resolved_url = _resolve_svg_url(clean_ref, source_ref=ctx.source_ref)
+            if resolved_url:
+                fetched = self._fetch_remote_picture_bytes(resolved_url, warnings)
+                if fetched is not None:
+                    raw_bytes, content_type = fetched
+                    hint_filename = Path(unquote(urlparse(resolved_url).path)).name
+
+        if raw_bytes is None:
+            warnings.append(f"Could not resolve picture asset '{clean_ref}' for item #{fallback_idx + 1}.")
+            return ""
+
+        if len(raw_bytes) > MAX_INLINE_ASSET_BYTES:
+            warnings.append(
+                f"Skipped oversized picture asset '{clean_ref}' ({len(raw_bytes)} bytes)."
+            )
+            return ""
+
+        mime_type, ext = _infer_image_mime_and_ext(
+            filename=hint_filename or clean_ref,
+            content_type=content_type,
+            raw_bytes=raw_bytes,
+        )
+        if not mime_type:
+            warnings.append(f"Unsupported or unrecognized image format for '{clean_ref}'.")
+            return ""
+
+        stem = Path(hint_filename).stem if hint_filename else ""
+        filename = _sanitize_asset_filename(stem, ext, used_names, fallback_idx)
+        asset_ref = f"assets/{filename}"
+
+        if mime_type == "image/svg+xml":
+            svg_text = self.sanitize_svg(raw_bytes.decode("utf-8", errors="replace"))
+            if not svg_text or "<svg" not in svg_text.lower():
+                warnings.append(f"Picture SVG asset '{clean_ref}' is invalid after sanitization.")
+                return ""
+            assets_out.append(
+                QuizAssetInput(
+                    ref=asset_ref,
+                    scope="deck",
+                    content_text=svg_text,
+                    mime_type="image/svg+xml",
+                )
+            )
+        else:
+            assets_out.append(
+                QuizAssetInput(
+                    ref=asset_ref,
+                    scope="deck",
+                    content_base64=base64.b64encode(raw_bytes).decode("ascii"),
+                    mime_type=mime_type,
+                )
+            )
+
+        cache[clean_ref] = asset_ref
+        return asset_ref
+
+    def _parse_map_strategy(
+        self,
+        ctx: _JetPunkParsedContext,
+        *,
+        tags: list[str] | None,
+        allow_network_svg: bool,
+        warnings: list[str],
+    ) -> QuizImportPayload:
+        if ctx.inline_map_svg:
+            clean_svg, svg_source = ctx.inline_map_svg, "inline"
+        else:
+            clean_svg, svg_source = self._resolve_map_svg(
+                ctx.html_text,
+                svg_url=ctx.resolved_svg_url,
+                html_path=ctx.html_path,
+                svg_path=ctx.svg_path,
+                allow_network_svg=allow_network_svg,
+                warnings=warnings,
+            )
 
         svg_elements = _index_svg_elements(clean_svg)
         matcher = _SvgMatcher(svg_elements)
 
         strategy = "embedded_json"
         regions = _extract_from_embedded_json(
-            html_text,
+            ctx.html_text,
             matcher,
             warnings,
-            parsed_objects=parsed_objects,
-            candidate_arrays=candidate_arrays,
+            parsed_objects=ctx.parsed_objects,
+            candidate_arrays=ctx.candidate_arrays,
         )
         if not regions:
-            table_regions = _extract_from_tables(html_text, matcher, warnings)
+            table_regions = _extract_from_tables(ctx.html_text, matcher, warnings)
             if table_regions:
                 regions = table_regions
                 strategy = "html_table"
@@ -1566,7 +2740,7 @@ class JetPunkImporter(QuizImporterPlugin):
             )
 
         today_iso = date.today().isoformat()
-        clean_source_ref = str(source_ref or "").strip()
+        clean_source_ref = str(ctx.source_ref or "").strip()
         items: list[QuizItemInput] = []
         cards_by_norm: dict[str, QuizCardInput] = {}
 
@@ -1637,23 +2811,25 @@ class JetPunkImporter(QuizImporterPlugin):
         )
         deck_meta: dict[str, Any] = {
             "strategy": strategy,
+            "detected_quiz_kind": "map",
             "map_asset_ref": "assets/map.svg",
             "svg_source": svg_source,
         }
         source_meta: dict[str, Any] = {
             "source_type": "jetpunk",
             "strategy": strategy,
+            "detected_quiz_kind": "map",
             "source_ref": clean_source_ref,
             "svg_source": svg_source,
             "warnings": list(warnings),
         }
-        if resolved_svg_url:
-            deck_meta["svg_url"] = resolved_svg_url
-            source_meta["svg_url"] = resolved_svg_url
+        if ctx.resolved_svg_url:
+            deck_meta["svg_url"] = ctx.resolved_svg_url
+            source_meta["svg_url"] = ctx.resolved_svg_url
 
-        payload = QuizImportPayload(
+        return QuizImportPayload(
             deck=QuizDeckInput(
-                title=title,
+                title=ctx.title,
                 description=description,
                 question_type="svg_map_click",
                 source_type="jetpunk",
@@ -1673,7 +2849,278 @@ class JetPunkImporter(QuizImporterPlugin):
             ],
             source_meta=source_meta,
         )
-        return payload, warnings
+
+    def _parse_text_table_strategy(
+        self,
+        ctx: _JetPunkParsedContext,
+        *,
+        tags: list[str] | None,
+        warnings: list[str],
+    ) -> QuizImportPayload:
+        strategy = "embedded_json_text_table"
+        records = _extract_text_items_from_json(
+            ctx.best_answers,
+            columns=list(ctx.quiz_meta.get("columns") or []),
+            recommended_typeins=ctx.recommended_typeins,
+            include_images=False,
+        )
+        if not records:
+            records = _extract_text_items_from_tables(ctx.tables, include_images=False)
+            if records:
+                strategy = "html_table_text"
+                warnings.append("Used HTML table fallback to extract text typing quiz items.")
+
+        if not records:
+            raise QuizValidationError(
+                "Could not extract any text typing answers from JetPunk HTML."
+            )
+
+        today_iso = date.today().isoformat()
+        clean_source_ref = str(ctx.source_ref or "").strip()
+        section_orders = _assign_section_orders(records)
+        items: list[QuizItemInput] = []
+
+        for idx, rec in enumerate(records):
+            item_payload: dict[str, Any] = {}
+            hint = str(rec.get("hint") or "").strip()
+            if hint:
+                item_payload["hint"] = hint
+
+            items.append(
+                QuizItemInput(
+                    section_title=str(rec.get("section_title") or "").strip(),
+                    section_order=section_orders[idx],
+                    item_order=idx,
+                    prompt=rec["prompt"],
+                    answer_canonical=rec["canonical"],
+                    aliases=list(rec.get("aliases") or []),
+                    payload=item_payload,
+                    card_ref=rec["canonical"],
+                    card_type="generic",
+                )
+            )
+
+        cards = _build_generic_cards(
+            records, clean_source_ref=clean_source_ref, today_iso=today_iso
+        )
+        clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
+        description = (
+            f"Imported from JetPunk text quiz ({clean_source_ref})"
+            if clean_source_ref
+            else "Imported from local JetPunk text quiz HTML copy"
+        )
+        deck_meta: dict[str, Any] = {
+            "strategy": strategy,
+            "detected_quiz_kind": "text_table",
+        }
+        source_meta: dict[str, Any] = {
+            "source_type": "jetpunk",
+            "strategy": strategy,
+            "detected_quiz_kind": "text_table",
+            "source_ref": clean_source_ref,
+            "warnings": list(warnings),
+        }
+        return QuizImportPayload(
+            deck=QuizDeckInput(
+                title=ctx.title,
+                description=description,
+                question_type="text_recall",
+                source_type="jetpunk",
+                source_ref=clean_source_ref,
+                tags=clean_tags,
+                meta=deck_meta,
+            ),
+            items=items,
+            cards=cards,
+            assets=[],
+            source_meta=source_meta,
+        )
+
+    def _parse_picture_strategy(
+        self,
+        ctx: _JetPunkParsedContext,
+        *,
+        tags: list[str] | None,
+        allow_network_assets: bool,
+        warnings: list[str],
+    ) -> QuizImportPayload:
+        strategy = "embedded_json_picture"
+        records = _extract_text_items_from_json(
+            ctx.best_answers,
+            columns=list(ctx.quiz_meta.get("columns") or []),
+            recommended_typeins=ctx.recommended_typeins,
+            include_images=True,
+            pictures_list=list(ctx.quiz_meta.get("pictures") or []),
+        )
+        if not records:
+            records = _extract_text_items_from_tables(ctx.tables, include_images=True)
+            if records:
+                strategy = "html_table_picture"
+                warnings.append("Used HTML table fallback to extract picture quiz items.")
+        if not records:
+            records = _extract_picture_items_from_html_blocks(ctx.html_text)
+            if records:
+                strategy = "html_picture_blocks"
+                warnings.append("Used HTML picture block fallback to extract picture quiz items.")
+
+        if not records:
+            raise QuizValidationError(
+                "Could not extract any picture typing answers from JetPunk HTML."
+            )
+
+        today_iso = date.today().isoformat()
+        clean_source_ref = str(ctx.source_ref or "").strip()
+        section_orders = _assign_section_orders(records)
+        items: list[QuizItemInput] = []
+        assets_out: list[QuizAssetInput] = []
+        used_names: set[str] = set()
+        asset_cache: dict[str, str] = {}
+
+        for idx, rec in enumerate(records):
+            raw_img = str(rec.get("image_ref") or "").strip()
+            asset_ref = ""
+            if raw_img:
+                asset_ref = self._resolve_picture_asset(
+                    raw_img,
+                    ctx=ctx,
+                    allow_network_assets=allow_network_assets,
+                    used_names=used_names,
+                    cache=asset_cache,
+                    assets_out=assets_out,
+                    fallback_idx=idx,
+                    warnings=warnings,
+                )
+
+            item_payload: dict[str, Any] = {}
+            hint = str(rec.get("hint") or "").strip()
+            if hint:
+                item_payload["hint"] = hint
+
+            items.append(
+                QuizItemInput(
+                    section_title=str(rec.get("section_title") or "").strip(),
+                    section_order=section_orders[idx],
+                    item_order=idx,
+                    prompt=rec["prompt"],
+                    answer_canonical=rec["canonical"],
+                    aliases=list(rec.get("aliases") or []),
+                    payload=item_payload,
+                    asset_ref=asset_ref,
+                    card_ref=rec["canonical"],
+                    card_type="generic",
+                )
+            )
+
+        cards = _build_generic_cards(
+            records, clean_source_ref=clean_source_ref, today_iso=today_iso
+        )
+        clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
+        description = (
+            f"Imported from JetPunk picture quiz ({clean_source_ref})"
+            if clean_source_ref
+            else "Imported from local JetPunk picture quiz HTML copy"
+        )
+        deck_meta: dict[str, Any] = {
+            "strategy": strategy,
+            "detected_quiz_kind": "picture",
+            "assets_count": len(assets_out),
+        }
+        source_meta: dict[str, Any] = {
+            "source_type": "jetpunk",
+            "strategy": strategy,
+            "detected_quiz_kind": "picture",
+            "source_ref": clean_source_ref,
+            "assets_count": len(assets_out),
+            "warnings": list(warnings),
+        }
+        return QuizImportPayload(
+            deck=QuizDeckInput(
+                title=ctx.title,
+                description=description,
+                question_type="text_recall",
+                source_type="jetpunk",
+                source_ref=clean_source_ref,
+                tags=clean_tags,
+                meta=deck_meta,
+            ),
+            items=items,
+            cards=cards,
+            assets=assets_out,
+            source_meta=source_meta,
+        )
+
+    def parse_html(
+        self,
+        html: str,
+        *,
+        source_ref: str = "",
+        title_override: str = "",
+        tags: list[str] | None = None,
+        html_path: Path | str | None = None,
+        svg_path: Path | str | None = None,
+        allow_network_svg: bool = True,
+    ) -> tuple[QuizImportPayload, list[str]]:
+        """Parse JetPunk or saved local HTML into a ``QuizImportPayload`` v1."""
+        html_text = str(html or "")
+        if not html_text.strip():
+            raise QuizValidationError("HTML content is empty.")
+
+        warnings: list[str] = []
+        ctx = self._extract_common_context(
+            html_text,
+            source_ref=source_ref,
+            title_override=title_override,
+            html_path=html_path,
+            svg_path=svg_path,
+        )
+        detected_kind, detail_label = _detect_quiz_kind(ctx)
+
+        if detected_kind == "map":
+            payload = self._parse_map_strategy(
+                ctx,
+                tags=tags,
+                allow_network_svg=allow_network_svg,
+                warnings=warnings,
+            )
+            return payload, warnings
+
+        if detected_kind == "picture":
+            payload = self._parse_picture_strategy(
+                ctx,
+                tags=tags,
+                allow_network_assets=allow_network_svg,
+                warnings=warnings,
+            )
+            return payload, warnings
+
+        if detected_kind == "text_table":
+            payload = self._parse_text_table_strategy(
+                ctx,
+                tags=tags,
+                warnings=warnings,
+            )
+            return payload, warnings
+
+        kind_desc = detail_label or "Unknown"
+        raise QuizValidationError(
+            (
+                f"暂不支持导入此 JetPunk 题型（识别结果：{kind_desc}）。"
+                f"当前仅支持：{_SUPPORTED_KINDS_HINT}。"
+                f" / Unsupported JetPunk quiz type detected ({kind_desc}); "
+                "currently supported: Map, Text Table, and Picture typing quizzes."
+            ),
+            issues=[
+                ValidationIssue(
+                    level="error",
+                    path="quiz_type",
+                    code="UNSUPPORTED_JETPUNK_QUIZ_TYPE",
+                    message=(
+                        f"Unsupported JetPunk quiz type '{kind_desc}'. "
+                        "Supported types: map, text_table, picture."
+                    ),
+                )
+            ],
+        )
 
     def produce(self, source: Any, **options: Any) -> QuizImportPayload:
         title_override = str(
@@ -1797,6 +3244,11 @@ def api_jetpunk_fetch_url(body: JetPunkFetchUrlRequest) -> dict[str, Any]:
     except QuizError as exc:
         _raise_http_for_jetpunk_error(exc)
 
+    detected_quiz_kind = str(
+        payload.source_meta.get("detected_quiz_kind")
+        or payload.deck.meta.get("detected_quiz_kind")
+        or ""
+    )
     return {
         "draft_id": res.draft_id,
         "title": payload.deck.title,
@@ -1804,6 +3256,7 @@ def api_jetpunk_fetch_url(body: JetPunkFetchUrlRequest) -> dict[str, Any]:
         "cards_count": len(payload.cards),
         "warnings": _merge_warnings(parser_warnings, res.warnings),
         "source_ref": body.url,
+        "detected_quiz_kind": detected_quiz_kind,
     }
 
 
@@ -1852,6 +3305,11 @@ def api_jetpunk_import_local(body: JetPunkImportLocalRequest) -> dict[str, Any]:
     except QuizError as exc:
         _raise_http_for_jetpunk_error(exc)
 
+    detected_quiz_kind = str(
+        payload.source_meta.get("detected_quiz_kind")
+        or payload.deck.meta.get("detected_quiz_kind")
+        or ""
+    )
     return {
         "draft_id": res.draft_id,
         "title": payload.deck.title,
@@ -1859,4 +3317,5 @@ def api_jetpunk_import_local(body: JetPunkImportLocalRequest) -> dict[str, Any]:
         "cards_count": len(payload.cards),
         "warnings": _merge_warnings(parser_warnings, res.warnings),
         "source_ref": source_ref,
+        "detected_quiz_kind": detected_quiz_kind,
     }

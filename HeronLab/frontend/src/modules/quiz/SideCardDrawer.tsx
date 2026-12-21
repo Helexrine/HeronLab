@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api, type QuizPrivateCard } from "../../api";
 import { hostBridge } from "../../api/hostBridge";
 import { useI18n } from "../../i18n";
+import { resolveQuizAssetUrl } from "./components/quizAssetUtils";
 
 interface SideCardDrawerProps {
   open: boolean;
@@ -24,16 +25,6 @@ interface CountryFact {
   value?: unknown;
   as_of?: string;
   source?: string;
-}
-
-function sanitizeAssetRelPath(raw: string): string {
-  const parts = raw
-    .replace(/\\/g, "/")
-    .replace(/^\.?\//, "")
-    .split("/")
-    .filter((seg) => seg && seg !== ".");
-  if (parts.length === 0 || parts.includes("..")) return "";
-  return parts.map(encodeURIComponent).join("/");
 }
 
 export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
@@ -109,25 +100,7 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
       .getBackendUrl()
       .then((base) => {
         if (cancelled) return;
-        if (flagAssetRef.startsWith("shared:")) {
-          const encoded = sanitizeAssetRelPath(flagAssetRef.slice("shared:".length));
-          setFlagUrl(encoded ? `${base}/api/modules/quiz/shared-assets/${encoded}` : "");
-          return;
-        }
-        if (/^(https?:\/\/|data:image\/)/i.test(flagAssetRef)) {
-          setFlagUrl(flagAssetRef);
-          return;
-        }
-        const encoded = sanitizeAssetRelPath(flagAssetRef);
-        if (!encoded) {
-          setFlagUrl("");
-          return;
-        }
-        if (deckId) {
-          setFlagUrl(`${base}/api/modules/quiz/decks/${encodeURIComponent(deckId)}/assets/${encoded}`);
-        } else {
-          setFlagUrl(`${base}/api/modules/quiz/shared-assets/${encoded}`);
-        }
+        setFlagUrl(resolveQuizAssetUrl(flagAssetRef, deckId, base));
       })
       .catch(() => {
         if (!cancelled) setFlagUrl("");
@@ -181,8 +154,8 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
                       maxWidth: 40,
                       objectFit: "contain",
                       borderRadius: 2,
-                      border: "1px solid var(--border, rgba(148, 163, 184, 0.35))",
-                      background: "var(--bg-subtle, transparent)",
+                      border: "1px solid var(--color-border)",
+                      background: "var(--bg-surface-alt)",
                       display: "block",
                     }}
                   />
