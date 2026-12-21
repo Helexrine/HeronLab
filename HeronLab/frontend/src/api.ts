@@ -1403,6 +1403,15 @@ export const api = {
       `/api/modules/quiz/reviews/${encodeURIComponent(itemId)}/restore`,
       { method: "POST" }
     ),
+  readLocalQuizJson: (path: string) =>
+    req<{ path: string; content: string; payload: Record<string, unknown> }>(
+      "/api/modules/quiz/importers/json/read-local",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      }
+    ),
   validateQuizImport: (payload: Record<string, unknown>) =>
     req<QuizValidationResult>("/api/modules/quiz/import/validate", {
       method: "POST",

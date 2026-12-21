@@ -303,13 +303,23 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
       });
   };
 
-  const handleJsonPathChange = (nextPath: string | null) => {
+  const handleJsonPathChange = async (nextPath: string | null) => {
     const cleaned = (nextPath || "").trim();
     setJsonPath(cleaned);
-    if (cleaned) {
-      setJsonFile(null);
-      setStatusMsg(t("quiz.import.desktopPathHint").replace("{path}", cleaned));
-      setErrorMsg("");
+    if (!cleaned) return;
+    setJsonFile(null);
+    setBusy(true);
+    setErrorMsg("");
+    setStatusMsg("");
+    try {
+      const res = await api.readLocalQuizJson(cleaned);
+      setRawJson(res.content);
+      setValidation(null);
+      setStatusMsg(res.path);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
     }
   };
 

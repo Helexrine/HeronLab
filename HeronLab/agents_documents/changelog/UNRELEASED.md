@@ -23,6 +23,7 @@
 - 2026-12-21: 会话管理左侧树节点（模块/文件夹/工作区）折叠状态持久化到 `localStorage`（`heron.sessionsTreeExpanded.v1`），切换模块标签页后完整保留。
 
 ### Fixed
+- 2026-12-21: 修复桌面端 Quiz JSON 导入选择本地 `.json` 文件后提示不支持直读的问题（新增 `POST /api/modules/quiz/importers/json/read-local` 并在 `QuizImportModal` 选完文件后自动载入 JSON 内容）。
 - 2026-12-21: 修复氨基酸等 Quiz 的 SVG 图片无法显示（`quizAssetUtils.ts` 删除 `width`/`height` 叠加 `inline-flex` 容器导致 Chromium/WebView2 中 inline SVG 塌陷为 `0×0 px`）。
 - 2026-12-21: 修复 Quiz 作答页小卡抽屉白字贴浅底看不见以及顶栏标题、缩放栏无底色裸贴背景的样式错误（补齐 `.quiz-player-shell` 面板表面底色与前景色约束）。
 - 2026-12-21: 修复地图 `click_to_locate` 模式袖珍国家点不到（自动为 `getBBox() < 16` 微区域注入圆形点击热区、缩放上限升至 16x、拖动阈值放宽至 8px）及选对后需手动点击「下一个」的问题。

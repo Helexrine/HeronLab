@@ -1,6 +1,8 @@
 """FastAPI router for Memory Quiz module (M3-1~M3-5 consumer core + importers)."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
@@ -206,3 +208,43 @@ def api_delete_deck(deck_id: str) -> dict[str, Any]:
         raise HTTPException(
             status_code=500, detail=f"Failed to archive quiz deck: {exc}"
         ) from exc
+
+
+class ReadLocalJsonRequest(BaseModel):
+    path: str = Field(..., min_length=1)
+
+
+_MAX_LOCAL_JSON_BYTES = 10 * 1024 * 1024
+
+
+@router.post("/importers/json/read-local")
+def api_read_local_json(body: ReadLocalJsonRequest) -> dict[str, Any]:
+    raw_path = body.path.strip()
+    if not raw_path or "\x00" in raw_path:
+        raise HTTPException(status_code=400, detail="Invalid local file path")
+    target = Path(raw_path)
+    if target.suffix.lower() != ".json":
+        raise HTTPException(status_code=400, detail="Only .json files are supported")
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail=f"Local JSON file not found: {raw_path}")
+    try:
+        size = target.stat().st_size
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to inspect file: {exc}") from exc
+    if size > _MAX_LOCAL_JSON_BYTES:
+        raise HTTPException(status_code=413, detail="JSON file exceeds 10 MiB limit")
+    try:
+        content = target.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to read UTF-8 JSON file: {exc}") from exc
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON syntax: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="JSON root must be an object")
+    return {
+        "path": str(target.resolve()),
+        "content": content,
+        "payload": parsed,
+    }

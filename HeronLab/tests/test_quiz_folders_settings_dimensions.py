@@ -498,3 +498,31 @@ def test_chem_smiles_asset_ref_validation_and_ingestion(tmp_path: Path, monkeypa
     aa_items = list_deck_items(db, res2.deck_id)
     assert len(aa_items) == 22
     assert all(it["asset_ref"].startswith("smiles:") for it in aa_items)
+
+    # Verify desktop local JSON reader endpoint
+    async def _run_local_json_check() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
+            r_ok = await c.post(
+                "/api/modules/quiz/importers/json/read-local",
+                json={"path": str(preset_path)},
+            )
+            assert r_ok.status_code == 200
+            data = r_ok.json()
+            assert data["payload"]["deck"]["slug"] == "natural-amino-acids-22-openchemlib"
+            assert len(data["payload"]["items"]) == 22
+
+            r_bad_ext = await c.post(
+                "/api/modules/quiz/importers/json/read-local",
+                json={"path": str(tmp_path / "nope.txt")},
+            )
+            assert r_bad_ext.status_code == 400
+
+            r_missing = await c.post(
+                "/api/modules/quiz/importers/json/read-local",
+                json={"path": str(tmp_path / "missing.json")},
+            )
+            assert r_missing.status_code == 404
+
+    asyncio.run(_run_local_json_check())
