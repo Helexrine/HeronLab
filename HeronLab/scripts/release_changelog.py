@@ -15,7 +15,9 @@ DEFAULT_CHANGELOG_DIR = (
 )
 UNRELEASED_TEMPLATE = "# Unreleased\n\n## [Unreleased]\n\n（暂无未发布变更）\n"
 ALLOWED_SECTIONS = ("Added", "Changed", "Fixed", "Removed")
-_VERSION_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+_VERSION_RE = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$"
+)
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _UNRELEASED_HEADING_RE = re.compile(
     r"^## \[Unreleased\](?:\s*-\s*\d{4}-\d{2}-\d{2})?\s*$"

@@ -10,6 +10,7 @@
 
 | 版本 | 发布日期 | 完整记录 |
 | --- | --- | --- |
+| 0.7.8-rc1 | 2026-12-21 | [releases/0.7.8-rc1.md](releases/0.7.8-rc1.md) |
 | 0.7.0 | 2026-12-20 | [releases/0.7.0.md](releases/0.7.0.md) |
 | 0.6.9 | 2026-12-18 | [releases/0.6.9.md](releases/0.6.9.md) |
 | 0.6.7 | 2026-12-18 | [releases/0.6.7.md](releases/0.6.7.md) |
