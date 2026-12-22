@@ -5,6 +5,7 @@ import {
   api,
   type AgentCommandPolicy,
   type AgentStreamEvent,
+  type ChatEngineStatus,
   type ChatMessage,
   type ChatSession,
   type ChatToolCall,
@@ -13,6 +14,7 @@ import {
 } from "../../api";
 import { useI18n } from "../../i18n";
 import { renderChemFenceToHtml } from "../../utils/chemRenderer";
+import { API_ENGINE_ID, EngineOptions, engineName } from "./EngineOptions";
 
 interface ApprovalMeta {
   approvalId: string;
@@ -30,6 +32,8 @@ interface HarnessChatViewProps {
   llmProfiles: LLMProfile[];
   selectedModelId: string;
   onSelectModelId: (id: string) => void;
+  selectedEngineId: string;
+  onSelectEngineId: (id: string) => void;
   commandPolicy: AgentCommandPolicy;
   onChangeCommandPolicy: (p: AgentCommandPolicy) => void;
   onSessionCreated?: (s: ChatSession) => void;
@@ -390,6 +394,8 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   llmProfiles,
   selectedModelId,
   onSelectModelId,
+  selectedEngineId,
+  onSelectEngineId,
   commandPolicy,
   onChangeCommandPolicy,
   onSessionCreated,
@@ -407,6 +413,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   const [composerHeight, setComposerHeight] = useState<number>(84);
   const [modelMenuOpen, setModelMenuOpen] = useState<boolean>(false);
   const [policyMenuOpen, setPolicyMenuOpen] = useState<boolean>(false);
+  const [engines, setEngines] = useState<ChatEngineStatus[] | null>(null);
   const [tokenMenuOpen, setTokenMenuOpen] = useState<boolean>(false);
   const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
   const [hasNewContentBelow, setHasNewContentBelow] = useState<boolean>(false);
@@ -670,6 +677,11 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   };
 
   useEffect(() => {
+    // The first message just created this session and is already streaming into it.
+    if (session?.id && skipNextLoadSessionIdRef.current === session.id) {
+      skipNextLoadSessionIdRef.current = "";
+      return;
+    }
     // Switching session or unmounting only aborts local fetch reader; NEVER calls /cancel.
     abortRef.current?.abort();
     abortRef.current = null;
@@ -681,10 +693,6 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     }
     const targetSessionId = session.id;
     activeSessionIdRef.current = targetSessionId;
-    if (skipNextLoadSessionIdRef.current === targetSessionId) {
-      skipNextLoadSessionIdRef.current = "";
-      return;
-    }
 
     let cancelled = false;
     setLoadingMessages(true);
@@ -864,6 +872,45 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     selectedModelId || session?.model_profile_id || llmProfiles[0]?.id || "";
   const effectiveProfile = llmProfiles.find((p) => p.id === effectiveModelId) || null;
 
+  const engineId = session?.engine_id || selectedEngineId;
+  const usesApi = engineId === API_ENGINE_ID;
+  const engineLabel = usesApi
+    ? effectiveProfile?.name || t("agent.noModel")
+    : [engineName(engineId, engines), session?.engine_model?.replace(/^claude-/, "")]
+        .filter(Boolean)
+        .join(" · ");
+  const canChat = Boolean(workspaceId) && (!usesApi || llmProfiles.length > 0);
+
+  const handleToggleModelMenu = () => {
+    setModelMenuOpen((open) => !open);
+    if (modelMenuOpen) return;
+    // Don't show an outdated problem, e.g. right after signing in.
+    setEngines((prev) => (prev?.every((e) => e.state === "ready") ? prev : null));
+    api
+      .listChatEngines(true)
+      .then(setEngines)
+      .catch(() => setEngines([]));
+  };
+
+  const handleSelectEngine = async (nextEngineId: string) => {
+    setModelMenuOpen(false);
+    onSelectEngineId(nextEngineId);
+    if (!session || session.engine_id === nextEngineId) return;
+    // A started conversation keeps its engine, so switching opens a new one.
+    if (messages.length === 0) {
+      await api.updateAgentSession(session.id, { engine_id: nextEngineId });
+      onSessionUpdated?.();
+    } else {
+      const created = await api.createAgentSession({
+        module_type: moduleType,
+        workspace_id: workspaceId,
+        model_profile_id: effectiveModelId,
+        engine_id: nextEngineId,
+      });
+      onSessionCreated?.(created);
+    }
+  };
+
   const handleStop = () => {
     const sid = activeSessionIdRef.current;
     abortRef.current?.abort();
@@ -906,6 +953,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
         workspace_id: workspaceId,
         title: trimmed.slice(0, 36),
         model_profile_id: effectiveModelId,
+        engine_id: engineId,
       });
       skipNextLoadSessionIdRef.current = created.id;
       activeSession = created;
@@ -1193,13 +1241,17 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
               <button
                 type="button"
                 className="harness-compact-trigger"
-                disabled={llmProfiles.length === 0 || isStreaming}
+                disabled={isStreaming || loadingMessages}
                 aria-expanded={modelMenuOpen}
-                onClick={() => setModelMenuOpen((v) => !v)}
-                title={effectiveProfile ? `${effectiveProfile.name} (${effectiveProfile.model})` : t("agent.noModel")}
+                onClick={handleToggleModelMenu}
+                title={
+                  usesApi && effectiveProfile
+                    ? `${effectiveProfile.name} (${effectiveProfile.model})`
+                    : engineLabel
+                }
               >
                 <span className="harness-trigger-text">
-                  {effectiveProfile?.name || t("agent.noModel")}
+                  {engineLabel}
                 </span>
                 <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true">
                   <polygon points="4,7 20,7 12,18" />
@@ -1215,56 +1267,70 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
                         key={p.id}
                         type="button"
                         role="menuitem"
-                        className={`harness-model-option ${p.id === effectiveModelId ? "is-selected" : ""}`}
+                        className={`harness-model-option ${usesApi && p.id === effectiveModelId ? "is-selected" : ""}`}
                         onClick={() => {
                           onSelectModelId(p.id);
-                          setModelMenuOpen(false);
+                          void handleSelectEngine(API_ENGINE_ID);
                         }}
                       >
                         <span className="harness-model-option-name">{p.name}</span>
-                        <span className="harness-model-option-id">{p.model}</span>
+                        <span className="harness-model-option-id">
+                          {!usesApi && messages.length > 0
+                            ? `${p.model} · ${t("agent.engine.newSession")}`
+                            : p.model}
+                        </span>
                       </button>
                     ))
                   )}
+                  <EngineOptions
+                    engines={engines}
+                    currentId={engineId}
+                    startsNewSession={messages.length > 0}
+                    onSelect={(id) => void handleSelectEngine(id)}
+                  />
                 </div>
               )}
             </div>
 
-            <div className="harness-popover-anchor" ref={policyMenuRef}>
-              <button
-                type="button"
-                className="harness-compact-trigger harness-compact-trigger--icon"
-                disabled={isStreaming}
-                aria-expanded={policyMenuOpen}
-                title={t(`agent.cmdPolicy.${commandPolicy}` as const)}
-                aria-label={t(`agent.cmdPolicy.${commandPolicy}` as const)}
-                onClick={() => setPolicyMenuOpen((v) => !v)}
-              >
-                <PolicyIcon policy={commandPolicy} />
-                <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true">
-                  <polygon points="4,7 20,7 12,18" />
-                </svg>
-              </button>
-              {policyMenuOpen && (
-                <div className="harness-popover-menu harness-popover-menu--narrow" role="menu">
-                  {(["ask", "auto", "disabled"] as AgentCommandPolicy[]).map((pol) => (
-                    <button
-                      key={pol}
-                      type="button"
-                      role="menuitem"
-                      className={`harness-policy-option ${pol === commandPolicy ? "is-selected" : ""}`}
-                      onClick={() => {
-                        onChangeCommandPolicy(pol);
-                        setPolicyMenuOpen(false);
-                      }}
-                    >
-                      <PolicyIcon policy={pol} />
-                      <span>{t(`agent.cmdPolicy.${pol}` as const)}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {!usesApi ? (
+              <span className="harness-engine-access">{t("agent.engine.readOnly")}</span>
+            ) : (
+              <div className="harness-popover-anchor" ref={policyMenuRef}>
+                <button
+                  type="button"
+                  className="harness-compact-trigger harness-compact-trigger--icon"
+                  disabled={isStreaming}
+                  aria-expanded={policyMenuOpen}
+                  title={t(`agent.cmdPolicy.${commandPolicy}` as const)}
+                  aria-label={t(`agent.cmdPolicy.${commandPolicy}` as const)}
+                  onClick={() => setPolicyMenuOpen((v) => !v)}
+                >
+                  <PolicyIcon policy={commandPolicy} />
+                  <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true">
+                    <polygon points="4,7 20,7 12,18" />
+                  </svg>
+                </button>
+                {policyMenuOpen && (
+                  <div className="harness-popover-menu harness-popover-menu--narrow" role="menu">
+                    {(["ask", "auto", "disabled"] as AgentCommandPolicy[]).map((pol) => (
+                      <button
+                        key={pol}
+                        type="button"
+                        role="menuitem"
+                        className={`harness-policy-option ${pol === commandPolicy ? "is-selected" : ""}`}
+                        onClick={() => {
+                          onChangeCommandPolicy(pol);
+                          setPolicyMenuOpen(false);
+                        }}
+                      >
+                        <PolicyIcon policy={pol} />
+                        <span>{t(`agent.cmdPolicy.${pol}` as const)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="harness-popover-anchor harness-token-anchor" ref={tokenMenuRef}>
               <button
@@ -1317,7 +1383,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
             <textarea
               className="harness-input"
               value={inputText}
-              disabled={!workspaceId || llmProfiles.length === 0}
+              disabled={!canChat}
               placeholder={t("agent.inputPlaceholder")}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => {
@@ -1335,7 +1401,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
               <button
                 type="button"
                 className="harness-send-btn primary"
-                disabled={!inputText.trim() || !workspaceId || llmProfiles.length === 0}
+                disabled={!inputText.trim() || !canChat}
                 onClick={() => void sendMessage(inputText)}
               >
                 {t("agent.send")}

@@ -22,6 +22,7 @@ interface AgentDockPanelProps {
   activeRuns?: AgentActiveRun[];
   llmProfiles: LLMProfile[];
   defaultModelId: string;
+  defaultEngineId: string;
   commandPolicy: AgentCommandPolicy;
   initialSessionId?: string;
   onConsumeInitialSession?: () => void;
@@ -30,6 +31,7 @@ interface AgentDockPanelProps {
   onToggleOpen: () => void;
   onWidthChange: (w: number) => void;
   onChangeDefaultModel: (id: string) => void;
+  onChangeDefaultEngine: (id: string) => void;
   onChangeCommandPolicy: (p: AgentCommandPolicy) => void;
 }
 
@@ -41,6 +43,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
   activeRuns = [],
   llmProfiles,
   defaultModelId,
+  defaultEngineId,
   commandPolicy,
   initialSessionId,
   onConsumeInitialSession,
@@ -49,6 +52,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
   onToggleOpen,
   onWidthChange,
   onChangeDefaultModel,
+  onChangeDefaultEngine,
   onChangeCommandPolicy,
 }) => {
   const { t } = useI18n();
@@ -176,6 +180,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
       module_type: activeWorkspace.moduleType,
       workspace_id: activeWorkspace.workspaceId,
       model_profile_id: defaultModelId || llmProfiles[0]?.id || "",
+      engine_id: defaultEngineId,
     });
     setSessions((prev) => [created, ...prev]);
     setSelectedId(created.id);
@@ -283,6 +288,8 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
               llmProfiles={llmProfiles}
               selectedModelId={defaultModelId}
               onSelectModelId={onChangeDefaultModel}
+              selectedEngineId={defaultEngineId}
+              onSelectEngineId={onChangeDefaultEngine}
               commandPolicy={commandPolicy}
               onChangeCommandPolicy={onChangeCommandPolicy}
               onSessionCreated={(created) => {

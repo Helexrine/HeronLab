@@ -547,8 +547,21 @@ export interface ChatSession {
   model_profile_id: string;
   archived: boolean;
   kind: "chat" | "pipeline_trace";
+  engine_id: string;
+  engine_model: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface ChatEngineStatus {
+  id: string;
+  name: string;
+  state: "ready" | "not_installed" | "outdated" | "signed_out" | "error";
+  read_only: boolean;
+  version: string;
+  min_version: string;
+  account: string;
+  config_dir: string;
 }
 
 export interface ChatToolCall {
@@ -2008,6 +2021,8 @@ export const api = {
   // Framework Agent Chat, Sessions & Agents.md
   getAgentTree: (includeArchived = false) =>
     req<SessionTreeModule[]>(`/api/agent/tree?include_archived=${includeArchived ? "true" : "false"}`),
+  listChatEngines: (refresh = false) =>
+    req<ChatEngineStatus[]>(`/api/agent/engines?refresh=${refresh ? "true" : "false"}`),
   listAgentSessions: (moduleType: string, workspaceId: string, includeArchived = false) =>
     req<ChatSession[]>(
       `/api/agent/sessions?module_type=${encodeURIComponent(moduleType)}&workspace_id=${encodeURIComponent(
@@ -2019,6 +2034,7 @@ export const api = {
     workspace_id: string;
     title?: string;
     model_profile_id?: string;
+    engine_id?: string;
   }) =>
     req<ChatSession>("/api/agent/sessions", {
       method: "POST",
@@ -2027,7 +2043,7 @@ export const api = {
     }),
   updateAgentSession: (
     id: string,
-    body: { title?: string; archived?: boolean; model_profile_id?: string }
+    body: { title?: string; archived?: boolean; model_profile_id?: string; engine_id?: string }
   ) =>
     req<ChatSession>(`/api/agent/sessions/${encodeURIComponent(id)}`, {
       method: "PATCH",

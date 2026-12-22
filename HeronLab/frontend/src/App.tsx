@@ -424,6 +424,7 @@ const AppContent: React.FC<{
             activeRuns={activeRuns}
             llmProfiles={llmProfiles}
             defaultModelId={settings.agentDefaultModelId}
+            defaultEngineId={settings.agentDefaultEngineId}
             commandPolicy={settings.agentCommandPolicy}
             initialSessionId={
               pendingSessionJump &&
@@ -441,6 +442,9 @@ const AppContent: React.FC<{
             onWidthChange={(w) => onUpdateSettings({ agentDockWidth: w })}
             onChangeDefaultModel={(id) =>
               onUpdateSettings({ agentDefaultModelId: id })
+            }
+            onChangeDefaultEngine={(id) =>
+              onUpdateSettings({ agentDefaultEngineId: id })
             }
             onChangeCommandPolicy={(p) =>
               onUpdateSettings({ agentCommandPolicy: p })

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator
 
+from .chat_engines import DEFAULT_ENGINE_ID, ChatEngine, EngineTurn, get_engine
 from .db import HeronDB
 from .module_registry import list_workspace_modules
 
@@ -226,6 +227,7 @@ class AgentRunManager:
             raise ValueError("Chat session not found")
         if session.get("kind") == "pipeline_trace":
             raise ValueError("Pipeline trace sessions are read-only")
+        engine = get_engine(str(session.get("engine_id") or DEFAULT_ENGINE_ID))
 
         module_type = str(session.get("module_type") or "")
         workspace_id = str(session.get("workspace_id") or "")
@@ -241,11 +243,15 @@ class AgentRunManager:
         run.task = asyncio.create_task(
             self._execute_run(
                 run=run,
-                db=db,
-                user_message=user_message,
-                model_profile_id=model_profile_id,
-                command_policy=command_policy,
-                preset_goal_id=preset_goal_id,
+                engine=engine,
+                turn=EngineTurn(
+                    db=db,
+                    session=session,
+                    user_message=user_message,
+                    model_profile_id=model_profile_id,
+                    command_policy=command_policy,
+                    preset_goal_id=preset_goal_id,
+                ),
             ),
             name=f"agent-run-{session_id}",
         )
@@ -255,23 +261,14 @@ class AgentRunManager:
         self,
         *,
         run: AgentRunState,
-        db: HeronDB,
-        user_message: str,
-        model_profile_id: str,
-        command_policy: str,
-        preset_goal_id: str | None,
+        engine: ChatEngine,
+        turn: EngineTurn,
     ) -> None:
         from . import agent_harness
 
+        db = turn.db
         try:
-            async for ev in agent_harness.run_agent_turn_stream(
-                db=db,
-                session_id=run.session_id,
-                user_message=user_message,
-                model_profile_id=model_profile_id,
-                command_policy=command_policy,
-                preset_goal_id=preset_goal_id,
-            ):
+            async for ev in engine.run_turn(turn):
                 self._apply_event_state(run, ev)
                 self._emit(run, ev)
         except asyncio.CancelledError:
@@ -356,6 +353,11 @@ class AgentRunManager:
             except Exception:
                 pass
         return True
+
+    async def cancel_all(self) -> None:
+        """End every active run, used when the app shuts down."""
+        for session_id in list(self._runs):
+            await self.cancel_run(session_id)
 
     def list_active_runs(self, include_recent_seconds: float = 120.0) -> list[dict[str, Any]]:
         """Return active (`running`/`waiting_approval`) runs and recently finished summaries."""

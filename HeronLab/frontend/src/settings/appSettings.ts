@@ -53,6 +53,7 @@ export interface AppSettings {
   agentDockOpen: boolean;
   agentDockWidth: number;
   agentDefaultModelId: string;
+  agentDefaultEngineId: string;
   agentCommandPolicy: AgentCommandPolicySetting;
   hiddenModules: string[];
   quizShortcuts: QuizShortcutSettings;
@@ -127,6 +128,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   agentDockOpen: false,
   agentDockWidth: 420,
   agentDefaultModelId: "",
+  agentDefaultEngineId: "api",
   agentCommandPolicy: "ask",
   hiddenModules: [],
   quizShortcuts: { ...DEFAULT_QUIZ_SHORTCUTS },
@@ -251,6 +253,10 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     typeof obj.agentDockOpen === "boolean" ? obj.agentDockOpen : DEFAULT_APP_SETTINGS.agentDockOpen;
   const agentDefaultModelId =
     typeof obj.agentDefaultModelId === "string" ? obj.agentDefaultModelId : DEFAULT_APP_SETTINGS.agentDefaultModelId;
+  const agentDefaultEngineId =
+    typeof obj.agentDefaultEngineId === "string" && obj.agentDefaultEngineId
+      ? obj.agentDefaultEngineId
+      : DEFAULT_APP_SETTINGS.agentDefaultEngineId;
   const agentCommandPolicy: AgentCommandPolicySetting =
     obj.agentCommandPolicy === "ask" ||
     obj.agentCommandPolicy === "auto" ||
@@ -283,6 +289,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     agentDockOpen,
     agentDockWidth: clampAgentDockWidth(Number(obj.agentDockWidth)),
     agentDefaultModelId,
+    agentDefaultEngineId,
     agentCommandPolicy,
     hiddenModules,
     quizShortcuts: normalizeQuizShortcuts(obj.quizShortcuts),

@@ -209,20 +209,15 @@ def _truncate_tool_content(text: str, limit: int = MAX_HISTORY_TOOL_CHARS) -> st
     return text[:limit] + f"\n... [truncated {len(text) - limit} chars]"
 
 
-def build_llm_messages(
-    history_messages: list[dict[str, Any]],
+def build_workspace_rules(
+    base_rules: list[str],
     *,
     ws_root: Path,
-    module_type: str,
-    workspace_id: str,
     preset_goal_id: str | None = None,
     folder_agents_content: str = "",
-) -> list[dict[str, Any]]:
-    """Build outbound OpenAI messages strictly WITHOUT historical reasoning/CoT."""
-    sys_parts = [
-        f"You are Heron Workspace Agent operating strictly inside the '{module_type}' workspace '{workspace_id}' (root: {ws_root}).",
-        "Use the provided workspace tools to inspect, search, edit, or create files. Never attempt to access paths outside the workspace.",
-    ]
+) -> str:
+    """Join base rules, folder `Agents.md`, workspace `Agents.md`, then the preset goal."""
+    sys_parts = list(base_rules)
 
     folder_agents = (folder_agents_content or "").strip()
     if folder_agents:
@@ -240,8 +235,37 @@ def build_llm_messages(
             f"Goal: {preset['prompt']}\n"
             f"STRICT COMPLETION RULE: Finish writing/updating `{hint}` and stop immediately without filler prose."
         )
+    return "\n\n".join(sys_parts)
 
-    messages: list[dict[str, Any]] = [{"role": "system", "content": "\n\n".join(sys_parts)}]
+
+def record_user_message(db: HeronDB, session: dict[str, Any], user_message: str) -> None:
+    """Persist the user's message and title a new chat after its first line."""
+    db.add_chat_message(session["id"], role="user", content=user_message)
+    if session.get("title", "").strip() in ("", "New Chat") and user_message.strip():
+        db.update_chat_session(session["id"], title=user_message.strip().splitlines()[0][:42])
+
+
+def build_llm_messages(
+    history_messages: list[dict[str, Any]],
+    *,
+    ws_root: Path,
+    module_type: str,
+    workspace_id: str,
+    preset_goal_id: str | None = None,
+    folder_agents_content: str = "",
+) -> list[dict[str, Any]]:
+    """Build outbound OpenAI messages strictly WITHOUT historical reasoning/CoT."""
+    system_prompt = build_workspace_rules(
+        [
+            f"You are Heron Workspace Agent operating strictly inside the '{module_type}' workspace '{workspace_id}' (root: {ws_root}).",
+            "Use the provided workspace tools to inspect, search, edit, or create files. Never attempt to access paths outside the workspace.",
+        ],
+        ws_root=ws_root,
+        preset_goal_id=preset_goal_id,
+        folder_agents_content=folder_agents_content,
+    )
+
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
 
     for msg in history_messages:
         role = msg.get("role", "")
@@ -498,14 +522,8 @@ async def run_agent_turn_stream(
         yield {"type": "error", "error": str(exc)}
         return
 
-    # Persist user message
-    db.add_chat_message(session_id, role="user", content=user_message)
-
-    # Auto-title new chat sessions
-    if session.get("title", "").strip() in ("", "New Chat"):
-        auto_title = user_message.strip().splitlines()[0][:42] if user_message.strip() else "New Chat"
-        db.update_chat_session(session_id, title=auto_title, model_profile_id=profile["id"])
-    elif session.get("model_profile_id") != profile["id"]:
+    record_user_message(db, session, user_message)
+    if session.get("model_profile_id") != profile["id"]:
         db.update_chat_session(session_id, model_profile_id=profile["id"])
 
     client = AsyncOpenAI(

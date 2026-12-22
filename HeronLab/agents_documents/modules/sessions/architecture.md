@@ -31,6 +31,7 @@
 
 - 导航树：`GET /tree`
 - 会话管理：`GET/POST /sessions`、`PATCH/DELETE /sessions/{session_id}`、`GET /sessions/{session_id}/messages`
+- 对话引擎：`GET /engines`；`POST /sessions` 可带 `engine_id`，`PATCH` 仅在会话没有消息时可改
 - 对话与审批：`POST /sessions/{session_id}/stream`、`POST /sessions/{session_id}/approve-command`、`GET /presets`
 - 工作区指令：`GET/PUT /agents-md`
 - 文件夹指令：`GET/PUT /folder-agents-md`（GET query `module_type` + `folder_id`；PUT body `module_type` + `folder_id` + `content`；响应含 `module_type`、`folder_id`、`exists`、`path`、`content`）

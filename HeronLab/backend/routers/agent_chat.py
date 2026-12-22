@@ -23,6 +23,7 @@ from backend.core.agent_tools import (
     write_agents_md,
     write_folder_agents_md,
 )
+from backend.core.chat_engines import DEFAULT_ENGINE_ID, get_engine, list_engine_status
 from backend.core.db import HeronDB, get_db
 from backend.core.module_registry import (
     list_workspace_modules,
@@ -37,12 +38,14 @@ class CreateSessionPayload(BaseModel):
     workspace_id: str = Field(..., min_length=1)
     title: str = "New Chat"
     model_profile_id: str = ""
+    engine_id: str = DEFAULT_ENGINE_ID
 
 
 class UpdateSessionPayload(BaseModel):
     title: str | None = None
     archived: bool | None = None
     model_profile_id: str | None = None
+    engine_id: str | None = None
 
 
 class ApproveCommandPayload(BaseModel):
@@ -128,6 +131,19 @@ def get_agent_tree(include_archived: bool = Query(default=False)) -> list[dict[s
     return modules_out
 
 
+def _require_engine(engine_id: str) -> str:
+    try:
+        return get_engine(engine_id).id
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/engines")
+def list_engines(refresh: bool = Query(default=False)) -> list[dict[str, Any]]:
+    """Report which chat engines are installed and signed in; never sends a model request."""
+    return list_engine_status(refresh=refresh)
+
+
 @router.get("/sessions")
 def list_sessions(
     module_type: str = Query(..., min_length=1),
@@ -140,6 +156,7 @@ def list_sessions(
 @router.post("/sessions")
 def create_session(payload: CreateSessionPayload) -> dict[str, Any]:
     db = get_db()
+    engine_id = _require_engine(payload.engine_id)
     try:
         resolve_workspace_root(db, payload.module_type.strip(), payload.workspace_id.strip())
     except ValueError as exc:
@@ -149,16 +166,25 @@ def create_session(payload: CreateSessionPayload) -> dict[str, Any]:
         workspace_id=payload.workspace_id.strip(),
         title=payload.title,
         model_profile_id=payload.model_profile_id,
+        engine_id=engine_id,
     )
 
 
 @router.patch("/sessions/{session_id}")
 def update_session(session_id: str, payload: UpdateSessionPayload) -> dict[str, Any]:
-    updated = get_db().update_chat_session(
+    db = get_db()
+    session = db.get_chat_session(session_id)
+    if session and payload.engine_id and payload.engine_id != session["engine_id"]:
+        _require_engine(payload.engine_id)
+        # Each engine keeps its own context, so a started conversation stays on its engine.
+        if agent_run_manager.has_active_run(session_id) or db.list_chat_messages(session_id):
+            raise HTTPException(status_code=409, detail="A started chat cannot change its engine")
+    updated = db.update_chat_session(
         session_id,
         title=payload.title,
         archived=payload.archived,
         model_profile_id=payload.model_profile_id,
+        engine_id=payload.engine_id or None,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Chat session not found")
@@ -313,6 +339,8 @@ async def stream_agent_chat(session_id: str, payload: StreamChatPayload) -> Stre
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     async def _event_gen():
         async for ev in agent_run_manager.subscribe(session_id, after_seq=0):
