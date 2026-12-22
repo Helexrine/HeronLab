@@ -13,6 +13,7 @@ from backend.modules.video_notes.notes import (
 )
 from backend.modules.video_notes.notes.compare import missing_runs
 from backend.modules.video_notes.notes.contract import chunk_paragraphs, validate
+from backend.modules.video_notes.notes.corrections import find_corrections
 from backend.modules.video_notes.notes.render import timed_url
 
 PARAGRAPHS = [
@@ -40,6 +41,7 @@ def lecture_part() -> dict:
     part = good()
     part["sections"][0]["digest"] = "弧长公式：$l = r\\theta$。"
     part["dropped"][0] |= {"kind": "sponsor", "facts": "赞助商是某课程"}
+    part["sections"][0]["blocks"][0]["text"] = "今天学弧度。"
     part["corrections"] = [{"from": "狐度", "to": "弧度"}, "junk"]
     return part
 
@@ -197,7 +199,7 @@ def test_lecture_follows_the_users_layout(work: Path) -> None:
     assert headings == ["# 弧度制", "# 一、中文摘要", "# 二、教学干货（按原片时间轴）",
                         "## 弧度 [0:00–1:10]", "# 三、附注", "# 四、清洗后的全文"]
     assert "[1:10](https://www.bilibili.com/video/BV1xx?p=2&t=70) 赞助商是某课程" in text
-    assert "“圆心叫”，可能是“圆心角”" in text and "狐度→弧度" in text and "==" not in text
+    assert "“圆心叫”，可能是“圆心角”" in text and "今天讲→今天学" in text and "狐度" not in text and "==" not in text
     full = text.split("# 四、")[1]
     assert full.index("**[0:10–1:10]** 弧长") < full.index("*(sponsor segment — removed)*")
     assert "[s001] 弧度" in client.prompts[1] and seen == [0.5, 1.0]
@@ -327,6 +329,47 @@ def test_unclear_words_can_be_corrected_once(work: Path) -> None:
         store.resolve("musing", 1, "u001")
     transcript = json.loads((work / "parsed/transcript.json").read_text(encoding="utf-8"))
     assert transcript["paragraphs"] == PARAGRAPHS
+
+
+def _corrected(source: str, text: str, *listed: tuple[str, str]) -> list[tuple[str, str, list[int]]]:
+    block = {"id": "b0001", "refs": ["p1"], "start": 0.0, "text": text}
+    found = find_corrections(list(listed), [block], {"p1": source})
+    for c in found:
+        assert all(text[p["at"]:].startswith(c["to"]) for p in c["places"])
+    return [(c["from"], c["to"], [p["at"] for p in c["places"]]) for c in found]
+
+
+@pytest.mark.parametrize("source, text, listed, expected", [
+    # The word that was already right is not taken for the corrected one.
+    ("十一维很难，就是说这个十一位空间", "十一维很难，这个十一维空间", [("十一位", "十一维")],
+     [("十一位", "十一维", [8])]),
+    # Not listed, or listed with words that were never said.
+    ("他进了监域以后", "他进了监狱以后", [("坚果", "监狱")], [("了监域", "了监狱", [2])]),
+    ("I use clawed code every day", "I use Claude Code every day", [], [("clawed", "Claude", [6])]),
+    # Fillers, stutter and small particles are no corrections.
+    ("呃因为因为因为我跑的很快", "因为我跑得很快", [], []),
+])
+def test_corrections_are_found_in_the_text(source, text, listed, expected) -> None:
+    assert _corrected(source, text, *listed) == expected
+
+
+def test_a_correction_can_be_taken_back_and_redone(work: Path) -> None:
+    fixed = good()
+    fixed["unclear"] = []
+    fixed["sections"][0]["blocks"][1]["text"] = "弧线长度等于半径乘圆心角。"
+    fixed["corrections"] = [{"from": "圆心叫", "to": "圆心角"}, {"from": "弧长", "to": "弧线长度"}]
+    run(work, FakeClient(fixed))
+    store = NotesStore(work)
+    ids = {c["to"]: c["id"] for c in store.load("musing")["corrections"]}
+    text = lambda notes: notes["sections"][0]["blocks"][1]["text"]  # noqa: E731
+    # The first change moves the second one.
+    assert text(store.set_correction("musing", 1, ids["弧线长度"], False)) == "弧长等于半径乘圆心角。"
+    assert text(store.set_correction("musing", 1, ids["圆心角"], False)) == "弧长等于半径乘圆心叫。"
+    assert "圆心叫。" in (work / "output/musing/v0001.md").read_text(encoding="utf-8")
+    assert text(store.set_correction("musing", 1, ids["弧线长度"], True)) == "弧线长度等于半径乘圆心叫。"
+    assert text(store.set_correction("musing", 1, ids["圆心角"], True)) == "弧线长度等于半径乘圆心角。"
+    with pytest.raises(NotesError):
+        store.set_correction("musing", 1, "c099", False)
 
 
 def test_damaged_index_is_not_overwritten(work: Path) -> None:
