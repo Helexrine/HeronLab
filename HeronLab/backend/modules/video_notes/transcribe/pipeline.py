@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import os
 import re
 import shutil
 import weakref
@@ -12,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..files import read_json, write_atomic
 from . import segment
 from .errors import TranscribeError
 from .fetch import Progress, VideoInfo, download_audio, download_subtitle, extract_audio
@@ -48,23 +48,8 @@ def _gpu_lock() -> asyncio.Lock:
     return _gpu_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
 
 
-def _write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def _read_json(path: Path) -> dict[str, Any] | None:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def _load_existing(info: VideoInfo, parsed_path: Path) -> TranscriptResult | None:
-    data = _read_json(parsed_path)
+    data = read_json(parsed_path)
     if not data or data.get("key") != info.key or not data.get("paragraphs"):
         return None
     return TranscriptResult(
@@ -111,7 +96,7 @@ async def _run_whisper(
     async with lock:
         progress("asr", "Loading the Whisper model", None)
         res = await run_process(cmd, tools.env(), on_line)
-    payload = _read_json(out)
+    payload = read_json(out)
     if res.returncode != 0 or payload is None:
         raise TranscribeError("asr", f"Transcription failed: {res.stderr_tail[-400:]}")
     return payload
@@ -189,13 +174,13 @@ async def transcribe(
             device=device,
             warnings=warnings,
         )
-        _write_atomic(raw_dir / raw_name, raw_text)
-        _write_atomic(
+        write_atomic(raw_dir / raw_name, raw_text)
+        write_atomic(
             raw_dir / "meta.json", json.dumps(info.to_dict(), ensure_ascii=False, indent=2)
         )
-        _write_atomic(parsed_dir / "transcript.md", render_markdown(info, result))
+        write_atomic(parsed_dir / "transcript.md", render_markdown(info, result))
         # Written last: its presence marks the transcript as complete.
-        _write_atomic(
+        write_atomic(
             parsed_path,
             json.dumps(
                 {

@@ -20,3 +20,17 @@
 4. **同一时间只跑一个 Whisper**：进程内锁。框架有了显卡任务队列后改用框架的。
 5. **登录 cookies**：只检查文件是否存在，把路径交给 yt-dlp；不读取内容，不写日志。
 6. **打包**：`asr_worker.py` 必须以真实文件存在，由 `scripts/build_sidecar.py` 的 `--add-data` 带入。
+
+## AI 整理（`notes/`）
+
+`generate_notes()`：按段落切块 → 每块调用一次模型 → `validate()` → 不合格时带着原文和问题修复一次 → 拼接、编号、填时间 → `NotesStore.add()` 存为新版本。任何一块失败，整次不保存。
+
+```text
+<工作区>/output/
+├── notes.json                 # 每个模板的版本列表和当前版本；最后写入
+└── <模板>/v0001.{json,md}     # md 由 json 生成，不单独修改
+```
+
+- 每个段落必须被引用，或在 `dropped` 里注明删除原因。
+- 听不清的词单独列在 `unclear`，不写进正文；`resolve()` 确认或替换后重新生成 md。
+- 模板用 `Template` 描述，可附加自己的 `check`。
