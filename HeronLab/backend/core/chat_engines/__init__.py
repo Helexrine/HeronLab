@@ -35,6 +35,8 @@ def save_engine_settings(db: HeronDB, engine_id: str, settings: EngineSettings) 
         raise ValueError(f"Chat engine '{engine_id}' has no settings")
     if settings.model and settings.model not in engine.models:
         raise ValueError(f"Unknown model '{settings.model}'")
+    if settings.effort and settings.effort not in engine.efforts:
+        raise ValueError(f"Unknown effort '{settings.effort}'")
     settings.save(db, engine_id)
     return asdict(EngineSettings.load(db, engine_id))
 

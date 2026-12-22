@@ -10,6 +10,7 @@ from .base import EngineStatus, EngineTurn
 class ApiEngine:
     id = "api"
     models: tuple[str, ...] = ()
+    efforts: tuple[str, ...] = ()  # these belong to each model profile
 
     def probe(self, refresh: bool = False) -> EngineStatus:
         return EngineStatus(id=self.id, name="API")

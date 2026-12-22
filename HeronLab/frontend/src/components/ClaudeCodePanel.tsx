@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api, type ChatEngineSettings, type ChatEngineStatus } from "../api";
 import { useI18n } from "../i18n";
 import { CustomSelect } from "./CustomSelect";
+import { effortLabel } from "./framework/EffortMenu";
 import { CLAUDE_CODE_ENGINE_ID, EngineSetupHint } from "./framework/EngineOptions";
 
 const modelLabel = (alias: string) => alias.charAt(0).toUpperCase() + alias.slice(1);
@@ -115,6 +116,21 @@ export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabl
           onChange={(model) => void save({ model })}
         />
         <span className="muted">{t("settings.claude.modelHint")}</span>
+      </div>
+
+      <div className="field claude-panel-model">
+        {t("effort.title")}
+        <CustomSelect
+          value={engine.settings.effort}
+          ariaLabel={t("effort.title")}
+          disabled={!engine.settings.enabled}
+          options={[
+            { value: "", label: t("settings.claude.modelDefault") },
+            ...engine.efforts.map((effort) => ({ value: effort, label: t(effortLabel(effort)) })),
+          ]}
+          onChange={(effort) => void save({ effort: effort as ChatEngineSettings["effort"] })}
+        />
+        <span className="muted">{t("effort.hint")}</span>
       </div>
     </div>
   );

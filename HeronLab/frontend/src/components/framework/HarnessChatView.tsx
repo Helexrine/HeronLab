@@ -14,6 +14,7 @@ import {
 } from "../../api";
 import { useI18n } from "../../i18n";
 import { renderChemFenceToHtml } from "../../utils/chemRenderer";
+import { EffortMenu } from "./EffortMenu";
 import { API_ENGINE_ID, EngineOptions, engineName } from "./EngineOptions";
 
 interface ApprovalMeta {
@@ -412,6 +413,12 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   const [stepLimitSessionId, setStepLimitSessionId] = useState<string>("");
   const [composerHeight, setComposerHeight] = useState<number>(84);
   const [modelMenuOpen, setModelMenuOpen] = useState<boolean>(false);
+  const [effortMenuOpen, setEffortMenuOpen] = useState<boolean>(false);
+  // The latest pick, shown before the session list is reloaded; "" is the chat not yet created.
+  const [effortPick, setEffortPick] = useState<{
+    sessionId: string;
+    effort: ChatSession["reasoning_effort"];
+  } | null>(null);
   const [policyMenuOpen, setPolicyMenuOpen] = useState<boolean>(false);
   const [engines, setEngines] = useState<ChatEngineStatus[] | null>(null);
   const [tokenMenuOpen, setTokenMenuOpen] = useState<boolean>(false);
@@ -423,6 +430,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const isStickyBottomRef = useRef<boolean>(true);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
+  const effortMenuRef = useRef<HTMLDivElement | null>(null);
   const policyMenuRef = useRef<HTMLDivElement | null>(null);
   const tokenMenuRef = useRef<HTMLDivElement | null>(null);
   const composerDragRef = useRef<{ startY: number; startH: number } | null>(null);
@@ -438,6 +446,9 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
       if (modelMenuOpen && modelMenuRef.current && !modelMenuRef.current.contains(target)) {
         setModelMenuOpen(false);
       }
+      if (effortMenuOpen && effortMenuRef.current && !effortMenuRef.current.contains(target)) {
+        setEffortMenuOpen(false);
+      }
       if (policyMenuOpen && policyMenuRef.current && !policyMenuRef.current.contains(target)) {
         setPolicyMenuOpen(false);
       }
@@ -447,7 +458,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     };
     window.addEventListener("mousedown", onMouseDown);
     return () => window.removeEventListener("mousedown", onMouseDown);
-  }, [modelMenuOpen, policyMenuOpen, tokenMenuOpen]);
+  }, [modelMenuOpen, effortMenuOpen, policyMenuOpen, tokenMenuOpen]);
 
   useEffect(() => {
     const onMouseMove = (ev: MouseEvent) => {
@@ -881,6 +892,48 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
         .join(" · ");
   const canChat = Boolean(workspaceId) && (!usesApi || llmProfiles.length > 0);
 
+  const engine = engines?.find((e) => e.id === engineId);
+  const efforts = (usesApi ? effectiveProfile?.efforts : engine?.efforts) ?? [];
+  const defaultEffort =
+    (usesApi ? effectiveProfile?.reasoning_effort : engine?.settings.effort) || "";
+  const chosenEffort =
+    effortPick?.sessionId === (session?.id ?? "")
+      ? effortPick.effort
+      : session?.reasoning_effort || "";
+  // A level chosen for another model may not exist here; the backend then uses the default too.
+  const chatEffort = chosenEffort && efforts.includes(chosenEffort) ? chosenEffort : "";
+
+  const loadEngines = () => {
+    api
+      .listChatEngines()
+      .then(setEngines)
+      .catch(() => {
+        // The model menu checks again and shows the problem.
+      });
+  };
+
+  useEffect(() => {
+    if (!usesApi) loadEngines();
+  }, [usesApi]);
+
+  const handleToggleEffortMenu = () => {
+    // The default may have been changed in the settings meanwhile.
+    if (!effortMenuOpen && !usesApi) loadEngines();
+    setEffortMenuOpen(!effortMenuOpen);
+  };
+
+  const handleSelectEffort = async (effort: ChatSession["reasoning_effort"]) => {
+    setEffortMenuOpen(false);
+    setEffortPick({ sessionId: session?.id ?? "", effort });
+    if (!session) return;
+    try {
+      await api.updateAgentSession(session.id, { reasoning_effort: effort });
+      onSessionUpdated?.();
+    } catch {
+      setEffortPick(null);
+    }
+  };
+
   const handleToggleModelMenu = () => {
     setModelMenuOpen((open) => !open);
     if (modelMenuOpen) return;
@@ -894,6 +947,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
 
   const handleSelectEngine = async (nextEngineId: string) => {
     setModelMenuOpen(false);
+    if (nextEngineId !== engineId) setEffortPick(null);
     onSelectEngineId(nextEngineId);
     if (!session || session.engine_id === nextEngineId) return;
     // A started conversation keeps its engine, so switching opens a new one.
@@ -954,7 +1008,9 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
         title: trimmed.slice(0, 36),
         model_profile_id: effectiveModelId,
         engine_id: engineId,
+        reasoning_effort: chatEffort,
       });
+      setEffortPick(null);
       skipNextLoadSessionIdRef.current = created.id;
       activeSession = created;
       onSessionCreated?.(created);
@@ -1291,6 +1347,19 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
                 </div>
               )}
             </div>
+
+            {efforts.length > 0 && (
+              <EffortMenu
+                efforts={efforts}
+                value={chatEffort}
+                fallback={defaultEffort}
+                open={effortMenuOpen}
+                disabled={isStreaming || loadingMessages}
+                anchorRef={effortMenuRef}
+                onToggle={handleToggleEffortMenu}
+                onSelect={(effort) => void handleSelectEffort(effort)}
+              />
+            )}
 
             {!usesApi ? (
               <span className="harness-engine-access">{t("agent.engine.readOnly")}</span>

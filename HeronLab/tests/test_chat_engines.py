@@ -353,13 +353,20 @@ def test_settings_choose_the_model_or_turn_the_engine_off(env: Env) -> None:
     ses = env.session()
     env.script(INIT, *reply("m1", text("好")), SUCCESS)
     env.send(ses, "hi")
-    assert "--model" not in env.record["args"]
-    chosen = {"enabled": True, "model": "opus"}
+    assert not {"--model", "--effort"} & set(env.record["args"])
+    assert env.client.put(url, json={"enabled": True, "effort": "none"}).status_code == 400
+    chosen = {"enabled": True, "model": "opus", "effort": "low"}
     assert env.client.put(url, json=chosen).json() == chosen
     assert env.client.get("/api/agent/engines").json()[1]["settings"] == chosen
     env.send(ses, "hi")
     args = env.record["args"]
     assert args[args.index("--model") + 1] == "opus"
+    assert args[args.index("--effort") + 1] == "low"
+
+    env.client.patch(f"/api/agent/sessions/{ses['id']}", json={"reasoning_effort": "max"})
+    env.send(ses, "hi")
+    args = env.record["args"]
+    assert args[args.index("--effort") + 1] == "max"
 
     env.client.put(url, json={"enabled": False, "model": "opus"})
     (env.dir / "record.json").unlink()

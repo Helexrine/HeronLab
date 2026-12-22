@@ -6,6 +6,9 @@ export interface StorageSettings {
   obsidian_vault_exists: boolean;
 }
 
+/** How hard a model thinks before it answers. */
+export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface LLMProfile {
   id: string;
   name: string;
@@ -13,6 +16,10 @@ export interface LLMProfile {
   model: string;
   max_concurrency: number;
   agent_max_steps?: number | null;
+  /** Empty leaves the choice to the model. */
+  reasoning_effort: ReasoningEffort | "";
+  /** Levels the model accepts; empty when they are unknown. */
+  efforts: ReasoningEffort[];
   supports_vision: boolean;
   api_key_masked?: string;
 }
@@ -557,6 +564,8 @@ export interface ChatSession {
   kind: "chat" | "pipeline_trace";
   engine_id: string;
   engine_model: string;
+  /** Empty follows the settings. */
+  reasoning_effort: ReasoningEffort | "";
   created_at: string;
   updated_at: string;
 }
@@ -571,6 +580,7 @@ export interface ChatEngineStatus {
   account: string;
   config_dir: string;
   models: string[];
+  efforts: ReasoningEffort[];
   settings: ChatEngineSettings;
 }
 
@@ -578,6 +588,7 @@ export interface ChatEngineSettings {
   enabled: boolean;
   /** Empty leaves the choice to the engine. */
   model: string;
+  effort: ReasoningEffort | "";
 }
 
 export interface ChatToolCall {
@@ -2070,6 +2081,7 @@ export const api = {
     title?: string;
     model_profile_id?: string;
     engine_id?: string;
+    reasoning_effort?: ReasoningEffort | "";
   }) =>
     req<ChatSession>("/api/agent/sessions", {
       method: "POST",
@@ -2078,7 +2090,13 @@ export const api = {
     }),
   updateAgentSession: (
     id: string,
-    body: { title?: string; archived?: boolean; model_profile_id?: string; engine_id?: string }
+    body: {
+      title?: string;
+      archived?: boolean;
+      model_profile_id?: string;
+      engine_id?: string;
+      reasoning_effort?: ReasoningEffort | "";
+    }
   ) =>
     req<ChatSession>(`/api/agent/sessions/${encodeURIComponent(id)}`, {
       method: "PATCH",
