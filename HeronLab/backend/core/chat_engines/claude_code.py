@@ -384,7 +384,7 @@ class _Translator:
                 "再次发送会重新开始，Claude 看不到之前的内容。"
             )
         elif self._auth_failed or "Not logged in" in detail:
-            self.error = "Claude Code 尚未登录。登录方法见“设置 → 模型 → Claude Code”。"
+            self.error = "Claude Code 尚未登录。登录方法见“设置 → 模型 → 大模型”。"
         elif self._limited:
             reset = (
                 f"，{datetime.fromtimestamp(self._limit_reset):%m-%d %H:%M} 恢复"

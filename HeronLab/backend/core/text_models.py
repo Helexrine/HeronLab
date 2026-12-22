@@ -95,7 +95,7 @@ def _read_answer(out: bytes, err: bytes) -> str:
     text = str(result.get("result") or "").strip()
     if result.get("is_error") or result.get("subtype") != "success":
         if "Not logged in" in text or result.get("api_error") == "no_credential":
-            raise ClaudeCodeError("Claude Code 尚未登录。登录方法见“设置 → 模型 → Claude Code”。")
+            raise ClaudeCodeError("Claude Code 尚未登录。登录方法见“设置 → 模型 → 大模型”。")
         detail = text or "\n".join(str(e) for e in result.get("errors") or [])
         raise ClaudeCodeError(f"Claude Code 出错：{detail or '没有返回结果'}")
     return text
