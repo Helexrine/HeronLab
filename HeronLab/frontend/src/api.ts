@@ -27,8 +27,13 @@ export interface KnowledgeCard {
   branches: { id: string; title: string; kind: "child" | "related"; card_ids: string[] }[];
 }
 
+/** Offset of a dragged node from the node it hangs on, and on which side of it. */
+export type KnowledgePin = readonly [dx: number, dy: number, side: "right" | "left" | "down" | "up"];
+
 export interface KnowledgeGraph {
   cards: KnowledgeCard[];
+  /** Dragged nodes: centre card, then path of the node, then its offset. */
+  positions: Record<string, Record<string, KnowledgePin>>;
 }
 
 export interface KnowledgePlacement {
@@ -2078,6 +2083,15 @@ export const api = {
       `/api/knowledge/branches/${encodeURIComponent(branchId)}/cards/${encodeURIComponent(cardId)}`,
       { method: "DELETE" }
     ),
+  saveKnowledgePosition: (centerId: string, nodeKey: string, [dx, dy, side]: KnowledgePin) =>
+    req<{ saved: boolean }>(
+      `/api/knowledge/cards/${encodeURIComponent(centerId)}/positions`,
+      jsonBody("PUT", { node_key: nodeKey, dx, dy, side })
+    ),
+  resetKnowledgePositions: (centerId: string) =>
+    req<KnowledgeGraph>(`/api/knowledge/cards/${encodeURIComponent(centerId)}/positions`, {
+      method: "DELETE",
+    }),
   addKnowledgeSample: () =>
     req<{ created: number }>("/api/knowledge/sample", { method: "POST" }),
   removeKnowledgeSample: () =>

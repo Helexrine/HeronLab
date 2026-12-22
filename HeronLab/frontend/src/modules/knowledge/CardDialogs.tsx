@@ -15,6 +15,7 @@ export type CardDialog =
   | { type: "move"; card: KnowledgeCard; fromBranchId: string }
   | { type: "merge"; card: KnowledgeCard }
   | { type: "delete"; card: KnowledgeCard }
+  | { type: "trash"; card: KnowledgeCard; branchId: string }
   | { type: "renameBranch"; card: KnowledgeCard; branchId: string }
   | { type: "deleteBranch"; card: KnowledgeCard; branchId: string };
 
@@ -78,26 +79,72 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
       return <NamesDialog {...props} dialog={dialog} />;
     case "merge":
       return <MergeDialog {...props} dialog={dialog} />;
+    case "trash":
     case "delete": {
       const { card } = dialog;
       const places = (["child", "related"] as const).flatMap(
         (kind) => listedBy(all, kind).get(card.id) || []
       );
       const names = [...new Set(places)].map((c) => `「${c.title}」`).join("");
+      const effects = [
+        t("knowledge.deleteMessage", { title: card.title }),
+        names && t("knowledge.deletePlaces", { places: names }),
+        card.branches.length > 0 && t("knowledge.deleteKeepsChildren"),
+      ]
+        .filter(Boolean)
+        .join(" ");
+      if (dialog.type === "trash") {
+        const { branchId } = dialog;
+        const branch = all.flatMap((c) => c.branches).find((b) => b.id === branchId)?.title || "";
+        return (
+          <ModalDialog
+            open
+            title={t("knowledge.trashTitle", { title: card.title })}
+            className="modal-dialog--narrow"
+            onClose={onClose}
+            footer={
+              <>
+                <button type="button" onClick={onClose}>
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  className="danger-solid"
+                  onClick={() => void confirm(() => api.deleteKnowledgeCard(card.id))}
+                >
+                  {t("knowledge.deleteCard")}
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  autoFocus
+                  onClick={() => void confirm(() => api.removeFromKnowledgeBranch(branchId, card.id))}
+                >
+                  {t("knowledge.onlyTakeOut")}
+                </button>
+              </>
+            }
+          >
+            <div className="kg-form">
+              <div>
+                <strong>{t("knowledge.onlyTakeOut")}</strong>
+                {t("knowledge.onlyTakeOutEffect", { branch })}
+              </div>
+              <div>
+                <strong>{t("knowledge.deleteCard")}</strong>
+                {t("knowledge.colon")}
+                {effects}
+              </div>
+              {failure && <div className="status-inline status-inline--error">{failure}</div>}
+            </div>
+          </ModalDialog>
+        );
+      }
       return (
         <ConfirmModal
           open
           title={t("knowledge.deleteCard")}
-          message={
-            failure ||
-            [
-              t("knowledge.deleteMessage", { title: card.title }),
-              names && t("knowledge.deletePlaces", { places: names }),
-              card.branches.length > 0 && t("knowledge.deleteKeepsChildren"),
-            ]
-              .filter(Boolean)
-              .join(" ")
-          }
+          message={failure || effects}
           confirmLabel={t("common.delete")}
           onCancel={onClose}
           onConfirm={() => void confirm(() => api.deleteKnowledgeCard(card.id))}

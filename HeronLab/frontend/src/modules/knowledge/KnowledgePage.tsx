@@ -8,10 +8,12 @@ import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs } from "./CardDialogs";
 import { CardTable } from "./CardTable";
 import { KnowledgeMap, type OpenCard } from "./KnowledgeMap";
-import { listedBy, type MapNode } from "./mapLayout";
+import { listedBy, type MapNode, type Pin } from "./mapLayout";
 import "./knowledge.css";
 
 const LAST_CARD_KEY = "heron.knowledge.lastCard.v1";
+
+const NO_PINS = {};
 
 interface Place {
   cardId: string;
@@ -35,6 +37,7 @@ function readLastCard(): string {
 export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   const { t } = useI18n();
   const [cards, setCards] = useState<KnowledgeCard[] | null>(null);
+  const [positions, setPositions] = useState<KnowledgeGraph["positions"]>({});
   const [place, setPlace] = useState<Place | null>(null);
   const [history, setHistory] = useState<Place[]>([]);
   const [openCard, setOpenCard] = useState<OpenCard | null>(null);
@@ -52,7 +55,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
 
   const reload = useCallback(async () => {
     try {
-      setCards((await api.getKnowledgeGraph()).cards);
+      const graph = await api.getKnowledgeGraph();
+      setCards(graph.cards);
+      setPositions(graph.positions);
     } catch (err) {
       setCards((prev) => prev || []);
       showError(err instanceof Error ? err.message : String(err));
@@ -158,7 +163,34 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
     const result = await action();
     setMsg("");
     setCards(result.cards);
+    setPositions(result.positions);
     return result;
+  };
+
+  const pin = async (centerId: string, key: string, offset: Pin) => {
+    setPositions((all) => ({ ...all, [centerId]: { ...all[centerId], [key]: offset } }));
+    try {
+      await api.saveKnowledgePosition(centerId, key, offset);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const resetPins = async (centerId: string) => {
+    try {
+      setPositions((await api.resetKnowledgePositions(centerId)).positions);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const trash = (node: MapNode) => {
+    const owner = node.branch && byId.get(node.branch.ownerId);
+    if (node.card && node.branch) setDialog({ type: "trash", card: node.card, branchId: node.branch.id });
+    else if (node.card) setDialog({ type: "delete", card: node.card });
+    else if (node.branch && owner) {
+      setDialog({ type: "deleteBranch", card: owner, branchId: node.branch.id });
+    }
   };
 
   const takeOut = async (card: KnowledgeCard, branchId: string, branchTitle: string) => {
@@ -314,6 +346,10 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
             expanded={place.expanded}
             openCard={openCard}
             menuFor={nodeMenu}
+            pins={positions[place.cardId] || NO_PINS}
+            onPin={(key, offset) => void pin(place.cardId, key, offset)}
+            onResetPins={() => void resetPins(place.cardId)}
+            onTrash={trash}
             onToggle={toggle}
             onEnter={enter}
             onOpen={(key, cardId) => void openReader(key, cardId)}

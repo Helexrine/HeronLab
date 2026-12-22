@@ -1,4 +1,4 @@
-import type { KnowledgeCard } from "../../api";
+import type { KnowledgeCard, KnowledgePin } from "../../api";
 
 export const NODE_WIDTH = 224;
 export const NODE_HEIGHT = 44;
@@ -35,8 +35,17 @@ export interface MapNode extends Rect {
   isParent: boolean;
   expandable: boolean;
   expanded: boolean;
+  /** Where the user dragged the node; missing when it is placed automatically. */
+  pin?: Pin;
+  parent?: MapNode;
   children: MapNode[];
 }
+
+/**
+ * The distance between the centres of a node and the node it hangs on, both at normal size.
+ * It is relative, so a dragged node follows when the rest of the map moves.
+ */
+export type Pin = KnowledgePin;
 
 type ShownBranch = Pick<KnowledgeCard["branches"][number], "id" | "title" | "card_ids">;
 
@@ -86,6 +95,7 @@ export function layoutMap(
   centerId: string,
   expanded: Set<string>,
   reader: OpenReader | null,
+  pins: Readonly<Record<string, Pin>>,
   linkedFromTitle: string
 ): MapLayout | null {
   const center = cards.get(centerId);
@@ -96,18 +106,22 @@ export function layoutMap(
   const makeNode = (
     key: string,
     title: string,
-    side: Side,
+    autoSide: Side,
     expandable: boolean,
     card?: KnowledgeCard,
     isParent = false
   ): MapNode => {
     const isOpen = reader?.key === key;
+    const pin = pins[key];
+    // What hangs on a dragged node grows away from the centre on its new side.
+    const side = pin ? pin[2] : autoSide;
     const node: MapNode = {
       key,
       title,
       side,
       card,
       isParent,
+      pin,
       expandable,
       expanded: expanded.has(key),
       children: [],
@@ -132,7 +146,7 @@ export function layoutMap(
       for (const cardId of cardIds) {
         const card = cards.get(cardId);
         if (!card) continue;
-        const child = makeCard(`${node.key}/${cardId}`, card, side);
+        const child = makeCard(`${node.key}/${cardId}`, card, node.side);
         child.branch = node.branch;
         node.children.push(child);
       }
@@ -143,22 +157,22 @@ export function layoutMap(
   const makeCard = (key: string, card: KnowledgeCard, side: Side): MapNode => {
     const node = makeNode(key, card.title, side, card.branches.length > 0, card);
     if (node.expanded) {
-      node.children = card.branches.map((b) => makeBranch(key, card.id, b, side));
+      node.children = card.branches.map((b) => makeBranch(key, card.id, b, node.side));
     }
     return node;
   };
 
-  const makeParent = (key: string, card: KnowledgeCard): MapNode => {
+  const makeParent = (key: string, card: KnowledgeCard, side: Side): MapNode => {
     const above = parentsOf.get(card.id) || [];
-    const node = makeNode(key, card.title, "up", above.length > 0, card, true);
-    if (node.expanded) node.children = above.map((c) => makeParent(`${key}/${c.id}`, c));
+    const node = makeNode(key, card.title, side, above.length > 0, card, true);
+    if (node.expanded) node.children = above.map((c) => makeParent(`${key}/${c.id}`, c, node.side));
     return node;
   };
 
   const root = makeNode(ROOT_KEY, center.title, "right", false, center);
   root.expanded = true;
   const parents = (parentsOf.get(centerId) || []).filter((c) => c.id !== centerId);
-  root.children = parents.map((c) => makeParent(`${ROOT_KEY}/${PARENTS}/${c.id}`, c));
+  root.children = parents.map((c) => makeParent(`${ROOT_KEY}/${PARENTS}/${c.id}`, c, "up"));
   const branches: ShownBranch[] = [...center.branches];
   const linkedFrom = listedBy(cards.values(), "related").get(centerId);
   if (linkedFrom) {
@@ -174,29 +188,88 @@ export function layoutMap(
   return { nodes, root };
 }
 
+/** Moves a pin. The node changes sides only when it no longer is on the side it was on. */
+export function movePin([x, y, side]: Pin, byX: number, byY: number): Pin {
+  const dx = x + byX;
+  const dy = y + byY;
+  const stays = {
+    right: dx >= NODE_WIDTH,
+    left: dx <= -NODE_WIDTH,
+    down: dy >= NODE_HEIGHT,
+    up: dy <= -NODE_HEIGHT,
+  };
+  return [dx, dy, stays[side] ? side : sideOf(dx, dy)];
+}
+
+function sideOf(dx: number, dy: number): Side {
+  if (Math.abs(dx) >= NODE_WIDTH) return dx > 0 ? "right" : "left";
+  return dy > 0 ? "down" : "up";
+}
+
+const middleX = (n: Rect) => n.x + n.width / 2;
+const middleY = (n: Rect) => n.y + n.height / 2;
+
+/** Puts a dragged node at its place. The gap is kept when one of the two is open and larger. */
+function placePinned(node: MapNode, parent: MapNode, [dx, dy]: Pin) {
+  node.x = middleX(parent) + dx - node.width / 2;
+  node.y = middleY(parent) + dy - node.height / 2;
+  if (node.side === "right") node.x = parent.x + parent.width + dx - NODE_WIDTH;
+  if (node.side === "left") node.x = parent.x + dx + NODE_WIDTH - node.width;
+  if (node.side === "down") node.y = parent.y + parent.height + dy - NODE_HEIGHT;
+  if (node.side === "up") node.y = parent.y + dy + NODE_HEIGHT - node.height;
+}
+
+/** The pin that would hold a node of normal size where it is now. */
+export function pinOf(node: MapNode, parent: MapNode): Pin {
+  const dx = middleX(node) - middleX(parent);
+  const dy = middleY(node) - middleY(parent);
+  switch (node.side) {
+    case "right":
+      return [node.x - parent.x - parent.width + NODE_WIDTH, dy, "right"];
+    case "left":
+      return [node.x + node.width - parent.x - NODE_WIDTH, dy, "left"];
+    case "down":
+      return [dx, node.y - parent.y - parent.height + NODE_HEIGHT, "down"];
+    case "up":
+      return [dx, node.y + node.height - parent.y - NODE_HEIGHT, "up"];
+  }
+}
+
 function placeAround(root: MapNode) {
   // Siblings line up across the direction of growth: in a column beside, in a row above or below.
   const lineUp = (list: MapNode[], side: Side) => {
     const gap = isAcross(side) ? SIBLING_GAP.across : SIBLING_GAP.down;
-    return list.reduce((sum, n, i) => sum + breadth(n) + (i > 0 ? gap : 0), 0);
+    return list.reduce((sum, n, i) => sum + breadth(n, side) + (i > 0 ? gap : 0), 0);
   };
-  const breadth = (node: MapNode): number =>
-    Math.max(isAcross(node.side) ? node.height : node.width, lineUp(node.children, node.side));
+  // A dragged node leaves its slot free, so that dragging one does not move its siblings.
+  const breadth = (node: MapNode, side: Side): number => {
+    if (node.pin) return isAcross(side) ? NODE_HEIGHT : NODE_WIDTH;
+    return Math.max(isAcross(side) ? node.height : node.width, lineUp(node.children, side));
+  };
 
   /** `edge` is the side facing the centre, `middle` the centre of the line of siblings. */
-  const place = (list: MapNode[], side: Side, edge: number, middle: number) => {
+  const place = (list: MapNode[], parent: MapNode, side: Side, edge: number, middle: number) => {
     let start = middle - lineUp(list, side) / 2;
     for (const node of list) {
-      const own = breadth(node);
+      node.parent = parent;
+      const own = breadth(node, side);
       const center = start + own / 2;
-      if (isAcross(side)) {
+      if (node.pin) {
+        placePinned(node, parent, node.pin);
+      } else if (isAcross(side)) {
         node.x = side === "right" ? edge : edge - node.width;
         node.y = center - node.height / 2;
       } else {
         node.x = center - node.width / 2;
         node.y = side === "down" ? edge : edge - node.height;
       }
-      place(node.children, side, outerEdge(node, side), center);
+      place(
+        node.children,
+        node,
+        node.side,
+        outerEdge(node, node.side),
+        isAcross(node.side) ? middleY(node) : middleX(node)
+      );
       start += own + (isAcross(side) ? SIBLING_GAP.across : SIBLING_GAP.down);
     }
   };
@@ -208,17 +281,22 @@ function placeAround(root: MapNode) {
 
   root.x = -root.width / 2;
   root.y = -root.height / 2;
-  const on = (side: Side) => root.children.filter((n) => n.side === side);
+  const on = (side: Side) => root.children.filter((n) => n.side === side && !n.pin);
   for (const side of ["right", "left", "down", "up"] as const) {
-    place(on(side), side, outerEdge(root, side), 0);
+    place(on(side), root, side, outerEdge(root, side), 0);
+  }
+  for (const node of root.children) {
+    if (node.pin) place([node], root, node.side, 0, 0);
   }
 
   // Tall columns at the sides push the rows above and below them further out.
-  const beside = [...on("right"), ...on("left")].flatMap(subtreeOf);
+  const automatic = (node: MapNode): MapNode[] =>
+    node.pin ? [] : [node, ...node.children.flatMap(automatic)];
+  const beside = [...on("right"), ...on("left")].flatMap(automatic);
   for (const side of ["down", "up"] as const) {
-    const block = on(side).flatMap(subtreeOf);
+    const block = on(side);
     if (block.length === 0) continue;
-    const box = boundsOf(block);
+    const box = boundsOf(block.flatMap(automatic));
     const near = beside.filter(
       (n) =>
         n.x < box.x + box.width + SIBLING_GAP.down && n.x + n.width > box.x - SIBLING_GAP.down
@@ -229,11 +307,14 @@ function placeAround(root: MapNode) {
       side === "down"
         ? Math.max(0, limit.y + limit.height + LEVEL_GAP.down - box.y)
         : Math.min(0, limit.y - LEVEL_GAP.down - (box.y + box.height));
-    for (const node of block) node.y += push;
+    for (const node of block.flatMap(subtreeOf)) node.y += push;
   }
 }
 
-/** A line that turns just before the child, so long lines stay clear of other nodes. */
+/**
+ * A line that turns just before the child, so long lines stay clear of other nodes.
+ * To a dragged child it turns halfway, because the child can be anywhere.
+ */
 export function linkPath(parent: MapNode, child: MapNode): string {
   if (isAcross(child.side)) {
     const toRight = child.side === "right";
@@ -241,7 +322,7 @@ export function linkPath(parent: MapNode, child: MapNode): string {
     const x2 = toRight ? child.x : child.x + child.width;
     const y1 = parent.y + parent.height / 2;
     const y2 = child.y + child.height / 2;
-    const turn = x2 + (toRight ? -1 : 1) * (LEVEL_GAP.across / 2);
+    const turn = child.pin ? (x1 + x2) / 2 : x2 + (toRight ? -1 : 1) * (LEVEL_GAP.across / 2);
     return `M ${x1} ${y1} L ${turn} ${y1} L ${turn} ${y2} L ${x2} ${y2}`;
   }
   const down = child.side === "down";
@@ -249,7 +330,7 @@ export function linkPath(parent: MapNode, child: MapNode): string {
   const y2 = down ? child.y : child.y + child.height;
   const x1 = parent.x + parent.width / 2;
   const x2 = child.x + child.width / 2;
-  const turn = y2 + (down ? -1 : 1) * (LEVEL_GAP.down / 2);
+  const turn = child.pin ? (y1 + y2) / 2 : y2 + (down ? -1 : 1) * (LEVEL_GAP.down / 2);
   return `M ${x1} ${y1} L ${x1} ${turn} L ${x2} ${turn} L ${x2} ${y2}`;
 }
 

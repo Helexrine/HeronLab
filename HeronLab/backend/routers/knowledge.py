@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.core import knowledge_store
 from backend.core.db import get_db
@@ -41,6 +41,13 @@ class NewCard(BaseModel):
 
 class BranchTitle(BaseModel):
     title: str
+
+
+class NodePosition(BaseModel):
+    node_key: str = Field(min_length=1)
+    dx: float = Field(allow_inf_nan=False)
+    dy: float = Field(allow_inf_nan=False)
+    side: Literal["right", "left", "down", "up"]
 
 
 class MergeTarget(BaseModel):
@@ -135,6 +142,19 @@ def delete_branch(branch_id: str) -> dict[str, Any]:
 def remove_from_branch(branch_id: str, card_id: str) -> dict[str, Any]:
     with _http_errors():
         knowledge_store.remove_from_branch(get_db(), branch_id, card_id)
+    return get_graph()
+
+
+@router.put("/cards/{card_id}/positions")
+def save_position(card_id: str, payload: NodePosition) -> dict[str, bool]:
+    with _http_errors():
+        knowledge_store.save_position(get_db(), card_id, **payload.model_dump())
+    return {"saved": True}
+
+
+@router.delete("/cards/{card_id}/positions")
+def reset_positions(card_id: str) -> dict[str, Any]:
+    knowledge_store.reset_positions(get_db(), card_id)
     return get_graph()
 
 

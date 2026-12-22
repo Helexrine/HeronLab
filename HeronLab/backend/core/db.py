@@ -412,6 +412,16 @@ CREATE TABLE IF NOT EXISTS kg_branch_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_kbi_card ON kg_branch_items(card_id);
+
+-- Nodes the user dragged, on the map of one card; an offset from the node they hang on
+CREATE TABLE IF NOT EXISTS kg_positions (
+    center_id TEXT NOT NULL,
+    node_key TEXT NOT NULL,
+    dx REAL NOT NULL,
+    dy REAL NOT NULL,
+    side TEXT NOT NULL, -- right, left, down or up of that node
+    PRIMARY KEY (center_id, node_key)
+);
 """
 
 

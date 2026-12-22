@@ -135,7 +135,7 @@ def add_missing_cards(db: HeronDB, cards: list[dict[str, Any]], *, origin: str =
 
 
 def get_graph(db: HeronDB) -> dict[str, Any]:
-    """Every card with its branches, but without bodies, which are read one at a time."""
+    """Every card with its branches, and where nodes were dragged. Bodies are read one at a time."""
     with db.connect() as conn:
         items: dict[str, list[str]] = {}
         for row in conn.execute(
@@ -173,7 +173,40 @@ def get_graph(db: HeronDB) -> dict[str, Any]:
                 " FROM kg_cards ORDER BY created_at, rowid"
             )
         ]
-    return {"cards": cards}
+        positions: dict[str, dict[str, list[Any]]] = {}
+        for row in conn.execute("SELECT * FROM kg_positions"):
+            positions.setdefault(row["center_id"], {})[row["node_key"]] = [
+                row["dx"],
+                row["dy"],
+                row["side"],
+            ]
+    return {"cards": cards, "positions": positions}
+
+
+def save_position(
+    db: HeronDB, center_id: str, node_key: str, dx: float, dy: float, side: str
+) -> None:
+    """Remember where a node was dragged to on the map of ``center_id``."""
+    with db.connect() as conn:
+        _get_row(conn, "kg_cards", center_id)
+        conn.execute(
+            "INSERT OR REPLACE INTO kg_positions (center_id, node_key, dx, dy, side)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (center_id, node_key, dx, dy, side),
+        )
+
+
+def reset_positions(db: HeronDB, center_id: str) -> None:
+    with db.connect() as conn:
+        conn.execute("DELETE FROM kg_positions WHERE center_id = ?", (center_id,))
+
+
+def _forget_positions(conn: sqlite3.Connection, key_part: str) -> None:
+    """Drop positions of nodes that are gone; keys are paths made of branch and card ids."""
+    conn.execute(
+        "DELETE FROM kg_positions WHERE center_id = ? OR INSTR(node_key, ?) > 0",
+        (key_part, key_part),
+    )
 
 
 def get_card_body(db: HeronDB, card_id: str) -> str | None:
@@ -290,6 +323,7 @@ def _remove_item(conn: sqlite3.Connection, branch_id: str, card_id: str) -> None
     conn.execute(
         "DELETE FROM kg_branch_items WHERE branch_id = ? AND card_id = ?", (branch_id, card_id)
     )
+    _forget_positions(conn, f"{branch_id}/{card_id}")
     _mark_edited(conn, branch["card_id"])
 
 
@@ -318,6 +352,7 @@ def delete_branch(db: HeronDB, branch_id: str) -> None:
         branch = _get_row(conn, "kg_branches", branch_id)
         conn.execute("DELETE FROM kg_branch_items WHERE branch_id = ?", (branch_id,))
         conn.execute("DELETE FROM kg_branches WHERE id = ?", (branch_id,))
+        _forget_positions(conn, branch_id)
         _mark_edited(conn, branch["card_id"])
 
 
@@ -395,6 +430,7 @@ def _delete_rows(conn: sqlite3.Connection, card_id: str) -> None:
     conn.execute("DELETE FROM kg_branches WHERE card_id = ?", (card_id,))
     conn.execute("DELETE FROM kg_card_names WHERE card_id = ?", (card_id,))
     conn.execute("DELETE FROM kg_cards WHERE id = ?", (card_id,))
+    _forget_positions(conn, card_id)
 
 
 def delete_cards_by_origin(db: HeronDB, origin: str) -> int:

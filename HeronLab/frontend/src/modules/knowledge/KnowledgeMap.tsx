@@ -17,8 +17,11 @@ import {
   linkPath,
   type MapLayout,
   type MapNode,
+  movePin,
   NODE_HEIGHT,
   type OpenReader,
+  type Pin,
+  pinOf,
   ROOT_KEY,
   type Side,
   subtreeOf,
@@ -51,6 +54,11 @@ interface KnowledgeMapProps {
   expanded: Set<string>;
   openCard: OpenCard | null;
   menuFor: (node: MapNode) => PageHeaderMenuItem[];
+  /** Where nodes were dragged on this map. */
+  pins: Readonly<Record<string, Pin>>;
+  onPin: (key: string, pin: Pin) => void;
+  onResetPins: () => void;
+  onTrash: (node: MapNode) => void;
   onToggle: (key: string) => void;
   onEnter: (cardId: string) => void;
   onOpen: (key: string, cardId: string) => void;
@@ -79,6 +87,10 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   expanded,
   openCard,
   menuFor,
+  pins,
+  onPin,
+  onResetPins,
+  onTrash,
   onToggle,
   onEnter,
   onOpen,
@@ -103,9 +115,12 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     () => (openKey ? { key: openKey, height: readerHeight } : null),
     [openKey, readerHeight]
   );
+  const [held, setHeld] = useState<{ key: string; pin: Pin; overTrash: boolean } | null>(null);
+  const trashRef = useRef<HTMLDivElement | null>(null);
+  const shownPins = useMemo(() => (held ? { ...pins, [held.key]: held.pin } : pins), [pins, held]);
   const layout = useMemo(
-    () => layoutMap(cards, centerId, expanded, reader, t("knowledge.linkedFrom")),
-    [cards, centerId, expanded, reader, t]
+    () => layoutMap(cards, centerId, expanded, reader, shownPins, t("knowledge.linkedFrom")),
+    [cards, centerId, expanded, reader, shownPins, t]
   );
 
   const canvasSize = () => ({
@@ -258,6 +273,61 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     window.addEventListener("pointercancel", stop);
   };
 
+  const startNodeDrag = (
+    node: MapNode,
+    start: { pointerId: number; clientX: number; clientY: number }
+  ) => {
+    if (!node.parent) return;
+    const from = node.pin ?? pinOf(node, node.parent);
+    const scale = view.scale;
+    let current = { key: node.key, pin: from, overTrash: false };
+    let moved = false;
+    nextMoveRef.current = null;
+    beforeOpenRef.current = null;
+    setHeld(current);
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== start.pointerId) return;
+      moved = true;
+      const bin = trashRef.current?.getBoundingClientRect();
+      current = {
+        key: node.key,
+        pin: movePin(
+          from,
+          (ev.clientX - start.clientX) / scale,
+          (ev.clientY - start.clientY) / scale
+        ),
+        overTrash: Boolean(
+          bin &&
+            ev.clientX >= bin.left &&
+            ev.clientX <= bin.right &&
+            ev.clientY >= bin.top &&
+            ev.clientY <= bin.bottom
+        ),
+      };
+      setHeld(current);
+    };
+    const finish = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("keydown", onKey);
+      setHeld(null);
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== start.pointerId) return;
+      finish();
+      if (current.overTrash) onTrash(node);
+      else if (moved) onPin(node.key, current.pin);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") finish();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("keydown", onKey);
+  };
+
   const handleReaderHeight = useCallback((height: number) => setReaderHeight(height), []);
 
   if (!layout) return null;
@@ -305,7 +375,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
         key={node.key}
         className={`kg-node ${node.card ? "kg-node--card" : "kg-node--branch"} ${
           isRoot ? "kg-node--root" : ""
-        } ${node.isParent ? "kg-node--parent" : ""}`}
+        } ${node.isParent ? "kg-node--parent" : ""} ${node.key === held?.key ? "is-held" : ""}`}
         style={{ ...style, height: node.height }}
         data-kg-node={node.title}
         data-kg-key={node.key}
@@ -371,6 +441,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
             className="kg-node-menu"
             label={t("knowledge.manage", { title: node.title })}
             items={menuFor(node)}
+            onDrag={isRoot ? undefined : (start) => startNodeDrag(node, start)}
             // Whatever is changed from the menu, this node stays where it is.
             onOpen={() => {
               nextMoveRef.current = { kind: "keep", key: node.key };
@@ -384,7 +455,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   return (
     <div
       ref={canvasRef}
-      className={`kg-canvas ${dragging ? "is-dragging" : ""}`}
+      className={`kg-canvas ${dragging ? "is-dragging" : ""} ${held ? "is-arranging" : ""}`}
       onPointerDown={startPan}
       // Tabbing to a card outside the canvas must not scroll it; the view moves instead.
       onScroll={(e) => {
@@ -424,7 +495,8 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
           title={t("knowledge.autoZoomHint")}
           onClick={changeAutoZoom}
         >
-          {t(autoZoom ? "knowledge.autoZoomOn" : "knowledge.autoZoomOff")}
+          <span className="kg-switch" aria-hidden="true" />
+          {t("knowledge.autoZoom")}
         </button>
         <button type="button" aria-label={t("knowledge.zoomOut")} onClick={() => zoomFromCenter(1 / BUTTON_ZOOM)}>
           −
@@ -435,7 +507,20 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
         <button type="button" onClick={fitAll}>
           {t("knowledge.fitAll")}
         </button>
+        {Object.keys(pins).length > 0 && (
+          <button type="button" onClick={onResetPins}>
+            {t("knowledge.resetPins")}
+          </button>
+        )}
       </div>
+      {held && (
+        <div ref={trashRef} className={`kg-trash ${held.overTrash ? "is-over" : ""}`}>
+          <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />
+          </svg>
+          {t("knowledge.trash")}
+        </div>
+      )}
     </div>
   );
 };

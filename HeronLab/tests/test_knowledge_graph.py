@@ -32,7 +32,7 @@ def _branch(card: dict, title: str) -> list[str]:
 
 def test_sample_loads_once_and_shares_one_card(env) -> None:
     client, db = env
-    assert client.get("/api/knowledge/graph").json() == {"cards": []}
+    assert client.get("/api/knowledge/graph").json() == {"cards": [], "positions": {}}
     assert client.post("/api/knowledge/sample").json() == {"created": len(SAMPLE_CARDS)}
     assert client.post("/api/knowledge/sample").json() == {"created": 0}
 
@@ -222,3 +222,25 @@ def test_merging_keeps_everything_and_deleting_keeps_the_others(env) -> None:
     assert set(cards) == {"X", "Y", "P"} and _branch(cards["P"], "b") == []
     assert mapping_store.list_by_target(db, target_type="kg_entry") == []
     assert client.delete(f"/api/knowledge/cards/{ids['A']}").status_code == 404
+
+
+def test_dragged_positions_last_until_their_node_is_gone(env) -> None:
+    client, db = env
+    client.post("/api/knowledge/sample")
+    cards = _cards(db)
+    group, element = cards["氮族"]["id"], cards["磷"]["id"]
+    branch = next(b["id"] for b in cards["氮族"]["branches"] if b["title"] == "元素")
+    url = f"/api/knowledge/cards/{group}/positions"
+    keys = [f"root/{branch}", f"root/{branch}/{element}", f"root/{branch}/{element}/x"]
+    for key in keys:
+        assert client.put(url, json={"node_key": key, "dx": 1, "dy": 1, "side": "down"}).status_code == 200
+    client.put(url, json={"node_key": keys[0], "dx": -300.5, "dy": 40, "side": "left"})
+    assert store.get_graph(db)["positions"][group][keys[0]] == [-300.5, 40, "left"]
+    assert client.put(url.replace(group, "nope"), json={"node_key": "root", "dx": 0, "dy": 0, "side": "up"}).status_code == 404
+
+    client.delete(f"/api/knowledge/branches/{branch}/cards/{element}")
+    assert list(store.get_graph(db)["positions"][group]) == [keys[0]]
+    assert client.delete(url).json()["positions"] == {}
+    client.put(url, json={"node_key": keys[0], "dx": 1, "dy": 1, "side": "down"})
+    client.delete(f"/api/knowledge/cards/{group}")
+    assert store.get_graph(db)["positions"] == {}

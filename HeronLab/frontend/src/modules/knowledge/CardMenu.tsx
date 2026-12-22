@@ -7,14 +7,20 @@ interface CardMenuProps {
   items: PageHeaderMenuItem[];
   className?: string;
   onOpen?: () => void;
+  /** Makes the button a drag handle too: called when it is held, or pressed and moved. */
+  onDrag?: (start: { pointerId: number; clientX: number; clientY: number }) => void;
 }
 
+const HOLD_MS = 300;
+const DRAG_THRESHOLD = 5;
+
 /** A "⋯" menu drawn outside the canvas and the table, which would both cut it off. */
-export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = "", onOpen }) => {
+export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = "", onOpen, onDrag }) => {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const draggedRef = useRef(false);
 
   useLayoutEffect(() => {
     const button = buttonRef.current;
@@ -54,6 +60,32 @@ export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = ""
     };
   }, [open]);
 
+  const press = (e: React.PointerEvent) => {
+    draggedRef.current = false;
+    if (!onDrag || e.button !== 0) return;
+    e.stopPropagation();
+    const { pointerId, clientX, clientY } = e;
+    const finish = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+    };
+    const begin = () => {
+      finish();
+      draggedRef.current = true;
+      setOpen(false);
+      onDrag({ pointerId, clientX, clientY });
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - clientX, ev.clientY - clientY) >= DRAG_THRESHOLD) begin();
+    };
+    const timer = window.setTimeout(begin, HOLD_MS);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+
   return (
     <>
       <button
@@ -64,7 +96,13 @@ export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = ""
         aria-expanded={open}
         aria-label={label}
         title={label}
+        onPointerDown={press}
         onClick={() => {
+          // Letting go after a drag also counts as a click.
+          if (draggedRef.current) {
+            draggedRef.current = false;
+            return;
+          }
           if (!open) onOpen?.();
           setOpen(!open);
         }}

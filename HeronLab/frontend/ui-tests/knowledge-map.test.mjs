@@ -209,6 +209,98 @@ test("the table finds, renames and merges cards", async () => {
   await node("卤素").waitFor();
 });
 
+test("a card is dragged by its menu button and stays there", async () => {
+  await openAt("氮族");
+  await name("元素").click();
+  await page.getByRole("button", { name: "看全图" }).click();
+  await settle();
+  const handle = (title) => page.getByRole("button", { name: `管理「${title}」`, exact: true });
+  const grab = async (title) => {
+    const at = await handle(title).boundingBox();
+    const x = at.x + at.width / 2;
+    const y = at.y + at.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    return { x, y };
+  };
+  const near = (a, b) => Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2;
+
+  const [before, sibling] = [await box("磷"), await box("氮")];
+  let at = await grab("磷");
+  // Held still, it becomes a drag and no menu.
+  await page.locator(".kg-trash").waitFor();
+  await page.mouse.move(at.x + 60, at.y + 210, { steps: 6 });
+  await shot("15-drag");
+  await page.mouse.up();
+  await page.locator(".kg-trash").waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("menu").count(), 0);
+  const target = { x: before.x + 60, y: before.y + 210 };
+  assert.ok(near(await box("磷"), target), "the card is where it was dropped");
+  assert.ok(near(await box("氮"), sibling), "its siblings did not move");
+
+  // A branch takes its cards along, and on the other side they grow the other way.
+  at = await grab("元素");
+  const center = await box("氮族");
+  await page.mouse.move(center.x + center.width + 330, center.y - 160, { steps: 6 });
+  await page.mouse.up();
+  await settle();
+  assert.ok((await box("砷")).x > (await box("元素")).x);
+  const offset = async () => {
+    const [a, b] = [await box("元素"), await box("氮族")];
+    return { x: (a.x - b.x) / b.width, y: (a.y - b.y) / b.height };
+  };
+  const placed = await offset();
+  await page.reload();
+  await page.locator('[data-rail-tab-id="knowledge"]').click();
+  await node("元素").waitFor();
+  await settle();
+  const again = await offset();
+  assert.ok(Math.abs(placed.x - again.x) < 0.02 && Math.abs(placed.y - again.y) < 0.05);
+
+  await page.getByRole("button", { name: "恢复自动排布" }).click();
+  await settle();
+  assert.ok((await box("元素")).x < (await box("氮族")).x);
+  assert.equal(await page.getByRole("button", { name: "恢复自动排布" }).count(), 0);
+  // A short press still opens the menu.
+  await handle("元素").click();
+  await page.getByRole("menu").waitFor();
+});
+
+test("the bin asks before it removes a shared card", async () => {
+  await openAt("氯");
+  await name("经典化合物").click();
+  await settle();
+  const drop = async (title) => {
+    const at = await page.getByRole("button", { name: `管理「${title}」`, exact: true }).boundingBox();
+    await page.mouse.move(at.x + 5, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.locator(".kg-trash").waitFor();
+    const bin = await page.locator(".kg-trash").boundingBox();
+    await page.mouse.move(bin.x + 40, bin.y + 40, { steps: 6 });
+    await shot("16-trash");
+    await page.mouse.up();
+  };
+  const dialog = page.getByRole("dialog");
+  const before = await box("PCl₅");
+  await drop("PCl₅");
+  await dialog.getByText("它现在还出现在").waitFor();
+  await shot("17-trash-dialog");
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await settle();
+  assert.ok(Math.abs((await box("PCl₅")).x - before.x) < 2, "cancelling puts it back");
+
+  await drop("PCl₅");
+  await dialog.getByRole("button", { name: "只从这里移出" }).click();
+  await node("PCl₅").waitFor({ state: "detached" });
+  const { cards } = await app.get("/api/knowledge/graph");
+  const id = cards.find((c) => c.title === "PCl₅").id;
+  assert.ok(cards.find((c) => c.title === "磷").branches.some((b) => b.card_ids.includes(id)));
+
+  await drop("经典化合物");
+  await dialog.getByText("删除分支「经典化合物」").waitFor();
+  await page.keyboard.press("Escape");
+});
+
 test("with auto zoom off nothing changes the zoom, also after a restart", async () => {
   await openAt("氮族");
   const toggle = page.getByRole("switch", { name: /自动缩放/ });
