@@ -3,6 +3,7 @@ import type {
   ActiveWorkspaceRef,
   DirectorySidebarRegistration,
 } from "./components/framework/types";
+import type { ModelsSubTab } from "./components/SettingsModal";
 import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
 import { KnowledgePage } from "./modules/knowledge/KnowledgePage";
@@ -41,6 +42,8 @@ export interface HeronModuleProps {
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onNavigateTab?: (tabId: string, workspaceId?: string) => void;
+  /** Opens the global settings at one of the model pages. */
+  onOpenModelSettings?: (page: ModelsSubTab) => void;
   registerDirectory?: (reg: DirectorySidebarRegistration | null) => void;
   onActiveWorkspaceChange?: (ref: ActiveWorkspaceRef | null) => void;
   reloadToken?: number;
@@ -51,6 +54,8 @@ export interface HeronModuleProps {
 export interface HeronModuleSettingsProps {
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onOpenModelSettings?: (page: ModelsSubTab) => void;
+  reloadToken?: number;
 }
 
 export interface HeronTabModule {

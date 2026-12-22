@@ -1,4 +1,4 @@
-"""Module settings: runtime folder, default models and the editable template instructions."""
+"""Module settings: default models and the editable template instructions."""
 from __future__ import annotations
 
 import ipaddress
@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from backend.core.db import HeronDB
+from backend.core.speech import get_speech_settings, speech_status
 
 from .notes import TEMPLATES, NotesError, Template
 from .transcribe import Toolchain
@@ -14,7 +15,6 @@ from .transcribe import Toolchain
 MODULE_ID = "video_notes"
 
 DEFAULTS: dict[str, Any] = {
-    "toolchain_dir": "",  # empty = VIDEO_TEXT_HOME or the default folder
     "online_profile_id": "",
     "local_profile_id": "",
     "instructions": {},  # template id -> text that replaces the built-in instructions
@@ -27,7 +27,7 @@ def get_settings(db: HeronDB) -> dict[str, Any]:
 
 def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, Any]:
     current = get_settings(db)
-    for key in ("toolchain_dir", "online_profile_id", "local_profile_id"):
+    for key in ("online_profile_id", "local_profile_id"):
         if isinstance(patch.get(key), str):
             current[key] = patch[key].strip()
     if isinstance(patch.get("instructions"), dict):
@@ -42,7 +42,7 @@ def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, Any]:
 
 
 def get_toolchain(db: HeronDB) -> Toolchain:
-    return Toolchain.locate(get_settings(db)["toolchain_dir"])
+    return Toolchain.from_settings(get_speech_settings(db))
 
 
 def get_template(db: HeronDB, template_id: str) -> Template:
@@ -86,7 +86,8 @@ def public_settings(db: HeronDB) -> dict[str, Any]:
             }
             for t in TEMPLATES.values()
         ],
-        "toolchain": get_toolchain(db).status(),
+        "speech": speech_status(db),
+        "tools": get_toolchain(db).parts(),
         "default_profiles": {p: default_profile_id(db, p) for p in ("online", "local")},
         # For a warning before the transcript of a local video leaves the computer.
         "local_profile_ids": [p["id"] for p in db.list_llm_profiles() if is_local_model(p["base_url"])],

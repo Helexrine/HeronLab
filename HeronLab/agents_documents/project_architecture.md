@@ -21,6 +21,7 @@
 | `mapping_store.py` | 跨模块共享映射仓储（`ADR-007`）：统一收口 `knowledge_mappings` 的 `upsert_mappings`、`get_mapping`、`list_by_target`、`list_by_source`、`update_status`、`mark_chapter_mappings_stale`、`delete_by_target`、`delete_by_source`、`migrate_target` 与 `summarize_source_references`。 |
 | `knowledge_store.py` | 知识图谱仓储（`ADR-011`）：卡片、分支、名称查重与短文读写；`knowledge_sample.py` 提供可移除的示例卡片。 |
 | `module_registry.py` | 模块契约 `ModuleManifest` 与注册表。各模块在 `backend/modules/<id>/manifest.py` 自我声明（`role`、`api_prefix`、能力标志、工作区列表、目录解析器、归档/恢复处理器、存储路径改写），内置清单只列在 `backend/modules/builtin.py`；`agent`（`ModuleAgentCapability`：工作区摘要、预设目标、工具定义与执行）和 `get_attention`（`ModuleAttention`：待办数量与是否提醒）同样由模块声明，框架代码不得出现业务模块名（详见 `decisions/ADR-005`、`ADR-008`）。 |
+| `speech.py` | 各模块共用的本机语音识别（外部 Whisper）：定位运行环境、列出模型、检测显卡；设置存于 `global_settings.speech`，优先于运行环境自带的 `config.json`，且不改写该文件。 |
 | `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加所属模块声明的摘要、预设目标与工具（工作区级优先），含通用工具审批 Future 机制（`request_tool_approval`，覆盖 `run_command` 与 Quiz 写工具）、`workspace_mutated` 实时刷新透传与出站历史剥离 CoT；每步 usage 经 SSE `usage` 事件推送并持久化。 |
 | `chat_engines/` | 对话引擎（`ChatEngine`：`probe` / `run_turn`）：`api` 为上述自有执行循环，`claude_code` 以只读方式运行用户本机的 Claude Code。会话的 `engine_id` 决定由谁回复，首条消息后不可更改（`ADR-010`）。 |
 | `process_tree.py` | 启动外部程序并能结束整个进程树（取消、应用退出时），Windows 下不弹窗口。 |
@@ -36,7 +37,7 @@
 
 ### 全局路由（`backend/routers/`）
 - `/api/health`（`backend/main.py`）：健康检查与 `REGISTERED_MODULES` 列表。
-- `/api/global/*`（`global_settings.py`）：存储路径与迁移、原生选文件夹、LLM Profile CRUD/测试、OCR Profile CRUD/测试与本地服务启停。
+- `/api/global/*`（`global_settings.py`）：存储路径与迁移、原生选文件夹、LLM Profile CRUD/测试、OCR Profile CRUD/测试与本地服务启停、语音识别设置与检测（`/speech`、`/speech/check`）。
 - `/api/jobs/*`（`jobs.py`）：后台任务查询与 Reasoning Trace 列表/清空。
 - `/api/folders/*`（`folders.py`）：各模块左侧目录文件夹 CRUD 与拖拽重排（`/reorder`）。
 - `/api/agent/*`（`agent_chat.py`）：跨工作区树 `/tree`（经 `module_registry` 只读解析目录与 `has_agents_md`）、会话 CRUD、引擎状态 `/engines`、消息查询、流式 `/sessions/{id}/stream`、命令审批 `/approve-command`、预设目标 `/presets`、工作区与文件夹 `Agents.md` 读写（`/agents-md`、`/folder-agents-md`）。
@@ -58,7 +59,7 @@
 - **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。
 
 ### 共享通用组件（`frontend/src/components/`）
-`SettingsModal.tsx`（通用/主题字体/存储/LLM/Claude Code/OCR 分页设置）、`ClaudeCodePanel.tsx`、`OcrProfilesPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`（桌面端调用 `pick_file` 并回填本地路径，浏览器开发态回退 HTML 文件框）、`FontPicker.tsx`、`CustomSelect.tsx`、`ModalDialog.tsx`（弹窗外壳：标题、页签、底栏、Esc/点击空白关闭；`ConfirmModal.tsx` 与 `RenameModal.tsx` 基于它）、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条，目录级固定为黄色 `#fbbf24`）。
+`SettingsModal.tsx`（通用/主题字体/存储/LLM/Claude Code/OCR/语音识别分页设置；模块可用 `onOpenModelSettings(page)` 直接打开某一页）、`ClaudeCodePanel.tsx`、`OcrProfilesPanel.tsx`、`SpeechPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`（桌面端调用 `pick_file` 并回填本地路径，浏览器开发态回退 HTML 文件框）、`FontPicker.tsx`、`CustomSelect.tsx`、`ModalDialog.tsx`（弹窗外壳：标题、页签、底栏、Esc/点击空白关闭；`ConfirmModal.tsx` 与 `RenameModal.tsx` 基于它）、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条，目录级固定为黄色 `#fbbf24`）。
 
 ## 4. 可插拔模块注册契约
 

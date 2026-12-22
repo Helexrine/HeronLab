@@ -13,7 +13,7 @@ import type {
   ActiveWorkspaceRef,
   DirectorySidebarRegistration,
 } from "./components/framework/types";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type ModelsSubTab } from "./components/SettingsModal";
 import { TopbarTaskPill } from "./components/TaskProgressCenter";
 import { I18nProvider, useI18n } from "./i18n";
 import { getVisibleTabs, HERON_TABS, HeronTabIcon } from "./moduleRegistry";
@@ -190,6 +190,11 @@ const AppContent: React.FC<{
     });
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [modelsPage, setModelsPage] = useState<ModelsSubTab | null>(null);
+  const openModelSettings = useCallback((page: ModelsSubTab) => {
+    setModelsPage(page);
+    setSettingsOpen(true);
+  }, []);
   const [reasoningTraces, setReasoningTraces] = useState<ReasoningTrace[]>([]);
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
   const [directoryReg, setDirectoryReg] = useState<DirectorySidebarRegistration | null>(null);
@@ -422,6 +427,7 @@ const AppContent: React.FC<{
             settings={settings}
             onUpdateSettings={onUpdateSettings}
             onNavigateTab={handleNavigateTab}
+            onOpenModelSettings={openModelSettings}
             registerDirectory={setDirectoryReg}
             onActiveWorkspaceChange={setActiveWorkspace}
             reloadToken={reloadToken}
@@ -474,6 +480,7 @@ const AppContent: React.FC<{
 
       <SettingsModal
         open={settingsOpen}
+        modelsPage={modelsPage}
         settings={settings}
         resolvedTheme={resolvedTheme}
         onUpdateSettings={onUpdateSettings}
@@ -483,6 +490,11 @@ const AppContent: React.FC<{
         }}
         onClose={() => {
           setSettingsOpen(false);
+          if (modelsPage) {
+            // The module that asked for this page shows the new choices.
+            setModelsPage(null);
+            setReloadToken((n) => n + 1);
+          }
           void refreshLlmProfiles();
         }}
       />

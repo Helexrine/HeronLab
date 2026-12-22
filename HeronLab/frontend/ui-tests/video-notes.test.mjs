@@ -190,3 +190,60 @@ test("bad links are explained and the settings keep edited instructions", async 
   await page.getByText("找不到文件：").waitFor();
   await shot("add");
 });
+
+test("speech recognition can be set up from the video notes page", async () => {
+  const windows = process.platform === "win32";
+  const root = path.join(app.dataRoot, "speech");
+  const models = path.join(root, "models");
+  for (const file of [
+    windows ? "venv/Scripts/python.exe" : "venv/bin/python",
+    windows ? "bin/ffmpeg.exe" : "bin/ffmpeg",
+    "models/large-v3.pt",
+    "models/small.pt",
+  ]) {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), "x");
+  }
+  await app.put("/api/global/speech", { root: path.join(root, "none"), model_dir: path.join(root, "none") });
+
+  page = await app.openTab("video_notes");
+  await page.getByText("呃弦理论里说到").or(page.locator(".vn-article")).first().waitFor();
+  await page.locator('[data-directory-create], button[title="添加视频"]').first().click();
+  await page.getByText("语音识别还不能用").waitFor();
+  await shot("speech-run");
+  await button("语音识别设置").click();
+
+  const settings = page.getByRole("dialog", { name: "设置" });
+  await settings.getByText("模型文件 large-v3.pt").waitFor();
+  await shot("speech-missing");
+  await page.getByLabel("运行环境文件夹").fill(root);
+  await page.getByLabel("运行环境文件夹").press("Enter");
+  await settings.getByText("Whisper 运行环境，应在").waitFor({ state: "detached" });
+  await page.getByLabel("模型文件夹").fill(models);
+  await page.getByLabel("模型文件夹").press("Enter");
+  await settings.getByText("需要的文件都找到了").waitFor();
+
+  await button("Whisper 模型", settings).click();
+  await page.getByRole("option", { name: "small" }).click();
+  await button("运行设备", settings).click();
+  await page.getByRole("option", { name: "处理器" }).click();
+  await button("默认语言", settings).click();
+  await page.getByRole("option", { name: "英语" }).click();
+  await page.route("**/api/global/speech/check", (route) =>
+    route.fulfill({ json: { ok: true, gpu: "RTX", error: "" } })
+  );
+  await button("检测运行环境", settings).click();
+  await settings.getByText("可用显卡：RTX").waitFor();
+  await shot("speech-ready");
+  await button("关闭", settings).click();
+
+  await page.locator('[data-directory-create], button[title="添加视频"]').first().click();
+  await page.getByText("没有字幕时用 small · 处理器 转写。").waitFor();
+  assert.match(await button("视频语言").textContent(), /英语/);
+  await shot("speech-run-ready");
+  await button("取消").click();
+  await button("更多操作").click();
+  await page.getByRole("menuitem", { name: "视频笔记设置" }).click();
+  await page.getByText("small · 处理器").waitFor();
+  await shot("speech-video-settings");
+});

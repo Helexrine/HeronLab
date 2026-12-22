@@ -223,11 +223,15 @@ button.vn-word:active:not(:disabled) {
   margin-top: 22px;
 }
 
-.vn-parts {
+.vn-speech-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin-top: 10px;
+}
+
+.vn-speech-row button {
+  margin-left: auto;
 }
 
 .vn-template-row .custom-select {

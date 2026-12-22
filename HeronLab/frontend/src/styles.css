@@ -4429,6 +4429,34 @@ tbody tr:hover {
   padding: 8px 0 0;
 }
 
+.speech-panel ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+
+.speech-panel-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0 16px;
+}
+
+.speech-panel .field > .muted {
+  font-weight: 400;
+}
+
+.speech-panel .form-row-aligned input {
+  flex: 1;
+  min-width: 0;
+}
+
+.speech-panel-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
 .claude-panel-model {
   margin-top: 14px;
   max-width: 360px;

@@ -36,6 +36,7 @@ const STATUS_LABELS: Record<VideoWorkspace["status"], TranslationKey> = {
 export const VideoNotesPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
+  onOpenModelSettings,
   registerDirectory,
   onActiveWorkspaceChange,
   reloadToken,
@@ -112,6 +113,16 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
     void loadList();
     void loadConfig();
   }, [loadList, loadConfig, reloadToken]);
+
+  // The models may have been changed in the global settings since the last time.
+  useEffect(() => {
+    if (dialog === "add" || dialog === "run") void loadConfig();
+  }, [dialog, loadConfig]);
+
+  const openSpeechSettings = () => {
+    setDialog(null);
+    onOpenModelSettings?.("speech");
+  };
 
   useEffect(() => {
     setDetail(null);
@@ -454,6 +465,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
         config={config}
         profiles={profiles}
         onClose={() => setDialog(null)}
+        onOpenSpeech={openSpeechSettings}
         onStarted={(workspace) => {
           setDialog(null);
           void loadList().then(() => {
@@ -465,6 +477,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
       <VideoNotesSettingsModal
         open={dialog === "settings"}
         onClose={() => setDialog(null)}
+        onOpenSpeech={openSpeechSettings}
         onSaved={() => void loadConfig()}
       />
       {active && (

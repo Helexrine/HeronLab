@@ -10,11 +10,11 @@ import { hostBridge } from "../../api/hostBridge";
 import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
 import { ModalDialog } from "../../components/ModalDialog";
+import { speechLanguageOptions, speechSummary } from "../../components/SpeechPanel";
 import { useI18n } from "../../i18n";
 import { errorText } from "./messages";
 
 const TRANSCRIPT_ONLY = "";
-const LANGUAGES = ["", "zh", "en", "ja", "ko", "fr", "de", "es", "ru"];
 const MEDIA = ".mp4,.mkv,.mov,.webm,.flv,.avi,.mp3,.m4a,.wav,.flac,.aac,.ogg";
 
 export interface RunDialogProps {
@@ -24,6 +24,7 @@ export interface RunDialogProps {
   config: VideoNotesSettings | null;
   profiles: LLMProfile[];
   onClose: () => void;
+  onOpenSpeech: () => void;
   onStarted: (workspace: VideoWorkspace) => void;
 }
 
@@ -34,13 +35,14 @@ export const RunDialog: React.FC<RunDialogProps> = ({
   config,
   profiles,
   onClose,
+  onOpenSpeech,
   onStarted,
 }) => {
   const { t } = useI18n();
   const [source, setSource] = useState("");
   const [template, setTemplate] = useState("lecture");
   const [pickedProfile, setPickedProfile] = useState<string | null>(null);
-  const [language, setLanguage] = useState("");
+  const [pickedLanguage, setPickedLanguage] = useState<string | null>(null);
   const [useSubtitles, setUseSubtitles] = useState(true);
   const [again, setAgain] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -51,7 +53,7 @@ export const RunDialog: React.FC<RunDialogProps> = ({
     if (!open) return;
     setSource("");
     setPickedProfile(null);
-    setLanguage("");
+    setPickedLanguage(null);
     setUseSubtitles(true);
     setAgain(false);
     setFeedback("");
@@ -63,6 +65,7 @@ export const RunDialog: React.FC<RunDialogProps> = ({
     : source.trim() !== "" && !/^[a-z][a-z0-9+.-]*:\/\//i.test(source.trim());
   const profileId =
     pickedProfile ?? config?.default_profiles[isLocal ? "local" : "online"] ?? "";
+  const language = pickedLanguage ?? config?.speech.settings.language ?? "";
   const writesNotes = template !== TRANSCRIPT_ONLY;
   const leavesComputer =
     writesNotes && isLocal && profileId !== "" && !config?.local_profile_ids.includes(profileId);
@@ -211,11 +214,8 @@ export const RunDialog: React.FC<RunDialogProps> = ({
             <CustomSelect
               ariaLabel={t("video.run.language")}
               value={language}
-              options={LANGUAGES.map((code) => ({
-                value: code,
-                label: t(`video.language.${code || "auto"}` as "video.language.auto"),
-              }))}
-              onChange={setLanguage}
+              options={speechLanguageOptions(t)}
+              onChange={setPickedLanguage}
             />
           </div>
           {!isLocal && (
@@ -228,6 +228,18 @@ export const RunDialog: React.FC<RunDialogProps> = ({
               {t("video.run.subtitles")}
             </label>
           )}
+        </div>
+      )}
+      {(willTranscribe || !writesNotes) && config && (
+        <div className={config.speech.ready ? "vn-speech-row vn-hint" : "vn-speech-row status-inline"}>
+          <span>
+            {config.speech.ready
+              ? t("video.run.speech", { name: speechSummary(config.speech, t) })
+              : t("video.run.speechMissing")}
+          </span>
+          <button type="button" className="vn-small-btn" disabled={busy} onClick={onOpenSpeech}>
+            {t("video.settings.openSpeech")}
+          </button>
         </div>
       )}
       {error && <div className="status-inline status-inline--error">{error}</div>}

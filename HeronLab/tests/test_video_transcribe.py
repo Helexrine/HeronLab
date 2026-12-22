@@ -278,7 +278,7 @@ def test_whisper_runs_one_at_a_time(fake: FakeTools, tools: Toolchain, tmp_path:
 
 def test_missing_runtime_is_explained(tmp_path: Path) -> None:
     tools = Toolchain(tmp_path / "nothing")
-    assert tools.status()["ready"] is False
+    assert not any(tools.parts().values())
     with pytest.raises(TranscribeError, match="yt-dlp"):
         asyncio.run(resolve_video(parse_source("https://youtu.be/jNQXAC9IVRw"), tools))
 
@@ -291,7 +291,7 @@ def test_probe_retries_with_cookies_and_gives_hint(fake: FakeTools, tools: Toolc
         asyncio.run(resolve_video(parse_source("https://b23.tv/abc"), tools))
     assert ["--cookies" in c for c in fake.calls] == [False, True]
     assert "cookies.txt" in err.value.hint
-    assert "secret-value" not in str(err.value) + json.dumps(tools.status())
+    assert "secret-value" not in str(err.value) + repr(tools.parts())
 
 
 # ---- process handling ----
@@ -371,13 +371,15 @@ def test_worker_falls_back_to_cpu_and_filters_noise(
                 {"start": 2, "end": 4, "text": " 真正的内容 "},
             ]}
 
-    def load_model(_name, device, download_root):
+    def load_model(name, device, download_root):
+        assert Path(name) == Path("d/m.pt")  # not one of Whisper's own models
         devices.append(device)
         return Model(device)
 
     cuda = types.SimpleNamespace(is_available=lambda: True, empty_cache=lambda: None)
     monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
-    monkeypatch.setitem(sys.modules, "whisper", types.SimpleNamespace(load_model=load_model))
+    monkeypatch.setitem(sys.modules, "whisper", types.SimpleNamespace(
+        load_model=load_model, available_models=lambda: ["large-v3"]))
     out = tmp_path / "o.json"
     monkeypatch.setattr(sys, "argv", ["w", "a.wav", str(out), "--model", "m", "--model-dir", "d"])
     assert asr_worker.main() == 0

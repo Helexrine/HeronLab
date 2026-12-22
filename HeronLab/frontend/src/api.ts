@@ -122,20 +122,44 @@ export interface VideoNotes {
   markdown_path: string;
 }
 
+/** An empty value follows the config file of the speech runtime, or else the default. */
+export interface SpeechSettings {
+  root: string;
+  model_dir: string;
+  model: string;
+  device: string;
+  language: string;
+}
+
+/** The saved choices, and what is really used on this computer. */
+export interface SpeechStatus {
+  settings: SpeechSettings;
+  root: string;
+  model_dir: string;
+  model: string;
+  device: string;
+  models: string[];
+  parts: Record<string, boolean>;
+  ready: boolean;
+}
+
+export interface SpeechCheck {
+  ok: boolean;
+  /** Empty when there is no usable GPU. */
+  gpu: string;
+  error: string;
+}
+
 export interface VideoNotesSettings {
   settings: {
-    toolchain_dir: string;
     online_profile_id: string;
     local_profile_id: string;
     instructions: Record<string, string>;
   };
   templates: { id: string; name: string; instructions: string; builtin_instructions: string }[];
-  toolchain: {
-    root: string;
-    ready: boolean;
-    parts: Record<string, boolean>;
-    cookies_configured: Record<string, boolean>;
-  };
+  speech: SpeechStatus;
+  /** Which of the external programs were found. */
+  tools: Record<string, boolean>;
   default_profiles: { online: string; local: string };
   local_profile_ids: string[];
 }
@@ -1275,6 +1299,10 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
+  getSpeech: () => req<SpeechStatus>("/api/global/speech"),
+  updateSpeech: (body: Partial<SpeechSettings>) =>
+    req<SpeechStatus>("/api/global/speech", jsonBody("PUT", body)),
+  checkSpeech: () => req<SpeechCheck>("/api/global/speech/check", { method: "POST" }),
   updateStorage: (body: { data_root: string; obsidian_vault_path: string }) =>
     req<StorageSettings>("/api/global/storage", {
       method: "PUT",

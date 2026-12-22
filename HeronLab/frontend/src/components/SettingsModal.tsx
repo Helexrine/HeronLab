@@ -18,13 +18,16 @@ import { ConfirmModal } from "./ConfirmModal";
 import { FontPicker } from "./FontPicker";
 import { API_ENGINE_ID, CLAUDE_CODE_ENGINE_ID } from "./framework/EngineOptions";
 import { OcrProfilesPanel } from "./OcrProfilesPanel";
+import { SpeechPanel } from "./SpeechPanel";
 
 type SettingsTab = "general" | "theme" | "models";
-type ModelsSubTab = "llm" | "claude_code" | "ocr";
+export type ModelsSubTab = "llm" | "claude_code" | "ocr" | "speech";
 type StorageTarget = "data_root" | "obsidian_vault";
 
 interface SettingsModalProps {
   open: boolean;
+  /** Opens at this model page instead of the last one shown. */
+  modelsPage?: ModelsSubTab | null;
   settings: AppSettings;
   resolvedTheme: ResolvedTheme;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
@@ -45,6 +48,7 @@ function isDiskRootPath(p: string): boolean {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  modelsPage,
   settings,
   resolvedTheme,
   onUpdateSettings,
@@ -54,6 +58,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const [modelsSubTab, setModelsSubTab] = useState<ModelsSubTab>("llm");
+
+  useEffect(() => {
+    if (!open || !modelsPage) return;
+    setActiveTab("models");
+    setModelsSubTab(modelsPage);
+  }, [open, modelsPage]);
 
   // Storage & LLM state
   const [storage, setStorage] = useState<StorageSettings>({
@@ -565,7 +575,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {activeTab === "models" && (
             <div>
               <div className="theme-switcher" role="tablist" style={{ marginBottom: 14 }}>
-                {(["llm", "claude_code", "ocr"] as ModelsSubTab[]).map((sub) => (
+                {(["llm", "claude_code", "ocr", "speech"] as ModelsSubTab[]).map((sub) => (
                   <button
                     key={sub}
                     type="button"
@@ -847,6 +857,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
 
               {modelsSubTab === "ocr" && <OcrProfilesPanel onStatus={setStatusMsg} />}
+              {modelsSubTab === "speech" && <SpeechPanel />}
             </div>
           )}
         </div>

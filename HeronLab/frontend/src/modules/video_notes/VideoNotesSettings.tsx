@@ -1,14 +1,22 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, type LLMProfile, type VideoNotesSettings } from "../../api";
-import { hostBridge } from "../../api/hostBridge";
 import { CustomSelect } from "../../components/CustomSelect";
 import { ModalDialog } from "../../components/ModalDialog";
+import { speechSummary } from "../../components/SpeechPanel";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
 import { errorText } from "./messages";
 import "./videoNotes.css";
 
-const VideoNotesSettingsForm: React.FC<{ onSaved?: () => void }> = ({ onSaved }) => {
+const VideoNotesSettingsForm: React.FC<{
+  onOpenSpeech: () => void;
+  onSaved?: () => void;
+  reloadToken?: number;
+}> = ({
+  onOpenSpeech,
+  reloadToken,
+  onSaved,
+}) => {
   const { t } = useI18n();
   const [config, setConfig] = useState<VideoNotesSettings | null>(null);
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
@@ -26,10 +34,18 @@ const VideoNotesSettingsForm: React.FC<{ onSaved?: () => void }> = ({ onSaved })
     }
   }, [t]);
   useEffect(() => void load(), [load]);
+  useEffect(() => {
+    if (!reloadToken) return;
+    // Unsaved edits stay.
+    api
+      .getVideoNotesSettings()
+      .then(({ speech, tools }) => setConfig((prev) => prev && { ...prev, speech, tools }))
+      .catch((err) => setError(errorText(err, t)));
+  }, [reloadToken, t]);
 
   if (!config) return <div className="muted">{error || t("common.loading")}</div>;
 
-  const { settings, toolchain } = config;
+  const { settings } = config;
   const change = (patch: Partial<VideoNotesSettings["settings"]>) =>
     setConfig({ ...config, settings: { ...settings, ...patch } });
   const template = config.templates.find((item) => item.id === templateId) ?? config.templates[0];
@@ -84,37 +100,19 @@ const VideoNotesSettingsForm: React.FC<{ onSaved?: () => void }> = ({ onSaved })
       </div>
       <p className="vn-hint">{t("video.settings.modelsHint")}</p>
 
-      <h3>{t("video.settings.tools")}</h3>
-      <div className="row form-row-aligned">
-        <label className="field" style={{ flex: 1, minWidth: 0 }}>
-          <span className="field-label">{t("video.settings.toolsFolder")}</span>
-          <input
-            type="text"
-            value={settings.toolchain_dir}
-            placeholder={toolchain.root}
-            onChange={(e) => change({ toolchain_dir: e.target.value })}
-          />
-        </label>
-        <button
-          type="button"
-          className="form-row-btn"
-          onClick={() =>
-            void hostBridge.pickFolder(settings.toolchain_dir).then((folder) => {
-              if (folder) change({ toolchain_dir: folder });
-            })
-          }
-        >
-          {t("video.settings.pickFolder")}
-        </button>
-      </div>
-      <div className="vn-parts">
-        {Object.entries(toolchain.parts).map(([name, found]) => (
+      <h3>{t("video.settings.speech")}</h3>
+      <div className="vn-speech-row">
+        <span>{speechSummary(config.speech, t)}</span>
+        {Object.entries(config.tools).map(([name, found]) => (
           <span key={name} className={`badge ${found ? "done" : "failed"}`}>
             {name} {found ? "✓" : "✗"}
           </span>
         ))}
+        <button type="button" className="form-row-btn" onClick={onOpenSpeech}>
+          {t("video.settings.openSpeech")}
+        </button>
       </div>
-      <p className="vn-hint">{t("video.settings.toolsHint", { root: toolchain.root })}</p>
+      <p className="vn-hint">{t("video.settings.toolsHint", { root: config.speech.root })}</p>
 
       <h3>{t("video.settings.instructions")}</h3>
       <div className="row form-row-aligned vn-template-row">
@@ -155,19 +153,26 @@ const VideoNotesSettingsForm: React.FC<{ onSaved?: () => void }> = ({ onSaved })
 };
 
 /** Shown in the module manager. */
-export const VideoNotesSettingsPanel: React.FC<HeronModuleSettingsProps> = () => (
-  <VideoNotesSettingsForm />
+export const VideoNotesSettingsPanel: React.FC<HeronModuleSettingsProps> = ({
+  onOpenModelSettings,
+  reloadToken,
+}) => (
+  <VideoNotesSettingsForm
+    onOpenSpeech={() => onOpenModelSettings?.("speech")}
+    reloadToken={reloadToken}
+  />
 );
 
 export const VideoNotesSettingsModal: React.FC<{
   open: boolean;
   onClose: () => void;
+  onOpenSpeech: () => void;
   onSaved: () => void;
-}> = ({ open, onClose, onSaved }) => {
+}> = ({ open, onClose, onOpenSpeech, onSaved }) => {
   const { t } = useI18n();
   return (
     <ModalDialog open={open} title={t("video.settings.title")} onClose={onClose}>
-      <VideoNotesSettingsForm onSaved={onSaved} />
+      <VideoNotesSettingsForm onOpenSpeech={onOpenSpeech} onSaved={onSaved} />
     </ModalDialog>
   );
 };

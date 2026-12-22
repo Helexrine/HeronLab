@@ -16,6 +16,12 @@ from backend.core.db import get_db
 from backend.core.llm_client import LLMClient
 from backend.core.mineru_manager import mineru_manager
 from backend.core.ocr_providers import test_ocr_profile
+from backend.core.speech import (
+    SpeechRuntime,
+    get_speech_settings,
+    save_speech_settings,
+    speech_status,
+)
 from backend.core.storage_migrator import migrate_data_root, migrate_obsidian_vault
 
 router = APIRouter(prefix="/api/global", tags=["global"])
@@ -44,6 +50,14 @@ class StorageSettingsPayload(BaseModel):
 
 class AgentSettingsPayload(BaseModel):
     agent_max_steps: int = Field(default=12, ge=0, le=1000)
+
+
+class SpeechSettingsUpdate(BaseModel):
+    root: str | None = None
+    model_dir: str | None = None
+    model: str | None = None
+    device: str | None = None
+    language: str | None = None
 
 
 class StorageMigratePayload(BaseModel):
@@ -168,6 +182,26 @@ def _pick_folder_windows(initial_dir: str) -> str | None:
 async def pick_folder_fallback(payload: PickFolderPayload) -> dict[str, str | None]:
     picked = await asyncio.to_thread(_pick_folder_windows, payload.initial_dir.strip())
     return {"path": picked}
+
+
+@router.get("/speech")
+def get_speech() -> dict[str, Any]:
+    return speech_status(get_db())
+
+
+@router.put("/speech")
+def update_speech(payload: SpeechSettingsUpdate) -> dict[str, Any]:
+    db = get_db()
+    try:
+        save_speech_settings(db, payload.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return speech_status(db)
+
+
+@router.post("/speech/check")
+def check_speech() -> dict[str, Any]:
+    return SpeechRuntime.from_settings(get_speech_settings(get_db())).check()
 
 
 @router.get("/llm-profiles")
