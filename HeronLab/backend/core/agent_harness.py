@@ -18,6 +18,7 @@ from .agent_tools import (
 )
 from .db import HeronDB
 from .llm_client import ThinkTagStreamParser
+from .module_registry import get_module, list_modules
 
 MAX_AGENT_STEPS = 12
 MAX_HISTORY_TOOL_CHARS = 4000
@@ -47,55 +48,25 @@ def get_configured_max_steps(
         pass
     return MAX_AGENT_STEPS
 
-PRESET_GOALS: list[dict[str, Any]] = [
-    {
-        "id": "tb-summary-md",
-        "module_type": "textbook",
-        "label_zh": "生成/精炼教材总结文档",
-        "label_en": "Generate/Refine Summary MD",
-        "prompt": "Inspect the textbook workspace files and write or refine `parsed/summary.md` with a clear structured summary of chapters and key concepts.",
-        "target_hint": "parsed/summary.md",
-    },
-    {
-        "id": "tb-coverage-gaps",
-        "module_type": "textbook",
-        "label_zh": "检查考纲覆盖缺口",
-        "label_en": "Check Coverage Gaps MD",
-        "prompt": "Inspect syllabus mapping and chapter files in this workspace, then write `parsed/coverage_gaps.md` listing uncovered or weakly covered syllabus points.",
-        "target_hint": "parsed/coverage_gaps.md",
-    },
-    {
-        "id": "syl-summary-md",
-        "module_type": "syllabus",
-        "label_zh": "生成/精炼考纲总结文档",
-        "label_en": "Generate/Refine Syllabus Summary MD",
-        "prompt": "Inspect the syllabus files in this workspace and write or refine `summary.md` with a concise structured overview of exam sections and key points.",
-        "target_hint": "summary.md",
-    },
-    {
-        "id": "syl-audit-points",
-        "module_type": "syllabus",
-        "label_zh": "核对考纲提取完整性",
-        "label_en": "Audit Extracted Points MD",
-        "prompt": "Compare `raw.md` and extracted syllabus files in this workspace, then write `audit_report.md` noting any missing or ambiguous points.",
-        "target_hint": "audit_report.md",
-    },
-]
 
 # approval_id -> (session_id, asyncio.Future[bool])
 _pending_approvals: dict[str, tuple[str, asyncio.Future[bool]]] = {}
 
 
 def list_preset_goals(module_type: str) -> list[dict[str, Any]]:
-    return [dict(g) for g in PRESET_GOALS if g["module_type"] == module_type]
+    manifest = get_module(module_type)
+    if manifest is None:
+        return []
+    return [{**goal, "module_type": module_type} for goal in manifest.agent.preset_goals]
 
 
 def get_preset_goal(preset_goal_id: str | None) -> dict[str, Any] | None:
     if not preset_goal_id:
         return None
-    for g in PRESET_GOALS:
-        if g["id"] == preset_goal_id:
-            return dict(g)
+    for manifest in list_modules():
+        for goal in list_preset_goals(manifest.id):
+            if goal["id"] == preset_goal_id:
+                return goal
     return None
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .db import HeronDB
-from .module_registry import get_module, resolve_module_workspace_dir
+from .module_registry import AgentToolContext, get_module, resolve_module_workspace_dir
 
 MAX_READ_CHARS = 24_000
 MAX_TOOL_OUTPUT_CHARS = 12_000
@@ -253,46 +253,15 @@ def tool_get_workspace_summary(
     db: HeronDB, module_type: str, workspace_id: str, ws_root: Path
 ) -> str:
     has_agents, _ = read_agents_md(ws_root)
-    if module_type == "syllabus":
-        syl = db.get_syllabus(workspace_id) or {}
-        summary = {
-            "module_type": "syllabus",
-            "id": workspace_id,
-            "title": syl.get("title", ""),
-            "subject": syl.get("subject", ""),
-            "status": syl.get("status", ""),
-            "point_count": syl.get("point_count", 0),
-            "workspace_root": str(ws_root),
-            "has_agents_md": has_agents,
-        }
-    elif module_type == "quiz":
-        from backend.modules.quiz.repository import count_deck_items, get_deck
-
-        deck = get_deck(db, workspace_id) or {}
-        summary = {
-            "module_type": "quiz",
-            "id": workspace_id,
-            "slug": deck.get("slug", ""),
-            "title": deck.get("title", ""),
-            "question_type": deck.get("question_type", ""),
-            "source_type": deck.get("source_type", ""),
-            "version": deck.get("version", 1),
-            "status": deck.get("status", ""),
-            "item_count": count_deck_items(db, workspace_id) if deck else 0,
-            "workspace_root": str(ws_root),
-            "has_agents_md": has_agents,
-        }
-    else:
-        ws = db.get_workspace(workspace_id) or {}
-        summary = {
-            "module_type": module_type,
-            "id": workspace_id,
-            "title": ws.get("title", ""),
-            "subject": ws.get("subject", ""),
-            "status": ws.get("status", ""),
-            "workspace_root": str(ws_root),
-            "has_agents_md": has_agents,
-        }
+    manifest = get_module(module_type)
+    build = manifest.agent.build_summary if manifest is not None else None
+    summary = {
+        "module_type": module_type,
+        "id": workspace_id,
+        **(build(db, workspace_id) if build is not None else {}),
+        "workspace_root": str(ws_root),
+        "has_agents_md": has_agents,
+    }
     return json.dumps(summary, ensure_ascii=False, indent=2)
 
 
@@ -422,14 +391,9 @@ def get_openai_tools(
                 },
             }
         )
-    if module_type == "quiz":
-        from backend.modules.quiz.mcp_service import (
-            get_quiz_agent_dock_tools,
-            get_quiz_openai_tools,
-        )
-
-        tools.extend(get_quiz_openai_tools())
-        tools.extend(get_quiz_agent_dock_tools())
+    manifest = get_module(module_type)
+    if manifest is not None and manifest.agent.list_tools is not None:
+        tools.extend(manifest.agent.list_tools())
     return tools
 
 
@@ -473,34 +437,16 @@ def execute_tool(
         return tool_get_workspace_summary(db, module_type, workspace_id, ws_root)
     if name == "run_command":
         return tool_run_command(ws_root, command=str(args["command"]))
-    if module_type == "quiz":
-        from backend.modules.quiz.mcp_service import (
-            AGENT_DOCK_QUIZ_TOOLS,
-            execute_quiz_agent_dock_tool,
-            execute_quiz_mcp_tool,
+    manifest = get_module(module_type)
+    if manifest is not None and manifest.agent.execute_tool is not None:
+        ctx = AgentToolContext(
+            db=db,
+            workspace_id=workspace_id,
+            ws_root=ws_root,
+            session_id=session_id,
+            truncate=lambda text: _truncate(text, MAX_TOOL_OUTPUT_CHARS),
         )
-        from backend.modules.quiz.schema import MCP_WHITELIST_TOOLS
-
-        if name in MCP_WHITELIST_TOOLS:
-            result = execute_quiz_mcp_tool(
-                db,
-                name,
-                args,
-                channel="agent_dock",
-                workspace_dir=ws_root,
-            )
-            return _truncate(json.dumps(result, ensure_ascii=False, indent=2), MAX_TOOL_OUTPUT_CHARS)
-        if name in AGENT_DOCK_QUIZ_TOOLS:
-            result = execute_quiz_agent_dock_tool(
-                db,
-                name,
-                args,
-                deck_id=workspace_id,
-                session_id=session_id,
-            )
-            encoded = json.dumps(result, ensure_ascii=False, indent=2)
-            # Keep mutation/restore payloads intact so agent_harness can parse workspace_mutated JSON.
-            if name in ("quiz_edit_deck", "quiz_restore_backup"):
-                return encoded
-            return _truncate(encoded, MAX_TOOL_OUTPUT_CHARS)
+        output = manifest.agent.execute_tool(ctx, name, args)
+        if output is not None:
+            return output
     raise ValueError(f"Unknown tool: {name}")

@@ -9,6 +9,7 @@ from typing import Any
 
 from .config import ensure_data_root_layout, is_disk_root, write_pointer_data_root
 from .db import HeronDB, utc_now
+from .module_registry import list_modules
 
 
 _MIGRATED_SUBDIRS = ("workspaces", "syllabi", "presets", "folders", "assets")
@@ -126,31 +127,12 @@ def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
             """,
             (str(target_resolved), now),
         )
-        ws_rows = conn.execute("SELECT id, workspace_path, output_path FROM workspaces").fetchall()
-        for r in ws_rows:
-            new_ws = _rewrite_prefix(r["workspace_path"], old_roots, target_resolved)
-            new_out = _rewrite_prefix(r["output_path"], old_roots, target_resolved)
-            if new_ws != r["workspace_path"] or new_out != r["output_path"]:
-                conn.execute(
-                    "UPDATE workspaces SET workspace_path=?, output_path=?, updated_at=? WHERE id=?",
-                    (new_ws, new_out, now, r["id"]),
-                )
-        deck_rows = conn.execute("SELECT id, workspace_path FROM quiz_decks").fetchall()
-        for r in deck_rows:
-            new_ws = _rewrite_prefix(r["workspace_path"], old_roots, target_resolved)
-            if new_ws != r["workspace_path"]:
-                # Keep updated_at: it drives the visible deck order.
-                conn.execute(
-                    "UPDATE quiz_decks SET workspace_path=? WHERE id=?",
-                    (new_ws, r["id"]),
-                )
-        syl_rows = conn.execute("SELECT id, source_file FROM syllabi").fetchall()
-        for r in syl_rows:
-            new_src = _rewrite_prefix(r["source_file"], old_roots, target_resolved)
-            if new_src != r["source_file"]:
-                conn.execute(
-                    "UPDATE syllabi SET source_file=?, updated_at=? WHERE id=?",
-                    (new_src, now, r["id"]),
+        for manifest in list_modules():
+            if manifest.rewrite_stored_paths is not None:
+                manifest.rewrite_stored_paths(
+                    conn,
+                    lambda value: _rewrite_prefix(value, old_roots, target_resolved),
+                    now,
                 )
         conn.commit()
 
