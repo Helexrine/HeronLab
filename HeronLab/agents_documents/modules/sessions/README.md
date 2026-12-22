@@ -9,7 +9,7 @@
 | 要改什么 | 从这里开始 |
 | --- | --- |
 | 页面（左侧会话列表 + 右侧详情） | `frontend/src/modules/sessions/SessionManagerPage.tsx` |
-| 会话列表：显示、筛选、批量处理 | 同目录 `SessionList.tsx`、`SessionRow.tsx`；筛选与分组的纯逻辑在 `sessionListData.ts`，列表宽度在 `useSidebarWidth.ts` |
+| 会话列表：显示、筛选、批量处理 | 同目录 `SessionList.tsx`、`SessionRow.tsx`；筛选与分组的纯逻辑在 `sessionListData.ts`；侧栏外框与列表行是共用的 `SidebarFrame.tsx`、`SidebarRow.tsx`（知识图谱大纲也在用，改动要验两处） |
 | `Agents.md` 编辑器 | `frontend/src/modules/sessions/AgentsMdEditor.tsx` |
 | 对话视图（与侧边 `AgentDockPanel` 共用） | `frontend/src/components/framework/HarnessChatView.tsx` |
 | 侧边对话的会话卡片条（只用于侧边） | `frontend/src/components/framework/SessionCardStrip.tsx` |
