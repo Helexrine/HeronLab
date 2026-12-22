@@ -272,6 +272,18 @@ def slug_find_overwrite_conflicts(
 
 _FRAMEWORK_PAGES = [
     ModuleManifest(
+        id="knowledge",
+        name="Knowledge Graph",
+        description="Shared knowledge cards browsed as a zoomable map.",
+        role="framework",
+        api_prefix="/api/knowledge",
+        supports_workspaces=False,
+        supports_agent_dock=False,
+        supports_directory_sidebar=False,
+        has_module_settings=False,
+        togglable=False,
+    ),
+    ModuleManifest(
         id="sessions",
         name="Session Manager",
         description="Cross-workspace chat sessions and folder/workspace Agents.md editor.",

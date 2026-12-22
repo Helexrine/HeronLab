@@ -14,6 +14,7 @@
 | [ADR-006](ADR-006-syllabus-three-layer-model-and-partwise-parsing.md) | 考纲三层数据模型、选修路线与两段式逐 Part 解析 | Accepted | `backend/core/db.py`, `backend/modules/syllabus/*`, `frontend/src/modules/syllabus/*` |
 | [ADR-007](ADR-007-knowledge-mappings-and-material-decoupling.md) | 独立共享映射层（`knowledge_mappings`）、教材解耦与映射入口反转 | Accepted | `backend/core/{db,mapping_store}.py`, `backend/modules/{textbook,syllabus}/*`, `frontend/src/modules/{textbook,syllabus}/*` |
 | [ADR-008](ADR-008-memory-quiz-decoupled-architecture-and-controlled-mcp.md) | Memory Quiz 生产消费解耦、私有小卡与受控领域 MCP（`ADR-007` 预留给并行 M2 分支） | Accepted | `backend/modules/quiz/*`, `frontend/src/modules/quiz/*`, `backend/routers/module_manager.py`, `scripts/heron_quiz_mcp_stdio.py` |
+| [ADR-011](ADR-011-knowledge-cards.md) | 知识图谱采用独立卡片模型，并归入框架级（`ADR-009` 留给模块分开安装方案） | Accepted | `backend/core/knowledge_store.py`, `backend/routers/knowledge.py`, `frontend/src/modules/knowledge/` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

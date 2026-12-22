@@ -5,6 +5,7 @@ import type {
 } from "./components/framework/types";
 import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
+import { KnowledgePage } from "./modules/knowledge/KnowledgePage";
 import { QuizSettingsPanel } from "./modules/quiz/QuizSettingsPanel";
 import { QuizToolPage } from "./modules/quiz/QuizToolPage";
 import { SessionManagerPage } from "./modules/sessions/SessionManagerPage";
@@ -25,7 +26,13 @@ export type HeronModuleRole = "framework" | "source" | "target" | "tool";
  */
 export type HeronNavigationMode = "directory" | "grid" | "none";
 
-export type HeronTabIcon = "syllabus" | "textbook" | "quiz" | "sessions" | "modules";
+export type HeronTabIcon =
+  | "syllabus"
+  | "textbook"
+  | "quiz"
+  | "knowledge"
+  | "sessions"
+  | "modules";
 
 export interface HeronModuleProps {
   settings: AppSettings;
@@ -100,6 +107,17 @@ export const HERON_TABS: HeronTabModule[] = [
     },
     component: QuizToolPage,
     settingsComponent: QuizSettingsPanel,
+  },
+  {
+    id: "knowledge",
+    labelKey: "tab.knowledge",
+    icon: "knowledge",
+    role: "framework",
+    navigationMode: "none",
+    usesAgentDock: false,
+    togglable: false,
+    workspaceContainerClass: "container--knowledge",
+    component: KnowledgePage,
   },
   {
     id: "sessions",

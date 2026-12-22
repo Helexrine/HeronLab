@@ -17,6 +17,14 @@ export interface LLMProfile {
   api_key_masked?: string;
 }
 
+export interface KnowledgeCard {
+  id: string;
+  title: string;
+  has_body: boolean;
+  is_sample: boolean;
+  branches: { id: string; title: string; card_ids: string[] }[];
+}
+
 export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli";
 
 export interface OCRProfile {
@@ -1982,6 +1990,19 @@ export const api = {
   clearReasoning: () => req<{ cleared: boolean }>("/api/jobs/reasoning", { method: "DELETE" }),
 
   // Virtual Folders (Framework Directory Sidebar)
+  getKnowledgeGraph: () => req<{ cards: KnowledgeCard[] }>("/api/knowledge/graph"),
+  getKnowledgeCardBody: (cardId: string) =>
+    req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`),
+  saveKnowledgeCardBody: (cardId: string, body: string) =>
+    req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ body }),
+    }),
+  addKnowledgeSample: () =>
+    req<{ created: number }>("/api/knowledge/sample", { method: "POST" }),
+  removeKnowledgeSample: () =>
+    req<{ deleted: number }>("/api/knowledge/sample", { method: "DELETE" }),
   listFolders: (moduleType: string) =>
     req<FolderItem[]>(`/api/folders?module_type=${encodeURIComponent(moduleType)}`),
   createFolder: (body: { module_type: string; name: string }) =>
