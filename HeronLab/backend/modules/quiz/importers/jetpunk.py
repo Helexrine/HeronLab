@@ -10,16 +10,19 @@ Strict isolation & safety boundaries:
   unified ingestion gate ``ingestion.py``.
 - Strictly read-only (HTTP GET only); NEVER writes back to JetPunk or any
   third-party website.
+- All network access goes through ``polite_fetch`` (honest identity, robots.txt,
+  rate limit, cache, cooldown after a refusal).
 - Never attempts to solve or bypass anti-bot challenges or CAPTCHAs. When a
-  challenge or block response is detected, immediately raises
+  challenge or block response is detected on the quiz page, immediately raises
   :class:`JetPunkAntiBotError` with bilingual instructions to fall back to
-  local HTML import.
+  local HTML import. Pictures that cannot be fetched only produce warnings.
 """
 from __future__ import annotations
 
 import base64
 import html as html_lib
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -49,12 +52,17 @@ from ..schema import (
     normalize_alias,
 )
 from .base import QuizImporterPlugin
+from .polite_fetch import (
+    FetchNotAllowedError,
+    FetchRefusedError,
+    is_allowed_url,
+    shared_fetcher,
+)
 
 # ---------------------------------------------------------------------------
 # Constants & Exceptions
 # ---------------------------------------------------------------------------
 
-_ANTIBOT_STATUS_CODES: frozenset[int] = frozenset({403, 429, 503})
 _ANTIBOT_MARKERS: tuple[str, ...] = (
     "cf-browser-verification",
     "cf-challenge",
@@ -71,16 +79,6 @@ _ANTIBOT_MARKERS: tuple[str, ...] = (
     "checking your browser",
     "enable javascript and cookies to continue",
 )
-
-_DEFAULT_HEADERS: dict[str, str] = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8,zh;q=0.7",
-}
 
 _FALLBACK_HINT_ZH = (
     "检测到反爬或人机验证拦截，已立即停止抓取（绝不尝试绕过验证码）。"
@@ -382,6 +380,7 @@ class JetPunkAntiBotError(QuizError):
         url: str = "",
         status_code: int | None = None,
         marker: str = "",
+        retry_after: float = 0.0,
     ) -> None:
         details: dict[str, Any] = {
             "fallback_action": "local_html_import",
@@ -394,6 +393,8 @@ class JetPunkAntiBotError(QuizError):
             details["status_code"] = int(status_code)
         if marker:
             details["marker"] = marker
+        if retry_after > 0:
+            details["retry_after_seconds"] = math.ceil(retry_after)
         final_message = message or f"{_FALLBACK_HINT_ZH} / {_FALLBACK_HINT_EN}"
         super().__init__(final_message, code="ANTIBOT_BLOCKED", details=details)
 
@@ -424,6 +425,14 @@ def _detect_antibot_marker(html_text: str) -> str:
         if marker in lowered:
             return marker
     return ""
+
+
+def _detect_page_challenge(_content_type: str, body: str) -> str:
+    """Marker of a challenge page; a page that carries quiz answers is never a challenge."""
+    marker = _detect_antibot_marker(body)
+    if marker and _parse_embedded_json_objects(body)[1]:
+        return ""
+    return marker
 
 
 def _strip_html_text(raw: str) -> str:
@@ -2149,25 +2158,37 @@ class JetPunkImporter(QuizImporterPlugin):
     display_name = "JetPunk Map Importer"
 
     def fetch_url(self, url: str, *, timeout: float = 15.0) -> str:
-        """Fetch a JetPunk page using HTTP GET only.
+        """Fetch one JetPunk page with a single polite, read-only GET.
 
-        Immediately raises :class:`JetPunkAntiBotError` on HTTP 403/429/503 or
-        when Cloudflare / Turnstile / CAPTCHA challenge markers appear.
+        Raises :class:`JetPunkAntiBotError` when the site refuses or challenges the
+        request, or while an earlier refusal is still cooling down.
         """
         clean_url = str(url or "").strip()
-        parsed = urlparse(clean_url)
-        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        if not is_allowed_url(clean_url):
             raise QuizValidationError(
-                f"Invalid URL {clean_url!r}: only http:// and https:// URLs are supported."
+                f"Invalid URL {clean_url!r}: only jetpunk.com quiz pages can be fetched. "
+                "/ 仅支持 jetpunk.com 的测验页面。"
             )
-
         try:
-            response = httpx.get(
+            result = shared_fetcher.get(
                 clean_url,
+                accept="text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
                 timeout=timeout,
-                follow_redirects=True,
-                headers=dict(_DEFAULT_HEADERS),
+                detect_challenge=_detect_page_challenge,
             )
+        except FetchRefusedError as exc:
+            raise JetPunkAntiBotError(
+                url=clean_url,
+                status_code=exc.status_code,
+                marker=exc.marker,
+                retry_after=exc.retry_after,
+            ) from exc
+        except FetchNotAllowedError as exc:
+            raise QuizError(
+                f"{exc}. 请改用「本地 HTML 导入」。 / Please use Local HTML Import instead.",
+                code="FETCH_NOT_ALLOWED",
+                details={"url": clean_url, "fallback_action": "local_html_import"},
+            ) from exc
         except httpx.HTTPError as exc:
             raise QuizError(
                 f"Failed to fetch JetPunk URL {clean_url!r}: {exc}",
@@ -2175,31 +2196,15 @@ class JetPunkImporter(QuizImporterPlugin):
                 details={"url": clean_url},
             ) from exc
 
-        if response.status_code in _ANTIBOT_STATUS_CODES:
-            raise JetPunkAntiBotError(
-                url=clean_url,
-                status_code=response.status_code,
-            )
-
-        html_text = response.text or ""
-        marker = _detect_antibot_marker(html_text)
-        if marker:
-            raise JetPunkAntiBotError(
-                url=clean_url,
-                status_code=response.status_code,
-                marker=marker,
-            )
-
-        if response.status_code >= 400:
+        if result.status_code >= 400:
             raise QuizError(
-                f"JetPunk server returned HTTP {response.status_code} for {clean_url!r}",
+                f"JetPunk server returned HTTP {result.status_code} for {clean_url!r}",
                 code="FETCH_ERROR",
-                details={"url": clean_url, "status_code": response.status_code},
+                details={"url": clean_url, "status_code": result.status_code},
             )
-
-        if not html_text.strip():
+        if not result.text.strip():
             raise QuizValidationError(f"Fetched HTML page is empty: {clean_url!r}")
-        return html_text
+        return result.text
 
     def sanitize_svg(self, svg_text: str) -> str:
         """Strip executable or unsafe SVG constructs while preserving map geometry."""
@@ -2293,43 +2298,29 @@ class JetPunkImporter(QuizImporterPlugin):
     def _fetch_remote_svg(
         self, svg_url: str, warnings: list[str], *, timeout: float = 10.0
     ) -> str:
-        """Tier 3: Single read-only HTTP GET for ``svgUrl``; never bypasses anti-bot."""
+        """Tier 3: Single polite GET for ``svgUrl``; never bypasses anti-bot."""
         if not svg_url:
             return ""
-        parsed = urlparse(svg_url)
-        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-            return ""
-        headers = {
-            **dict(_DEFAULT_HEADERS),
-            "Accept": "image/svg+xml,text/xml,application/xml;q=0.9,*/*;q=0.8",
-        }
         try:
-            response = httpx.get(
+            result = shared_fetcher.get(
                 svg_url,
+                accept="image/svg+xml,text/xml;q=0.9,*/*;q=0.1",
                 timeout=timeout,
-                follow_redirects=True,
-                headers=headers,
+                detect_challenge=_detect_page_challenge,
             )
-        except httpx.HTTPError as exc:
+        except FetchRefusedError as exc:
+            warnings.append(
+                f"Map SVG fetch blocked (HTTP {exc.status_code or 'n/a'}) at '{svg_url}'; skipped without retrying."
+            )
+            return ""
+        except (FetchNotAllowedError, httpx.HTTPError) as exc:
             warnings.append(f"Failed to fetch map SVG from '{svg_url}': {exc}")
             return ""
 
-        if response.status_code in _ANTIBOT_STATUS_CODES:
+        body = result.text
+        if result.status_code >= 400 or not body.strip():
             warnings.append(
-                f"Map SVG fetch blocked (HTTP {response.status_code}) at '{svg_url}'; skipped without retrying."
-            )
-            return ""
-
-        body = response.text or ""
-        if _detect_antibot_marker(body):
-            warnings.append(
-                f"Map SVG fetch encountered anti-bot challenge at '{svg_url}'; skipped without retrying."
-            )
-            return ""
-
-        if response.status_code >= 400 or not body.strip():
-            warnings.append(
-                f"Map SVG fetch returned HTTP {response.status_code} for '{svg_url}'."
+                f"Map SVG fetch returned HTTP {result.status_code} for '{svg_url}'."
             )
             return ""
 
@@ -2519,65 +2510,32 @@ class JetPunkImporter(QuizImporterPlugin):
         *,
         timeout: float = 10.0,
     ) -> tuple[bytes, str] | None:
-        """Read-only HTTP GET for a JetPunk quiz picture; raises JetPunkAntiBotError on block."""
-        parsed = urlparse(img_url)
-        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-            return None
-        headers = {
-            **dict(_DEFAULT_HEADERS),
-            "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-        }
+        """Polite GET for a quiz picture; any failure is a warning, never an exception."""
         try:
-            response = httpx.get(
+            result = shared_fetcher.get(
                 img_url,
+                accept="image/*",
                 timeout=timeout,
-                follow_redirects=True,
-                headers=headers,
+                detect_challenge=_detect_page_challenge,
             )
-        except httpx.HTTPError as exc:
+        except FetchRefusedError:
+            # The fetcher is now cooling down, so later pictures send no further requests.
+            message = (
+                "Picture download was blocked by JetPunk; remaining pictures were skipped without retrying."
+            )
+            if message not in warnings:
+                warnings.append(message)
+            return None
+        except (FetchNotAllowedError, httpx.HTTPError) as exc:
             warnings.append(f"Failed to fetch picture from '{img_url}': {exc}")
             return None
 
-        if response.status_code in _ANTIBOT_STATUS_CODES:
-            raise JetPunkAntiBotError(
-                url=img_url,
-                status_code=response.status_code,
-            )
-
-        content_type = str(response.headers.get("content-type") or "").strip()
-        if content_type.lower().startswith("text/") or "html" in content_type.lower():
-            text_body = response.text or ""
-            marker = _detect_antibot_marker(text_body)
-            if marker:
-                raise JetPunkAntiBotError(
-                    url=img_url,
-                    status_code=response.status_code,
-                    marker=marker,
-                )
-
-        if response.status_code >= 400:
+        if result.status_code >= 400 or not result.content:
             warnings.append(
-                f"Picture fetch returned HTTP {response.status_code} for '{img_url}'."
+                f"Picture fetch returned HTTP {result.status_code} ({len(result.content)} bytes) for '{img_url}'."
             )
             return None
-
-        raw_bytes = bytes(response.content or b"")
-        if not raw_bytes:
-            warnings.append(f"Fetched picture is empty: '{img_url}'.")
-            return None
-
-        # Even if content-type is missing, check small text/html responses for challenge markers.
-        if len(raw_bytes) < 65536 and not content_type.lower().startswith("image/"):
-            maybe_text = raw_bytes.decode("utf-8", errors="ignore")
-            marker = _detect_antibot_marker(maybe_text)
-            if marker:
-                raise JetPunkAntiBotError(
-                    url=img_url,
-                    status_code=response.status_code,
-                    marker=marker,
-                )
-
-        return raw_bytes, content_type
+        return result.content, result.content_type
 
     def _resolve_picture_asset(
         self,
@@ -2630,8 +2588,14 @@ class JetPunkImporter(QuizImporterPlugin):
                     warnings.append(f"Failed to read local picture '{local_file.name}': {exc}")
                     return ""
 
-        # 3. Online read-only GET fallback
-        if raw_bytes is None and allow_network_assets:
+        # 3. Online read-only GET fallback. Relative refs in a saved page point at local
+        #    files, so they are never turned into requests to the website.
+        is_local_ref = (
+            ctx.html_path is not None
+            and not clean_ref.startswith("/")
+            and not urlparse(clean_ref).scheme
+        )
+        if raw_bytes is None and allow_network_assets and not is_local_ref:
             resolved_url = _resolve_svg_url(clean_ref, source_ref=ctx.source_ref)
             if resolved_url:
                 fetched = self._fetch_remote_picture_bytes(resolved_url, warnings)
@@ -2975,6 +2939,7 @@ class JetPunkImporter(QuizImporterPlugin):
         assets_out: list[QuizAssetInput] = []
         used_names: set[str] = set()
         asset_cache: dict[str, str] = {}
+        missing_pictures = 0
 
         for idx, rec in enumerate(records):
             raw_img = str(rec.get("image_ref") or "").strip()
@@ -2990,6 +2955,8 @@ class JetPunkImporter(QuizImporterPlugin):
                     fallback_idx=idx,
                     warnings=warnings,
                 )
+                if not asset_ref:
+                    missing_pictures += 1
 
             item_payload: dict[str, Any] = {}
             hint = str(rec.get("hint") or "").strip()
@@ -3031,6 +2998,7 @@ class JetPunkImporter(QuizImporterPlugin):
             "detected_quiz_kind": "picture",
             "source_ref": clean_source_ref,
             "assets_count": len(assets_out),
+            "missing_pictures": missing_pictures,
             "warnings": list(warnings),
         }
         return QuizImportPayload(
@@ -3257,6 +3225,7 @@ def api_jetpunk_fetch_url(body: JetPunkFetchUrlRequest) -> dict[str, Any]:
         "warnings": _merge_warnings(parser_warnings, res.warnings),
         "source_ref": body.url,
         "detected_quiz_kind": detected_quiz_kind,
+        "missing_pictures": int(payload.source_meta.get("missing_pictures") or 0),
     }
 
 
@@ -3318,4 +3287,5 @@ def api_jetpunk_import_local(body: JetPunkImportLocalRequest) -> dict[str, Any]:
         "warnings": _merge_warnings(parser_warnings, res.warnings),
         "source_ref": source_ref,
         "detected_quiz_kind": detected_quiz_kind,
+        "missing_pictures": int(payload.source_meta.get("missing_pictures") or 0),
     }

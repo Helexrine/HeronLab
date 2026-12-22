@@ -204,6 +204,10 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
   }, [open, initialTab, loadDrafts]);
 
   const activeDraft = drafts.find((d) => d.id === selectedDraftId) || null;
+  const missingPictures = Number(
+    (activeDraft?.payload?.source_meta as { missing_pictures?: unknown } | undefined)
+      ?.missing_pictures ?? 0
+  );
 
   useEffect(() => {
     if (!activeDraft) {
@@ -686,6 +690,12 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
                       {draftRawMode ? t("quiz.draft.tableView") : t("quiz.draft.jsonView")}
                     </button>
                   </div>
+
+                  {missingPictures > 0 && (
+                    <div className="quiz-warning-inline">
+                      {t("quiz.jetpunk.missingPictures").replace("{count}", String(missingPictures))}
+                    </div>
+                  )}
 
                   {activeDraft.warnings.length > 0 && (
                     <div className="quiz-warning-inline">
