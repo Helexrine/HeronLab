@@ -3,31 +3,19 @@ import {
   api,
   type AgentCommandPolicy,
   type AgentRunStatus,
-  type AgentsMdPayload,
   type ChatSession,
-  type FolderAgentsMdPayload,
   type LLMProfile,
   type SessionTreeFolder,
   type SessionTreeModule,
   type SessionTreeWorkspace,
 } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { MarkdownReader } from "../../components/MarkdownReader";
 import { HarnessChatView } from "../../components/framework/HarnessChatView";
 import { SessionCardStrip } from "../../components/framework/SessionCardStrip";
-import { useI18n, type TranslationKey } from "../../i18n";
+import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { clampSidebarWidth } from "../../settings/appSettings";
-
-const AGENTS_MD_TEMPLATE = `# Workspace Agent Instructions
-
-## Context
-- Describe the textbook, syllabus, or study goals in this workspace.
-
-## Rules & Preferences
-- Prefer concise, structured explanations with step-by-step derivations.
-- Cite chapter or syllabus point codes when referencing workspace files.
-`;
+import { AgentsMdEditor } from "./AgentsMdEditor";
 
 const SESSIONS_SIDEBAR_STORAGE_KEY = "heron.sessionsSidebar.v1";
 const SESSIONS_TREE_EXPANDED_STORAGE_KEY = "heron.sessionsTreeExpanded.v1";
@@ -126,8 +114,6 @@ interface SelectedFolderTarget {
 
 type SelectedTarget = SelectedWorkspaceTarget | SelectedFolderTarget;
 
-type AgentsMdState = AgentsMdPayload | FolderAgentsMdPayload;
-
 export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
@@ -152,12 +138,6 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   const [sessionStatusMap, setSessionStatusMap] = useState<Record<string, AgentRunStatus>>({});
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
-
-  const [agentsMd, setAgentsMd] = useState<AgentsMdState | null>(null);
-  const [agentsMdDraft, setAgentsMdDraft] = useState<string>("");
-  const [creatingAgentsMd, setCreatingAgentsMd] = useState<boolean>(false);
-  const [savingAgentsMd, setSavingAgentsMd] = useState<boolean>(false);
-  const [agentsMdSavedNotice, setAgentsMdSavedNotice] = useState<boolean>(false);
 
   const [sidebarPrefs, setSidebarPrefs] = useState<SessionsSidebarPrefs>(
     loadSessionsSidebarPrefs
@@ -256,33 +236,15 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     [showArchived]
   );
 
-  const loadAgentsMd = useCallback(async (target: SelectedTarget) => {
-    setCreatingAgentsMd(false);
-    setAgentsMdSavedNotice(false);
-    try {
-      const payload =
-        target.kind === "workspace"
-          ? await api.getAgentsMd(target.moduleType, target.workspace.id)
-          : await api.getFolderAgentsMd(target.moduleType, target.folder.id);
-      setAgentsMd(payload);
-      setAgentsMdDraft(payload.content || "");
-    } catch {
-      setAgentsMd(null);
-      setAgentsMdDraft("");
-    }
-  }, []);
-
   useEffect(() => {
     if (!selectedTarget) return;
     if (selectedTarget.kind === "folder") {
       setSessions([]);
       setSelectedSessionId("");
-      void loadAgentsMd(selectedTarget);
       return;
     }
     void loadWorkspaceSessions(selectedTarget.moduleType, selectedTarget.workspace.id);
-    void loadAgentsMd(selectedTarget);
-  }, [selectedTarget, loadWorkspaceSessions, loadAgentsMd]);
+  }, [selectedTarget, loadWorkspaceSessions]);
 
   const selectedSession = useMemo(
     () => sessions.find((s) => s.id === selectedSessionId) || null,
@@ -348,32 +310,6 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     void loadTree();
   };
 
-  const handleSaveAgentsMd = async () => {
-    if (!selectedTarget) return;
-    setSavingAgentsMd(true);
-    setAgentsMdSavedNotice(false);
-    try {
-      const saved =
-        selectedTarget.kind === "workspace"
-          ? await api.saveAgentsMd({
-              module_type: selectedTarget.moduleType,
-              workspace_id: selectedTarget.workspace.id,
-              content: agentsMdDraft,
-            })
-          : await api.saveFolderAgentsMd({
-              module_type: selectedTarget.moduleType,
-              folder_id: selectedTarget.folder.id,
-              content: agentsMdDraft,
-            });
-      setAgentsMd(saved);
-      setCreatingAgentsMd(false);
-      setAgentsMdSavedNotice(true);
-      void loadTree();
-    } finally {
-      setSavingAgentsMd(false);
-    }
-  };
-
   const toggleSidebarCollapsed = () => {
     setSidebarPrefs((prev) => ({ ...prev, collapsed: !prev.collapsed }));
   };
@@ -412,65 +348,18 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     sidebarResizeCleanupRef.current = removeListeners;
   };
 
-  const renderAgentsMdEditor = (emptyKey: TranslationKey) => (
-    <div className="sessions-agents-tab">
-      {agentsMd && !agentsMd.exists && !creatingAgentsMd ? (
-        <div className="sessions-agents-empty">
-          <p className="muted">{t(emptyKey)}</p>
-          <button
-            type="button"
-            className="primary"
-            onClick={() => {
-              setCreatingAgentsMd(true);
-              if (!agentsMdDraft.trim()) {
-                setAgentsMdDraft(AGENTS_MD_TEMPLATE);
-              }
-            }}
-          >
-            {t("sessions.agentsMd.create")}
-          </button>
-        </div>
-      ) : (
-        <>
-          <div className="sessions-agents-toolbar">
-            <span className="path-ellipsis muted" title={agentsMd?.path || "Agents.md"}>
-              {agentsMd?.path || "Agents.md"}
-            </span>
-            <div className="sessions-agents-toolbar-actions">
-              {agentsMdSavedNotice && (
-                <span className="sessions-agents-saved">{t("sessions.agentsMd.saved")}</span>
-              )}
-              <button type="button" onClick={() => setAgentsMdDraft(AGENTS_MD_TEMPLATE)}>
-                {t("sessions.agentsMd.template")}
-              </button>
-              <button
-                type="button"
-                className="primary"
-                disabled={savingAgentsMd}
-                onClick={() => void handleSaveAgentsMd()}
-              >
-                {t("common.save")}
-              </button>
-            </div>
-          </div>
-
-          <div className="sessions-agents-editor-split">
-            <textarea
-              className="sessions-agents-textarea"
-              value={agentsMdDraft}
-              onChange={(e) => {
-                setAgentsMdDraft(e.target.value);
-                setAgentsMdSavedNotice(false);
-              }}
-            />
-            <div className="sessions-agents-preview">
-              <MarkdownReader markdown={agentsMdDraft} title="Agents.md" maxHeight={640} />
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
+  const renderAgentsMdEditor = (target: SelectedTarget) => {
+    const targetId = target.kind === "workspace" ? target.workspace.id : target.folder.id;
+    return (
+      <AgentsMdEditor
+        key={`${target.kind}:${target.moduleType}:${targetId}`}
+        kind={target.kind}
+        moduleType={target.moduleType}
+        targetId={targetId}
+        onSaved={() => void loadTree()}
+      />
+    );
+  };
 
   const renderWorkspaceChat = (target: SelectedWorkspaceTarget) => (
     <div className="sessions-chat-tab">
@@ -830,11 +719,11 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
             </header>
 
             {selectedTarget.kind === "folder" ? (
-              renderAgentsMdEditor("sessions.agentsMd.folderEmpty")
+              renderAgentsMdEditor(selectedTarget)
             ) : detailTab === "chat" ? (
               renderWorkspaceChat(selectedTarget)
             ) : (
-              renderAgentsMdEditor("sessions.agentsMd.empty")
+              renderAgentsMdEditor(selectedTarget)
             )}
           </>
         )}
