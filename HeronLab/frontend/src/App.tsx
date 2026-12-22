@@ -309,13 +309,18 @@ const AppContent: React.FC<{
 
   const handleNavigateToSession = useCallback(
     (moduleType: string, workspaceId: string, sessionId: string) => {
-      const tabId = moduleType;
+      // The session page shows every chat itself; elsewhere the module's chat dock does.
+      const tabId = activeTab === "sessions" ? activeTab : moduleType;
+      if (tabId === "sessions") {
+        setPendingSessionJump({ tabId, workspaceId, sessionId });
+        return;
+      }
       setPendingWorkspaceJump({ tabId, workspaceId });
       setPendingSessionJump({ tabId, workspaceId, sessionId });
       setActiveTab(tabId);
       onUpdateSettings({ agentDockOpen: true });
     },
-    [onUpdateSettings]
+    [activeTab, onUpdateSettings]
   );
 
   const handleWorkspaceMutated = useCallback((moduleType: string, workspaceId: string) => {
@@ -437,6 +442,12 @@ const AppContent: React.FC<{
                 : undefined
             }
             onConsumeInitialWorkspace={handleConsumeInitialWorkspace}
+            activeRuns={activeRuns}
+            initialSessionId={
+              pendingSessionJump?.tabId === current.id ? pendingSessionJump.sessionId : undefined
+            }
+            onConsumeInitialSession={handleConsumeInitialSession}
+            onActiveSessionChange={setFocusedSessionId}
           />
         </main>
 

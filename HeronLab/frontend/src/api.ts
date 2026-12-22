@@ -2387,8 +2387,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-  deleteAgentSession: (id: string) =>
-    req<{ deleted: boolean }>(`/api/agent/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  batchAgentSessions: (sessionIds: string[], action: "archive" | "unarchive" | "delete") =>
+    req<{ changed: number }>("/api/agent/sessions/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_ids: sessionIds, action }),
+    }),
   listAgentMessages: (sessionId: string) =>
     req<ChatMessage[]>(`/api/agent/sessions/${encodeURIComponent(sessionId)}/messages`),
   approveAgentCommand: (sessionId: string, approvalId: string, approved: boolean) =>

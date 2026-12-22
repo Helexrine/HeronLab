@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import type { AgentRunStatus, ChatSession, ReasoningTrace } from "../../api";
 import { useI18n } from "../../i18n";
+import { ArchiveIcon, PencilIcon } from "./icons";
 import "./SessionCardStrip.css";
 
-const DEFAULT_ROWS_STORAGE_KEY = "heron.sessionStrip.rows";
+const ROWS_STORAGE_KEY = "heron.agentDock.sessionRows";
 const DEFAULT_CARD_WIDTH = 118;
 const DEFAULT_CARD_HEIGHT = 88.5;
 const DEFAULT_GAP = 8;
@@ -52,9 +53,9 @@ const DEFAULT_METRICS: StripMetrics = {
   viewportHeight: typeof window !== "undefined" ? window.innerHeight : 900,
 };
 
-function loadStoredRows(key: string): number {
+function loadStoredRows(): number {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(ROWS_STORAGE_KEY);
     if (!raw) return 1;
     const parsed = Number.parseInt(raw, 10);
     return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
@@ -63,9 +64,9 @@ function loadStoredRows(key: string): number {
   }
 }
 
-function saveStoredRows(key: string, rows: number): void {
+function saveStoredRows(rows: number): void {
   try {
-    window.localStorage.setItem(key, String(Math.max(1, Math.round(rows))));
+    window.localStorage.setItem(ROWS_STORAGE_KEY, String(Math.max(1, Math.round(rows))));
   } catch {
     // ignore storage errors
   }
@@ -106,15 +107,10 @@ interface SessionCardStripProps {
   selectedId: string;
   liveTraces?: ReasoningTrace[];
   sessionStatuses?: Record<string, AgentRunStatus>;
-  layout?: "strip" | "grid";
-  collapsible?: boolean;
-  /** Where the dragged number of rows is remembered, separately for each place the strip is used. */
-  rowsStorageKey?: string;
   onSelect: (id: string) => void;
   onCreateSession?: () => void;
   onRename?: (sessionId: string, newTitle: string) => void | Promise<void>;
   onArchive?: (session: ChatSession) => void | Promise<void>;
-  onDelete?: (session: ChatSession) => void;
 }
 
 export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
@@ -122,19 +118,15 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   selectedId,
   liveTraces = [],
   sessionStatuses = {},
-  layout = "strip",
-  collapsible = false,
-  rowsStorageKey = DEFAULT_ROWS_STORAGE_KEY,
   onSelect,
   onCreateSession,
   onRename,
   onArchive,
-  onDelete,
 }) => {
   const { t, lang } = useI18n();
   const [editingId, setEditingId] = useState<string>("");
   const [draftTitle, setDraftTitle] = useState<string>("");
-  const [desiredRows, setDesiredRows] = useState<number>(() => loadStoredRows(rowsStorageKey));
+  const [desiredRows, setDesiredRows] = useState<number>(loadStoredRows);
   const [metrics, setMetrics] = useState<StripMetrics>(DEFAULT_METRICS);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -146,11 +138,8 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
     return liveTraces.find((tr) => tr.status === "thinking" || tr.status === "answering") || null;
   }, [liveTraces]);
 
-  const isGridLayout = layout === "grid";
-  const isCollapsibleGrid = collapsible && isGridLayout;
-
   const totalCards =
-    (isGridLayout && onCreateSession ? 1 : 0) +
+    (onCreateSession ? 1 : 0) +
     (latestLiveTrace ? 1 : 0) +
     sessions.length;
 
@@ -189,12 +178,10 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   }, []);
 
   React.useLayoutEffect(() => {
-    if (!isCollapsibleGrid) return;
     measureStrip();
-  }, [isCollapsibleGrid, measureStrip, totalCards, desiredRows]);
+  }, [measureStrip, totalCards, desiredRows]);
 
   React.useEffect(() => {
-    if (!isCollapsibleGrid) return;
     const strip = stripRef.current;
     const bar = barRef.current;
     if (!strip && !bar) return;
@@ -215,7 +202,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
       observer?.disconnect();
       window.removeEventListener("resize", handleWindowResize);
     };
-  }, [isCollapsibleGrid, measureStrip]);
+  }, [measureStrip]);
 
   const availableWidth = Math.max(0, metrics.containerWidth - metrics.padX);
   const cols = Math.max(
@@ -235,12 +222,9 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
     )
   );
   const maxAllowedRows = Math.max(1, Math.min(actualRows, maxViewportRows));
-  const effectiveRows = isCollapsibleGrid
-    ? Math.max(1, Math.min(desiredRows, maxAllowedRows))
-    : 1;
-  const isCollapsibleRow = isCollapsibleGrid && effectiveRows === 1;
-  const isMultiRowGrid = isCollapsibleGrid && effectiveRows >= 2;
-  const multiRowHeight = isMultiRowGrid
+  const effectiveRows = Math.max(1, Math.min(desiredRows, maxAllowedRows));
+  const isSingleRow = effectiveRows === 1;
+  const multiRowHeight = !isSingleRow
     ? computeStripHeight(
         effectiveRows,
         metrics.cardHeight,
@@ -253,7 +237,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   const updateDesiredRows = (nextRows: number) => {
     const clamped = Math.max(1, Math.round(nextRows));
     setDesiredRows(clamped);
-    saveStoredRows(rowsStorageKey, clamped);
+    saveStoredRows(clamped);
   };
 
   const handleDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -340,7 +324,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   };
 
   React.useEffect(() => {
-    if (!isCollapsibleRow) return;
+    if (!isSingleRow) return;
     const strip = stripRef.current;
     if (!strip) return;
 
@@ -353,7 +337,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
 
     strip.addEventListener("wheel", handleWheel, { passive: false });
     return () => strip.removeEventListener("wheel", handleWheel);
-  }, [isCollapsibleRow]);
+  }, [isSingleRow]);
 
   const newSessionCard = onCreateSession ? (
     <button
@@ -371,17 +355,17 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
     <div
       ref={stripRef}
       className={`session-card-strip session-card-strip--${
-        isCollapsibleRow ? "single-row" : layout
+        isSingleRow ? "single-row" : "grid"
       }`}
       style={
-        isMultiRowGrid && multiRowHeight !== undefined
+        multiRowHeight !== undefined
           ? { height: `${multiRowHeight}px`, maxHeight: `${multiRowHeight}px` }
           : undefined
       }
       role="listbox"
       aria-label={t("sessions.title")}
     >
-      {isGridLayout && newSessionCard}
+      {newSessionCard}
 
       {latestLiveTrace && (
         <div
@@ -472,7 +456,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
               <div className="session-card-title">{s.title || t("agent.newSession")}</div>
             )}
 
-            {!isEditing && (onRename || onArchive || onDelete) && (
+            {!isEditing && (onRename || onArchive) && (
               <div className="session-card-hover-actions" onClick={(e) => e.stopPropagation()}>
                 {onRename && (
                   <button
@@ -482,9 +466,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
                     aria-label={t("agent.renameSession")}
                     onClick={(e) => startRename(e, s)}
                   >
-                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z" strokeLinejoin="round" />
-                    </svg>
+                    <PencilIcon />
                   </button>
                 )}
                 {onArchive && (
@@ -498,27 +480,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
                       void onArchive(s);
                     }}
                   >
-                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <rect x="2" y="3" width="12" height="3" rx="0.6" />
-                      <path d="M3 6v7h10V6" />
-                      <path d="M6.5 9h3" strokeLinecap="round" />
-                    </svg>
-                  </button>
-                )}
-                {onDelete && (
-                  <button
-                    type="button"
-                    className="session-card-action-btn session-card-action-btn--danger"
-                    title={t("agent.deleteSession")}
-                    aria-label={t("agent.deleteSession")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDelete(s);
-                    }}
-                  >
-                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.5 8.5h5l.5-8.5" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    <ArchiveIcon />
                   </button>
                 )}
               </div>
@@ -526,14 +488,8 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
           </div>
         );
       })}
-
-      {!isGridLayout && newSessionCard}
     </div>
   );
-
-  if (!collapsible || layout !== "grid") {
-    return stripBody;
-  }
 
   const isDragging = dragState !== null;
   const isAtAllRows = dragState ? dragState.previewRows >= dragState.actualRows : false;

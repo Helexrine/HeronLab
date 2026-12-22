@@ -277,9 +277,6 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
               selectedId={selectedId}
               liveTraces={workspaceTraces}
               sessionStatuses={sessionStatusMap}
-              layout="grid"
-              collapsible
-              rowsStorageKey="heron.agentDock.sessionRows"
               onSelect={setSelectedId}
               onCreateSession={() => void handleCreateSession()}
               onRename={handleRenameSession}

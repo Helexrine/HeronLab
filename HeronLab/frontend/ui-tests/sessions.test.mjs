@@ -24,7 +24,21 @@ const writeAgentsMd = (ws, content) =>
     body: JSON.stringify({ module_type: "textbook", workspace_id: ws.id, content }),
   });
 
-const row = (title) => page.locator(".sessions-tree-ws-row", { hasText: title });
+const newSession = (ws, title) =>
+  app.post("/api/agent/sessions", { module_type: "textbook", workspace_id: ws.id, title });
+const listSessions = (ws, archived = false) =>
+  app.get(
+    `/api/agent/sessions?module_type=textbook&workspace_id=${ws.id}&include_archived=${archived}`
+  );
+
+const group = (title) => page.locator(".session-group", { hasText: title });
+const row = (title) => page.locator(".session-row", { hasText: title });
+const titles = () => page.locator(".session-row-title").allInnerTexts();
+const groupByWorkspace = () => page.getByRole("button", { name: "按工作区" }).click();
+const pickOption = async (select, option) => {
+  await page.getByRole("button", { name: select }).click();
+  await page.getByRole("option", { name: option }).click();
+};
 const editor = () => page.locator(".sessions-agents-textarea");
 const save = () => page.getByRole("button", { name: "保存", exact: true });
 
@@ -43,8 +57,8 @@ beforeEach(async () => {
 afterEach(() => page?.context().close());
 
 async function openAgentsMd(title) {
-  await row(title).click();
-  await page.getByRole("tab", { name: "Agents.md" }).click();
+  await groupByWorkspace();
+  await group(title).getByRole("button", { name: "Agents.md" }).click();
 }
 
 test("unsaved Agents.md edits survive clicking around and can be discarded", async () => {
@@ -53,9 +67,9 @@ test("unsaved Agents.md edits survive clicking around and can be discarded", asy
   assert.equal(await save().isDisabled(), true);
   await editor().fill("MY EDIT");
 
-  await row("Alpha").click();
+  await openAgentsMd("Alpha");
   await waitForEditor("MY EDIT");
-  await row("Beta").click();
+  await openAgentsMd("Beta");
   await waitForEditor("BETA RULES");
   await page.getByRole("tab", { name: "会话", exact: true }).click();
   await openAgentsMd("Alpha");
@@ -73,7 +87,7 @@ test("a slow Agents.md response never lands in another workspace", async () => {
     await route.continue().catch(() => {});
   });
   await openAgentsMd("Alpha");
-  await row("Beta").click();
+  await openAgentsMd("Beta");
   await waitForEditor("BETA RULES");
   await page.waitForTimeout(900);
   await waitForEditor("BETA RULES");
@@ -107,59 +121,177 @@ test("a failed save keeps the edit, and an outside change is pointed out", async
   await page.unrouteAll();
 
   await writeAgentsMd(alpha, "CHANGED ELSEWHERE");
-  await row("Beta").click();
+  await openAgentsMd("Beta");
   await waitForEditor("BETA RULES");
-  await row("Alpha").click();
+  await openAgentsMd("Alpha");
   await waitForEditor("MY EDIT");
   await page.getByText("文件在你编辑期间已被更改").waitFor();
 });
 
-const newSession = (ws, title) =>
-  app.post("/api/agent/sessions", { module_type: "textbook", workspace_id: ws.id, title });
+async function clearSessions() {
+  const ids = [...(await listSessions(alpha, true)), ...(await listSessions(beta, true))].map((s) => s.id);
+  await app.post("/api/agent/sessions/batch", { session_ids: ids, action: "delete" });
+}
 
-test("processing records are hidden until asked for", async () => {
-  await newSession(alpha, "My chat");
-  const withTrace = async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    const trace = { ...(await newSessionShape()), id: "ses-trace", title: "Mapping 1/12", kind: "pipeline_trace" };
-    if (route.request().url().includes("/tree")) {
-      for (const mod of body)
-        for (const ws of mod.ungrouped_workspaces) if (ws.id === alpha.id) ws.sessions.unshift(trace);
-    } else body.unshift(trace);
-    await route.fulfill({ json: body });
+/** Creates chats one second apart, the first being the oldest, and reloads the list. */
+async function seed(...chats) {
+  await clearSessions();
+  const created = [];
+  for (const [ws, title] of chats) {
+    if (created.length) await new Promise((resolve) => setTimeout(resolve, 1050));
+    created.push(await newSession(ws, title));
+  }
+  await refresh();
+  if (chats.length) await row(chats.at(-1)[1]).waitFor();
+  return created;
+}
+const refresh = () => page.getByRole("button", { name: "刷新" }).click();
+
+test("chats are listed by last use, searched, filtered and grouped", async () => {
+  await seed([alpha, "Limits"], [beta, "Integrals"]);
+  assert.deepEqual(await titles(), ["Integrals", "Limits"]);
+  assert.match(await row("Limits").innerText(), /Alpha/);
+
+  const search = page.getByRole("searchbox");
+  await search.fill("alpha lim");
+  assert.deepEqual(await titles(), ["Limits"]);
+  await search.fill("nothing like this");
+  await page.getByText("没有符合条件的会话。").waitFor();
+  await search.fill("");
+
+  await pickOption("模块", "考纲拆解");
+  assert.deepEqual(await titles(), []);
+  await pickOption("模块", "全部模块");
+
+  await groupByWorkspace();
+  assert.equal(await group("Alpha").locator(".session-row").count(), 1);
+  await group("Alpha").getByRole("button", { name: /^Alpha/ }).click();
+  assert.deepEqual(await titles(), ["Integrals"]);
+  await page.reload();
+  await page.locator('[data-rail-tab-id="sessions"]').click();
+  await row("Integrals").waitFor();
+  assert.deepEqual(await titles(), ["Integrals"]);
+});
+
+test("a chat is renamed, archived, restored and deleted in the list", async () => {
+  await seed([alpha, "Old"], [alpha, "New"]);
+  const act = async (title, name) => {
+    await row(title).hover();
+    await row(title).getByRole("button", { name }).click();
   };
-  const newSessionShape = async () =>
-    (await app.get(`/api/agent/sessions?module_type=textbook&workspace_id=${alpha.id}`))[0];
-  await page.route("**/api/agent/tree*", withTrace);
-  await page.route("**/api/agent/sessions?*", withTrace);
-  await page.getByRole("button", { name: "刷新" }).click();
-  await row("Alpha").click();
-  await page.locator(".session-card.is-selected", { hasText: "My chat" }).waitFor();
-  assert.equal(await page.getByText("Mapping 1/12").count(), 0);
+  await act("Old", "重命名会话");
+  await page.getByRole("textbox", { name: "重命名会话" }).fill("Renamed");
+  await page.keyboard.press("Enter");
+  await row("Renamed").waitFor();
+  assert.deepEqual(await titles(), ["New", "Renamed"]);
 
-  await page.getByLabel("显示自动处理记录").check();
-  await page.locator(".session-card", { hasText: "Mapping 1/12" }).waitFor();
-  assert.equal(await page.locator(".sessions-tree-session-item", { hasText: "Mapping" }).count(), 1);
+  await act("Renamed", "归档会话");
+  await row("Renamed").waitFor({ state: "detached" });
+  await pickOption("会话类型", "已归档");
+  await act("Renamed", "取消归档");
+  await row("Renamed").waitFor({ state: "detached" });
+  await pickOption("会话类型", "对话");
+
+  await act("Renamed", "删除会话");
+  await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
+  assert.equal(await row("Renamed").count(), 1);
+  await act("Renamed", "删除会话");
+  await page.getByRole("dialog").getByRole("button", { name: "删除" }).click();
+  await row("Renamed").waitFor({ state: "detached" });
+  assert.deepEqual((await listSessions(alpha, true)).map((s) => s.title), ["New"]);
+});
+
+test("several chats are handled at once, never ones a filter hides", async () => {
+  await seed([alpha, "Keep"], [alpha, "Draft 1"], [beta, "Draft 2"]);
+  await page.getByRole("button", { name: "批量处理" }).click();
+  await row("Keep").click();
+  await page.getByText("已选 1 / 3").waitFor();
+  await page.getByRole("searchbox").fill("draft");
+  await page.getByText("已选 0 / 2").click();
+  await page.getByText("已选 2 / 2").waitFor();
+  await page.locator(".session-batch-bar").getByRole("button", { name: "删除" }).click();
+  await page.getByText("确定永久删除选中的 2 条会话记录吗？").waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "删除" }).click();
+  await row("Draft 1").waitFor({ state: "detached" });
+  await page.getByRole("searchbox").fill("");
+  assert.deepEqual(await titles(), ["Keep"]);
+  assert.equal((await listSessions(beta, true)).length, 0);
+});
+
+test("a new chat is stored with its first message and stays open", async () => {
+  await seed();
+  await page.context().close();
+  page = await app.openTab("sessions", { settings: { agentDefaultEngineId: "claude_code" } });
+  await page.route("**/api/agent/sessions/*/stream", (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: 'data: {"type":"done","seq":1}\n\n' })
+  );
+  await page.route("**/api/agent/sessions/*/messages", (route) =>
+    route.fulfill({ json: [{ id: "m1", role: "assistant", content: "回答内容", tool_calls: [], status: "done" }] })
+  );
+  await groupByWorkspace();
+  await page.getByRole("button", { name: "新建会话: Beta" }).click();
+  assert.equal((await listSessions(beta)).length, 0);
+  await page.locator(".harness-input").fill("First question");
+  await page.locator(".harness-send-btn").click();
+  await page.getByText("回答内容").waitFor();
+  await page.locator(".session-row.is-selected", { hasText: "First question" }).waitFor();
+  assert.equal((await listSessions(beta)).length, 1);
+});
+
+test("processing records are kept apart and can only be read", async () => {
+  const [chat] = await seed([alpha, "My chat"]);
+  await page.route("**/api/agent/tree*", async (route) => {
+    const body = await (await route.fetch()).json();
+    for (const ws of body.flatMap((mod) => mod.ungrouped_workspaces)) {
+      if (ws.id !== alpha.id) continue;
+      ws.sessions.push({ ...chat, id: "ses-trace", title: "Mapping 1/12", kind: "pipeline_trace" });
+    }
+    await route.fulfill({ json: body });
+  });
+  await refresh();
+  await page.waitForTimeout(300);
+  assert.deepEqual(await titles(), ["My chat"]);
+  await pickOption("会话类型", "自动处理记录");
+  await row("Mapping 1/12").waitFor();
+  assert.deepEqual(await titles(), ["Mapping 1/12"]);
+  await row("Mapping 1/12").click();
+  await page.getByText("这是自动处理时留下的记录").waitFor();
+  assert.equal(await page.locator(".harness-input").count(), 0);
+});
+
+test("a notice opens its chat on this page", async () => {
+  const [first] = await seed([alpha, "Waiting"], [beta, "Other"]);
+  await row("Other").click();
+  await page.route("**/api/agent/runs/active", (route) =>
+    route.fulfill({
+      json: [
+        {
+          run_id: "run-1", session_id: first.id, module_type: "textbook", workspace_id: alpha.id,
+          workspace_title: "Alpha", session_title: "Waiting", status: "waiting_approval",
+          started_at: "", finished_at: null, last_seq: 1, step_limit_reached: false, error: "",
+          pending_approval: null,
+        },
+      ],
+    })
+  );
+  await page.locator(".global-notice-view-btn").click();
+  await page.locator(".session-row.is-selected", { hasText: "Waiting" }).waitFor();
+  await page.locator(".session-row .status-waiting_approval").waitFor();
+  assert.equal(await page.locator(".sessions-sidebar").count(), 1);
 });
 
 test("failures are shown instead of an empty list", async () => {
-  await newSession(beta, "Keep me");
-  await page.getByRole("button", { name: "刷新" }).click();
-  await row("Beta").click();
-  const card = page.locator(".session-card", { hasText: "Keep me" });
-  await card.waitFor();
-
-  await page.route("**/api/agent/sessions/*", (route) => route.fulfill({ status: 500, body: "" }));
-  await card.hover();
-  await card.getByRole("button", { name: "归档会话" }).click();
+  await seed([beta, "Keep me"]);
+  await page.route("**/api/agent/sessions/batch", (route) => route.fulfill({ status: 500, body: "" }));
+  await row("Keep me").hover();
+  await row("Keep me").getByRole("button", { name: "归档会话" }).click();
   await page.getByText("操作没有成功，请重试。").waitFor();
-  assert.equal(await card.count(), 1);
+  assert.equal(await row("Keep me").count(), 1);
 
   await page.route("**/api/agent/tree*", (route) => route.fulfill({ status: 500, body: "" }));
-  await page.getByRole("button", { name: "刷新" }).click();
+  await refresh();
   await page.getByText("会话列表读取失败").waitFor();
-  assert.equal(await row("Beta").count(), 1);
+  assert.equal(await row("Keep me").count(), 1);
 });
 
 test("the chat dock's session bar can be dragged open and remembers its size", async () => {
@@ -181,7 +313,6 @@ test("the chat dock's session bar can be dragged open and remembers its size", a
     assert.ok(after > before + 60, `${before} -> ${after}`);
     if (process.env.HERON_UI_SHOT) await dock.screenshot({ path: process.env.HERON_UI_SHOT });
     assert.equal(await dock.evaluate(() => localStorage.getItem("heron.agentDock.sessionRows")), "2");
-    assert.equal(await dock.evaluate(() => localStorage.getItem("heron.sessionStrip.rows")), null);
 
     await dock.locator(".agent-dock-panel .session-card", { hasText: "Chat 5" }).click();
     await dock.locator(".agent-dock-panel .session-card.is-selected", { hasText: "Chat 5" }).waitFor();
