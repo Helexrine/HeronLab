@@ -2,5 +2,6 @@
 from .contract import NotesError, Template
 from .runner import generate_notes
 from .store import NotesStore
+from .templates import TEMPLATES
 
-__all__ = ["NotesError", "NotesStore", "Template", "generate_notes"]
+__all__ = ["TEMPLATES", "NotesError", "NotesStore", "Template", "generate_notes"]

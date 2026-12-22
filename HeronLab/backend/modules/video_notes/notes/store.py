@@ -9,7 +9,7 @@ from typing import Any
 
 from ..files import read_json, write_atomic, write_json
 from .contract import NotesError
-from .render import render_markdown
+from .templates import TEMPLATES
 
 _lock = threading.RLock()  # requests may arrive on several threads
 
@@ -100,7 +100,8 @@ class NotesStore:
         template_id, version = notes["template"], notes["version"]
         write_json(self.path(template_id, version), notes)
         meta = read_json(self._meta_path) or {}
-        write_atomic(self.path(template_id, version, "md"), render_markdown(meta, notes))
+        render = TEMPLATES[template_id].render
+        write_atomic(self.path(template_id, version, "md"), render(meta, notes))
 
     def _write_index(self, templates: dict[str, Any]) -> None:
         write_json(self._index_path, {"schema_version": 1, "templates": templates})
