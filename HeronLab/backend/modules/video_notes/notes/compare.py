@@ -23,7 +23,8 @@ def missing_runs(text: str, reference: str) -> list[str]:
     tokens = _tokens(text)
     chinese = sum(1 for t in tokens if re.match(f"[{_CJK}]", t[0])) * 2 > len(tokens)
     # A Chinese character says less than a word: compare three of them, but two words.
-    size, min_run = (3, 8) if chinese else (2, 12)
+    # The lengths were set on real drafts: tidied stutters gave runs of up to 14 characters.
+    size, min_run = (3, 15) if chinese else (2, 12)
     words = [t[0] for t in _tokens(reference)]
     known = {tuple(words[i:i + size]) for i in range(len(words) - size + 1)}
     kept = [False] * len(tokens)

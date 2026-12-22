@@ -202,6 +202,12 @@ def test_lecture_follows_the_users_layout(work: Path) -> None:
     assert full.index("**[0:10–1:10]** 弧长") < full.index("*(sponsor segment — removed)*")
     assert "[s001] 弧度" in client.prompts[1] and seen == [0.5, 1.0]
 
+    two = lecture_part()
+    two["dropped"].append({"refs": ["p0003"], "kind": "sponsor", "reason": "求订阅", "facts": ""})
+    run(work, FakeClient(two, SUMMARY), LECTURE)
+    text = (work / "output/lecture/v0002.md").read_text(encoding="utf-8")
+    assert text.count("sponsor segment") == 1
+
 
 def test_lecture_needs_a_digest_and_a_sound_summary(work: Path) -> None:
     bad_summary = {**SUMMARY, "points": [{"section": "s009", "title": "x", "text": "y"}]}
@@ -353,7 +359,9 @@ def test_only_real_losses_and_additions_are_reported() -> None:
     assert missing_runs(SPOKEN, EDITED) == [] == missing_runs(EDITED, SPOKEN)
     shorter = EDITED.replace("捡对或者是磕，怎么还有我们磕着少女的事，对，", "")
     assert len(missing_runs(SPOKEN, shorter)) == 1 and "磕着少女的事" in missing_runs(SPOKEN, shorter)[0]
-    assert missing_runs(EDITED + "这说明人应该学会与自己和解。", SPOKEN) == ["这说明人应该学会与自己和解"]
+    added = "这说明每个人都应该学会与过去的自己和解"
+    assert missing_runs(EDITED + added, SPOKEN) == [added]
+    assert missing_runs("好这个就是这个就相当于是这个", "这就像是缩进。") == []  # a tidied stutter
     said = "so um this video is sponsored by Example and they gave me early access to it. Now layer two."
     assert "sponsored by Example" in missing_runs(said, "Now, layer two.")[0]
     assert missing_runs("so so I I think it's, you know, simple", "I think it’s simple.") == []
