@@ -332,6 +332,16 @@ def test_status_reports_why_claude_code_is_unavailable(env: Env) -> None:
     from backend.core.chat_engines import get_engine
 
     claude_code_engine = get_engine("claude_code")
+    env.monkeypatch.setattr(claude_code_engine, "_status", None)
+
+    def known() -> dict:
+        return env.client.get("/api/agent/engines?probe=false").json()[1]
+
+    assert (known()["state"], known()["models"], known()["settings"]["enabled"]) == (
+        "checking",
+        list(claude_code.MODELS),
+        True,
+    )
     ready = status()
     assert (ready["state"], ready["version"], ready["account"]) == ("ready", "9.0.0", "pro")
     assert "me@example.com" not in json.dumps(ready)
@@ -342,6 +352,7 @@ def test_status_reports_why_claude_code_is_unavailable(env: Env) -> None:
     assert status()["state"] == "outdated"
     env.monkeypatch.setattr(claude_code, "find_executable", lambda: None)
     assert status()["state"] == "not_installed"
+    assert known()["state"] == "not_installed"
 
 
 def test_settings_choose_the_model_or_turn_the_engine_off(env: Env) -> None:

@@ -12,8 +12,11 @@ class ApiEngine:
     models: tuple[str, ...] = ()
     efforts: tuple[str, ...] = ()  # these belong to each model profile
 
-    def probe(self, refresh: bool = False) -> EngineStatus:
+    def describe(self) -> EngineStatus:
         return EngineStatus(id=self.id, name="API")
+
+    def probe(self, refresh: bool = False) -> EngineStatus:
+        return self.describe()
 
     def run_turn(self, turn: EngineTurn) -> AsyncIterator[dict[str, Any]]:
         return agent_harness.run_agent_turn_stream(

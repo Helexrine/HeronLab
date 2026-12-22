@@ -25,7 +25,7 @@ class EngineStatus:
 
     id: str
     name: str
-    state: str = "ready"  # ready | not_installed | outdated | signed_out | error
+    state: str = "ready"  # checking | ready | not_installed | outdated | signed_out | error
     read_only: bool = False
     version: str = ""
     min_version: str = ""
@@ -67,6 +67,9 @@ class ChatEngine(Protocol):
     id: str
     models: tuple[str, ...]
     efforts: tuple[str, ...]
+
+    def describe(self) -> EngineStatus:
+        """What is known right away: the last status, or state "checking"."""
 
     def probe(self, refresh: bool = False) -> EngineStatus:
         """Check the engine without sending a model request. May block."""

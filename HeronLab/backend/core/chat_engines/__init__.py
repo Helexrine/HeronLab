@@ -22,10 +22,16 @@ def get_engine(engine_id: str) -> ChatEngine:
     return engine
 
 
-def list_engine_status(db: HeronDB, refresh: bool = False) -> list[dict[str, Any]]:
+def list_engine_status(
+    db: HeronDB, refresh: bool = False, probe: bool = True
+) -> list[dict[str, Any]]:
+    """``probe=False`` answers at once, without starting any program."""
     engines = list(_ENGINES.values())
-    with ThreadPoolExecutor(max_workers=len(engines)) as pool:
-        statuses = list(pool.map(lambda e: e.probe(refresh), engines))
+    if probe:
+        with ThreadPoolExecutor(max_workers=len(engines)) as pool:
+            statuses = list(pool.map(lambda e: e.probe(refresh), engines))
+    else:
+        statuses = [e.describe() for e in engines]
     return [{**s.to_dict(), "settings": asdict(EngineSettings.load(db, s.id))} for s in statuses]
 
 

@@ -416,19 +416,25 @@ class ClaudeCodeEngine:
             self._versions[key] = version
         return self._versions[key]
 
-    def probe(self, refresh: bool = False) -> EngineStatus:
-        now = time.monotonic()
-        if not refresh and self._status and now - self._status[0] < STATUS_TTL_SECONDS:
+    def describe(self) -> EngineStatus:
+        if self._status:
             return self._status[1]
-        base = EngineStatus(
+        return EngineStatus(
             id=self.id,
             name=self.name,
+            state="checking",
             read_only=True,
             min_version=_dotted(MIN_VERSION),
             config_dir=str(config_dir()),
             models=MODELS,
             efforts=EFFORTS,
         )
+
+    def probe(self, refresh: bool = False) -> EngineStatus:
+        now = time.monotonic()
+        if not refresh and self._status and now - self._status[0] < STATUS_TTL_SECONDS:
+            return self._status[1]
+        base = replace(self.describe(), state="ready", version="", account="")
         try:
             status = self._probe(base)
         except (OSError, ValueError, subprocess.SubprocessError):

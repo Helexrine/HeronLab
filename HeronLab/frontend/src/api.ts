@@ -573,7 +573,7 @@ export interface ChatSession {
 export interface ChatEngineStatus {
   id: string;
   name: string;
-  state: "ready" | "not_installed" | "outdated" | "signed_out" | "error";
+  state: "checking" | "ready" | "not_installed" | "outdated" | "signed_out" | "error";
   read_only: boolean;
   version: string;
   min_version: string;
@@ -2061,8 +2061,10 @@ export const api = {
   // Framework Agent Chat, Sessions & Agents.md
   getAgentTree: (includeArchived = false) =>
     req<SessionTreeModule[]>(`/api/agent/tree?include_archived=${includeArchived ? "true" : "false"}`),
-  listChatEngines: (refresh = false) =>
-    req<ChatEngineStatus[]>(`/api/agent/engines?refresh=${refresh ? "true" : "false"}`),
+  /** Checks installation and sign-in, which takes about a second. */
+  checkChatEngines: () => req<ChatEngineStatus[]>("/api/agent/engines?refresh=true"),
+  /** What is known already; the state may be "checking". */
+  listChatEngines: () => req<ChatEngineStatus[]>("/api/agent/engines?probe=false"),
   updateChatEngineSettings: (id: string, body: ChatEngineSettings) =>
     req<ChatEngineSettings>(`/api/agent/engines/${encodeURIComponent(id)}/settings`, {
       method: "PUT",

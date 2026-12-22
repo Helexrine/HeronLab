@@ -157,9 +157,14 @@ def _require_engine(engine_id: str) -> str:
 
 
 @router.get("/engines")
-def list_engines(refresh: bool = Query(default=False)) -> list[dict[str, Any]]:
-    """Report which chat engines are installed and signed in; never sends a model request."""
-    return list_engine_status(get_db(), refresh=refresh)
+def list_engines(
+    refresh: bool = Query(default=False), probe: bool = Query(default=True)
+) -> list[dict[str, Any]]:
+    """Report which chat engines are installed and signed in; never sends a model request.
+
+    ``probe=false`` answers at once with what is already known.
+    """
+    return list_engine_status(get_db(), refresh=refresh, probe=probe)
 
 
 @router.put("/engines/{engine_id}/settings")

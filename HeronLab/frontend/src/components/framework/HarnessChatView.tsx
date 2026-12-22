@@ -940,7 +940,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     // Don't show an outdated problem, e.g. right after signing in.
     setEngines((prev) => (prev?.every((e) => e.state === "ready") ? prev : null));
     api
-      .listChatEngines(true)
+      .checkChatEngines()
       .then(setEngines)
       .catch(() => setEngines([]));
   };

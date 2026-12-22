@@ -126,6 +126,29 @@ test("settings show the sign-in state, pick a model and turn Claude Code off", a
   ]);
 });
 
+test("the Claude Code page shows its content while the sign-in state is still being checked", async () => {
+  await openChat();
+  let finishCheck;
+  const checked = new Promise((resolve) => (finishCheck = resolve));
+  await page.route("**/api/agent/engines?*", async (route) => {
+    const known = route.request().url().includes("probe=false");
+    if (!known) await checked;
+    await route.fulfill({
+      json: [known ? { ...claude, state: "checking", version: "", account: "" } : claude],
+    });
+  });
+  await page.getByRole("button", { name: /设置/ }).first().click();
+  await page.getByRole("tab", { name: "模型" }).click();
+  await page.getByRole("tab", { name: "Claude Code" }).click();
+  await page.getByRole("button", { name: "默认模型" }).waitFor();
+  await page.getByRole("cell", { name: /正在检查/ }).waitFor();
+  const panel = page.locator(".claude-panel-model").last();
+  const before = await panel.boundingBox();
+  finishCheck();
+  await page.getByText("已登录（pro）").waitFor();
+  assert.deepEqual(await panel.boundingBox(), before);
+});
+
 test("a chat can use its own thinking level, and only the levels its model has", async () => {
   const profile = (name, model) =>
     app.post("/api/global/llm-profiles", {
