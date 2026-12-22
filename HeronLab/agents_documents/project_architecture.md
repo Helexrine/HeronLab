@@ -1,6 +1,6 @@
 # HeronLab 框架层技术架构（Project Architecture）
 
-> **边界**：本文仅描述 HeronLab **框架本身**与**跨模块共享契约**。具体业务模块内部实现见 `modules/<name>/architecture.md`。涉及底层权衡原因见 `decisions/README.md`。
+> **边界**：本文仅描述 HeronLab **框架本身**与**跨模块共享契约**。具体业务模块内部实现见 `modules/<name>/README.md`。涉及底层权衡原因见 `decisions/README.md`。
 
 ## 1. 进程拓扑与技术栈
 

@@ -3,7 +3,7 @@ import type { AgentRunStatus, ChatSession } from "../../api";
 import { ArchiveIcon, PencilIcon, TrashIcon } from "../../components/framework/icons";
 import { SidebarRow } from "../../components/framework/SidebarRow";
 import { useI18n } from "../../i18n";
-import { formatSessionTime } from "./sessionList";
+import { formatSessionTime } from "./sessionListData";
 
 interface SessionRowProps {
   session: ChatSession;

@@ -17,9 +17,9 @@
 
 | 里程碑 | 文档 | 核心定位 | 前置依赖 | 启动前所需外部输入 |
 | --- | --- | --- | --- | --- |
-| **M1** | [M1-module-contract-and-syllabus.md](M1-module-contract-and-syllabus.md) | 内置模块契约与独立「模块管理」页 + `syllabus` 后端独立 + 考纲三层模型与逐 Part 解析 + 现有界面减负 | 无（当前优先） | Edexcel 9MA0 / Further Math 考纲 `raw.md`（如有 `toc.json` 更好） |
-| **M2** | [M2-material-decouple-and-mapping.md](M2-material-decouple-and-mapping.md) | 独立 `knowledge_mappings` 表 + 教材模块彻底去考纲强绑定 + 映射入口反转至考纲页 | M1 | 无（复用现有教材工作区） |
-| **M3** | [M3-memory-quiz.md](M3-memory-quiz.md) | 完全独立的 `Memory Quiz` 模块（网格入口、双模式、SQLite 私有小卡、地图/词书试点、受控领域 MCP） | M1（模块规范） | 1 个 JetPunk 地图 Quiz 样例 + 1 份单词书扫描样张 |
+| **M1** | 已完成，[归档](../ARCHIVED/M1-module-contract-and-syllabus.md) | 内置模块契约与独立「模块管理」页 + `syllabus` 后端独立 + 考纲三层模型与逐 Part 解析 + 现有界面减负 | 无 | Edexcel 9MA0 / Further Math 考纲 `raw.md`（如有 `toc.json` 更好） |
+| **M2** | 已完成，[归档](../ARCHIVED/M2-material-decouple-and-mapping.md) | 独立 `knowledge_mappings` 表 + 教材模块彻底去考纲强绑定 + 映射入口反转至考纲页 | M1 | 无（复用现有教材工作区） |
+| **M3** | 已完成，[归档](../ARCHIVED/M3-memory-quiz.md) | 完全独立的 `Memory Quiz` 模块（网格入口、双模式、SQLite 私有小卡、地图/词书试点、受控领域 MCP） | M1（模块规范） | 1 个 JetPunk 地图 Quiz 样例 + 1 份单词书扫描样张 |
 | **M4** | [M4-mindmap-html-and-knowledge-graph.md](M4-mindmap-html-and-knowledge-graph.md) | 框架级知识卡片与可缩放导图 → 用两本教材整合「氮」 → 考纲浏览复用导图 | M1、M2 | Greenwood 与 Housecroft 的相应章节 |
 | **M5** | [M5-question-bank.md](M5-question-bank.md) | 独立综合题库 `past_papers`（大题/小问两级模型 + FTS5 增量检索 + 双侧确认映射） | M1、M2（双侧映射需 M4） | 1~2 份典型综合试卷及 Mark Scheme |
 
@@ -27,5 +27,5 @@
 
 1. **按需读文档**：只读 `project_state.md` + 本文件 + 目标里程碑文档 `roadmap/M*.md` + 相关模块文档。
 2. **收齐输入与定契约**：确认该里程碑前置样本是否齐备，必要时先撰写简短 ADR（`decisions/ADR-NNN-*.md`，≤ 80 行）锁定跨会话不可逆契约。
-3. **仅拆当前里程碑的 `pending`**：将当前里程碑拆为 3~5 个单会话可闭环、可独立验证提交的原子条目，按 `MAINTENANCE.md` 第 2.1 节写入 `project_state.md` 与对应 `modules/<name>/state.md`，不要提前将后续里程碑写入 `pending`。
+3. **仅拆当前里程碑的 `pending`**：将当前里程碑拆为 3~5 个单会话可闭环、可独立验证提交的原子条目，按 `MAINTENANCE.md` 第 2.1 节写入 `project_state.md` 与对应模块文档，不要提前将后续里程碑写入 `pending`。
 4. **逐条执行并清零**：每完成一条即自测、同步文档并自动清理该条 `pending`；整个里程碑全部验收打包后，再开启下一里程碑的拆单。
