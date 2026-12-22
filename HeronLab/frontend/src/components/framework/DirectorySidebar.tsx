@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import type { FolderItem } from "../../api";
 import { useI18n } from "../../i18n";
-import { clampSidebarWidth, WorkspaceSortMode } from "../../settings/appSettings";
+import type { WorkspaceSortMode } from "../../settings/appSettings";
 import { ConfirmModal } from "../ConfirmModal";
 import { NewFolderIcon } from "./icons";
+import { SidebarFrame } from "./SidebarFrame";
 import type { DirectoryItem, DirectorySidebarRegistration } from "./types";
 import { useFolderBoard } from "./useFolderBoard";
 
@@ -25,8 +26,6 @@ type DropTarget =
   | { kind: "item"; id: string }
   | { kind: "ungrouped" };
 
-const COLLAPSED_SIDEBAR_WIDTH = 48;
-
 const NO_FOLDERS: FolderItem[] = [];
 const NO_ITEMS: DirectoryItem[] = [];
 const noop = () => {};
@@ -40,11 +39,6 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 }) => {
   const { t } = useI18n();
 
-  // Hover-expanding mirrors LeftModuleRail unless explicitly disabled by module.
-  const [hovered, setHovered] = useState(false);
-  const hoverEnabled = !config?.disableHoverExpand;
-  const effectiveCollapsed = collapsed && !(hoverEnabled && hovered);
-
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -56,13 +50,11 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     null
   );
 
-  const [draggingSplit, setDraggingSplit] = useState(false);
   const [dragPayload, setDragPayload] = useState<DragPayload | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [ghostPos, setGhostPos] = useState<{ x: number; y: number } | null>(null);
 
   const sortRef = useRef<HTMLDivElement | null>(null);
-  const sidebarRef = useRef<HTMLElement | null>(null);
   const dragRef = useRef<{
     payload: DragPayload;
     startX: number;
@@ -70,23 +62,6 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     started: boolean;
   } | null>(null);
   const dropTargetRef = useRef<DropTarget | null>(null);
-
-  useEffect(() => {
-    if (!collapsed || !config) setHovered(false);
-  }, [collapsed, config]);
-
-  // Switching views hides one subtree (inert + visibility), so release focus
-  // instead of keeping it trapped inside the invisible view.
-  useEffect(() => {
-    const active = document.activeElement;
-    const sidebar = sidebarRef.current;
-    if (!(active instanceof HTMLElement) || !sidebar?.contains(active)) return;
-    const hiddenClass = effectiveCollapsed
-      ? ".dir-sidebar-view--expanded"
-      : ".dir-sidebar-view--collapsed";
-    const hiddenView = sidebar.querySelector(hiddenClass);
-    if (hiddenView?.contains(active)) active.blur();
-  }, [effectiveCollapsed]);
 
   useEffect(() => {
     if (!sortMenuOpen) return;
@@ -232,27 +207,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 
   if (!config) return null;
 
-  const hoverExpanded = collapsed && hoverEnabled && hovered;
   const sortLabel = (mode: WorkspaceSortMode) => t(`textbook.sort.${mode}`);
-
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = sidebarRef.current?.getBoundingClientRect().width ?? width;
-    setDraggingSplit(true);
-
-    const onMove = (ev: MouseEvent) => {
-      onWidthChange(clampSidebarWidth(startW + (ev.clientX - startX)));
-    };
-    const onUp = (ev: MouseEvent) => {
-      onWidthChange(clampSidebarWidth(startW + (ev.clientX - startX)));
-      setDraggingSplit(false);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
 
   const handleToggleFolderCollapse = async (folder: FolderItem) => {
     try {
@@ -364,43 +319,17 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     );
   };
 
-  const sidebarClassName = `dir-sidebar ${
-    effectiveCollapsed ? "is-collapsed" : "is-expanded"
-  } ${draggingSplit ? "is-resizing" : ""}`.trim();
-
   return (
     <>
-      <aside
-        className={sidebarClassName}
-        ref={sidebarRef}
-        style={{ width: effectiveCollapsed ? COLLAPSED_SIDEBAR_WIDTH : width }}
-        onMouseEnter={() => {
-          if (hoverEnabled) setHovered(true);
-        }}
-        onMouseLeave={() => setHovered(false)}
-      >
-        {/* Both layouts remain mounted under the same aside so the width
-            transition cross-fades content instead of swapping DOM trees. The
-            inactive view is inert, visibility-hidden and not hit-testable. */}
-        <div
-          className="dir-sidebar-view dir-sidebar-view--collapsed"
-          aria-hidden={!effectiveCollapsed}
-          inert={!effectiveCollapsed}
-        >
-          <button
-            type="button"
-            className="dir-collapse-btn"
-            title={t("dir.expand")}
-            aria-label={t("dir.expand")}
-            aria-expanded={false}
-            onClick={onToggleCollapsed}
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-              <polygon points="7,4 18,12 7,20" />
-            </svg>
-          </button>
-
-          <div className="dir-collapsed-list">
+      <SidebarFrame
+        title={config.title}
+        collapsed={collapsed}
+        width={width}
+        hoverExpand={!config.disableHoverExpand}
+        onToggleCollapsed={onToggleCollapsed}
+        onWidthChange={onWidthChange}
+        collapsedList={
+          <>
             {sortedFolders.map((folder) => {
               const children = itemsByFolder.get(folder.id) || [];
               const hasActiveChild = children.some(
@@ -449,297 +378,256 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
                 onClick={() => config.onSelect(item.id)}
               />
             ))}
-          </div>
-        </div>
-
-        <div
-          className="panel dir-panel dir-sidebar-view dir-sidebar-view--expanded"
-          aria-hidden={effectiveCollapsed}
-          inert={effectiveCollapsed}
-        >
-          <div className="panel-header-bar dir-header">
-            <div className="dir-header-left">
-              <button
-                type="button"
-                className="dir-collapse-btn"
-                title={hoverExpanded ? t("dir.expand") : t("dir.collapse")}
-                aria-label={hoverExpanded ? t("dir.expand") : t("dir.collapse")}
-                aria-expanded={!hoverExpanded}
-                onClick={() => {
-                  setHovered(false);
-                  onToggleCollapsed();
-                }}
-              >
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                  {hoverExpanded ? (
-                    <polygon points="7,4 18,12 7,20" />
-                  ) : (
-                    <polygon points="17,4 6,12 17,20" />
-                  )}
-                </svg>
-              </button>
-              <h3 className="dir-title">{config.title}</h3>
-            </div>
-
-            <div className="action-bar-nowrap">
-              {config.onSortModeChange && (
-                <div className="sort-split" ref={sortRef}>
-                  <span className="sort-chip">
-                    {sortLabel(config.sortMode ?? "default")}
-                  </span>
-                  <button
-                    type="button"
-                    className="sort-trigger-btn"
-                    aria-label="Sort"
-                    aria-expanded={sortMenuOpen}
-                    onClick={() => setSortMenuOpen((o) => !o)}
-                  >
-                    ⇅
-                  </button>
-                  {sortMenuOpen && (
-                    <div className="sort-menu" role="menu">
-                      {(["default", "time", "name"] as WorkspaceSortMode[]).map(
-                        (mode) => (
-                          <button
-                            key={mode}
-                            type="button"
-                            role="menuitem"
-                            className={`sort-menu-item ${
-                              (config.sortMode ?? "default") === mode
-                                ? "active"
-                                : ""
-                            }`}
-                            onClick={() => {
-                              config.onSortModeChange!(mode);
-                              setSortMenuOpen(false);
-                            }}
-                          >
-                            {sortLabel(mode)}
-                          </button>
-                        )
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <button
-                type="button"
-                className="icon-btn-utility dir-new-folder-btn"
-                title={t("dir.newFolder")}
-                aria-label={t("dir.newFolder")}
-                onClick={() => setNewFolderOpen((o) => !o)}
-              >
-                <NewFolderIcon />
-              </button>
-
-              {config.onCreateItemClick && (
+          </>
+        }
+        actions={
+          <>
+            {config.onSortModeChange && (
+              <div className="sort-split" ref={sortRef}>
+                <span className="sort-chip">
+                  {sortLabel(config.sortMode ?? "default")}
+                </span>
                 <button
                   type="button"
-                  className="icon-btn-utility"
-                  title={config.createItemTitle || t("textbook.newWorkspace")}
-                  aria-label={config.createItemTitle || t("textbook.newWorkspace")}
-                  onClick={config.onCreateItemClick}
+                  className="sort-trigger-btn"
+                  aria-label="Sort"
+                  aria-expanded={sortMenuOpen}
+                  onClick={() => setSortMenuOpen((o) => !o)}
                 >
-                  +
+                  ⇅
                 </button>
-              )}
-            </div>
-          </div>
-
-          {newFolderOpen && (
-            <form
-              className="ws-create-box dir-folder-create-form"
-              onSubmit={handleCreateFolder}
-            >
-              <input
-                type="text"
-                placeholder={t("dir.folderPlaceholder")}
-                value={newFolderName}
-                onChange={(e) => setNewFolderName(e.target.value)}
-                autoFocus
-                required
-              />
-              <div className="row" style={{ justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewFolderOpen(false);
-                    setNewFolderName("");
-                  }}
-                >
-                  {t("common.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  className="primary"
-                  disabled={creatingFolder}
-                >
-                  {t("common.save")}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {config.createFormNode}
-
-          <div className="dir-body">
-            {sortedFolders.length === 0 && sortedItems.length === 0 ? (
-              <div className="muted dir-empty">{config.emptyText}</div>
-            ) : (
-              <>
-                {sortedFolders.length > 0 && (
-                  <div className="dir-folder-list">
-                    {sortedFolders.map((folder) => {
-                      const children = itemsByFolder.get(folder.id) || [];
-                      const isDraggingThis =
-                        dragPayload?.kind === "folder" &&
-                        dragPayload.id === folder.id;
-                      const isFolderDropOver =
-                        dropTarget?.kind === "folder" &&
-                        dropTarget.id === folder.id;
-                      const isRenaming = renamingFolderId === folder.id;
-
-                      return (
-                        <div
-                          key={folder.id}
-                          data-dir-drop-folder={folder.id}
-                          className={`dir-folder-card ${
-                            folder.collapsed ? "is-collapsed" : ""
-                          } ${isDraggingThis ? "is-dragging" : ""} ${
-                            isFolderDropOver ? "is-drag-over" : ""
+                {sortMenuOpen && (
+                  <div className="sort-menu" role="menu">
+                    {(["default", "time", "name"] as WorkspaceSortMode[]).map(
+                      (mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="menuitem"
+                          className={`sort-menu-item ${
+                            (config.sortMode ?? "default") === mode
+                              ? "active"
+                              : ""
                           }`}
+                          onClick={() => {
+                            config.onSortModeChange!(mode);
+                            setSortMenuOpen(false);
+                          }}
                         >
-                          <div className="dir-folder-header">
-                            <div
-                              className="dir-drag-handle"
-                              title={t("dir.dragHint")}
-                              aria-label={t("dir.dragHint")}
-                              onPointerDown={(e) =>
-                                beginPointerDrag(e, {
-                                  kind: "folder",
-                                  id: folder.id,
-                                  label: folder.name,
-                                })
-                              }
-                            />
-
-                            <button
-                              type="button"
-                              className="dir-folder-toggle"
-                              aria-expanded={!folder.collapsed}
-                              onClick={() => handleToggleFolderCollapse(folder)}
-                            >
-                              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
-                                {folder.collapsed ? (
-                                  <polygon points="7,4 18,12 7,20" />
-                                ) : (
-                                  <polygon points="4,7 20,7 12,18" />
-                                )}
-                              </svg>
-                            </button>
-
-                            {isRenaming ? (
-                              <input
-                                type="text"
-                                className="dir-folder-rename-input"
-                                value={renameValue}
-                                autoFocus
-                                onChange={(e) => setRenameValue(e.target.value)}
-                                onBlur={() => commitRenameFolder(folder)}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
-                                    e.preventDefault();
-                                    commitRenameFolder(folder);
-                                  } else if (e.key === "Escape") {
-                                    setRenamingFolderId(null);
-                                  }
-                                }}
-                              />
-                            ) : (
-                              <span
-                                className="dir-folder-title"
-                                title={folder.name}
-                                onDoubleClick={() => {
-                                  setRenamingFolderId(folder.id);
-                                  setRenameValue(folder.name);
-                                }}
-                              >
-                                {folder.name}
-                              </span>
-                            )}
-
-                            <span className="dir-folder-count">
-                              {children.length}
-                            </span>
-
-                            <div className="dir-folder-actions">
-                              <button
-                                type="button"
-                                className="dir-folder-action-btn"
-                                title={t("dir.renameFolder")}
-                                aria-label={t("dir.renameFolder")}
-                                onClick={() => {
-                                  setRenamingFolderId(folder.id);
-                                  setRenameValue(folder.name);
-                                }}
-                              >
-                                ✎
-                              </button>
-                              <button
-                                type="button"
-                                className="dir-folder-action-btn is-danger"
-                                title={t("dir.deleteFolder")}
-                                aria-label={t("dir.deleteFolder")}
-                                onClick={() => setDeleteTargetFolder(folder)}
-                              >
-                                ×
-                              </button>
-                            </div>
-                          </div>
-
-                          {!folder.collapsed && (
-                            <div className="dir-folder-items">
-                              {children.map((item) => renderItemCard(item))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                          {sortLabel(mode)}
+                        </button>
+                      )
+                    )}
                   </div>
                 )}
-
-                <div
-                  data-dir-drop-ungrouped="true"
-                  className={`dir-ungrouped-zone ${
-                    dropTarget?.kind === "ungrouped" ? "is-drag-over" : ""
-                  }`}
-                >
-                  {sortedFolders.length > 0 && (
-                    <div className="dir-ungrouped-label">
-                      {t("dir.ungrouped")}
-                    </div>
-                  )}
-                  <div className="ws-list">
-                    {ungrouped.map((item) => renderItemCard(item))}
-                  </div>
-                </div>
-              </>
+              </div>
             )}
-          </div>
-        </div>
-      </aside>
 
-      {!effectiveCollapsed && (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          className={`split-resizer dir-sidebar-resizer ${
-            draggingSplit ? "is-dragging" : ""
-          }`}
-          onMouseDown={startResize}
-        />
-      )}
+            <button
+              type="button"
+              className="icon-btn-utility dir-new-folder-btn"
+              title={t("dir.newFolder")}
+              aria-label={t("dir.newFolder")}
+              onClick={() => setNewFolderOpen((o) => !o)}
+            >
+              <NewFolderIcon />
+            </button>
+
+            {config.onCreateItemClick && (
+              <button
+                type="button"
+                className="icon-btn-utility"
+                title={config.createItemTitle || t("textbook.newWorkspace")}
+                aria-label={config.createItemTitle || t("textbook.newWorkspace")}
+                onClick={config.onCreateItemClick}
+              >
+                +
+              </button>
+            )}
+          </>
+        }
+      >
+        {newFolderOpen && (
+          <form
+            className="ws-create-box dir-folder-create-form"
+            onSubmit={handleCreateFolder}
+          >
+            <input
+              type="text"
+              placeholder={t("dir.folderPlaceholder")}
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              autoFocus
+              required
+            />
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewFolderOpen(false);
+                  setNewFolderName("");
+                }}
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                type="submit"
+                className="primary"
+                disabled={creatingFolder}
+              >
+                {t("common.save")}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {config.createFormNode}
+
+        <div className="dir-body">
+          {sortedFolders.length === 0 && sortedItems.length === 0 ? (
+            <div className="muted dir-empty">{config.emptyText}</div>
+          ) : (
+            <>
+              {sortedFolders.length > 0 && (
+                <div className="dir-folder-list">
+                  {sortedFolders.map((folder) => {
+                    const children = itemsByFolder.get(folder.id) || [];
+                    const isDraggingThis =
+                      dragPayload?.kind === "folder" &&
+                      dragPayload.id === folder.id;
+                    const isFolderDropOver =
+                      dropTarget?.kind === "folder" &&
+                      dropTarget.id === folder.id;
+                    const isRenaming = renamingFolderId === folder.id;
+
+                    return (
+                      <div
+                        key={folder.id}
+                        data-dir-drop-folder={folder.id}
+                        className={`dir-folder-card ${
+                          folder.collapsed ? "is-collapsed" : ""
+                        } ${isDraggingThis ? "is-dragging" : ""} ${
+                          isFolderDropOver ? "is-drag-over" : ""
+                        }`}
+                      >
+                        <div className="dir-folder-header">
+                          <div
+                            className="dir-drag-handle"
+                            title={t("dir.dragHint")}
+                            aria-label={t("dir.dragHint")}
+                            onPointerDown={(e) =>
+                              beginPointerDrag(e, {
+                                kind: "folder",
+                                id: folder.id,
+                                label: folder.name,
+                              })
+                            }
+                          />
+
+                          <button
+                            type="button"
+                            className="dir-folder-toggle"
+                            aria-expanded={!folder.collapsed}
+                            onClick={() => handleToggleFolderCollapse(folder)}
+                          >
+                            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+                              {folder.collapsed ? (
+                                <polygon points="7,4 18,12 7,20" />
+                              ) : (
+                                <polygon points="4,7 20,7 12,18" />
+                              )}
+                            </svg>
+                          </button>
+
+                          {isRenaming ? (
+                            <input
+                              type="text"
+                              className="dir-folder-rename-input"
+                              value={renameValue}
+                              autoFocus
+                              onChange={(e) => setRenameValue(e.target.value)}
+                              onBlur={() => commitRenameFolder(folder)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  commitRenameFolder(folder);
+                                } else if (e.key === "Escape") {
+                                  setRenamingFolderId(null);
+                                }
+                              }}
+                            />
+                          ) : (
+                            <span
+                              className="dir-folder-title"
+                              title={folder.name}
+                              onDoubleClick={() => {
+                                setRenamingFolderId(folder.id);
+                                setRenameValue(folder.name);
+                              }}
+                            >
+                              {folder.name}
+                            </span>
+                          )}
+
+                          <span className="dir-folder-count">
+                            {children.length}
+                          </span>
+
+                          <div className="dir-folder-actions">
+                            <button
+                              type="button"
+                              className="dir-folder-action-btn"
+                              title={t("dir.renameFolder")}
+                              aria-label={t("dir.renameFolder")}
+                              onClick={() => {
+                                setRenamingFolderId(folder.id);
+                                setRenameValue(folder.name);
+                              }}
+                            >
+                              ✎
+                            </button>
+                            <button
+                              type="button"
+                              className="dir-folder-action-btn is-danger"
+                              title={t("dir.deleteFolder")}
+                              aria-label={t("dir.deleteFolder")}
+                              onClick={() => setDeleteTargetFolder(folder)}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+
+                        {!folder.collapsed && (
+                          <div className="dir-folder-items">
+                            {children.map((item) => renderItemCard(item))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div
+                data-dir-drop-ungrouped="true"
+                className={`dir-ungrouped-zone ${
+                  dropTarget?.kind === "ungrouped" ? "is-drag-over" : ""
+                }`}
+              >
+                {sortedFolders.length > 0 && (
+                  <div className="dir-ungrouped-label">
+                    {t("dir.ungrouped")}
+                  </div>
+                )}
+                <div className="ws-list">
+                  {ungrouped.map((item) => renderItemCard(item))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </SidebarFrame>
 
       {dragPayload &&
         ghostPos &&
