@@ -161,7 +161,10 @@ test("a chat can use its own thinking level, and only the levels its model has",
     "高",
     "最高",
   ]);
+  // The menu shows the choice before it is stored.
+  const stored = page.waitForResponse((res) => res.request().method() === "PATCH");
   await toolbar.getByRole("menuitem", { name: "最高" }).click();
+  await stored;
   await toolbar.getByText("思考：最高").waitFor();
   const saved = (await sessions()).filter((s) => s.reasoning_effort === "max");
   assert.equal(saved.length, 1);
