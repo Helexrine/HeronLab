@@ -8,6 +8,8 @@ import React, {
 } from "react";
 import type { KnowledgeCard } from "../../api";
 import { useI18n } from "../../i18n";
+import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
+import { CardMenu } from "./CardMenu";
 import { CardReader } from "./CardReader";
 import {
   boundsOf,
@@ -48,6 +50,7 @@ interface KnowledgeMapProps {
   centerId: string;
   expanded: Set<string>;
   openCard: OpenCard | null;
+  menuFor: (node: MapNode) => PageHeaderMenuItem[];
   onToggle: (key: string) => void;
   onEnter: (cardId: string) => void;
   onOpen: (key: string, cardId: string) => void;
@@ -75,6 +78,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   centerId,
   expanded,
   openCard,
+  menuFor,
   onToggle,
   onEnter,
   onOpen,
@@ -361,6 +365,17 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
               <path d="M6 3h7v7M13 3 4 12" />
             </svg>
           </button>
+        )}
+        {(node.card || node.branch) && (
+          <CardMenu
+            className="kg-node-menu"
+            label={t("knowledge.manage", { title: node.title })}
+            items={menuFor(node)}
+            // Whatever is changed from the menu, this node stays where it is.
+            onOpen={() => {
+              nextMoveRef.current = { kind: "keep", key: node.key };
+            }}
+          />
         )}
       </div>
     );

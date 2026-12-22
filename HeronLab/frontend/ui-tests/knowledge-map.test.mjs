@@ -44,7 +44,7 @@ async function cardBody(title) {
 test("an empty graph offers the sample, which can be removed again", async () => {
   page = await app.openTab("knowledge");
   await page.getByRole("button", { name: "载入示例卡片" }).click();
-  await heading("氮族").waitFor();
+  await heading("主族元素").waitFor();
 
   await page.getByRole("button", { name: "更多操作" }).click();
   await page.getByRole("menuitem", { name: "移除示例卡片" }).click();
@@ -86,34 +86,25 @@ test("one shared card leads from phosphorus to chlorine and back", async () => {
   await node("PCl₃").waitFor();
   await page.getByRole("button", { name: "返回「氮族」" }).click();
   await node("铋").waitFor();
+  await page.getByRole("button", { name: "返回「主族元素」" }).click();
+  await heading("主族元素").waitFor();
   assert.equal(await page.locator(".page-header-back").count(), 0);
 });
 
-test("branches spread around the card without overlapping, related cards are not above it", async () => {
-  await app.post("/api/knowledge/sample");
-  const graph = await app.get("/api/knowledge/graph");
-  const group = graph.cards.find((c) => c.title === "氮族");
-  const elements = group.branches[1];
-  for (const title of ["上方", "下方"]) {
-    group.branches.push({ ...elements, id: title, title });
-  }
-  group.branches.splice(2, 2, group.branches[3], group.branches[2]);
-  page = await app.openTab("knowledge", { viewport: { width: 1500, height: 900 } });
-  await page.route("**/api/knowledge/graph", (route) => route.fulfill({ json: graph }));
-  await page.reload();
-  await page.locator('[data-rail-tab-id="knowledge"]').click();
-  await heading("氮族").waitFor();
-  for (const title of ["特性", "元素", "上方", "下方"]) await name(title).click();
+test("parents and branches surround the card without overlapping", async () => {
+  await openAt("氮族");
+  for (const title of ["特性", "元素", "氢化物", "适用规律"]) await name(title).click();
+  await page.getByRole("button", { name: "看全图" }).click();
   await settle();
   const center = await box("氮族");
+  assert.ok((await box("主族元素")).y < center.y);
   assert.ok((await box("特性")).x > center.x + center.width);
   assert.ok((await box("元素")).x < center.x);
-  assert.ok((await box("下方")).y > center.y + center.height);
-  assert.ok((await box("上方")).y < center.y);
+  assert.ok((await box("氢化物")).y > center.y + center.height);
   const boxes = await Promise.all(
     (await page.locator("[data-kg-node]").all()).map((n) => n.boundingBox())
   );
-  assert.equal(boxes.length, 25);
+  assert.equal(boxes.length, 19);
   boxes.forEach((p, i) =>
     boxes.slice(i + 1).forEach((q) => {
       const apart =
@@ -122,7 +113,6 @@ test("branches spread around the card without overlapping, related cards are not
     })
   );
   await shot("9-four-sides");
-  await page.unroute("**/api/knowledge/graph");
 
   await page.getByRole("button", { name: "选择卡片" }).click();
   await page.getByRole("option", { name: "极限", exact: true }).click();
@@ -130,6 +120,93 @@ test("branches spread around the card without overlapping, related cards are not
   assert.equal(await page.locator(".kg-node--parent").count(), 1, "only 微积分 is above 极限");
   await name("关联自").click();
   await node("导数").waitFor();
+});
+
+test("cards are added, moved, taken out and deleted in the map", async () => {
+  await openAt("卤素");
+  const menu = async (title, item) => {
+    await page.getByRole("button", { name: `管理「${title}」`, exact: true }).click();
+    await shot("11-menu");
+    await page.getByRole("menuitem", { name: item }).click();
+  };
+  const dialog = page.getByRole("dialog");
+  const submit = (label) => dialog.getByRole("button", { name: label, exact: true }).click();
+
+  await menu("元素", "添加卡片…");
+  await dialog.getByLabel("卡片名称").fill("砹");
+  await dialog.getByText("会新建「砹」").waitFor();
+  await submit("添加");
+  await node("砹").waitFor();
+
+  // A known name is reused, and a new branch is made for it.
+  await menu("砹", "添加卡片…");
+  await dialog.getByLabel("卡片名称").fill("三氯化磷");
+  await dialog.getByText("已有「PCl₃」").waitFor();
+  await dialog.getByLabel("分支名称").fill("对比");
+  await shot("12-add");
+  await submit("添加");
+  await node("PCl₃").waitFor();
+
+  await menu("PCl₃", "添加卡片…");
+  await dialog.getByLabel("卡片名称").fill("卤素");
+  await dialog.getByText("已经是「PCl₃」的上级").waitFor();
+  assert.ok(await dialog.getByRole("button", { name: "添加", exact: true }).isDisabled());
+  await page.keyboard.press("Escape");
+
+  await menu("PCl₃", "移动到…");
+  await dialog.getByLabel("移到哪张卡片下").fill("溴");
+  await submit("移动");
+  await node("PCl₃").waitFor({ state: "detached" });
+
+  await menu("碘", "从「元素」移出");
+  await node("碘").waitFor({ state: "detached" });
+  await page.getByText("卡片还在").waitFor();
+
+  await menu("砹", "删除卡片");
+  await dialog.getByText("它现在还出现在「卤素」").waitFor();
+  await submit("删除");
+  await node("砹").waitFor({ state: "detached" });
+  const { cards } = await app.get("/api/knowledge/graph");
+  const find = (title) => cards.find((c) => c.title === title);
+  assert.ok(find("碘") && !find("砹"));
+  assert.deepEqual(find("溴").branches.map((b) => [b.title, b.card_ids]), [["对比", [find("PCl₃").id]]]);
+});
+
+test("the table finds, renames and merges cards", async () => {
+  await openAt("氮族");
+  await page.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "新建卡片" }).click();
+  await page.getByRole("dialog").getByLabel("卡片名称").fill("卤素的互化物");
+  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+  await heading("卤素的互化物").waitFor();
+
+  await page.getByRole("tab", { name: "总表" }).click();
+  await shot("13-table");
+  const rows = page.locator(".kg-table tbody tr");
+  await page.getByRole("button", { name: "疑似重复 2" }).click();
+  assert.equal(await rows.count(), 2);
+  await page.getByRole("button", { name: /没有内容/ }).click();
+  await rows.getByRole("button", { name: "管理「卤素的互化物」" }).click();
+  await page.getByRole("menuitem", { name: "合并到…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("合并到哪张卡片").fill("互化");
+  await dialog.getByRole("button", { name: "卤素互化物" }).click();
+  await shot("14-merge");
+  await dialog.getByRole("button", { name: "合并", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+
+  await page.getByRole("button", { name: /^全部/ }).click();
+  await page.getByLabel("搜索名称或别名").fill("的互化");
+  assert.equal(await rows.count(), 1);
+  await rows.getByRole("button", { name: /^管理/ }).click();
+  await page.getByRole("menuitem", { name: "名称与别名…" }).click();
+  await dialog.getByLabel("卡片名称").fill("PCl3");
+  await dialog.getByText("「PCl₃」已经用了这个名称").waitFor();
+  await dialog.getByLabel("卡片名称").fill("卤素间化合物");
+  await dialog.getByRole("button", { name: "保存" }).click();
+  await rows.getByRole("button", { name: "卤素间化合物", exact: true }).click();
+  await heading("卤素间化合物").waitFor();
+  await node("卤素").waitFor();
 });
 
 test("with auto zoom off nothing changes the zoom, also after a restart", async () => {

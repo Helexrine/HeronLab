@@ -29,6 +29,87 @@
   width: 200px;
 }
 
+.more-menu.kg-menu {
+  position: fixed;
+  right: auto;
+  z-index: 60;
+}
+
+.kg-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kg-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kg-suggestions button {
+  padding: 3px 8px;
+  font-size: 12px;
+  box-shadow: none;
+}
+
+.kg-table {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 14px;
+}
+
+.kg-table p {
+  margin: 0;
+}
+
+.kg-table-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kg-table-bar input[type="text"] {
+  width: 220px;
+}
+
+.kg-table-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.kg-table td:last-child {
+  width: 1%;
+}
+
+.kg-table th {
+  position: sticky;
+  top: 0;
+}
+
+.kg-table button.kg-table-name,
+.kg-table button.kg-table-menu {
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.kg-table button.kg-table-name {
+  padding: 0;
+  margin-right: 10px;
+  font-size: 14px;
+  text-align: left;
+}
+
+.kg-table button.kg-table-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .kg-empty {
   display: flex;
   flex-direction: column;
@@ -128,7 +209,8 @@
 
 .kg-node button.kg-node-name,
 .kg-node button.kg-node-caret,
-.kg-node button.kg-node-enter {
+.kg-node button.kg-node-enter,
+.kg-node button.kg-node-menu {
   border: none;
   background: transparent;
   color: inherit;
@@ -136,6 +218,8 @@
   transform: none;
 }
 
+.kg-page .md-mode-btn:hover:not(:disabled),
+.kg-page .md-mode-btn:active:not(:disabled),
 .kg-canvas button:hover:not(:disabled),
 .kg-canvas button:active:not(:disabled) {
   transform: none;
@@ -175,9 +259,10 @@
 }
 
 .kg-node button.kg-node-caret,
-.kg-node button.kg-node-enter {
+.kg-node button.kg-node-enter,
+.kg-node button.kg-node-menu {
   flex: none;
-  width: 32px;
+  width: 28px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -188,7 +273,8 @@
 }
 
 .kg-node button.kg-node-caret:hover:not(:disabled),
-.kg-node button.kg-node-enter:hover:not(:disabled) {
+.kg-node button.kg-node-enter:hover:not(:disabled),
+.kg-node button.kg-node-menu:hover:not(:disabled) {
   color: var(--color-secondary);
 }
 

@@ -20,10 +20,28 @@ export interface LLMProfile {
 export interface KnowledgeCard {
   id: string;
   title: string;
+  aliases: string[];
   has_body: boolean;
   is_sample: boolean;
   /** `child` lists cards one level below this one, `related` cards without a level. */
   branches: { id: string; title: string; kind: "child" | "related"; card_ids: string[] }[];
+}
+
+export interface KnowledgeGraph {
+  cards: KnowledgeCard[];
+}
+
+export interface KnowledgePlacement {
+  owner_id: string;
+  /** An existing card, or a title that names an existing or a new one. */
+  card_id?: string;
+  title?: string;
+  /** An existing branch, or a title for a new one. */
+  branch_id?: string;
+  branch_title?: string;
+  kind?: "child" | "related";
+  /** Moves the card out of this branch. */
+  from_branch_id?: string;
 }
 
 export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli";
@@ -1075,6 +1093,12 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+const jsonBody = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
 async function consumeAgentSseStream(
   res: Response,
   onEvent: (ev: AgentStreamEvent) => void
@@ -2012,7 +2036,7 @@ export const api = {
   clearReasoning: () => req<{ cleared: boolean }>("/api/jobs/reasoning", { method: "DELETE" }),
 
   // Virtual Folders (Framework Directory Sidebar)
-  getKnowledgeGraph: () => req<{ cards: KnowledgeCard[] }>("/api/knowledge/graph"),
+  getKnowledgeGraph: () => req<KnowledgeGraph>("/api/knowledge/graph"),
   getKnowledgeCardBody: (cardId: string) =>
     req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`),
   saveKnowledgeCardBody: (cardId: string, body: string) =>
@@ -2021,6 +2045,39 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ body }),
     }),
+  createKnowledgeCard: (title: string) =>
+    req<KnowledgeGraph & { card_id: string }>("/api/knowledge/cards", jsonBody("POST", { title })),
+  renameKnowledgeCard: (cardId: string, title: string, aliases: string[]) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}`,
+      jsonBody("PATCH", { title, aliases })
+    ),
+  deleteKnowledgeCard: (cardId: string) =>
+    req<KnowledgeGraph>(`/api/knowledge/cards/${encodeURIComponent(cardId)}`, { method: "DELETE" }),
+  mergeKnowledgeCard: (cardId: string, into: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/merge`,
+      jsonBody("POST", { into })
+    ),
+  placeKnowledgeCard: (placement: KnowledgePlacement) =>
+    req<KnowledgeGraph & { card_id: string }>(
+      "/api/knowledge/placements",
+      jsonBody("POST", placement)
+    ),
+  renameKnowledgeBranch: (branchId: string, title: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/branches/${encodeURIComponent(branchId)}`,
+      jsonBody("PATCH", { title })
+    ),
+  deleteKnowledgeBranch: (branchId: string) =>
+    req<KnowledgeGraph>(`/api/knowledge/branches/${encodeURIComponent(branchId)}`, {
+      method: "DELETE",
+    }),
+  removeFromKnowledgeBranch: (branchId: string, cardId: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/branches/${encodeURIComponent(branchId)}/cards/${encodeURIComponent(cardId)}`,
+      { method: "DELETE" }
+    ),
   addKnowledgeSample: () =>
     req<{ created: number }>("/api/knowledge/sample", { method: "POST" }),
   removeKnowledgeSample: () =>
