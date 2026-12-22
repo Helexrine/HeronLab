@@ -34,15 +34,17 @@ export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabl
 
   const save = async (patch: Partial<ChatEngineSettings>) => {
     if (!engine) return;
+    const previous = engine.settings;
+    const next = { ...previous, ...patch };
     setError("");
+    // Show the choice at once; put the old one back if it can't be saved.
+    setEngine((prev) => prev && { ...prev, settings: next });
     try {
-      const settings = await api.updateChatEngineSettings(engine.id, {
-        ...engine.settings,
-        ...patch,
-      });
+      const settings = await api.updateChatEngineSettings(engine.id, next);
       setEngine((prev) => prev && { ...prev, settings });
       if (!settings.enabled) onDisabled();
     } catch (e: unknown) {
+      setEngine((prev) => prev && { ...prev, settings: previous });
       setError(errorText(e));
     }
   };
