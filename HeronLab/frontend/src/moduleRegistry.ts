@@ -16,6 +16,15 @@ import type { AppSettings } from "./settings/appSettings";
 
 export type HeronModuleRole = "framework" | "source" | "target" | "tool";
 
+/**
+ * How a module lets people pick what they work on:
+ * - "directory": the framework's sidebar; the module calls `registerDirectory`.
+ * - "grid": the module places the framework's `GridNavigator` on its home page.
+ * - "none": the module has no items to pick.
+ * Both views take the same `NavigationRegistration`.
+ */
+export type HeronNavigationMode = "directory" | "grid" | "none";
+
 export type HeronTabIcon = "syllabus" | "textbook" | "quiz" | "sessions" | "modules";
 
 export interface HeronModuleProps {
@@ -39,9 +48,15 @@ export interface HeronTabModule {
   labelKey: TranslationKey;
   icon: HeronTabIcon;
   role: HeronModuleRole;
-  usesDirectorySidebar: boolean;
+  navigationMode: HeronNavigationMode;
   usesAgentDock: boolean;
   togglable: boolean;
+  /** Reminder bar texts for modules whose backend manifest reports pending work. */
+  attention?: {
+    /** May contain `{count}`. */
+    textKey: TranslationKey;
+    actionKey: TranslationKey;
+  };
   workspaceContainerClass?: string;
   component: React.FC<HeronModuleProps>;
   settingsComponent?: React.FC<HeronModuleSettingsProps>;
@@ -54,7 +69,7 @@ export const HERON_TABS: HeronTabModule[] = [
     labelKey: "tab.syllabus",
     icon: "syllabus",
     role: "target",
-    usesDirectorySidebar: true,
+    navigationMode: "directory",
     usesAgentDock: true,
     togglable: true,
     component: SyllabusToolPage,
@@ -65,7 +80,7 @@ export const HERON_TABS: HeronTabModule[] = [
     labelKey: "tab.textbook",
     icon: "textbook",
     role: "source",
-    usesDirectorySidebar: true,
+    navigationMode: "directory",
     usesAgentDock: true,
     togglable: true,
     component: TextbookToolPage,
@@ -76,9 +91,13 @@ export const HERON_TABS: HeronTabModule[] = [
     labelKey: "tab.quiz",
     icon: "quiz",
     role: "tool",
-    usesDirectorySidebar: false,
+    navigationMode: "grid",
     usesAgentDock: true,
     togglable: true,
+    attention: {
+      textKey: "notice.ankiDueReminder",
+      actionKey: "notice.ankiGoReview",
+    },
     component: QuizToolPage,
     settingsComponent: QuizSettingsPanel,
   },
@@ -87,7 +106,7 @@ export const HERON_TABS: HeronTabModule[] = [
     labelKey: "tab.sessions",
     icon: "sessions",
     role: "framework",
-    usesDirectorySidebar: false,
+    navigationMode: "none",
     usesAgentDock: false,
     togglable: false,
     workspaceContainerClass: "container--sessions",
@@ -98,7 +117,7 @@ export const HERON_TABS: HeronTabModule[] = [
     labelKey: "tab.modules",
     icon: "modules",
     role: "framework",
-    usesDirectorySidebar: false,
+    navigationMode: "none",
     usesAgentDock: false,
     togglable: false,
     workspaceContainerClass: "container--modules",

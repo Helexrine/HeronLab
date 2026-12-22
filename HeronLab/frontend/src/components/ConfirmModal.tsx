@@ -1,5 +1,6 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { useI18n } from "../i18n";
+import { ModalDialog } from "./ModalDialog";
 
 interface ConfirmModalProps {
   open: boolean;
@@ -26,44 +27,14 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 }) => {
   const { t } = useI18n();
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onCancel]);
-
-  if (!open) return null;
-
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
-    >
-      <div className="modal-dialog modal-dialog--narrow">
-        <div className="modal-header">
-          <span className="modal-title-badge">{title}</span>
-          <button
-            type="button"
-            className="modal-close-btn"
-            aria-label={t("common.close")}
-            onClick={onCancel}
-          >
-            ×
-          </button>
-        </div>
-        <div className="modal-body">
-          <div style={{ fontWeight: 700, marginBottom: detail ? 8 : 0 }}>{message}</div>
-          {detail && <div className="path-ellipsis" title={detail}>{detail}</div>}
-        </div>
-        <div className="modal-footer">
+    <ModalDialog
+      open={open}
+      title={title}
+      className="modal-dialog--narrow"
+      onClose={onCancel}
+      footer={
+        <>
           <button type="button" onClick={onCancel}>
             {cancelLabel || t("common.cancel")}
           </button>
@@ -74,8 +45,11 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           >
             {confirmLabel || t("common.confirm")}
           </button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <div style={{ fontWeight: 700, marginBottom: detail ? 8 : 0 }}>{message}</div>
+      {detail && <div className="path-ellipsis" title={detail}>{detail}</div>}
+    </ModalDialog>
   );
 };

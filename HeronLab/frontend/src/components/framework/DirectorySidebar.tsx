@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, FolderItem } from "../../api";
+import type { FolderItem } from "../../api";
 import { useI18n } from "../../i18n";
 import { clampSidebarWidth, WorkspaceSortMode } from "../../settings/appSettings";
 import { ConfirmModal } from "../ConfirmModal";
+import { NewFolderIcon } from "./icons";
 import type { DirectoryItem, DirectorySidebarRegistration } from "./types";
+import { useFolderBoard } from "./useFolderBoard";
 
 export interface DirectorySidebarProps {
   config: DirectorySidebarRegistration | null;
@@ -25,22 +27,9 @@ type DropTarget =
 
 const COLLAPSED_SIDEBAR_WIDTH = 48;
 
-const NewFolderIcon: React.FC = () => (
-  <svg
-    width="15"
-    height="15"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2.2"
-    strokeLinecap="square"
-    strokeLinejoin="miter"
-    aria-hidden="true"
-  >
-    <path d="M3 6h7l2 2h9v11H3V6z" />
-    <path d="M12 11v5M9.5 13.5h5" />
-  </svg>
-);
+const NO_FOLDERS: FolderItem[] = [];
+const NO_ITEMS: DirectoryItem[] = [];
+const noop = () => {};
 
 export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
   config,
@@ -110,177 +99,55 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     return () => window.removeEventListener("mousedown", onMouseDown);
   }, [sortMenuOpen]);
 
-  const sortedFolders = useMemo(() => {
-    if (!config) return [];
-    return [...config.folders].sort(
-      (a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)
-    );
-  }, [config]);
-
-  const sortedItems = useMemo(() => {
-    if (!config) return [];
-    const list = [...config.items];
-    const mode = config.sortMode ?? "default";
-    if (mode === "name") {
-      list.sort((a, b) =>
-        String(a.title || "").localeCompare(String(b.title || ""))
-      );
-    } else if (mode === "time") {
-      list.sort((a, b) =>
-        String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))
-      );
-    } else {
-      list.sort((a, b) => a.sortOrder - b.sortOrder);
+  const sortMode = config?.sortMode ?? "default";
+  const compareItems = useMemo(() => {
+    if (sortMode === "name") {
+      return (a: DirectoryItem, b: DirectoryItem) => a.title.localeCompare(b.title);
     }
-    return list;
-  }, [config]);
-
-  const folderIdSet = useMemo(
-    () => new Set(sortedFolders.map((f) => f.id)),
-    [sortedFolders]
-  );
-
-  const itemsByFolder = useMemo(() => {
-    const map = new Map<string, DirectoryItem[]>();
-    for (const f of sortedFolders) {
-      map.set(f.id, []);
+    if (sortMode === "time") {
+      return (a: DirectoryItem, b: DirectoryItem) =>
+        (b.updatedAt || "").localeCompare(a.updatedAt || "");
     }
-    const ungrouped: DirectoryItem[] = [];
-    for (const item of sortedItems) {
-      if (item.folderId && folderIdSet.has(item.folderId)) {
-        map.get(item.folderId)!.push(item);
-      } else {
-        ungrouped.push(item);
-      }
-    }
-    return { map, ungrouped };
-  }, [sortedFolders, sortedItems, folderIdSet]);
+    return undefined;
+  }, [sortMode]);
 
-  const buildItemOrdersFromBuckets = useCallback(
-    (
-      folderMap: Map<string, DirectoryItem[]>,
-      ungroupedList: DirectoryItem[]
-    ) => {
-      const item_orders: Array<{
-        id: string;
-        folder_id: string;
-        sort_order: number;
-      }> = [];
-      for (const f of sortedFolders) {
-        const list = folderMap.get(f.id) || [];
-        list.forEach((it, idx) => {
-          item_orders.push({ id: it.id, folder_id: f.id, sort_order: idx });
-        });
-      }
-      ungroupedList.forEach((it, idx) => {
-        item_orders.push({ id: it.id, folder_id: "", sort_order: idx });
-      });
-      return item_orders;
-    },
-    [sortedFolders]
-  );
+  const board = useFolderBoard<DirectoryItem>({
+    moduleType: config?.moduleType ?? "",
+    folders: config?.folders ?? NO_FOLDERS,
+    items: config?.items ?? NO_ITEMS,
+    compareItems,
+    onChanged: config?.onFoldersChanged ?? noop,
+  });
+  const { sortedFolders, sortedItems, itemsByFolder, ungrouped, moveFolders, moveItems } =
+    board;
 
   const commitDrop = useCallback(
     async (payload: DragPayload, target: DropTarget) => {
-      if (!config) return;
-
-      if (payload.kind === "folder") {
-        if (target.kind !== "folder" || target.id === payload.id) return;
-        const nextFolders = [...sortedFolders];
-        const fromIdx = nextFolders.findIndex((f) => f.id === payload.id);
-        const toIdx = nextFolders.findIndex((f) => f.id === target.id);
-        if (fromIdx < 0 || toIdx < 0) return;
-
-        const [moved] = nextFolders.splice(fromIdx, 1);
-        nextFolders.splice(toIdx, 0, moved);
-
-        const folder_orders = nextFolders.map((f, idx) => ({
-          id: f.id,
-          sort_order: idx,
-        }));
-        const item_orders = buildItemOrdersFromBuckets(
-          itemsByFolder.map,
-          itemsByFolder.ungrouped
-        );
-        await api.reorderFolders({
-          module_type: config.moduleType,
-          folder_orders,
-          item_orders,
-        });
-        await config.onFoldersChanged();
-        return;
-      }
-
-      // payload.kind === "item"
-      if (target.kind === "item" && target.id === payload.id) return;
-
-      const folderMap = new Map<string, DirectoryItem[]>();
-      for (const f of sortedFolders) {
-        folderMap.set(f.id, [...(itemsByFolder.map.get(f.id) || [])]);
-      }
-      const ungroupedList = [...itemsByFolder.ungrouped];
-
-      let draggedItem: DirectoryItem | undefined;
-      for (const f of sortedFolders) {
-        const list = folderMap.get(f.id)!;
-        const idx = list.findIndex((it) => it.id === payload.id);
-        if (idx >= 0) {
-          [draggedItem] = list.splice(idx, 1);
-          break;
+      if (!config || (target.kind !== "ungrouped" && target.id === payload.id)) return;
+      try {
+        if (payload.kind === "folder") {
+          if (target.kind !== "folder") return;
+          const order = sortedFolders.map((f) => f.id);
+          const movesDown = order.indexOf(payload.id) < order.indexOf(target.id);
+          await moveFolders([payload.id], target.id, movesDown ? "after" : "before");
+          return;
         }
-      }
-      if (!draggedItem) {
-        const idx = ungroupedList.findIndex((it) => it.id === payload.id);
-        if (idx >= 0) {
-          [draggedItem] = ungroupedList.splice(idx, 1);
-        }
-      }
-      if (!draggedItem) return;
 
-      if (target.kind === "folder") {
-        const destList = folderMap.get(target.id);
-        if (!destList) return;
-        destList.push(draggedItem);
-      } else if (target.kind === "ungrouped") {
-        ungroupedList.push(draggedItem);
-      } else if (target.kind === "item") {
-        let inserted = false;
-        for (const f of sortedFolders) {
-          const list = folderMap.get(f.id)!;
-          const idx = list.findIndex((it) => it.id === target.id);
-          if (idx >= 0) {
-            list.splice(idx, 0, draggedItem);
-            inserted = true;
-            break;
-          }
+        // Dropping by hand turns the order on screen into the manual order.
+        if (sortMode !== "default") config.onSortModeChange?.("default");
+        if (target.kind === "item") {
+          const anchor = sortedItems.find((it) => it.id === target.id);
+          const folderId =
+            anchor && itemsByFolder.has(anchor.folderId) ? anchor.folderId : "";
+          await moveItems([payload.id], folderId, target.id, "before");
+        } else {
+          await moveItems([payload.id], target.kind === "folder" ? target.id : "");
         }
-        if (!inserted) {
-          const idx = ungroupedList.findIndex((it) => it.id === target.id);
-          if (idx >= 0) {
-            ungroupedList.splice(idx, 0, draggedItem);
-          } else {
-            ungroupedList.push(draggedItem);
-          }
-        }
+      } catch {
+        // the stored order is shown again
       }
-
-      if (config.sortMode && config.sortMode !== "default" && config.onSortModeChange) {
-        config.onSortModeChange("default");
-      }
-
-      const folder_orders = sortedFolders.map((f, idx) => ({
-        id: f.id,
-        sort_order: idx,
-      }));
-      const item_orders = buildItemOrdersFromBuckets(folderMap, ungroupedList);
-      await api.reorderFolders({
-        module_type: config.moduleType,
-        folder_orders,
-        item_orders,
-      });
-      await config.onFoldersChanged();
     },
-    [config, sortedFolders, itemsByFolder, buildItemOrdersFromBuckets]
+    [config, sortMode, sortedFolders, sortedItems, itemsByFolder, moveFolders, moveItems]
   );
 
   const hitTestDropTarget = useCallback(
@@ -389,8 +256,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 
   const handleToggleFolderCollapse = async (folder: FolderItem) => {
     try {
-      await api.updateFolder(folder.id, { collapsed: !folder.collapsed });
-      await config.onFoldersChanged();
+      await board.setFolderCollapsed(folder.id, !folder.collapsed);
     } catch {
       // ignore transient error
     }
@@ -402,13 +268,9 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     if (!trimmed || creatingFolder) return;
     setCreatingFolder(true);
     try {
-      await api.createFolder({
-        module_type: config.moduleType,
-        name: trimmed,
-      });
+      await board.createFolder(trimmed);
       setNewFolderName("");
       setNewFolderOpen(false);
-      await config.onFoldersChanged();
     } finally {
       setCreatingFolder(false);
     }
@@ -419,8 +281,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     setRenamingFolderId(null);
     if (!trimmed || trimmed === folder.name) return;
     try {
-      await api.updateFolder(folder.id, { name: trimmed });
-      await config.onFoldersChanged();
+      await board.renameFolder(folder.id, trimmed);
     } catch {
       // ignore
     }
@@ -431,8 +292,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
     const target = deleteTargetFolder;
     setDeleteTargetFolder(null);
     try {
-      await api.deleteFolder(target.id);
-      await config.onFoldersChanged();
+      await board.deleteFolder(target.id);
     } catch {
       // ignore
     }
@@ -542,7 +402,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 
           <div className="dir-collapsed-list">
             {sortedFolders.map((folder) => {
-              const children = itemsByFolder.map.get(folder.id) || [];
+              const children = itemsByFolder.get(folder.id) || [];
               const hasActiveChild = children.some(
                 (it) => it.id === config.activeId
               );
@@ -577,7 +437,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
               );
             })}
 
-            {itemsByFolder.ungrouped.map((item) => (
+            {ungrouped.map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -731,7 +591,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
                 {sortedFolders.length > 0 && (
                   <div className="dir-folder-list">
                     {sortedFolders.map((folder) => {
-                      const children = itemsByFolder.map.get(folder.id) || [];
+                      const children = itemsByFolder.get(folder.id) || [];
                       const isDraggingThis =
                         dragPayload?.kind === "folder" &&
                         dragPayload.id === folder.id;
@@ -861,7 +721,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
                     </div>
                   )}
                   <div className="ws-list">
-                    {itemsByFolder.ungrouped.map((item) => renderItemCard(item))}
+                    {ungrouped.map((item) => renderItemCard(item))}
                   </div>
                 </div>
               </>

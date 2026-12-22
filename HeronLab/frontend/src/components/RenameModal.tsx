@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
+import { ModalDialog } from "./ModalDialog";
 
 export interface RenameModalProps {
   open: boolean;
   title: string;
+  /** Leave empty when naming something new. */
   currentName: string;
+  fieldLabel?: string;
   onCancel: () => void;
+  /** Throw to keep the dialog open and show the message. */
   onConfirm: (nextName: string) => Promise<void> | void;
 }
 
@@ -13,6 +17,7 @@ export const RenameModal: React.FC<RenameModalProps> = ({
   open,
   title,
   currentName,
+  fieldLabel,
   onCancel,
   onConfirm,
 }) => {
@@ -34,21 +39,9 @@ export const RenameModal: React.FC<RenameModalProps> = ({
     return () => window.clearTimeout(timer);
   }, [open, currentName]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting) onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, submitting, onCancel]);
-
-  if (!open) return null;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     const trimmed = value.trim();
-    if (!trimmed) return;
+    if (!trimmed || submitting) return;
     if (trimmed === currentName.trim()) {
       onCancel();
       return;
@@ -57,56 +50,50 @@ export const RenameModal: React.FC<RenameModalProps> = ({
     setError("");
     try {
       await onConfirm(trimmed);
-    } catch (err: any) {
-      setError(err?.message || String(err));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={() => {
-        if (!submitting) onCancel();
-      }}
-    >
-      <div
-        className="modal-card"
-        style={{ width: "min(440px, 92vw)" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <h3>{title}</h3>
+    <ModalDialog
+      open={open}
+      title={title}
+      busy={submitting}
+      className="modal-dialog--narrow"
+      onClose={onCancel}
+      onSubmit={() => void handleSubmit()}
+      footer={
+        <>
           <button type="button" disabled={submitting} onClick={onCancel}>
-            {t("common.close")}
+            {t("common.cancel")}
           </button>
-        </div>
-        <form onSubmit={handleSubmit}>
-          <label className="field">
-            <span className="field-label">{t("common.newName")}</span>
-            <input
-              ref={inputRef}
-              type="text"
-              value={value}
-              disabled={submitting}
-              onChange={(e) => setValue(e.target.value)}
-            />
-          </label>
-          {error && <div className="status-inline status-inline--error">{error}</div>}
-          <div className="modal-actions">
-            <button type="button" disabled={submitting} onClick={onCancel}>
-              {t("common.cancel")}
-            </button>
-            <button
-              type="submit"
-              className="primary"
-              disabled={submitting || !value.trim()}
-            >
-              {submitting ? t("common.saving") : t("common.save")}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <button
+            type="submit"
+            className="primary"
+            disabled={submitting || !value.trim()}
+          >
+            {submitting ? t("common.saving") : t("common.save")}
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span className="field-label">{fieldLabel || t("common.newName")}</span>
+        <input
+          ref={inputRef}
+          type="text"
+          value={value}
+          disabled={submitting}
+          onChange={(e) => {
+            setValue(e.target.value);
+            if (error) setError("");
+          }}
+        />
+      </label>
+      {error && <div className="status-inline status-inline--error">{error}</div>}
+    </ModalDialog>
   );
 };

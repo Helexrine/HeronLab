@@ -1,4 +1,4 @@
-import React, { createContext, useContext } from "react";
+import React, { createContext, useCallback, useContext } from "react";
 import type { AppLanguage } from "../settings/appSettings";
 
 const zh = {
@@ -36,6 +36,8 @@ const zh = {
   "common.default": "默认",
   "common.start": "启动",
   "common.stop": "停止",
+  "common.stopping": "停止中…",
+  "common.moreActions": "更多操作",
   "common.online": "运行中",
   "common.offline": "未运行",
   "common.chooseFile": "选择文件",
@@ -181,6 +183,9 @@ const zh = {
 
   // Textbook Workbench — Header & Actions
   "textbook.toolSettings": "教材设置",
+  "textbook.header.chapters": "{count} 章",
+  "textbook.header.refined": "{count} 已精炼",
+  "textbook.header.noRefined": "暂无已精炼章节",
   "textbook.syncObsidian": "同步到 Obsidian",
   "textbook.openMapObsidian": "在 Obsidian 打开地图",
   "textbook.deleteConfirmTitle": "删除教材",
@@ -331,7 +336,6 @@ const zh = {
   "syllabus.mode.browse": "浏览态",
   "syllabus.mode.maintain": "编辑 / 维护",
   "syllabus.mode.backToBrowse": "完成维护",
-  "syllabus.menu.more": "更多操作",
   "syllabus.menu.rename": "重命名",
   "syllabus.menu.viewLogs": "查看解析日志",
   "syllabus.menu.resetLayout": "重置布局",
@@ -495,6 +499,16 @@ const zh = {
   "dir.deleteFolderMsg": "删除文件夹后，内部项目将保留并移回未分组。是否继续？",
   "dir.ungrouped": "未分组",
   "dir.dragHint": "拖动排序或归类",
+  "gridNav.folders": "文件夹",
+  "gridNav.folderCount": "{count} 个文件夹",
+  "gridNav.noneSelected": "未选中项目",
+  "gridNav.selected": "已选 {what}",
+  "gridNav.clearSelection": "清空选中",
+  "gridNav.moveToFolder": "移入文件夹",
+  "gridNav.collapseFolder": "收起文件夹",
+  "gridNav.emptyFolder": "文件夹为空",
+  "gridNav.noMatch": "没有匹配的项目",
+  "gridNav.dragCount": "移动 {count} 个项目",
 
   // SnapBoard Layout
   "layout.reset": "重置布局",
@@ -755,7 +769,6 @@ const zh = {
   "modules.purge.confirmDetailSessions": "删除会话数：",
 
   // Memory Quiz
-  "quiz.title": "记忆测验",
   "quiz.create.titleLabel": "卡组名称",
   "quiz.create.titlePlaceholder": "输入新卡组名称...",
   "quiz.create.descLabel": "简介",
@@ -763,6 +776,17 @@ const zh = {
   "quiz.create.tagsLabel": "标签",
   "quiz.create.tagsPlaceholder": "逗号分隔，如 vocab, gre",
   "quiz.create.submit": "新建卡组",
+  "quiz.home.library": "题库",
+  "quiz.home.deckCount": "{count} 个卡组",
+  "quiz.home.startQuiz": "开始测验",
+  "quiz.home.deckSettings": "设置与题目",
+  "quiz.home.renameDeck": "重命名卡组",
+  "quiz.home.duplicateTitle": "已存在同名卡组「{title}」，请换一个名称。",
+  "quiz.home.pendingAnki": "待复习 Anki",
+  "quiz.home.noPendingAnki": "暂无待复习项目",
+  "quiz.home.overview": "概览",
+  "quiz.home.statDecks": "卡组总数",
+  "quiz.home.statItems": "题目总数",
   "quiz.empty": "暂无卡组，可导入标准 JSON 或新建卡组。",
   "quiz.itemsUnit": "题",
   "quiz.exportBtn": "导出",
@@ -1036,6 +1060,8 @@ const en: Record<TranslationKey, string> = {
   "common.default": "Default",
   "common.start": "Start",
   "common.stop": "Stop",
+  "common.stopping": "Stopping…",
+  "common.moreActions": "More actions",
   "common.online": "Running",
   "common.offline": "Stopped",
   "common.chooseFile": "Choose File",
@@ -1181,6 +1207,9 @@ const en: Record<TranslationKey, string> = {
 
   // Textbook Workbench — Header & Actions
   "textbook.toolSettings": "Tool Settings",
+  "textbook.header.chapters": "{count} chapters",
+  "textbook.header.refined": "{count} refined",
+  "textbook.header.noRefined": "No refined chapters yet",
   "textbook.syncObsidian": "Sync Obsidian",
   "textbook.openMapObsidian": "Open Map",
   "textbook.deleteConfirmTitle": "Delete Textbook",
@@ -1331,7 +1360,6 @@ const en: Record<TranslationKey, string> = {
   "syllabus.mode.browse": "Browse",
   "syllabus.mode.maintain": "Edit / Maintain",
   "syllabus.mode.backToBrowse": "Done",
-  "syllabus.menu.more": "More actions",
   "syllabus.menu.rename": "Rename",
   "syllabus.menu.viewLogs": "View Parse Logs",
   "syllabus.menu.resetLayout": "Reset Layout",
@@ -1495,6 +1523,16 @@ const en: Record<TranslationKey, string> = {
   "dir.deleteFolderMsg": "Items inside this folder will be moved back to ungrouped. Continue?",
   "dir.ungrouped": "Ungrouped",
   "dir.dragHint": "Drag to reorder or move",
+  "gridNav.folders": "Folders",
+  "gridNav.folderCount": "{count} folders",
+  "gridNav.noneSelected": "Nothing selected",
+  "gridNav.selected": "Selected: {what}",
+  "gridNav.clearSelection": "Clear",
+  "gridNav.moveToFolder": "Move to Folder",
+  "gridNav.collapseFolder": "Collapse folder",
+  "gridNav.emptyFolder": "Empty folder",
+  "gridNav.noMatch": "No matching items",
+  "gridNav.dragCount": "Moving {count} items",
 
   // SnapBoard Layout
   "layout.reset": "Reset Layout",
@@ -1755,7 +1793,6 @@ const en: Record<TranslationKey, string> = {
   "modules.purge.confirmDetailSessions": "Sessions to delete:",
 
   // Memory Quiz
-  "quiz.title": "Memory Quiz",
   "quiz.create.titleLabel": "Deck Title",
   "quiz.create.titlePlaceholder": "Enter deck title...",
   "quiz.create.descLabel": "Description",
@@ -1763,6 +1800,17 @@ const en: Record<TranslationKey, string> = {
   "quiz.create.tagsLabel": "Tags",
   "quiz.create.tagsPlaceholder": "Comma-separated, e.g. vocab, gre",
   "quiz.create.submit": "New Deck",
+  "quiz.home.library": "Library",
+  "quiz.home.deckCount": "{count} decks",
+  "quiz.home.startQuiz": "Start Quiz",
+  "quiz.home.deckSettings": "Settings & Items",
+  "quiz.home.renameDeck": "Rename Deck",
+  "quiz.home.duplicateTitle": "A deck named \"{title}\" already exists.",
+  "quiz.home.pendingAnki": "Pending Anki",
+  "quiz.home.noPendingAnki": "No pending Anki reviews",
+  "quiz.home.overview": "Overview",
+  "quiz.home.statDecks": "Decks",
+  "quiz.home.statItems": "Questions",
   "quiz.empty": "No decks yet. Import a JSON package or create a new deck.",
   "quiz.itemsUnit": "items",
   "quiz.exportBtn": "Export",
@@ -2001,14 +2049,25 @@ const en: Record<TranslationKey, string> = {
 
 const DICTS: Record<AppLanguage, Record<TranslationKey, string>> = { zh, en };
 
+export type TranslationParams = Record<string, string | number>;
+
+export type Translate = (key: TranslationKey, params?: TranslationParams) => string;
+
+function fillParams(text: string, params?: TranslationParams): string {
+  if (!params) return text;
+  return text.replace(/\{(\w+)\}/g, (raw, name: string) =>
+    name in params ? String(params[name]) : raw
+  );
+}
+
 interface I18nContextValue {
   lang: AppLanguage;
-  t: (key: TranslationKey) => string;
+  t: Translate;
 }
 
 const I18nContext = createContext<I18nContextValue>({
   lang: "zh",
-  t: (key) => zh[key],
+  t: (key, params) => fillParams(zh[key], params),
 });
 
 export const I18nProvider: React.FC<{ lang: AppLanguage; children: React.ReactNode }> = ({
@@ -2016,7 +2075,10 @@ export const I18nProvider: React.FC<{ lang: AppLanguage; children: React.ReactNo
   children,
 }) => {
   const dict = DICTS[lang] || zh;
-  const t = (key: TranslationKey) => dict[key];
+  const t = useCallback<Translate>(
+    (key, params) => fillParams(dict[key], params),
+    [dict]
+  );
   return React.createElement(I18nContext.Provider, { value: { lang, t } }, children);
 };
 

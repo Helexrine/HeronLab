@@ -9,33 +9,41 @@ export interface ActiveWorkspaceRef {
   folderId?: string;
 }
 
-export interface DirectoryItem {
+/** What every navigation view needs to know about one item. */
+export interface NavigationItem {
   id: string;
   title: string;
-  subtitle?: string;
-  badgeText?: string;
-  badgeClass?: string;
   folderId: string;
   sortOrder: number;
-  tooltip?: string;
-  updatedAt?: string;
+  badgeText?: string;
+  badgeClass?: string;
 }
 
-export interface DirectorySidebarRegistration {
+/** What a module hands to a navigation view, whichever view it uses. */
+export interface NavigationRegistration<T extends NavigationItem = NavigationItem> {
   moduleType: string;
   title: string;
-  items: DirectoryItem[];
+  items: T[];
   folders: FolderItem[];
   activeId: string;
   emptyText: string;
-  sortMode?: WorkspaceSortMode;
-  onSortModeChange?: (mode: WorkspaceSortMode) => void;
   onSelect: (id: string) => void;
   onCreateItemClick?: () => void;
   createItemTitle?: string;
   createFormNode?: React.ReactNode;
-  disableHoverExpand?: boolean;
   onFoldersChanged: () => void | Promise<void>;
+}
+
+export interface DirectoryItem extends NavigationItem {
+  subtitle?: string;
+  tooltip?: string;
+  updatedAt?: string;
+}
+
+export interface DirectorySidebarRegistration extends NavigationRegistration<DirectoryItem> {
+  sortMode?: WorkspaceSortMode;
+  onSortModeChange?: (mode: WorkspaceSortMode) => void;
+  disableHoverExpand?: boolean;
 }
 
 export interface SnapBlockDef {
