@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.core.db import get_db
+from backend.core.local_access import ALLOWED_ORIGINS, LocalAccessMiddleware
 from backend.core.mineru_manager import mineru_manager
 from backend.core.module_registry import list_public_modules
 from backend.modules.quiz.mcp_router import router as quiz_mcp_router
@@ -39,11 +40,12 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Heron Learning Toolbox", version="0.7.8-rc2", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=list(ALLOWED_ORIGINS),
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Added last so it runs first, before CORS handling and routing.
+    app.add_middleware(LocalAccessMiddleware)
 
     # Ensure DB & default presets are initialized on startup
     db = get_db()

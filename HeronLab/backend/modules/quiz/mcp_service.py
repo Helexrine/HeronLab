@@ -1071,18 +1071,23 @@ def _resolve_session_and_loop(
         )
         return clean_sid, loop
 
-    for run in list(agent_run_manager._runs.values()):
-        if (
-            run.is_active()
-            and run.module_type == module_type
-            and run.workspace_id == workspace_id
-        ):
-            loop = (
-                run.task.get_loop()
-                if run.task is not None and not run.task.done()
-                else None
-            )
-            return run.session_id, loop
+    # Without a session id, only fall back when the target is unambiguous: with two sessions
+    # running on the same deck, guessing could show the approval card in the wrong one.
+    candidates = [
+        run
+        for run in list(agent_run_manager._runs.values())
+        if run.is_active()
+        and run.module_type == module_type
+        and run.workspace_id == workspace_id
+    ]
+    if len(candidates) == 1:
+        run = candidates[0]
+        loop = (
+            run.task.get_loop()
+            if run.task is not None and not run.task.done()
+            else None
+        )
+        return run.session_id, loop
 
     return "", None
 

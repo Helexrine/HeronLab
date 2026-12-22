@@ -357,7 +357,7 @@ def test_http_routes_and_workspace_mutated_passthrough() -> None:
             return json.dumps({"ok": True, "workspace_mutated": True})
 
         with patch("backend.core.agent_harness.AsyncOpenAI") as mock_oai, patch(
-            "backend.core.agent_harness._execute_agent_tool", side_effect=fake_exec_tool
+            "backend.core.agent_harness.execute_tool", side_effect=fake_exec_tool
         ):
             mock_oai.return_value.chat.completions.create = fake_create
             with client.stream(

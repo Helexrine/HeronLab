@@ -29,6 +29,7 @@
 1. **SnapBoard 面板 ID 稳定**：`step1`、`step2`、`step3`、`results` 已持久化在用户 `localStorage`，不可随意改名。
 2. **目录归属以 `syllabus.json` 为准**：考纲目录可因改名而不等于标题或 `syllabus_id`，`syllabus_dir()` 优先按 `syllabus.json` 的 `syllabus_id` 归属解析，不要手工移动目录。
 3. **测试 monkeypatch 目标**：单测如需 monkeypatch `materialize_to_workspace` / `bind_workspace` 等函数，patch `backend.modules.syllabus.library`；v2 解析函数在 `router.py` 中懒加载导入 `backend.modules.syllabus.parser`。
+4. **`U+F0D8` 有歧义**：Wingdings 中是箭头项目符号，Symbol 字体中是 `¬`；`preprocessor.py` 按位置与后文判断，勿直接改 `_PUA_MAP`。
 
 ## Pending
 
