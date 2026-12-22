@@ -4,8 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
 import pytest
 from fastapi import FastAPI
@@ -16,8 +18,9 @@ if str(_HERON_LAB_ROOT) not in sys.path:
     sys.path.insert(0, str(_HERON_LAB_ROOT))
 
 from backend.core.db import HeronDB
+from backend.core.jobs import job_manager
 from backend.modules.quiz.cards import get_card, resolve_card_by_alias
-from backend.modules.quiz.drafts import commit_draft, get_draft
+from backend.modules.quiz.drafts import commit_draft, get_draft, list_drafts
 from backend.modules.quiz.importers import wordbook_ocr
 from backend.modules.quiz.importers.wordbook_ocr import (
     WordbookOcrImporter,
@@ -462,15 +465,35 @@ def test_cross_wordbook_shared_card_independent_fsrs_and_retired(tmp_path: Path)
 # ---------------------------------------------------------------------------
 
 
+@contextmanager
+def _wordbook_client() -> Iterator[TestClient]:
+    app = FastAPI()
+    app.include_router(wordbook_router, prefix="/api/modules/quiz")
+    # The context keeps one event loop alive, so submitted jobs keep running.
+    with TestClient(app) as client:
+        yield client
+
+
+def _wait_for_job(job_id: str, until: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        job = job_manager.get(job_id)
+        assert job is not None
+        if until(job):
+            return job
+        time.sleep(0.02)
+    raise AssertionError(f"Job did not get there in time: {job}")
+
+
+def _is_finished(job: dict[str, Any]) -> bool:
+    return bool(job["finished_at"])
+
+
 def test_wordbook_router_import_local_endpoint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = _make_db(tmp_path)
     monkeypatch.setattr(wordbook_ocr, "get_db", lambda: db)
-
-    app = FastAPI()
-    app.include_router(wordbook_router, prefix="/api/modules/quiz")
-    client = TestClient(app)
 
     wb_file = tmp_path / "router_words.md"
     wb_file.write_text(
@@ -480,44 +503,47 @@ def test_wordbook_router_import_local_endpoint(
         encoding="utf-8",
     )
 
-    resp = client.post(
-        "/api/modules/quiz/importers/wordbook/import-local",
-        json={
-            "file_path": str(wb_file),
-            "title": "Router Imported Wordbook",
-            "tags": ["test"],
-            "llm_profile_id": "offline",
-        },
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["draft_id"]
-    assert body["title"] == "Router Imported Wordbook"
-    assert body["items_count"] == 2
-    assert body["cards_count"] == 2
-    assert body["source_ref"] == str(wb_file)
-    assert body["used_ocr"] is False
-    assert body["used_llm"] is False
-    assert isinstance(body["warnings"], list)
+    with _wordbook_client() as client:
+        resp = client.post(
+            "/api/modules/quiz/importers/wordbook/import-local",
+            json={
+                "file_path": str(wb_file),
+                "title": "Router Imported Wordbook",
+                "tags": ["test"],
+                "llm_profile_id": "offline",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        job = _wait_for_job(resp.json()["id"], _is_finished)
+        assert job["status"] == "done", job["error"]
+        body = job["result"]
+        assert body["draft_id"]
+        assert body["title"] == "Router Imported Wordbook"
+        assert body["items_count"] == 2
+        assert body["cards_count"] == 2
+        assert body["source_ref"] == str(wb_file)
+        assert body["used_ocr"] is False
+        assert body["used_llm"] is False
+        assert isinstance(body["warnings"], list)
 
-    draft = get_draft(db, body["draft_id"])
-    assert draft is not None and draft["status"] == "pending"
+        draft = get_draft(db, body["draft_id"])
+        assert draft is not None and draft["status"] == "pending"
 
-    # Missing file -> 422
-    missing_resp = client.post(
-        "/api/modules/quiz/importers/wordbook/import-local",
-        json={"file_path": str(tmp_path / "nope.md")},
-    )
-    assert missing_resp.status_code == 422
+        # Missing file -> 422
+        missing_resp = client.post(
+            "/api/modules/quiz/importers/wordbook/import-local",
+            json={"file_path": str(tmp_path / "nope.md")},
+        )
+        assert missing_resp.status_code == 422
 
-    # Unsupported extension -> 422
-    bad_ext = tmp_path / "words.docx"
-    bad_ext.write_text("x", encoding="utf-8")
-    ext_resp = client.post(
-        "/api/modules/quiz/importers/wordbook/import-local",
-        json={"file_path": str(bad_ext)},
-    )
-    assert ext_resp.status_code == 422
+        # Unsupported extension -> 422
+        bad_ext = tmp_path / "words.docx"
+        bad_ext.write_text("x", encoding="utf-8")
+        ext_resp = client.post(
+            "/api/modules/quiz/importers/wordbook/import-local",
+            json={"file_path": str(bad_ext)},
+        )
+        assert ext_resp.status_code == 422
 
 
 def test_wordbook_router_pdf_endpoint(
@@ -558,20 +584,66 @@ def test_wordbook_router_pdf_endpoint(
     monkeypatch.setattr(wordbook_ocr.ocr_providers, "run_ocr_with_profile", _fake_ocr)
     monkeypatch.setattr(wordbook_ocr.LLMClient, "chat_json", _fake_llm)
 
-    app = FastAPI()
-    app.include_router(wordbook_router, prefix="/api/modules/quiz")
-    client = TestClient(app)
-
     pdf_file = tmp_path / "sample.pdf"
     pdf_file.write_bytes(b"%PDF-1.4")
 
-    resp = client.post(
-        "/api/modules/quiz/importers/wordbook/import-local",
-        json={"file_path": str(pdf_file)},
+    with _wordbook_client() as client:
+        resp = client.post(
+            "/api/modules/quiz/importers/wordbook/import-local",
+            json={"file_path": str(pdf_file)},
+        )
+        assert resp.status_code == 200, resp.text
+        job = _wait_for_job(resp.json()["id"], _is_finished)
+        assert job["status"] == "done", job["error"]
+        body = job["result"]
+        assert body["used_ocr"] is True
+        assert body["used_llm"] is True
+        assert body["items_count"] == 1
+        assert body["cards_count"] == 1
+
+
+def test_wordbook_import_shows_progress_and_cancels_without_a_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = _make_db(tmp_path)
+    monkeypatch.setattr(wordbook_ocr, "get_db", lambda: db)
+    db.create_llm_profile(
+        {
+            "id": "llm-slow",
+            "name": "Slow LLM",
+            "base_url": "http://127.0.0.1:9998/v1",
+            "api_key": "sk-test",
+            "model": "gpt-slow",
+        }
     )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["used_ocr"] is True
-    assert body["used_llm"] is True
-    assert body["items_count"] == 1
-    assert body["cards_count"] == 1
+    calls: list[str] = []
+
+    async def _slow_second_chunk(self: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs["label"])
+        if len(calls) > 1:
+            await asyncio.sleep(60)
+        return {"entries": [{"word": "candid", "meaning": "frank"}]}
+
+    monkeypatch.setattr(wordbook_ocr.LLMClient, "chat_json", _slow_second_chunk)
+    wb_file = tmp_path / "two_units.md"
+    wb_file.write_text(
+        "# Unit 1\n\n- **candid**: frank\n\n# Unit 2\n\n- **terse**: brief\n",
+        encoding="utf-8",
+    )
+
+    with _wordbook_client() as client:
+        resp = client.post(
+            "/api/modules/quiz/importers/wordbook/import-local",
+            json={"file_path": str(wb_file)},
+        )
+        assert resp.status_code == 200, resp.text
+        job_id = resp.json()["id"]
+        job = _wait_for_job(job_id, lambda j: j["progress_current"] == 1)
+        assert (job["progress"], job["progress_total"]) == (0.5, 2)
+        assert job["stage"] == "wordbook_extract"
+        assert job["workspace_id"] == wordbook_ocr.IMPORT_JOBS_ID
+
+        client.portal.call(job_manager.cancel, job_id)
+        assert _wait_for_job(job_id, _is_finished)["status"] == "cancelled"
+
+    assert list_drafts(db) == []

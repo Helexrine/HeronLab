@@ -305,31 +305,6 @@ class LocalImportPayload(BaseModel):
     ocr_profile_id: str = ""
 
 
-def _reporter(job: JobRecord):
-    def _report(
-        msg: str,
-        progress: float | None = None,
-        stage: str | None = None,
-        *,
-        indeterminate: bool | None = None,
-        current: int | None = None,
-        total: int | None = None,
-        unit: str | None = None,
-    ) -> None:
-        job_manager.log(
-            job,
-            msg,
-            progress,
-            stage,
-            indeterminate=indeterminate,
-            current=current,
-            total=total,
-            unit=unit,
-        )
-
-    return _report
-
-
 def _resolve_ocr_profile(ocr_profile_id: str, cfg: dict[str, Any]) -> dict[str, Any]:
     db = get_db()
     explicit = (ocr_profile_id or "").strip()
@@ -358,7 +333,7 @@ async def _ocr_any_file(
     page_offset: int,
     job: JobRecord,
 ) -> tuple[str, dict[str, Any]]:
-    return await run_ocr_with_profile(profile, src_path, ocr_dir, page_offset, _reporter(job))
+    return await run_ocr_with_profile(profile, src_path, ocr_dir, page_offset, job_manager.reporter(job))
 
 
 # ---- Step B: Textbook Full-Book Digitization & TOC Slicing ----

@@ -64,31 +64,6 @@ from backend.modules.syllabus.settings import (
 router = APIRouter(prefix="/api/modules/syllabus", tags=["syllabus"])
 
 
-def _reporter(job: JobRecord):
-    def _report(
-        msg: str,
-        progress: float | None = None,
-        stage: str | None = None,
-        *,
-        indeterminate: bool | None = None,
-        current: int | None = None,
-        total: int | None = None,
-        unit: str | None = None,
-    ) -> None:
-        job_manager.log(
-            job,
-            msg,
-            progress,
-            stage,
-            indeterminate=indeterminate,
-            current=current,
-            total=total,
-            unit=unit,
-        )
-
-    return _report
-
-
 def _require_textbook_workspace(workspace_id: str) -> dict[str, Any]:
     ws = get_db().get_workspace(workspace_id)
     if not ws or ws["module_type"] != "textbook":
@@ -283,7 +258,7 @@ def _submit_syllabus_job(
     sid = row["id"]
 
     async def _run(job: JobRecord) -> dict[str, Any]:
-        report = _reporter(job)
+        report = job_manager.reporter(job)
         db = get_db()
         try:
             sdir = syllabus_dir(sid, db)
@@ -346,7 +321,7 @@ def _submit_syllabus_digitize_job(
     extract_pid = str(cfg.get("extract_profile_id") or "").strip()
 
     async def _run(job: JobRecord) -> dict[str, Any]:
-        report = _reporter(job)
+        report = job_manager.reporter(job)
         db = get_db()
         try:
             sdir = syllabus_dir(sid, db)
@@ -705,7 +680,7 @@ async def api_extract_syllabus_part(
     async def _run(job: JobRecord) -> dict[str, Any]:
         import backend.modules.syllabus.parser as parser_mod
 
-        report = _reporter(job)
+        report = job_manager.reporter(job)
         job_db = get_db()
         job_db.update_syllabus_part_status(part_id, "running")
         try:
@@ -766,7 +741,7 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
         async def _run_v2(job: JobRecord) -> dict[str, Any]:
             import backend.modules.syllabus.parser as parser_mod
 
-            report = _reporter(job)
+            report = job_manager.reporter(job)
             job_db = get_db()
             try:
                 cur_parts = job_db.list_syllabus_parts(syllabus_id)
@@ -857,7 +832,7 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
         )
 
     async def _run(job: JobRecord) -> dict[str, Any]:
-        report = _reporter(job)
+        report = job_manager.reporter(job)
         db = get_db()
         try:
             final_title, points, _readable = await clean_and_extract_syllabus(
@@ -1158,7 +1133,7 @@ async def api_run_syllabus_mappings(
     async def _run(job: JobRecord) -> dict[str, Any]:
         import backend.modules.syllabus.mapper as mapper_mod
 
-        report = _reporter(job)
+        report = job_manager.reporter(job)
         return await mapper_mod.run_mappings_for_syllabus(
             syllabus_id,
             payload.workspace_ids,
@@ -1193,7 +1168,7 @@ async def api_recompute_stale_mappings(
     async def _run(job: JobRecord) -> dict[str, Any]:
         import backend.modules.syllabus.mapper as mapper_mod
 
-        report = _reporter(job)
+        report = job_manager.reporter(job)
         return await mapper_mod.recompute_stale_mappings(
             syllabus_id,
             workspace_ids=req.workspace_ids,

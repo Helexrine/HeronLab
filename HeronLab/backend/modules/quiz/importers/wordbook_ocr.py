@@ -14,13 +14,14 @@ import asyncio
 import re
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.core import ocr_providers
 from backend.core.db import get_db
+from backend.core.jobs import JobRecord, job_manager
 from backend.core.llm_client import LLMClient
 
 from ..cards import resolve_card_by_alias
@@ -47,7 +48,16 @@ if TYPE_CHECKING:
 
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (".pdf", ".md", ".txt")
 MAX_CHUNK_CHARS = 4000
+# Imports belong to no deck yet, so their jobs are listed under this id.
+IMPORT_JOBS_ID = "quiz-import"
 DEFAULT_SECTION_TITLE = "General"
+
+Report = Callable[..., None]  # same arguments as JobManager.log after the job
+
+
+def _no_report(*_args: Any, **_kwargs: Any) -> None:
+    pass
+
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _ANCHOR_OR_COMMENT_RE = re.compile(r"^(?:<a\s+id=[\"'][^\"']*[\"']\s*>\s*</a>|<!--.*?-->)\s*$", re.IGNORECASE)
@@ -536,6 +546,7 @@ async def _extract_entries_with_llm(
     db: "HeronDB",
     llm_profile: dict[str, Any],
     chunks: list[tuple[str, str]],
+    report: Report,
 ) -> tuple[list[dict[str, Any]], bool, list[str]]:
     client = LLMClient(db=db)
     entries: list[dict[str, Any]] = []
@@ -543,6 +554,12 @@ async def _extract_entries_with_llm(
     used_llm = False
 
     for idx, (sec_title, chunk_text) in enumerate(chunks):
+        report(
+            f"Extracting words from part {idx + 1} of {len(chunks)}...",
+            stage="wordbook_extract",
+            current=idx,
+            total=len(chunks),
+        )
         user_prompt = (
             f"Section title hint: {sec_title or DEFAULT_SECTION_TITLE}\n\n"
             f"Markdown chunk ({idx + 1}/{len(chunks)}):\n{chunk_text}"
@@ -823,6 +840,7 @@ async def _run_pdf_ocr(
     *,
     ocr_profile_id: str | None = None,
     max_pages: int | None = None,
+    report: Report,
 ) -> tuple[str, list[str]]:
     profile = _resolve_ocr_profile(db, ocr_profile_id)
     warnings: list[str] = []
@@ -845,6 +863,7 @@ async def _run_pdf_ocr(
                     profile_id=llm_pid,
                     dpi=int(cfg.get("dpi") or 180),
                     max_pages=int(max_pages),
+                    report=report,
                 )
             elif ptype == "mineru_local":
                 raw_md, _meta = await ocr_providers.run_mineru_local_ocr(
@@ -856,14 +875,19 @@ async def _run_pdf_ocr(
                     tier=str(cfg.get("tier") or "standard"),
                     ocr_mode=str(cfg.get("ocr_mode") or "auto"),
                     page_range=f"1-{int(max_pages)}",
+                    report=report,
                 )
             else:
                 warnings.append(
                     f"max_pages={max_pages} is not supported for OCR provider_type={ptype!r}; processing full PDF."
                 )
-                raw_md, _meta = await ocr_providers.run_ocr_with_profile(profile, pdf_path, out_dir)
+                raw_md, _meta = await ocr_providers.run_ocr_with_profile(
+                    profile, pdf_path, out_dir, report=report
+                )
         else:
-            raw_md, _meta = await ocr_providers.run_ocr_with_profile(profile, pdf_path, out_dir)
+            raw_md, _meta = await ocr_providers.run_ocr_with_profile(
+                profile, pdf_path, out_dir, report=report
+            )
 
     if not str(raw_md or "").strip():
         raise QuizValidationError(f"OCR returned empty Markdown for {pdf_path.name}.")
@@ -881,7 +905,7 @@ class WordbookOcrImporter(QuizImporterPlugin):
     source_type = "wordbook_ocr"
     display_name = "Wordbook OCR Importer"
 
-    def _validate_file_path(self, source: Any) -> Path:
+    def resolve_source(self, source: Any) -> Path:
         if not isinstance(source, (str, Path)):
             raise QuizValidationError("Wordbook source must be a local file path (.pdf, .md, .txt).")
         path = Path(source).expanduser()
@@ -905,8 +929,9 @@ class WordbookOcrImporter(QuizImporterPlugin):
         max_pages: int | None = None,
         db: "HeronDB | None" = None,
         use_llm: bool | None = None,
+        report: Report = _no_report,
     ) -> tuple[QuizImportPayload, dict[str, Any]]:
-        file_path = self._validate_file_path(source)
+        file_path = self.resolve_source(source)
         suffix = file_path.suffix.lower()
         warnings: list[str] = []
         used_ocr = False
@@ -920,6 +945,7 @@ class WordbookOcrImporter(QuizImporterPlugin):
                 file_path,
                 ocr_profile_id=ocr_profile_id,
                 max_pages=max_pages,
+                report=report,
             )
             warnings.extend(ocr_warnings)
             used_ocr = True
@@ -944,7 +970,7 @@ class WordbookOcrImporter(QuizImporterPlugin):
 
         if llm_profile is not None and active_db is not None and chunks:
             entries, used_llm, llm_warnings = await _extract_entries_with_llm(
-                active_db, llm_profile, chunks
+                active_db, llm_profile, chunks, report
             )
             warnings.extend(llm_warnings)
         else:
@@ -980,7 +1006,7 @@ class WordbookOcrImporter(QuizImporterPlugin):
         db = options.get("db")
         use_llm = options.get("use_llm")
 
-        file_path = self._validate_file_path(source)
+        file_path = self.resolve_source(source)
         # Fast synchronous path for local .md/.txt when LLM is skipped or offline
         if file_path.suffix.lower() in (".md", ".txt") and (
             use_llm is False or str(llm_profile_id or "").strip().lower() == "offline" or db is None
@@ -1053,24 +1079,31 @@ wordbook_router = APIRouter(prefix="/importers/wordbook", tags=["quiz-importer-w
 
 @wordbook_router.post("/import-local")
 async def api_import_wordbook_local(body: WordbookImportLocalRequest) -> dict[str, Any]:
-    """Import a local ``.pdf``, ``.md``, or ``.txt`` wordbook into ``quiz_drafts``."""
-    raw_path = str(body.file_path or "").strip()
-    if not raw_path:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "VALIDATION_ERROR", "message": "file_path is required"},
-        )
+    """Start a job that turns a local ``.pdf``, ``.md``, or ``.txt`` wordbook into a draft.
+
+    What can be checked up front is refused with 422. The job's ``result`` holds
+    the draft id; a cancelled or failed job leaves no draft behind.
+    """
     db = get_db()
     importer = WordbookOcrImporter()
     try:
+        source = importer.resolve_source(str(body.file_path or "").strip())
+        if source.suffix.lower() == ".pdf":
+            _resolve_ocr_profile(db, body.ocr_profile_id)
+        _resolve_llm_profile(db, body.llm_profile_id)
+    except QuizError as exc:
+        _raise_http_for_quiz_error(exc)
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
         payload, meta = await importer.aproduce(
-            raw_path,
+            source,
             title=body.title,
             tags=body.tags,
             ocr_profile_id=body.ocr_profile_id,
             llm_profile_id=body.llm_profile_id,
             max_pages=body.max_pages,
             db=db,
+            report=job_manager.reporter(job),
         )
         res = ingest_payload(
             db,
@@ -1079,22 +1112,20 @@ async def api_import_wordbook_local(body: WordbookImportLocalRequest) -> dict[st
             channel="importer:wordbook_ocr",
             tool_name="wordbook_import_local",
         )
-    except QuizError as exc:
-        _raise_http_for_quiz_error(exc)
+        warnings = [*meta["warnings"], *(issue.message for issue in res.warnings)]
+        job_manager.log(job, f"Draft ready: {payload.deck.title} ({len(payload.items)} items)")
+        return {
+            "draft_id": res.draft_id,
+            "title": payload.deck.title,
+            "items_count": len(payload.items),
+            "cards_count": len(payload.cards),
+            "warnings": list(dict.fromkeys(warnings)),
+            "source_ref": meta["source_ref"],
+            "used_ocr": bool(meta["used_ocr"]),
+            "used_llm": bool(meta["used_llm"]),
+        }
 
-    all_warnings = list(meta.get("warnings") or [])
-    for issue in res.warnings:
-        msg = issue.message
-        if msg not in all_warnings:
-            all_warnings.append(msg)
-
-    return {
-        "draft_id": res.draft_id,
-        "title": payload.deck.title,
-        "items_count": len(payload.items),
-        "cards_count": len(payload.cards),
-        "warnings": all_warnings,
-        "source_ref": meta["source_ref"],
-        "used_ocr": bool(meta["used_ocr"]),
-        "used_llm": bool(meta["used_llm"]),
-    }
+    job = job_manager.submit(
+        "quiz_wordbook_import", IMPORT_JOBS_ID, f"Import Wordbook ({source.name})", _run
+    )
+    return job.to_dict()
