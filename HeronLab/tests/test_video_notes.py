@@ -11,6 +11,7 @@ import pytest
 from backend.modules.video_notes.notes import (
     TEMPLATES, NotesError, NotesStore, Template, generate_notes,
 )
+from backend.modules.video_notes.notes.compare import missing_runs
 from backend.modules.video_notes.notes.contract import chunk_paragraphs, validate
 from backend.modules.video_notes.notes.render import timed_url
 
@@ -266,7 +267,8 @@ def test_unreadable_answer_is_repaired_and_failure_saves_nothing(work: Path) -> 
 
 def test_long_transcript_is_joined_across_chunks(work: Path) -> None:
     def part(ref: str) -> dict:
-        return {"sections": [{"title": "弧度", "blocks": [{"refs": [ref], "text": ref}]}]}
+        text = next(p["text"] for p in PARAGRAPHS if p["id"] == ref)
+        return {"sections": [{"title": "弧度", "blocks": [{"refs": [ref], "text": text}]}]}
 
     seen: list[float] = []
     client = FakeClient(part("p0001"), part("p0002"), part("p0003"))
@@ -335,3 +337,57 @@ def test_timed_url_replaces_an_old_time() -> None:
         "https://www.youtube.com/watch?v=a&t=65"
     )
     assert timed_url("https://www.bilibili.com/video/BV1?p=2", 5).endswith("?p=2&t=5")
+
+
+SPOKEN = (
+    "我们会把一些东西和自己捆绑在一起然后我们在不断的或者是捡对或者是磕怎么还有我们磕着少女的事"
+    "执念对我们会慢慢的把自己关在这里面然后呢用spotify这个这第一步已经走完了"
+)
+EDITED = (
+    "我们会把一些东西和自己捆绑在一起，然后不断地……捡对或者是磕，怎么还有我们磕着少女的事，对，执念。"
+    "我们会慢慢把自己关在这里面。用 Spotify，第一步已经走完了。"
+)
+
+
+def test_only_real_losses_and_additions_are_reported() -> None:
+    assert missing_runs(SPOKEN, EDITED) == [] == missing_runs(EDITED, SPOKEN)
+    shorter = EDITED.replace("捡对或者是磕，怎么还有我们磕着少女的事，对，", "")
+    assert len(missing_runs(SPOKEN, shorter)) == 1 and "磕着少女的事" in missing_runs(SPOKEN, shorter)[0]
+    assert missing_runs(EDITED + "这说明人应该学会与自己和解。", SPOKEN) == ["这说明人应该学会与自己和解"]
+    said = "so um this video is sponsored by Example and they gave me early access to it. Now layer two."
+    assert "sponsored by Example" in missing_runs(said, "Now, layer two.")[0]
+    assert missing_runs("so so I I think it's, you know, simple", "I think it’s simple.") == []
+
+
+def test_lost_words_are_named_in_the_repair(work: Path) -> None:
+    source = [{"id": "p0001", "start": 0.0, "end": 60.0, "text": SPOKEN}]
+    (work / "parsed/transcript.json").write_text(json.dumps({"paragraphs": source}), encoding="utf-8")
+
+    def answer(text: str) -> dict:
+        return {"sections": [{"title": "执念", "blocks": [{"refs": ["p0001"], "text": text}]}]}
+
+    client = FakeClient(answer(EDITED.replace("捡对或者是磕，怎么还有我们磕着少女的事，对，", "")), answer(EDITED))
+    assert run(work, client)["warnings"] == []
+    assert "磕着少女的事" in client.prompts[1].split("PROBLEMS TO FIX")[1]
+    assert "word for word" in client.prompts[1]
+
+
+def test_part_of_a_paragraph_can_be_a_dropped_advert() -> None:
+    part = lecture_part()
+    part["dropped"].append({"refs": ["p0002"], "kind": "sponsor", "reason": "赞助", "facts": "由某某赞助"})
+    assert validate(PARAGRAPHS, part, LECTURE) == []
+
+
+def test_names_are_agreed_before_a_split_run(work: Path) -> None:
+    def part(ref: str) -> dict:
+        text = next(p["text"] for p in PARAGRAPHS if p["id"] == ref)
+        return {"sections": [{"title": ref, "digest": "要点", "blocks": [{"refs": [ref], "text": text}]}]}
+
+    parts = [part("p0001"), part("p0002"), part("p0003")]
+    template = replace(LECTURE, chunk_size=8, whole_size=8)
+    names = {"names": [{"name": "圆心角", "heard": ["圆心叫", "没出现过"]}, {"name": "x", "heard": []}]}
+    client = FakeClient(names, *parts, SUMMARY)
+    run(work, client, template)
+    assert all("- 圆心角 (in the transcript: 圆心叫)\n" in p for p in client.prompts[1:4])
+    # The list is only a help: the notes are still made without it.
+    assert run(work, FakeClient({}, {}, *parts, SUMMARY), template)["version"] == 2

@@ -59,6 +59,6 @@
 
 - `modules/textbook/` — 教材解构工作台（`backend/modules/textbook` + `frontend/src/modules/textbook`）
 - `modules/syllabus/` — 全局考纲库与考纲解析（`backend/modules/syllabus` + `frontend/src/modules/syllabus`）
-- `modules/video_notes/` — 视频转写引擎，开发中，尚未注册（`backend/modules/video_notes`）
+- `modules/video_notes/` — 视频转写引擎与 AI 整理，开发中，尚未注册（`backend/modules/video_notes`）
 - `modules/sessions/` — 跨工作区会话管理与工作区/文件夹两级 `Agents.md` 编辑器（`frontend/src/modules/sessions` + `/api/agent/*`）
 - `modules/quiz/` — 独立 Memory Quiz 消费端模块（`backend/modules/quiz` + `frontend/src/modules/quiz`，已完成 `M3-1`~`M3-5` 全部实施）
