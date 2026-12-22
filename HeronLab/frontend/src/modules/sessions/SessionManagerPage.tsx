@@ -15,7 +15,7 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { AgentsMdEditor } from "./AgentsMdEditor";
 import { SessionList, type SessionBatchAction } from "./SessionList";
-import { moduleWorkspaces, type SessionScope } from "./sessionList";
+import { moduleWorkspaces, type SessionScope } from "./sessionListData";
 import "./sessions.css";
 import { useSidebarWidth } from "./useSidebarWidth";
 

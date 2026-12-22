@@ -7,7 +7,7 @@
 | 层级 | 路径 | 职责 |
 | --- | --- | --- |
 | 前端页面 | `frontend/src/modules/sessions/SessionManagerPage.tsx` | 会话管理主页面（注册为 `HERON_TABS` 的 `sessions`） |
-| 会话列表 | `frontend/src/modules/sessions/SessionList.tsx`, `SessionRow.tsx`, `sessionList.ts` | 排列、搜索、筛选、批量处理；纯数据逻辑在 `sessionList.ts` |
+| 会话列表 | `frontend/src/modules/sessions/SessionList.tsx`, `SessionRow.tsx`, `sessionListData.ts` | 排列、搜索、筛选、批量处理；纯数据逻辑在 `sessionListData.ts` |
 | `Agents.md` 编辑器 | `frontend/src/modules/sessions/AgentsMdEditor.tsx` | 工作区/文件夹共用，负责读取、未保存修改与保存 |
 | 复用的对话组件 | `frontend/src/components/framework/HarnessChatView.tsx` | 流式对话视图（与 `AgentDockPanel` 共享） |
 | 后端路由 | `backend/routers/agent_chat.py` | `/api/agent/*` 会话树、会话 CRUD、流式对话与工作区/文件夹 `Agents.md` 读写路由 |

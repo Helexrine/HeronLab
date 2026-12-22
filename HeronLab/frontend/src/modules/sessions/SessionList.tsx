@@ -18,7 +18,7 @@ import {
   workspaceKey,
   type SessionEntry,
   type SessionScope,
-} from "./sessionList";
+} from "./sessionListData";
 
 const STORAGE_KEY = "heron.sessionList.v1";
 const PAGE_SIZE = 200;

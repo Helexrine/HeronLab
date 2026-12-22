@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import type { AgentRunStatus, ChatSession } from "../../api";
 import { ArchiveIcon, PencilIcon, TrashIcon } from "../../components/framework/icons";
 import { useI18n } from "../../i18n";
-import { formatSessionTime } from "./sessionList";
+import { formatSessionTime } from "./sessionListData";
 
 interface SessionRowProps {
   session: ChatSession;
