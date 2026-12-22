@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -211,6 +212,9 @@ async def transcribe(
                 indent=2,
             ),
         )
+        for stale in {"subtitle.srt", "whisper.json"} - {raw_name}:
+            with contextlib.suppress(OSError):
+                (raw_dir / stale).unlink(missing_ok=True)
         return result
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

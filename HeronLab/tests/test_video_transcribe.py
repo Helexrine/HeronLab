@@ -204,6 +204,11 @@ def test_subtitle_path_needs_no_whisper(fake: FakeTools, tools: Toolchain, tmp_p
     assert fake.names() == [tools.ytdlp.stem]
     assert "**[0:00–" in (tmp_path / "w/parsed/transcript.md").read_text(encoding="utf-8")
 
+    options = TranscribeOptions(use_subtitles=False, force=True)
+    assert asyncio.run(transcribe(info, tmp_path / "w", tools, options)).source == "asr"
+    raw = {p.name for p in (tmp_path / "w/raw").iterdir()}
+    assert raw == {"whisper.json", "meta.json"}  # the replaced subtitle is gone
+
 
 def test_missing_subtitle_falls_back_to_audio(
     fake: FakeTools, tools: Toolchain, tmp_path: Path
@@ -380,3 +385,19 @@ def test_worker_falls_back_to_cpu_and_filters_noise(
     assert devices == ["cuda", "cpu"]
     assert [s["text"] for s in data["segments"]] == ["真正的内容"]
     assert data["device"] == "cpu" and "int8" not in data["warnings"][0]
+
+
+def test_whisper_chinese_gets_full_width_punctuation_without_gaps() -> None:
+    payload = {
+        "segments": [
+            {"start": 0, "end": 4, "text": "大家好,今天测试转写工具。"},
+            {"start": 4, "end": 8, "text": "准备好了吗? 共有1,000个词,用 Python 写成。"},
+        ]
+    }
+    paragraphs = segment.segment_paragraphs(segment.transcript_sentences(payload))
+    assert "".join(p.text for p in paragraphs) == (
+        "大家好，今天测试转写工具。准备好了吗？共有1,000个词，用 Python 写成。"
+    )
+    english = {"segments": [{"start": 0, "end": 2, "text": "Hello, world. Is it on? Yes."}]}
+    text = segment.join_text([s.text for s in segment.transcript_sentences(english)])
+    assert text == "Hello, world. Is it on? Yes."

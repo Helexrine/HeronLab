@@ -17,6 +17,10 @@ TAG = re.compile(r"<[^>]+>|\{[^}]*\}")
 MUSIC = re.compile(r"[\[【(（]\s*(音乐|music|掌声|applause|笑声|laughter|silence|blank_audio)[^\]】)）]*[\]】)）]",
                    re.IGNORECASE)
 
+# Whisper writes Chinese and Japanese with ASCII punctuation. Korean uses it natively.
+_ASCII_AFTER_HAN = re.compile(r"(?<=[\u4e00-\u9fff\u3040-\u30ff])([,?!])\s*")
+_FULL_WIDTH = {",": "，", "?": "？", "!": "！"}
+
 
 @dataclass
 class Cue:
@@ -51,8 +55,12 @@ def clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def full_width_punctuation(text: str) -> str:
+    return _ASCII_AFTER_HAN.sub(lambda m: _FULL_WIDTH[m.group(1)], text)
+
+
 def join_text(parts: list[str]) -> str:
-    """No space between two CJK chunks, one space otherwise."""
+    """No space between two CJK chunks or around full-width punctuation, one space otherwise."""
     out = ""
     for part in parts:
         part = part.strip()
@@ -67,7 +75,7 @@ def join_text(parts: list[str]) -> str:
             out += part
         elif nxt in "，。！？；：、）》”’,.!?;:)]}":
             out += part
-        elif prev in "（《“‘([{":
+        elif prev in "（《“‘([{，。！？；：、）》」』】":
             out += part
         else:
             out += " " + part
@@ -173,7 +181,7 @@ def cue_sentences(cues: list[Cue]) -> list[Sentence]:
 def transcript_sentences(payload: dict) -> list[Sentence]:
     sentences: list[Sentence] = []
     for seg in payload.get("segments", []):
-        text = clean(seg.get("text", ""))
+        text = full_width_punctuation(clean(seg.get("text", "")))
         if not text:
             continue
         start, end = float(seg["start"]), float(seg["end"])
