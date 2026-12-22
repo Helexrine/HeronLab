@@ -15,6 +15,7 @@
 | [ADR-007](ADR-007-knowledge-mappings-and-material-decoupling.md) | 独立共享映射层（`knowledge_mappings`）、教材解耦与映射入口反转 | Accepted | `backend/core/{db,mapping_store}.py`, `backend/modules/{textbook,syllabus}/*`, `frontend/src/modules/{textbook,syllabus}/*` |
 | [ADR-008](ADR-008-memory-quiz-decoupled-architecture-and-controlled-mcp.md) | Memory Quiz 生产消费解耦、私有小卡与受控领域 MCP（`ADR-007` 预留给并行 M2 分支） | Accepted | `backend/modules/quiz/*`, `frontend/src/modules/quiz/*`, `backend/routers/module_manager.py`, `scripts/heron_quiz_mcp_stdio.py` |
 | [ADR-010](ADR-010-pluggable-chat-engines.md) | 对话引擎可替换，Claude Code 以官方程序方式接入 | Accepted | `backend/core/chat_engines/`, `agent_run_manager.py`, `chat_sessions` |
+| [ADR-011](ADR-011-knowledge-cards.md) | 知识图谱采用独立卡片模型，并归入框架级（`ADR-009` 留给模块分开安装方案） | Accepted | `backend/core/knowledge_store.py`, `backend/routers/knowledge.py`, `frontend/src/modules/knowledge/` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

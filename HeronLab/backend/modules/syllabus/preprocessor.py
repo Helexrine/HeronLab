@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from backend.modules.textbook.book_ingestor import PAGE_ANCHOR_RE
+from backend.core.page_anchors import PAGE_ANCHOR_RE
 
 # ---------------------------------------------------------------------------
 # 1. pdf_page anchoring helpers (NEVER mix printed page numbers!)

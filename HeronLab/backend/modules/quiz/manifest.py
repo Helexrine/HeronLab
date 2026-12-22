@@ -23,6 +23,8 @@ from backend.core.module_registry import (
 if TYPE_CHECKING:
     import sqlite3
 
+    from fastapi import APIRouter
+
     from backend.core.db import HeronDB
 
 
@@ -272,6 +274,13 @@ _PRESET_GOALS = [
 ]
 
 
+def _routers() -> list["APIRouter"]:
+    from backend.modules.quiz.mcp_router import router as mcp_router
+    from backend.modules.quiz.router import router
+
+    return [router, mcp_router]
+
+
 MANIFEST = ModuleManifest(
     id="quiz",
     name="Memory Quiz",
@@ -311,4 +320,5 @@ MANIFEST = ModuleManifest(
         list_tools=_agent_tools,
         execute_tool=_execute_agent_tool,
     ),
+    get_routers=_routers,
 )

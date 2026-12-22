@@ -13,7 +13,7 @@ from backend.core import mapping_store
 from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
 from backend.core.db import HeronDB, get_db
 from backend.core.ocr_providers import load_ocr_output_dir
-from backend.modules.textbook.state import load_state, save_state
+from backend.core.workspace_state import load_state, save_state
 
 
 def _now() -> str:

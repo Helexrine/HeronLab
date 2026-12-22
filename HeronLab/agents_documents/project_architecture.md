@@ -17,12 +17,14 @@
 | 模块 | 职责 |
 | --- | --- |
 | `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,syllabus,quiz,past_papers,video_notes,external}`、`assets/quiz`、`presets/`、`folders/` 骨架；禁止磁盘根目录。 |
-| `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 26 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
+| `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 30 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
 | `mapping_store.py` | 跨模块共享映射仓储（`ADR-007`）：统一收口 `knowledge_mappings` 的 `upsert_mappings`、`get_mapping`、`list_by_target`、`list_by_source`、`update_status`、`mark_chapter_mappings_stale`、`delete_by_target`、`delete_by_source`、`migrate_target` 与 `summarize_source_references`。 |
+| `knowledge_store.py` | 知识图谱仓储（`ADR-011`）：卡片、分支、名称查重与短文读写；`knowledge_sample.py` 提供可移除的示例卡片。 |
 | `module_registry.py` | 模块契约 `ModuleManifest` 与注册表。各模块在 `backend/modules/<id>/manifest.py` 自我声明（`role`、`api_prefix`、能力标志、工作区列表、目录解析器、归档/恢复处理器、存储路径改写），内置清单只列在 `backend/modules/builtin.py`；`agent`（`ModuleAgentCapability`：工作区摘要、预设目标、工具定义与执行）和 `get_attention`（`ModuleAttention`：待办数量与是否提醒）同样由模块声明，框架代码不得出现业务模块名（详见 `decisions/ADR-005`、`ADR-008`）。 |
 | `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加所属模块声明的摘要、预设目标与工具（工作区级优先），含通用工具审批 Future 机制（`request_tool_approval`，覆盖 `run_command` 与 Quiz 写工具）、`workspace_mutated` 实时刷新透传与出站历史剥离 CoT；每步 usage 经 SSE `usage` 事件推送并持久化。 |
 | `chat_engines/` | 对话引擎（`ChatEngine`：`probe` / `run_turn`）：`api` 为上述自有执行循环，`claude_code` 以只读方式运行用户本机的 Claude Code。会话的 `engine_id` 决定由谁回复，首条消息后不可更改（`ADR-010`）。 |
 | `process_tree.py` | 启动外部程序并能结束整个进程树（取消、应用退出时），Windows 下不弹窗口。 |
+| `page_anchors.py` & `workspace_state.py` | 教材与考纲共用：Markdown 页码锚点切分；教材工作区 `state.json` 的原子读写。 |
 | `llm_client.py` | 统一 OpenAI-compatible 异步/同步调用与并发控制。 |
 | `ocr_providers.py` & `mineru_manager.py` | 多 OCR 引擎适配（含 MinerU 4.1.7 `middle_json` 解析与本地服务进程生命周期管理，在 `lifespan` 关闭时 `stop_all()`）。 |
 | `local_access.py` | 本机访问守卫（纯 ASGI 中间件，不缓冲 SSE）：拒绝非白名单 `Origin` 与非本机 `Host` 的请求；额外主机名经环境变量 `HERON_ALLOWED_HOSTS`（逗号分隔）放行。 |
@@ -37,6 +39,7 @@
 - `/api/jobs/*`（`jobs.py`）：后台任务查询与 Reasoning Trace 列表/清空。
 - `/api/folders/*`（`folders.py`）：各模块左侧目录文件夹 CRUD 与拖拽重排（`/reorder`）。
 - `/api/agent/*`（`agent_chat.py`）：跨工作区树 `/tree`（经 `module_registry` 只读解析目录与 `has_agents_md`）、会话 CRUD、引擎状态 `/engines`、消息查询、流式 `/sessions/{id}/stream`、命令审批 `/approve-command`、预设目标 `/presets`、工作区与文件夹 `Agents.md` 读写（`/agents-md`、`/folder-agents-md`）。
+- `/api/knowledge/*`（`knowledge.py`）：图谱结构 `/graph`（不含短文）、单卡短文读写 `/cards/{id}/body`、示例卡片载入与移除 `/sample`。
 - `/api/modules-manager/*`（`module_manager.py`）：各模块待办汇总 `/attention`、全泛化（零模块 ID 硬编码）的内置模块及活跃/归档工作区列表、通用归档（`DELETE /modules/{id}/items/{item_id}`）、恢复冲突校验（`check-restore`）、4 选 1 归档恢复（含安全先归档再覆盖与失败回滚）、关联 `chat_sessions` 预览与可选级联清理。
 
 ## 3. 前端框架壳层（`frontend/src/`）
@@ -44,6 +47,7 @@
 ### 壳层布局与组件（`components/framework/`）
 - **主壳层（`App.tsx`）**：管理 `activeTab`、日/夜主题与 4 角色本地字体（`settings/appSettings.ts`，含 `hiddenModules`）、中英双语（`i18n/index.ts`）、全局 Reasoning 轮询与 `reloadToken`（存储迁移后刷新）；基于 `moduleRegistry.ts` 的声明式契约（`navigationMode`、`attention`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）控制模块导航显隐与侧栏/停靠栏挂载，支持 `onNavigateTab(tabId, workspaceId?)` 与 `initialWorkspaceId` 跨页定向跳转，无模块 ID 硬编码。
 - **模块管理框架页（`modules/module_manager/ModuleManagerPage.tsx`）**：与 `sessions` 并列的框架级页面（`id: "modules"`），提供业务模块导航显隐开关、模块详情内的活跃/归档工作区管理、Windows 风格 4 选 1 恢复冲突弹窗（`RestoreConflictModal.tsx`）、彻底删除前关联会话预览与红色二次确认弹窗（`ArchivePurgeModal.tsx`），以及内嵌渲染各模块自注册的 `settingsComponent`。
+- **知识图谱框架页（`modules/knowledge/`）**：`KnowledgePage.tsx` 管理当前卡片、展开状态与返回历史；`KnowledgeMap.tsx` 负责画布交互；`mapLayout.ts`（树形布局）与 `viewport.ts`（缩放定位）是纯函数；`CardReader.tsx` 在画布内阅读和编辑短文，编辑自动保存。
 - **双模式导航**：`LeftModuleRail.tsx`（左侧竖栏）与 `TopModuleBar.tsx`（顶部横栏），由 `settings.navLayout` 切换；顶栏 `.topbar-inner` 全宽贴合窗口，顶部功能条悬停非当前标签时同时保留当前标签并展开悬停目标，并支持与左侧功能栏共享顺序持久化的长按拖拽排序。
 - **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏；折叠态支持鼠标悬停临时展开、移出恢复，点击按钮可锁定展开，收起/展开带宽度过渡。
 - **功能区导航模式**：模块用 `navigationMode` 声明 `directory`（左侧目录栏）、`grid`（页面内网格 `GridNavigator.tsx`）或 `none`；两种视图共用 `NavigationRegistration` 数据与 `useFolderBoard.ts` 的文件夹增删改、排序和拖拽逻辑。
@@ -57,7 +61,7 @@
 
 ## 4. 可插拔模块注册契约
 
-1. **后端**：在 `backend/modules/<module_id>/` 实现 `router.py` 与 `manifest.py`（`MANIFEST`），加入 `backend/modules/builtin.py`，并在 `backend/main.py` 挂载路由（`REGISTERED_MODULES` 由注册表自动导出）。
+1. **后端**：在 `backend/modules/<module_id>/` 实现 `router.py` 与 `manifest.py`（`MANIFEST`），把 `<module_id>` 加入 `backend/modules/builtin.py`。路由由 `get_routers` 声明，启动准备与旧布局迁移由 `prepare_data` 声明（启动时与数据目录迁移后执行，须幂等），`main.py` 按注册表挂载，不导入业务模块。业务模块之间禁止互相导入，共用函数放 `backend/core/`；缺少任一模块时核心必须能启动（`tests/test_module_contract.py` 守护）。
 2. **前端**：在 `frontend/src/modules/<module_id>/` 实现页面组件（接收 `HeronModuleProps`），在 `frontend/src/moduleRegistry.ts` 的 `HERON_TABS` 声明 `HeronTabModule`（含 `role`、`navigationMode`、`usesAgentDock`、`togglable` 及可选 `attention`、`settingsComponent`）；`directory` 模式通过 `registerDirectory` 接入左侧目录，`grid` 模式在页面内使用 `GridNavigator`，并通过 `onActiveWorkspaceChange` 接入右侧 AgentDock。
 
 ## 5. 开发、测试与构建速查（工作目录：`HeronLab/`）

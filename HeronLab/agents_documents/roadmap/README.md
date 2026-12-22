@@ -6,8 +6,8 @@
 ## 1. 全局四大原则与硬红线
 
 1. **严格模块化与低耦合**：先立内置模块标准契约与独立「模块管理」框架页，再规模化新增模块；不同业务模块不强行耦合（`Memory Quiz` 的私有知识拓展小卡与知识图谱**彻底解耦、不复用**）。
-2. **材料层与目标层分离**：`textbook`（教材）与 `past_papers`（题库）是纯粹的材料加工模块，不强绑考纲；`syllabus`（考纲）与 `knowledge`（知识图谱）是目标组织与消费模块，负责发起与维护映射。
-3. **先治标再造新框架**：近期优先在现有界面下把考纲修到结构准确、稳定可用；全新的「思维导图 HTML 框架」单列为 M4（启动前需单开对话结合手绘草图细化交互）。
+2. **材料层与目标层分离**：`textbook`（教材）与 `past_papers`（题库）是纯粹的材料加工模块，不强绑考纲；`syllabus`（考纲）是目标组织与消费模块，知识图谱是框架级的共享卡片层（`ADR-011`），两者各有一套独立映射。
+3. **先治标再造新框架**：近期优先在现有界面下把考纲修到结构准确、稳定可用；全新的思维导图单列为 M4。
 4. **明确收缩与剪枝项（非目标红线）**：
    - 永久不做：通用 MCP 远程安装并执行新功能、侧边栏内置 LLM 热改应用源码、内置开发者 Git 回滚台；
    - 已剪枝：AI 有机化学人名反应分类试点；
@@ -20,7 +20,7 @@
 | **M1** | [M1-module-contract-and-syllabus.md](M1-module-contract-and-syllabus.md) | 内置模块契约与独立「模块管理」页 + `syllabus` 后端独立 + 考纲三层模型与逐 Part 解析 + 现有界面减负 | 无（当前优先） | Edexcel 9MA0 / Further Math 考纲 `raw.md`（如有 `toc.json` 更好） |
 | **M2** | [M2-material-decouple-and-mapping.md](M2-material-decouple-and-mapping.md) | 独立 `knowledge_mappings` 表 + 教材模块彻底去考纲强绑定 + 映射入口反转至考纲页 | M1 | 无（复用现有教材工作区） |
 | **M3** | [M3-memory-quiz.md](M3-memory-quiz.md) | 完全独立的 `Memory Quiz` 模块（网格入口、双模式、SQLite 私有小卡、地图/词书试点、受控领域 MCP） | M1（模块规范） | 1 个 JetPunk 地图 Quiz 样例 + 1 份单词书扫描样张 |
-| **M4** | [M4-mindmap-html-and-knowledge-graph.md](M4-mindmap-html-and-knowledge-graph.md) | 思维导图 HTML 动态渲染新框架 + `knowledge` 知识图谱落地 + 按此重构考纲浏览视图 | M1、M2 | 手绘思维导图排版草图（单开对话细化交互） |
+| **M4** | [M4-mindmap-html-and-knowledge-graph.md](M4-mindmap-html-and-knowledge-graph.md) | 框架级知识卡片与可缩放导图 → 用两本教材整合「氮」 → 考纲浏览复用导图 | M1、M2 | Greenwood 与 Housecroft 的相应章节 |
 | **M5** | [M5-question-bank.md](M5-question-bank.md) | 独立综合题库 `past_papers`（大题/小问两级模型 + FTS5 增量检索 + 双侧确认映射） | M1、M2（双侧映射需 M4） | 1~2 份典型综合试卷及 Mark Scheme |
 
 ## 3. 新对话启动某里程碑的标准流程（滚动波 `pending`）

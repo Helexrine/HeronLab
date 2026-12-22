@@ -63,7 +63,14 @@ def _run(coro):
 def test_registry_metadata_health_modules_and_items() -> None:
     db = _fresh_db("mm_registry")
     # Registry order and metadata
-    assert [m.id for m in list_modules()] == ["textbook", "syllabus", "quiz", "sessions", "modules"]
+    assert [m.id for m in list_modules()] == [
+        "textbook",
+        "syllabus",
+        "quiz",
+        "knowledge",
+        "sessions",
+        "modules",
+    ]
     assert [m.id for m in list_workspace_modules()] == ["textbook", "syllabus", "quiz"]
     tb = get_module("textbook")
     assert tb is not None
@@ -75,7 +82,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
     syl = get_module("syllabus")
     assert syl is not None and syl.role == "target" and syl.name == "Syllabus Library"
     assert syl.api_prefix == "/api/modules/syllabus"
-    for fid in ("sessions", "modules"):
+    for fid in ("knowledge", "sessions", "modules"):
         m = get_module(fid)
         assert m is not None
         assert m.role == "framework"
@@ -108,6 +115,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
                 "textbook",
                 "syllabus",
                 "quiz",
+                "knowledge",
                 "sessions",
                 "modules",
             ]
@@ -119,6 +127,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
                 "textbook",
                 "syllabus",
                 "quiz",
+                "knowledge",
                 "sessions",
                 "modules",
             ]

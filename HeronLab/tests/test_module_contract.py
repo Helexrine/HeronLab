@@ -5,6 +5,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,7 @@ from backend.core.module_registry import (
     register_module,
 )
 from backend.main import create_app
+from backend.modules.builtin import BUILTIN_MODULE_IDS
 from backend.modules.quiz.repository import create_deck
 
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
@@ -117,17 +120,64 @@ def test_every_workspace_module_describes_itself_to_the_agent() -> None:
         assert list_preset_goals(manifest.id), manifest.id
 
 
-def test_core_imports_no_business_module() -> None:
-    allowed = {
-        ("module_registry.py", "backend.modules.builtin"),
-        ("storage_migrator.py", "backend.modules.syllabus.library"),
-    }
+def _module_imports(path: Path) -> list[str]:
+    """Top-level names under ``backend.modules`` that a file imports, however deep the import sits."""
+    return re.findall(
+        r"^\s*(?:from|import)\s+backend\.modules\.(\w+)", path.read_text(encoding="utf-8"), re.M
+    )
+
+
+def test_framework_imports_no_business_module() -> None:
+    files = [BACKEND / "main.py", *(BACKEND / "core").rglob("*.py"), *(BACKEND / "routers").rglob("*.py")]
+    found = {(path.name, name) for path in files for name in _module_imports(path)}
+    assert found == {("module_registry.py", "builtin")}
+
+
+def test_business_modules_do_not_import_each_other() -> None:
     found = {
-        (path.name, name)
-        for folder in ("core", "routers")
-        for path in (BACKEND / folder).glob("*.py")
-        for name in re.findall(
-            r"^\s*(?:from|import)\s+(backend\.modules[\w.]*)", path.read_text(encoding="utf-8"), re.M
-        )
+        (str(path.relative_to(BACKEND)), name)
+        for folder in (BACKEND / "modules").iterdir()
+        if folder.is_dir()
+        for path in folder.rglob("*.py")
+        for name in _module_imports(path)
+        if name != folder.name
     }
-    assert found <= allowed
+    assert not found
+
+
+_PROBE = """
+import json, sys
+from fastapi.testclient import TestClient
+from backend.main import app
+
+client = TestClient(app, base_url="http://127.0.0.1")
+urls = ["/api/health", "/api/modules-manager/modules", "/api/modules-manager/attention",
+        "/api/agent/tree", *json.loads(sys.argv[1])]
+print(json.dumps({url: client.get(url).status_code for url in urls}))
+print(json.dumps([m["id"] for m in client.get("/api/health").json()["modules"]]))
+"""
+
+_LIST_URLS = {
+    "textbook": "/api/modules/textbook/workspaces",
+    "syllabus": "/api/modules/syllabus",
+    "quiz": "/api/modules/quiz/decks",
+}
+
+
+@pytest.mark.parametrize("removed", [*BUILTIN_MODULE_IDS, "all"])
+def test_app_runs_without_a_module(removed: str, tmp_path: Path) -> None:
+    gone = set(BUILTIN_MODULE_IDS) if removed == "all" else {removed}
+    shutil.copytree(BACKEND, tmp_path / "backend", ignore=shutil.ignore_patterns("__pycache__"))
+    for module_id in gone:
+        shutil.rmtree(tmp_path / "backend" / "modules" / module_id)
+    env = {**os.environ, "PYTHONPATH": str(tmp_path), "HERON_DATA_ROOT": str(tmp_path / "data"),
+           "HERON_POINTER_DIR": str(tmp_path)}
+    result = subprocess.run(
+        [sys.executable, "-c", _PROBE, json.dumps(list(_LIST_URLS.values()))],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    statuses, module_ids = (json.loads(line) for line in result.stdout.splitlines()[-2:])
+    absent = {_LIST_URLS[module_id] for module_id in gone}
+    assert statuses == {url: 404 if url in absent else 200 for url in statuses}
+    assert module_ids == [m for m in BUILTIN_MODULE_IDS if m not in gone] + ["knowledge", "sessions", "modules"]

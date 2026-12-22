@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any, Callable, Literal
 if TYPE_CHECKING:
     import sqlite3
 
+    from fastapi import APIRouter
+
     from .db import HeronDB
 
 
@@ -120,6 +122,11 @@ class ModuleManifest:
     ) = None
     get_attention: Callable[["HeronDB"], ModuleAttention] | None = None
     agent: ModuleAgentCapability = field(default_factory=ModuleAgentCapability)
+    # HTTP routes mounted by ``create_app``.
+    get_routers: Callable[[], list["APIRouter"]] | None = None
+    # Idempotent setup of the module's files (presets, legacy layouts); runs at
+    # startup and again after the data root moves.
+    prepare_data: Callable[["HeronDB"], None] | None = None
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
@@ -145,9 +152,9 @@ def _modules() -> dict[str, ModuleManifest]:
     """Registry contents; built-in manifests load on first use to avoid import cycles."""
     global _builtins_loaded
     if not _builtins_loaded:
-        from backend.modules.builtin import BUILTIN_MANIFESTS
+        from backend.modules.builtin import load_builtin_manifests
 
-        for manifest in (*BUILTIN_MANIFESTS, *_FRAMEWORK_PAGES):
+        for manifest in (*load_builtin_manifests(), *_FRAMEWORK_PAGES):
             _MODULES[manifest.id] = manifest
         _builtins_loaded = True
     return _MODULES
@@ -271,6 +278,18 @@ def slug_find_overwrite_conflicts(
 
 
 _FRAMEWORK_PAGES = [
+    ModuleManifest(
+        id="knowledge",
+        name="Knowledge Graph",
+        description="Shared knowledge cards browsed as a zoomable map.",
+        role="framework",
+        api_prefix="/api/knowledge",
+        supports_workspaces=False,
+        supports_agent_dock=False,
+        supports_directory_sidebar=False,
+        has_module_settings=False,
+        togglable=False,
+    ),
     ModuleManifest(
         id="sessions",
         name="Session Manager",

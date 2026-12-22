@@ -24,7 +24,7 @@ from backend.modules.syllabus.prompts import (
     STAGE2_APPENDIX_CLEAN_SYSTEM_PROMPT,
     STAGE2_PART_EXTRACT_SYSTEM_PROMPT,
 )
-from backend.modules.textbook.book_ingestor import PAGE_ANCHOR_RE, split_markdown_by_page
+from backend.core.page_anchors import PAGE_ANCHOR_RE, split_markdown_by_page
 
 SYLLABUS_TOC_SYSTEM_PROMPT = """You are an academic exam syllabus structure analyzer.
 Given the opening pages and headings of a syllabus Markdown (with page anchors like <a id="p0012"></a>),
