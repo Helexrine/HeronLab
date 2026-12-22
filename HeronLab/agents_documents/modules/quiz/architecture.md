@@ -4,8 +4,11 @@
 
 ## 1. 复用的框架能力
 
-- **模块契约与生命周期**：注册 `backend/core/module_registry.py`（`role="tool"`, `supports_workspaces=True`, `supports_directory_sidebar=False`, `supports_agent_dock=True`）与 `frontend/src/moduleRegistry.ts`；借助泛化后的 `module_manager.py` 自动获得活跃/归档管理、4 选 1 冲突恢复与关联会话清理。
+- **模块契约与生命周期**：由 `backend/modules/quiz/manifest.py` 声明（含 Agent 摘要/工具/预设目标与到期复习数 `get_attention`），前端在 `frontend/src/moduleRegistry.ts` 声明 `navigationMode: "grid"`；借助泛化后的 `module_manager.py` 自动获得活跃/归档管理、4 选 1 冲突恢复与关联会话清理。
 - **全局底座**：复用 `HeronDB`（SQLite）、`archive.py`（`.heron_archive.json` + `.heron_archive_state.json`，题目 / 作答 / 排程随归档保存与恢复，ID 被占用时重新生成）、`ocr_providers.py`（单词书 PDF OCR）、`llm_client.py`（单词书结构化抽取）、`AgentDockPanel`（侧边栏 Agent 工具注入）与 Tauri `pick_file` + `import-local`。
+
+- **页面外壳**：首页由 `QuizToolPage.tsx` 组装 `PageHeader` + `SnapBoard`，题库用框架 `GridNavigator`，数据在 `useQuizLibrary.ts`；导入/设置弹窗用 `ModalDialog`；作答页用 `PageHeader`（带返回）+ 单一面板。卡组变更统一经 `quizEvents.notifyQuizMutated` 广播。
+- **后台任务**：单词书导入是可取消任务（`kind="quiz_wordbook_import"`，`workspace_id="quiz-import"`），完成后 `result.draft_id` 指向待校对草案。
 
 ## 2. 目录与混合存储契约（`1 Deck = 1 Workspace`）
 

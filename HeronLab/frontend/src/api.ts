@@ -491,6 +491,12 @@ export interface FolderItem {
   updated_at: string;
 }
 
+export interface ModuleAttentionStatus {
+  module_id: string;
+  count: number;
+  remind: boolean;
+}
+
 export interface FolderReorderPayload {
   module_type: string;
   folder_orders: Array<{ id: string; sort_order: number }>;
@@ -1176,6 +1182,8 @@ export const api = {
     req<OCRServiceStatus>(`/api/global/ocr-profiles/${id}/stop`, { method: "POST" }),
 
   // Modules Manager
+  listModuleAttention: () =>
+    req<ModuleAttentionStatus[]>("/api/modules-manager/attention"),
   listManagedModules: () =>
     req<ManagedModuleSummary[]>("/api/modules-manager/modules"),
   listModuleItems: (moduleId: string) =>
@@ -1353,7 +1361,7 @@ export const api = {
     llm_profile_id?: string;
     max_pages?: number | null;
   }) =>
-    req<QuizImporterDraftResult>("/api/modules/quiz/importers/wordbook/import-local", {
+    req<JobRecord>("/api/modules/quiz/importers/wordbook/import-local", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

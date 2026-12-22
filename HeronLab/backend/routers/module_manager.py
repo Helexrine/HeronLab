@@ -5,6 +5,7 @@ module-ID hardcoding.
 """
 from __future__ import annotations
 
+import logging
 import re
 import shutil
 import uuid
@@ -31,6 +32,7 @@ from backend.core.module_registry import (
     list_modules,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/modules-manager", tags=["modules-manager"])
 
 
@@ -239,6 +241,30 @@ def api_list_modules() -> list[dict[str, Any]]:
                 **manifest.to_public_dict(),
                 "active_count": active_count,
                 "archived_count": archived_count,
+            }
+        )
+    return out
+
+
+@router.get("/attention")
+def api_list_attention() -> list[dict[str, Any]]:
+    """Pending work per module, for navigation badges and the reminder bar."""
+    db = get_db()
+    out: list[dict[str, Any]] = []
+    for manifest in list_modules():
+        if manifest.get_attention is None:
+            continue
+        try:
+            attention = manifest.get_attention(db)
+        except Exception:
+            # One failing module must not hide the badges of the others.
+            logger.exception("Attention status failed for module %s", manifest.id)
+            continue
+        out.append(
+            {
+                "module_id": manifest.id,
+                "count": attention.count,
+                "remind": attention.remind,
             }
         )
     return out

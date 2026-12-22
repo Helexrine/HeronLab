@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   api,
+  type JobRecord,
   type QuizDraftRecord,
   type QuizValidationResult,
 } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
+import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
 import { JetPunkImportPanel } from "./importers/JetPunkImportPanel";
 import { WordbookImportPanel } from "./importers/WordbookImportPanel";
@@ -18,6 +20,9 @@ interface QuizImportModalProps {
   onClose: () => void;
   onCommitted: (deckId: string) => void;
   onDraftsChanged: () => void;
+  /** Import jobs, newest first. */
+  jobs: JobRecord[];
+  onReloadJobs: () => Promise<void>;
 }
 
 const SAMPLE_JSON_PAYLOAD = {
@@ -147,6 +152,8 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
   onClose,
   onCommitted,
   onDraftsChanged,
+  jobs,
+  onReloadJobs,
 }) => {
   const { t } = useI18n();
   const [tab, setTab] = useState<QuizImportModalTab>(initialTab);
@@ -188,7 +195,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
 
   const handleImporterDraftCreated = async (draftId: string) => {
     setErrorMsg("");
-    setStatusMsg(`${t("quiz.import.savedDraft")}: ${draftId}`);
+    setStatusMsg(t("quiz.import.savedDraft"));
     await loadDrafts(draftId);
     setSelectedDraftId(draftId);
     setTab("drafts");
@@ -273,7 +280,7 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
         conflict_policy: conflictPolicy,
       });
       if (mode === "draft") {
-        setStatusMsg(`${t("quiz.import.savedDraft")}: ${res.draft_id}`);
+        setStatusMsg(t("quiz.import.savedDraft"));
         onDraftsChanged();
         await loadDrafts();
         if (res.draft_id) {
@@ -451,399 +458,304 @@ export const QuizImportModal: React.FC<QuizImportModalProps> = ({
     }
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card quiz-import-modal"
-        onClick={(e) => e.stopPropagation()}
-        style={{ width: "min(960px, 94vw)", maxHeight: "88vh", display: "flex", flexDirection: "column" }}
+  const switchTab = (next: QuizImportModalTab) => {
+    setTab(next);
+    setErrorMsg("");
+    setStatusMsg("");
+    if (next === "drafts") void loadDrafts();
+  };
+
+  const patchDraftItem = (idx: number, patch: Partial<EditableItem>) =>
+    setDraftItems((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
+
+  const renderPolicySelect = (
+    value: ConflictPolicy,
+    onChange: (policy: ConflictPolicy) => void
+  ) => (
+    <CustomSelect
+      className="quiz-policy-select"
+      value={value}
+      onChange={(val) => onChange(val as ConflictPolicy)}
+      ariaLabel={t("quiz.import.conflictPolicy")}
+      options={[
+        { value: "reject", label: t("quiz.import.policyReject") },
+        { value: "create_new", label: t("quiz.import.policyCreateNew") },
+        { value: "new_version", label: t("quiz.import.policyNewVersion") },
+      ]}
+    />
+  );
+
+  const renderIssues = (issues: QuizValidationResult["errors"]) =>
+    issues.length > 0 && (
+      <ul className="quiz-issue-list">
+        {issues.map((issue, i) => (
+          <li key={i}>
+            <code>{issue.path || "payload"}</code>: {issue.message}
+          </li>
+        ))}
+      </ul>
+    );
+
+  const jsonTab = (
+    <>
+      <div className="row">
+        <button
+          type="button"
+          onClick={() => {
+            setRawJson(JSON.stringify(SAMPLE_JSON_PAYLOAD, null, 2));
+            setValidation(null);
+            setErrorMsg("");
+          }}
+        >
+          {t("quiz.import.loadSample")}
+        </button>
+        <div className="quiz-row-grow">
+          <FilePickerInput
+            file={jsonFile}
+            path={jsonPath}
+            accept=".json"
+            disabled={busy}
+            onChange={handleJsonFileChange}
+            onPathChange={handleJsonPathChange}
+          />
+        </div>
+      </div>
+      <textarea
+        className="quiz-json-editor"
+        value={rawJson}
+        aria-label={t("quiz.import.tabJson")}
+        placeholder={t("quiz.import.jsonPlaceholder")}
+        onChange={(e) => {
+          setRawJson(e.target.value);
+          setValidation(null);
+        }}
+      />
+      {validation && !validation.valid && (
+        <div className="status-inline status-inline--error">
+          {t("quiz.import.validFail")}
+          {renderIssues(validation.errors)}
+        </div>
+      )}
+      {validation && validation.warnings.length > 0 && (
+        <div className="quiz-warning-inline">{renderIssues(validation.warnings)}</div>
+      )}
+    </>
+  );
+
+  const jsonFooter = (
+    <>
+      <span className="muted">{t("quiz.import.conflictPolicy")}</span>
+      {renderPolicySelect(conflictPolicy, setConflictPolicy)}
+      <button
+        type="button"
+        disabled={busy || !rawJson.trim()}
+        onClick={() => void handleValidate()}
       >
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-          <h3 style={{ margin: 0 }}>{t("quiz.import.modalTitle")}</h3>
-          <button type="button" className="quiz-compact-btn" onClick={onClose}>
-            {t("common.close")}
-          </button>
+        {t("quiz.import.validateBtn")}
+      </button>
+      <button
+        type="button"
+        disabled={busy || !rawJson.trim()}
+        onClick={() => void handleIngest("draft")}
+      >
+        {t("quiz.import.saveDraftBtn")}
+      </button>
+      <button
+        type="button"
+        className="primary"
+        disabled={busy || !rawJson.trim()}
+        onClick={() => void handleIngest("commit")}
+      >
+        {t("quiz.import.commitNowBtn")}
+      </button>
+    </>
+  );
+
+  const draftEditor = activeDraft && (
+    <div className="quiz-drafts-editor">
+      <div className="row">
+        <input
+          type="text"
+          className="quiz-row-grow"
+          value={draftTitle}
+          aria-label={t("quiz.create.titleLabel")}
+          onChange={(e) => setDraftTitle(e.target.value)}
+        />
+        <button type="button" onClick={handleToggleDraftRawMode}>
+          {draftRawMode ? t("quiz.draft.tableView") : t("quiz.draft.jsonView")}
+        </button>
+      </div>
+
+      {missingPictures > 0 && (
+        <div className="quiz-warning-inline">
+          {t("quiz.jetpunk.missingPictures", { count: missingPictures })}
         </div>
-
-        <div className="quiz-segmented-bar" style={{ marginBottom: 12 }}>
-          <button
-            type="button"
-            className={tab === "json" ? "active" : ""}
-            onClick={() => {
-              setTab("json");
-              setErrorMsg("");
-              setStatusMsg("");
-            }}
-          >
-            {t("quiz.import.tabJson")}
-          </button>
-          <button
-            type="button"
-            className={tab === "jetpunk" ? "active" : ""}
-            onClick={() => {
-              setTab("jetpunk");
-              setErrorMsg("");
-              setStatusMsg("");
-            }}
-          >
-            {t("quiz.import.tabJetpunk")}
-          </button>
-          <button
-            type="button"
-            className={tab === "wordbook" ? "active" : ""}
-            onClick={() => {
-              setTab("wordbook");
-              setErrorMsg("");
-              setStatusMsg("");
-            }}
-          >
-            {t("quiz.import.tabWordbook")}
-          </button>
-          <button
-            type="button"
-            className={tab === "drafts" ? "active" : ""}
-            onClick={() => {
-              setTab("drafts");
-              setErrorMsg("");
-              setStatusMsg("");
-              void loadDrafts();
-            }}
-          >
-            {t("quiz.import.tabDrafts")} ({drafts.length})
-          </button>
+      )}
+      {activeDraft.warnings.length > 0 && (
+        <div className="quiz-warning-inline">
+          {activeDraft.warnings.map((w, i) => (
+            <div key={i}>
+              {w.path ? `${w.path}: ` : ""}
+              {w.message}
+            </div>
+          ))}
         </div>
+      )}
 
-        {errorMsg && <div className="status-inline status-inline--error" style={{ marginBottom: 10 }}>{errorMsg}</div>}
-        {statusMsg && <div className="status-inline status-inline--success" style={{ marginBottom: 10 }}>{statusMsg}</div>}
-
-        {tab === "json" ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: 1, minHeight: 0, overflow: "auto" }}>
-            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-              <div className="row" style={{ gap: 8, flex: "1 1 320px", minWidth: 0, alignItems: "center", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className="quiz-action-btn"
-                  onClick={() => {
-                    setRawJson(JSON.stringify(SAMPLE_JSON_PAYLOAD, null, 2));
-                    setValidation(null);
-                    setErrorMsg("");
-                  }}
-                >
-                  {t("quiz.import.loadSample")}
-                </button>
-                <div style={{ flex: "1 1 220px", minWidth: 0 }}>
-                  <FilePickerInput
-                    file={jsonFile}
-                    path={jsonPath}
-                    accept=".json"
-                    disabled={busy}
-                    onChange={handleJsonFileChange}
-                    onPathChange={handleJsonPathChange}
-                  />
-                </div>
-              </div>
-              <div className="row" style={{ gap: 6, alignItems: "center", fontSize: 13 }}>
-                <span className="muted">{t("quiz.import.conflictPolicy")}</span>
-                <CustomSelect
-                  className="quiz-policy-select"
-                  value={conflictPolicy}
-                  onChange={(val) => setConflictPolicy(val as ConflictPolicy)}
-                  ariaLabel={t("quiz.import.conflictPolicy")}
-                  options={[
-                    { value: "reject", label: t("quiz.import.policyReject") },
-                    { value: "create_new", label: t("quiz.import.policyCreateNew") },
-                    { value: "new_version", label: t("quiz.import.policyNewVersion") },
-                  ]}
-                />
-              </div>
-            </div>
-
-            <textarea
-              value={rawJson}
-              onChange={(e) => {
-                setRawJson(e.target.value);
-                setValidation(null);
-              }}
-              placeholder={t("quiz.import.jsonPlaceholder")}
-              style={{
-                width: "100%",
-                minHeight: 260,
-                fontFamily: "var(--font-mono, monospace)",
-                fontSize: 12.5,
-                resize: "vertical",
-                boxSizing: "border-box",
-              }}
-            />
-
-            {validation && (
-              <div className="panel" style={{ padding: 10, fontSize: 13 }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                  {validation.valid ? t("quiz.import.validOk") : t("quiz.import.validFail")}
-                </div>
-                {validation.errors.length > 0 && (
-                  <ul style={{ margin: "4px 0", paddingLeft: 18, color: "var(--color-danger-text)" }}>
-                    {validation.errors.map((err, i) => (
-                      <li key={i}>
-                        <code>{err.path || "payload"}</code>: {err.message}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {validation.warnings.length > 0 && (
-                  <ul style={{ margin: "4px 0", paddingLeft: 18, color: "var(--color-warning)" }}>
-                    {validation.warnings.map((w, i) => (
-                      <li key={i}>
-                        <code>{w.path || "payload"}</code>: {w.message}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-
-            <div className="quiz-modal-footer quiz-modal-footer--end">
-              <button
-                type="button"
-                className="quiz-action-btn"
-                disabled={busy || !rawJson.trim()}
-                onClick={() => void handleValidate()}
-              >
-                {t("quiz.import.validateBtn")}
-              </button>
-              <button
-                type="button"
-                className="quiz-action-btn"
-                disabled={busy || !rawJson.trim()}
-                onClick={() => void handleIngest("draft")}
-              >
-                {t("quiz.import.saveDraftBtn")}
-              </button>
-              <button
-                type="button"
-                className="primary quiz-action-btn"
-                disabled={busy || !rawJson.trim()}
-                onClick={() => void handleIngest("commit")}
-              >
-                {t("quiz.import.commitNowBtn")}
-              </button>
-            </div>
-          </div>
-        ) : tab === "jetpunk" ? (
-          <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-            <JetPunkImportPanel
-              onDraftCreated={(draftId) => void handleImporterDraftCreated(draftId)}
-            />
-          </div>
-        ) : tab === "wordbook" ? (
-          <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column" }}>
-            <WordbookImportPanel
-              onDraftCreated={(draftId) => void handleImporterDraftCreated(draftId)}
-            />
-          </div>
-        ) : (
-          <div className="quiz-drafts-layout">
-            <div className="quiz-drafts-list">
-              {drafts.length === 0 ? (
-                <div className="muted" style={{ padding: 12, fontSize: 13 }}>
-                  {t("quiz.draft.empty")}
-                </div>
-              ) : (
-                drafts.map((d) => {
-                  const count = Array.isArray(d.payload?.items) ? d.payload.items.length : 0;
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      className={`quiz-draft-list-item ${d.id === selectedDraftId ? "active" : ""}`}
-                      onClick={() => setSelectedDraftId(d.id)}
-                    >
-                      <div style={{ fontWeight: 600, textAlign: "left" }}>{d.title}</div>
-                      <div className="muted" style={{ fontSize: 12, textAlign: "left" }}>
-                        {d.source_type} · {count} {t("quiz.itemsUnit")}
-                        {d.warnings.length > 0 ? ` · ${d.warnings.length} !` : ""}
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            <div className="quiz-drafts-editor">
-              {!activeDraft ? (
-                <div className="muted" style={{ padding: 16 }}>
-                  {t("quiz.draft.selectHint")}
-                </div>
-              ) : (
-                <>
-                  <div className="row" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      {draftRawMode ? (
+        <textarea
+          className="quiz-json-editor"
+          value={draftRawJson}
+          aria-label={t("quiz.draft.jsonView")}
+          onChange={(e) => setDraftRawJson(e.target.value)}
+        />
+      ) : (
+        <div className="quiz-table-scroll">
+          <table className="quiz-edit-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>{t("quiz.draft.colPrompt")}</th>
+                <th>{t("quiz.draft.colAnswer")}</th>
+                <th>{t("quiz.draft.colAliases")}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {draftItems.map((it, idx) => (
+                <tr key={idx}>
+                  <td className="muted">{idx + 1}</td>
+                  <td>
                     <input
                       type="text"
-                      value={draftTitle}
-                      onChange={(e) => setDraftTitle(e.target.value)}
-                      style={{ flex: "1 1 200px", height: 36, boxSizing: "border-box", margin: 0 }}
+                      value={it.prompt}
+                      onChange={(e) => patchDraftItem(idx, { prompt: e.target.value })}
                     />
+                  </td>
+                  <td>
+                    <input
+                      type="text"
+                      value={it.answer_canonical}
+                      onChange={(e) =>
+                        patchDraftItem(idx, { answer_canonical: e.target.value })
+                      }
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="text"
+                      value={it.aliasesText}
+                      onChange={(e) => patchDraftItem(idx, { aliasesText: e.target.value })}
+                    />
+                  </td>
+                  <td>
                     <button
                       type="button"
-                      className="quiz-action-btn"
-                      onClick={handleToggleDraftRawMode}
+                      className="danger quiz-compact-btn"
+                      disabled={draftItems.length <= 1}
+                      aria-label={t("common.remove")}
+                      onClick={() => setDraftItems((prev) => prev.filter((_, i) => i !== idx))}
                     >
-                      {draftRawMode ? t("quiz.draft.tableView") : t("quiz.draft.jsonView")}
+                      ×
                     </button>
-                  </div>
-
-                  {missingPictures > 0 && (
-                    <div className="quiz-warning-inline">
-                      {t("quiz.jetpunk.missingPictures").replace("{count}", String(missingPictures))}
-                    </div>
-                  )}
-
-                  {activeDraft.warnings.length > 0 && (
-                    <div className="quiz-warning-inline">
-                      {activeDraft.warnings.map((w, i) => (
-                        <div key={i}>{w.path ? `${w.path}: ` : ""}{w.message}</div>
-                      ))}
-                    </div>
-                  )}
-
-                  {draftRawMode ? (
-                    <textarea
-                      value={draftRawJson}
-                      onChange={(e) => setDraftRawJson(e.target.value)}
-                      style={{
-                        width: "100%",
-                        flex: 1,
-                        minHeight: 240,
-                        fontFamily: "var(--font-mono, monospace)",
-                        fontSize: 12,
-                        boxSizing: "border-box",
-                      }}
-                    />
-                  ) : (
-                    <div className="quiz-draft-items-scroll">
-                      <table className="quiz-draft-table">
-                        <thead>
-                          <tr>
-                            <th style={{ width: 32 }}>#</th>
-                            <th>{t("quiz.draft.colPrompt")}</th>
-                            <th>{t("quiz.draft.colAnswer")}</th>
-                            <th>{t("quiz.draft.colAliases")}</th>
-                            <th style={{ width: 56 }} />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {draftItems.map((it, idx) => (
-                            <tr key={idx}>
-                              <td className="muted">{idx + 1}</td>
-                              <td>
-                                <input
-                                  type="text"
-                                  value={it.prompt}
-                                  onChange={(e) =>
-                                    setDraftItems((prev) =>
-                                      prev.map((row, i) =>
-                                        i === idx ? { ...row, prompt: e.target.value } : row
-                                      )
-                                    )
-                                  }
-                                />
-                              </td>
-                              <td>
-                                <input
-                                  type="text"
-                                  value={it.answer_canonical}
-                                  onChange={(e) =>
-                                    setDraftItems((prev) =>
-                                      prev.map((row, i) =>
-                                        i === idx
-                                          ? { ...row, answer_canonical: e.target.value }
-                                          : row
-                                      )
-                                    )
-                                  }
-                                />
-                              </td>
-                              <td>
-                                <input
-                                  type="text"
-                                  value={it.aliasesText}
-                                  onChange={(e) =>
-                                    setDraftItems((prev) =>
-                                      prev.map((row, i) =>
-                                        i === idx
-                                          ? {
-                                              ...row,
-                                              aliasesText: e.target.value,
-                                            }
-                                          : row
-                                      )
-                                    )
-                                  }
-                                />
-                              </td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className="danger quiz-compact-btn"
-                                  disabled={draftItems.length <= 1}
-                                  onClick={() =>
-                                    setDraftItems((prev) => prev.filter((_, i) => i !== idx))
-                                  }
-                                >
-                                  ×
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  <div className="quiz-modal-footer">
-                    <button
-                      type="button"
-                      className="danger quiz-action-btn"
-                      disabled={busy}
-                      onClick={() => void handleDiscardDraft()}
-                    >
-                      {t("quiz.draft.discardBtn")}
-                    </button>
-                    <div className="quiz-modal-footer-group">
-                      <CustomSelect
-                        className="quiz-policy-select"
-                        value={draftPolicy}
-                        onChange={(val) => setDraftPolicy(val as ConflictPolicy)}
-                        ariaLabel={t("quiz.import.conflictPolicy")}
-                        options={[
-                          { value: "reject", label: t("quiz.import.policyReject") },
-                          { value: "create_new", label: t("quiz.import.policyCreateNew") },
-                          { value: "new_version", label: t("quiz.import.policyNewVersion") },
-                        ]}
-                      />
-                      <button
-                        type="button"
-                        className="quiz-action-btn"
-                        disabled={busy}
-                        onClick={() => void handleSaveDraft()}
-                      >
-                        {t("quiz.draft.saveBtn")}
-                      </button>
-                      <button
-                        type="button"
-                        className="primary quiz-action-btn"
-                        disabled={busy}
-                        onClick={() => void handleCommitDraft()}
-                      >
-                        {t("quiz.draft.commitBtn")}
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
+  );
+
+  const draftsTab =
+    drafts.length === 0 ? (
+      <div className="muted">{t("quiz.draft.empty")}</div>
+    ) : (
+      <div className="quiz-drafts-layout">
+        <div className="quiz-drafts-list">
+          {drafts.map((d) => {
+            const count = Array.isArray(d.payload?.items) ? d.payload.items.length : 0;
+            return (
+              <button
+                key={d.id}
+                type="button"
+                className={`quiz-draft-list-item ${d.id === selectedDraftId ? "active" : ""}`}
+                onClick={() => setSelectedDraftId(d.id)}
+              >
+                <strong>{d.title}</strong>
+                <span className="muted">
+                  {d.source_type} · {count} {t("quiz.itemsUnit")}
+                  {d.warnings.length > 0 ? ` · ${d.warnings.length} !` : ""}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {draftEditor || <div className="muted">{t("quiz.draft.selectHint")}</div>}
+      </div>
+    );
+
+  const draftsFooter = activeDraft && (
+    <>
+      <button
+        type="button"
+        className="danger quiz-footer-start"
+        disabled={busy}
+        onClick={() => void handleDiscardDraft()}
+      >
+        {t("quiz.draft.discardBtn")}
+      </button>
+      {renderPolicySelect(draftPolicy, setDraftPolicy)}
+      <button type="button" disabled={busy} onClick={() => void handleSaveDraft()}>
+        {t("quiz.draft.saveBtn")}
+      </button>
+      <button
+        type="button"
+        className="primary"
+        disabled={busy}
+        onClick={() => void handleCommitDraft()}
+      >
+        {t("quiz.draft.commitBtn")}
+      </button>
+    </>
+  );
+
+  return (
+    <ModalDialog
+      open
+      title={t("quiz.import.modalTitle")}
+      onClose={onClose}
+      tabs={{
+        items: [
+          { id: "json", label: t("quiz.import.tabJson") },
+          { id: "jetpunk", label: t("quiz.import.tabJetpunk") },
+          { id: "wordbook", label: t("quiz.import.tabWordbook") },
+          { id: "drafts", label: `${t("quiz.import.tabDrafts")} (${drafts.length})` },
+        ],
+        active: tab,
+        onChange: (id) => switchTab(id as QuizImportModalTab),
+      }}
+      footer={tab === "json" ? jsonFooter : tab === "drafts" ? draftsFooter : undefined}
+    >
+      <div className="quiz-dialog-body">
+        {errorMsg && <div className="status-inline status-inline--error">{errorMsg}</div>}
+        {statusMsg && <div className="status-inline status-inline--success">{statusMsg}</div>}
+        {tab === "json" && jsonTab}
+        {tab === "jetpunk" && (
+          <JetPunkImportPanel
+            onDraftCreated={(draftId) => void handleImporterDraftCreated(draftId)}
+          />
+        )}
+        {tab === "wordbook" && (
+          <WordbookImportPanel
+            jobs={jobs}
+            onReloadJobs={onReloadJobs}
+            onDraftCreated={(draftId) => void handleImporterDraftCreated(draftId)}
+          />
+        )}
+        {tab === "drafts" && draftsTab}
+      </div>
+    </ModalDialog>
   );
 };

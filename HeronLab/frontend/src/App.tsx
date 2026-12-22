@@ -4,6 +4,10 @@ import { AgentDockPanel } from "./components/framework/AgentDockPanel";
 import { DirectorySidebar } from "./components/framework/DirectorySidebar";
 import { GlobalNoticeBar } from "./components/framework/GlobalNoticeBar";
 import { LeftModuleRail } from "./components/framework/LeftModuleRail";
+import {
+  ModuleAttentionBar,
+  useModuleAttention,
+} from "./components/framework/ModuleAttention";
 import { TopModuleBar } from "./components/framework/TopModuleBar";
 import type {
   ActiveWorkspaceRef,
@@ -183,9 +187,7 @@ const AppContent: React.FC<{
   } | null>(null);
   const [activeRuns, setActiveRuns] = useState<AgentActiveRun[]>([]);
   const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
-  const [quizTotalDue, setQuizTotalDue] = useState(0);
-  const [ankiReminderEnabled, setAnkiReminderEnabled] = useState(true);
-  const [ankiReminderDismissed, setAnkiReminderDismissed] = useState(false);
+  const attention = useModuleAttention(reloadToken);
   const [workspaceSize, setWorkspaceSize] = useState<WorkspaceSize>("wide");
   const workspaceRef = useRef<HTMLElement | null>(null);
 
@@ -241,51 +243,6 @@ const AppContent: React.FC<{
     void refreshLlmProfiles();
   }, [refreshLlmProfiles]);
 
-  const refreshQuizDueStatus = useCallback(async () => {
-    try {
-      const [decks, quizSettings] = await Promise.all([
-        api.listQuizDecks(),
-        api.getQuizSettings().catch(() => null),
-      ]);
-      const totalDue = decks.reduce((sum, d) => sum + (d.due_count ?? 0), 0);
-      setQuizTotalDue(totalDue);
-      if (quizSettings && typeof quizSettings.anki_reminder_enabled === "boolean") {
-        setAnkiReminderEnabled(quizSettings.anki_reminder_enabled);
-      }
-    } catch {
-      // ignore transient errors
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshQuizDueStatus();
-
-    const onWorkspaceMutated = (e: Event) => {
-      const detail = (e as CustomEvent<{ moduleType?: string }>).detail;
-      if (!detail?.moduleType || detail.moduleType === "quiz") {
-        void refreshQuizDueStatus();
-      }
-    };
-    const onSettingsUpdated = () => {
-      void refreshQuizDueStatus();
-    };
-    const onWindowFocus = () => {
-      void refreshQuizDueStatus();
-    };
-
-    window.addEventListener("heron:workspace-mutated", onWorkspaceMutated);
-    window.addEventListener("heron:settings-updated", onSettingsUpdated);
-    window.addEventListener("focus", onWindowFocus);
-    const timer = window.setInterval(() => void refreshQuizDueStatus(), 10 * 60 * 1000);
-
-    return () => {
-      window.removeEventListener("heron:workspace-mutated", onWorkspaceMutated);
-      window.removeEventListener("heron:settings-updated", onSettingsUpdated);
-      window.removeEventListener("focus", onWindowFocus);
-      window.clearInterval(timer);
-    };
-  }, [refreshQuizDueStatus, reloadToken]);
-
   const fetchReasoning = useCallback(async () => {
     try {
       const data = await api.listReasoning(30);
@@ -303,13 +260,13 @@ const AppContent: React.FC<{
   }, [fetchReasoning, settings.agentDockOpen, hasActiveThinking]);
 
   useEffect(() => {
-    if (!current.usesDirectorySidebar) {
+    if (current.navigationMode !== "directory") {
       setDirectoryReg(null);
     }
     if (!current.usesAgentDock) {
       setActiveWorkspace(null);
     }
-  }, [current.id, current.usesDirectorySidebar, current.usesAgentDock]);
+  }, [current.id, current.navigationMode, current.usesAgentDock]);
 
   const handleNavigateTab = useCallback((tabId: string, workspaceId?: string) => {
     if (workspaceId) {
@@ -345,11 +302,6 @@ const AppContent: React.FC<{
 
   const ActiveComponent = current.component;
   const isLeftNav = settings.navLayout === "left";
-  const tabBadges = React.useMemo<Record<string, number> | undefined>(
-    () => (quizTotalDue > 0 ? { quiz: quizTotalDue } : undefined),
-    [quizTotalDue]
-  );
-
   const toggleNavLayout = () =>
     onUpdateSettings({ navLayout: isLeftNav ? "top" : "left" });
 
@@ -391,7 +343,7 @@ const AppContent: React.FC<{
           tabs={visibleOrderedTabs}
           activeTab={activeTab}
           expandedAll={settings.topBarExpandedAll}
-          tabBadges={tabBadges}
+          tabBadges={attention.badges}
           onToggleExpandedAll={() =>
             onUpdateSettings({ topBarExpandedAll: !settings.topBarExpandedAll })
           }
@@ -408,37 +360,12 @@ const AppContent: React.FC<{
         onActiveRunsChange={setActiveRuns}
       />
 
-      {ankiReminderEnabled &&
-        quizTotalDue > 0 &&
-        activeTab !== "quiz" &&
-        !ankiReminderDismissed && (
-          <div className="global-notice-bar" role="status" aria-live="polite">
-            <div className="global-notice-item status-waiting_approval">
-              <span className="session-run-dot status-waiting_approval" aria-hidden="true" />
-              <span className="global-notice-text">
-                {t("notice.ankiDueReminder").replace("{count}", String(quizTotalDue))}
-              </span>
-              <div className="global-notice-actions">
-                <button
-                  type="button"
-                  className="global-notice-view-btn"
-                  onClick={() => setActiveTab("quiz")}
-                >
-                  {t("notice.ankiGoReview")}
-                </button>
-                <button
-                  type="button"
-                  className="global-notice-close-btn"
-                  aria-label={t("common.close")}
-                  title={t("common.close")}
-                  onClick={() => setAnkiReminderDismissed(true)}
-                >
-                  ×
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+      <ModuleAttentionBar
+        tabs={visibleOrderedTabs}
+        activeTab={activeTab}
+        attention={attention}
+        onSelectTab={setActiveTab}
+      />
 
       <div className={`app-body ${isLeftNav ? "app-body--left-nav" : "app-body--top-nav"}`}>
         {isLeftNav && (
@@ -446,7 +373,7 @@ const AppContent: React.FC<{
             tabs={visibleOrderedTabs}
             activeTab={activeTab}
             pinned={settings.leftNavPinned}
-            tabBadges={tabBadges}
+            tabBadges={attention.badges}
             onSelectTab={setActiveTab}
             onTogglePin={() =>
               onUpdateSettings({ leftNavPinned: !settings.leftNavPinned })
@@ -457,7 +384,7 @@ const AppContent: React.FC<{
           />
         )}
 
-        {current.usesDirectorySidebar && (
+        {current.navigationMode === "directory" && (
           <DirectorySidebar
             config={directoryReg}
             collapsed={settings.directorySidebarCollapsed}

@@ -189,16 +189,14 @@ button.tb-browse-ch-item.is-active {
   min-width: 132px;
 }
 
-button.tb-browse-action-btn,
-button.tb-job-stop-btn {
+button.tb-browse-action-btn {
   padding: 5px 10px;
   font-size: 12.5px;
   box-shadow: none;
   transform: none;
 }
 
-button.tb-browse-action-btn:hover:not(:disabled),
-button.tb-job-stop-btn:hover:not(:disabled) {
+button.tb-browse-action-btn:hover:not(:disabled) {
   box-shadow: none;
   transform: none;
 }

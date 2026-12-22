@@ -228,7 +228,7 @@ export const VisualGridMatchPlayer: React.FC<VisualGridMatchPlayerProps> = ({
 
   if (assetItems.length === 0) {
     return (
-      <div className="panel" style={{ padding: 24 }}>
+      <div>
         <div className="muted">{t("quiz.grid.noAssets")}</div>
       </div>
     );

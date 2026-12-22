@@ -1,6 +1,6 @@
 # Memory Quiz 模块状态（State）
 
-- **一句话现状**：已完成 `M3-1`~`M3-5` 及两轮全面体验与视觉收口（Quiz 主界面全局风格统一、`SnapBoard` 悬浮可排布的题库/Pending Anki/Overview 三区块、复用全局 `⚙` 齿轮图标与边框色贴边三角拖拽手柄、声明式 `PlayMode` 注册表与点格填名平铺红/绿框结算、单点单选与勾选框多选、外部齿轮双标签页设置与题目编辑弹窗、结构化 `i18n` 多语言适配、逐题重试/揭示答案/回车下一题/近似拼写开关、可自定义快捷键、Anki 维度切换与分维度判题、输入框/有图双栏/列表模式/全量条目列表管理 `AnkiManagerView` 与主动角标提醒、去除手性分子 `this enantiomer` 文本），后端 235 项测试与前端构建全绿通过。
+- **一句话现状**：`M3-1`~`M3-5` 全部完成，并已换用框架共享外壳：首页为网格导航 + `SnapBoard`，导入、设置、作答与 Anki 复习均与其它模块同一套页头、弹窗、按钮和任务进度。
 
 ## 已落地能力清单
 
@@ -30,6 +30,10 @@
   - 前端新增 `components/quizAssetUtils.ts` 与 `components/QuizAssetViewer.tsx`，在 `TextRecallPlayer` 与 Anki 模式卡片正面安全渲染 `item.asset_ref`（SVG DOM 清洗 + 深色模式浅底托盘、位图降级提示）。
   - `importers/jetpunk.py` 升级为「公共提取 + 题型探测 + 策略分流」，统一支持 Map（`svg_map_click`）、Text 表格打字题（`text_recall`）与 Picture 看图打字题（`text_recall` + 本地化 `assets[]`），暂不支持题型返回明确 `UNSUPPORTED_JETPUNK_QUIZ_TYPE`，并输出 `detected_quiz_kind`。
   - 全面修复 Quiz UI：修正错误 CSS 变量与暗色适配、统一按钮/筛选栏高度与 `CustomSelect`、修复草案别名输入吞逗号、JSON 文件选择迁移至 `FilePickerInput`、补齐窄屏/容器查询堆叠与 `SvgMapPlayer` 非 passive 滚轮防穿透、全量收口 `JetPunkImportPanel` i18n。
+- **与其它模块统一（2026-12-22）**：
+  - 首页重写为 `QuizToolPage.tsx` + `useQuizLibrary.ts` + `QuizHomePanels.tsx` + `QuizCreateForm.tsx`，文件夹、拖拽、重命名改用框架 `GridNavigator`；角标、提醒与 Agent 工具改由 `manifest.py` 声明。
+  - 单词书导入改为后台任务，显示进度、可停止；界面文字全部进入 i18n，统一称「卡组」「移出」。
+  - 界面测试在 `frontend/ui-tests/quiz-*.test.mjs`（`npm run test:ui`）。
 
 ## Pending
 

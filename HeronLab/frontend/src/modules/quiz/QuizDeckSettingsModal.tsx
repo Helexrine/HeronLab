@@ -7,7 +7,9 @@ import {
   type QuizPlayModeId,
 } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
+import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
+import { notifyQuizMutated } from "./quizEvents";
 import {
   getDeckI18nMap,
   getItemI18nMap,
@@ -175,18 +177,82 @@ function parseAliases(raw: string): string[] {
   return out;
 }
 
-function notifyQuizMutated(deckId: string) {
-  window.dispatchEvent(
-    new CustomEvent("heron:workspace-mutated", {
-      detail: { moduleType: "quiz", workspaceId: deckId },
-    })
-  );
-}
-
 function isDuplicateErrorMessage(msg: string): boolean {
   const lower = msg.toLowerCase();
   return lower.includes("409") || lower.includes("duplicate") || lower.includes("already exists") || lower.includes("已存在") || lower.includes("重名");
 }
+
+const TextField: React.FC<{
+  label: string;
+  value: string;
+  disabled: boolean;
+  placeholder?: string;
+  multiline?: boolean;
+  className?: string;
+  onChange: (value: string) => void;
+}> = ({ label, value, disabled, placeholder, multiline, className = "", onChange }) => (
+  <label className={`field ${className}`}>
+    <span className="field-label">{label}</span>
+    {multiline ? (
+      <textarea
+        rows={2}
+        value={value}
+        placeholder={placeholder}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    ) : (
+      <input
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    )}
+  </label>
+);
+
+const Feedback: React.FC<{ msg: { kind: "ok" | "error"; text: string } | null }> = ({ msg }) =>
+  msg && (
+    <div className={`status-inline status-inline--${msg.kind === "ok" ? "success" : "error"}`}>
+      {msg.text}
+    </div>
+  );
+
+const LANGUAGES = [
+  { id: "zh", label: "中文" },
+  { id: "en", label: "English" },
+] as const;
+
+/** Prompt and explanation of one item in each language. */
+const LocalizedItemFields: React.FC<{
+  draft: ItemRowDraft;
+  disabled: boolean;
+  onChange: (patch: Partial<ItemRowDraft>) => void;
+}> = ({ draft, disabled, onChange }) => {
+  const { t } = useI18n();
+  return (
+    <div className="quiz-settings-grid">
+      {LANGUAGES.map(({ id, label }) => (
+        <div key={id}>
+          <TextField
+            label={`${t("quiz.item.prompt")} · ${label}`}
+            value={draft[`${id}Prompt`]}
+            disabled={disabled}
+            onChange={(value) => onChange({ [`${id}Prompt`]: value })}
+          />
+          <TextField
+            label={`${t("quiz.item.explanation")} · ${label}`}
+            value={draft[`${id}Explanation`]}
+            disabled={disabled}
+            onChange={(value) => onChange({ [`${id}Explanation`]: value })}
+          />
+        </div>
+      ))}
+    </div>
+  );
+};
 
 export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
   open,
@@ -197,7 +263,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
   onSaved,
 }) => {
   const { lang, t } = useI18n();
-  const isZh = lang === "zh";
+  const deckId = deck?.id ?? "";
 
   const [tab, setTab] = useState<SettingsTab>(initialTab);
 
@@ -275,14 +341,15 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     setAddDraft(createEmptyItemDraft());
     setAddShowI18n(false);
     setExpandedI18nItemIds(new Set());
-  }, [open, deck, initialTab]);
+    // Saving reloads the deck; only another deck may discard what is being edited.
+  }, [open, deckId, initialTab]);
 
   const loadItems = useCallback(async () => {
-    if (!deck) return;
+    if (!deckId) return;
     setItemsLoading(true);
     setItemsMsg(null);
     try {
-      const res = await api.listQuizDeckItems(deck.id);
+      const res = await api.listQuizDeckItems(deckId);
       const list = Array.isArray(res.items) ? res.items : [];
       setItems(list);
       if (Array.isArray(res.dimensions)) {
@@ -301,36 +368,22 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     } finally {
       setItemsLoading(false);
     }
-  }, [deck]);
+  }, [deckId]);
 
   useEffect(() => {
-    if (!open || !deck) return;
-    if (tab === "items") {
-      void loadItems();
-    }
-  }, [open, deck, tab, loadItems]);
-
-  // Escape key closes modal
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+    if (open && tab === "items") void loadItems();
+  }, [open, tab, loadItems]);
 
   if (!open || !deck) return null;
 
   const displayDeckTitle = resolveDeckTitle(deck, lang);
 
-  const handleSaveBasic = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveBasic = async () => {
     const trimmedTitle = titleInput.trim();
     if (!trimmedTitle) {
       setBasicMsg({
         kind: "error",
-        text: isZh ? "Quiz 名称不能为空。" : "Quiz title cannot be empty.",
+        text: t("quiz.deckSettings.titleRequired"),
       });
       return;
     }
@@ -343,9 +396,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     if (duplicate) {
       setBasicMsg({
         kind: "error",
-        text: isZh
-          ? `已存在同名 Quiz「${trimmedTitle}」，请换一个名称。`
-          : `A quiz named "${trimmedTitle}" already exists.`,
+        text: t("quiz.home.duplicateTitle", { title: trimmedTitle }),
       });
       return;
     }
@@ -437,16 +488,14 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
       onSaved();
       setBasicMsg({
         kind: "ok",
-        text: isZh ? "基础设置已保存。" : "Basic settings saved.",
+        text: t("quiz.deckSettings.saved"),
       });
     } catch (err: unknown) {
       const rawMsg = err instanceof Error ? err.message : String(err);
       setBasicMsg({
         kind: "error",
         text: isDuplicateErrorMessage(rawMsg)
-          ? isZh
-            ? `Quiz 名称冲突（${rawMsg}）`
-            : `Duplicate quiz title (${rawMsg})`
+          ? t("quiz.home.duplicateTitle", { title: trimmedTitle })
           : rawMsg,
       });
     } finally {
@@ -460,9 +509,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     if (!draft.answer_canonical.trim() && !draft.prompt.trim()) {
       setItemsMsg({
         kind: "error",
-        text: isZh
-          ? "题干和标准答案不能同时为空。"
-          : "Prompt and canonical answer cannot both be empty.",
+        text: t("quiz.item.needPromptOrAnswer"),
       });
       return;
     }
@@ -482,9 +529,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
       onSaved();
       setItemsMsg({
         kind: "ok",
-        text: isZh
-          ? `已保存「${updated.answer_canonical || updated.prompt}」。`
-          : `Saved "${updated.answer_canonical || updated.prompt}".`,
+        text: t("quiz.item.saved", { name: updated.answer_canonical || updated.prompt }),
       });
     } catch (err: unknown) {
       setItemsMsg({
@@ -512,7 +557,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
       onSaved();
       setItemsMsg({
         kind: "ok",
-        text: isZh ? "题目已删除。" : "Item deleted.",
+        text: t("quiz.map.itemDeleted"),
       });
     } catch (err: unknown) {
       setItemsMsg({
@@ -531,9 +576,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     if (!promptVal && !ansVal) {
       setItemsMsg({
         kind: "error",
-        text: isZh
-          ? "请输入题干或标准答案。"
-          : "Enter a prompt or canonical answer.",
+        text: t("quiz.item.needPromptOrAnswer"),
       });
       return;
     }
@@ -557,9 +600,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
       onSaved();
       setItemsMsg({
         kind: "ok",
-        text: isZh
-          ? `已添加「${created.answer_canonical || created.prompt}」。`
-          : `Added "${created.answer_canonical || created.prompt}".`,
+        text: t("quiz.item.added", { name: created.answer_canonical || created.prompt }),
       });
     } catch (err: unknown) {
       setItemsMsg({
@@ -580,797 +621,321 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     });
   };
 
-  return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={isZh ? "Quiz 设置与题目编辑" : "Quiz Settings & Items"}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal-dialog quiz-settings-modal">
-        <div className="modal-header">
-          <span className="modal-title-badge" title={displayDeckTitle}>
-            {isZh ? `设置 · ${displayDeckTitle}` : `Settings · ${displayDeckTitle}`}
-          </span>
-          <button
-            type="button"
-            className="modal-close-btn"
-            aria-label={t("common.close")}
-            onClick={onClose}
-          >
-            ×
-          </button>
+  const patchItem = (item: QuizItemRecord, patch: Partial<ItemRowDraft>) =>
+    setItemDrafts((prev) => ({
+      ...prev,
+      [item.id]: { ...(prev[item.id] || itemToDraft(item)), ...patch },
+    }));
+  const patchAddDraft = (patch: Partial<ItemRowDraft>) =>
+    setAddDraft((prev) => ({ ...prev, ...patch }));
+  const patchI18nForm = (patch: Partial<I18nDeckForm>) =>
+    setI18nForm((prev) => ({ ...prev, ...patch }));
+
+  const basicTab = (
+    <>
+      <Feedback msg={basicMsg} />
+      <div className="quiz-settings-grid">
+        <TextField
+          className="quiz-settings-col-span-2"
+          label={t("quiz.deckSettings.titleLabel")}
+          value={titleInput}
+          disabled={savingBasic}
+          onChange={(value) => {
+            setTitleInput(value);
+            if (basicMsg?.kind === "error") setBasicMsg(null);
+          }}
+        />
+        <TextField
+          className="quiz-settings-col-span-2"
+          multiline
+          label={t("quiz.deckSettings.descLabel")}
+          value={descInput}
+          disabled={savingBasic}
+          onChange={setDescInput}
+        />
+        <TextField
+          label={t("quiz.deckSettings.tagsLabel")}
+          value={tagsInput}
+          placeholder={t("quiz.deckSettings.tagsPlaceholder")}
+          disabled={savingBasic}
+          onChange={setTagsInput}
+        />
+        <div className="field">
+          <span className="field-label">{t("quiz.create.defaultPlayModeLabel")}</span>
+          <CustomSelect
+            value={defaultPlayMode}
+            onChange={(val) => setDefaultPlayMode(val as "" | QuizPlayModeId)}
+            ariaLabel={t("quiz.create.defaultPlayModeLabel")}
+            options={[
+              { value: "", label: t("quiz.create.defaultPlayModeGlobal") },
+              { value: "sequential_card", label: t("quiz.player.styleCard") },
+              { value: "visual_grid_match", label: t("quiz.player.styleVisualGrid") },
+              { value: "visual_grid_recall", label: t("quiz.player.styleVisualGridRecall") },
+            ]}
+          />
         </div>
+      </div>
 
-        {/* Clean single-bar tab switcher (no double border nesting) */}
-        <div className="quiz-settings-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "basic"}
-            className={`quiz-settings-tab ${tab === "basic" ? "is-active" : ""}`}
-            onClick={() => setTab("basic")}
-          >
-            {isZh ? "基础设置" : "Basic Settings"}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "items"}
-            className={`quiz-settings-tab ${tab === "items" ? "is-active" : ""}`}
-            onClick={() => setTab("items")}
-          >
-            {isZh
-              ? `题目编辑 (${items.length || deck.item_count})`
-              : `Items Editor (${items.length || deck.item_count})`}
-          </button>
-        </div>
+      <h4 className="quiz-settings-section-title">{t("quiz.deckSettings.localized")}</h4>
+      <div className="quiz-settings-grid">
+        {LANGUAGES.map(({ id, label }) => (
+          <div key={id}>
+            <TextField
+              label={`${t("quiz.create.titleLabel")} · ${label}`}
+              value={i18nForm[`${id}Title`]}
+              placeholder={titleInput}
+              disabled={savingBasic}
+              onChange={(value) => patchI18nForm({ [`${id}Title`]: value })}
+            />
+            <TextField
+              multiline
+              label={`${t("quiz.create.descLabel")} · ${label}`}
+              value={i18nForm[`${id}Description`]}
+              placeholder={descInput}
+              disabled={savingBasic}
+              onChange={(value) => patchI18nForm({ [`${id}Description`]: value })}
+            />
+            {effectiveDimensions.map((dim) => (
+              <TextField
+                key={dim.key}
+                label={`${t("quiz.deckSettings.dimension", { key: dim.key })} · ${label}`}
+                value={i18nForm[`${id}Dimensions`][dim.key] || ""}
+                placeholder={dim.label || dim.key}
+                disabled={savingBasic}
+                onChange={(value) =>
+                  patchI18nForm({
+                    [`${id}Dimensions`]: { ...i18nForm[`${id}Dimensions`], [dim.key]: value },
+                  })
+                }
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </>
+  );
 
-        {tab === "basic" ? (
-          <form
-            className="quiz-settings-body"
-            onSubmit={(e) => void handleSaveBasic(e)}
-          >
-            {basicMsg && (
-              <div
-                className={`status-inline ${
-                  basicMsg.kind === "ok"
-                    ? "status-inline--success"
-                    : "status-inline--error"
-                }`}
-                style={{ fontSize: 12.5, padding: "7px 10px" }}
-              >
-                {basicMsg.text}
-              </div>
-            )}
+  const addItemForm = (
+    <form className="ws-create-box" onSubmit={(e) => void handleAddItem(e)}>
+      <div className="quiz-settings-grid">
+        <TextField
+          label={t("quiz.item.prompt")}
+          value={addDraft.prompt}
+          disabled={addingItem}
+          onChange={(prompt) => patchAddDraft({ prompt })}
+        />
+        <TextField
+          label={t("quiz.player.canonicalAnswer")}
+          value={addDraft.answer_canonical}
+          disabled={addingItem}
+          onChange={(answer_canonical) => patchAddDraft({ answer_canonical })}
+        />
+        <TextField
+          className={isMapDeck ? "" : "quiz-settings-col-span-2"}
+          label={t("quiz.item.aliasesCsv")}
+          value={addDraft.aliasesText}
+          disabled={addingItem}
+          onChange={(aliasesText) => patchAddDraft({ aliasesText })}
+        />
+        {isMapDeck && (
+          <TextField
+            label={t("quiz.map.colRegionId")}
+            value={addDraft.region_id}
+            disabled={addingItem}
+            onChange={(region_id) => patchAddDraft({ region_id })}
+          />
+        )}
+        <TextField
+          className="quiz-settings-col-span-2"
+          label={t("quiz.item.explanation")}
+          value={addDraft.explanation}
+          disabled={addingItem}
+          onChange={(explanation) => patchAddDraft({ explanation })}
+        />
+      </div>
+      {addShowI18n && (
+        <LocalizedItemFields draft={addDraft} disabled={addingItem} onChange={patchAddDraft} />
+      )}
+      <div className="quiz-settings-toolbar">
+        <button type="button" onClick={() => setAddShowI18n((v) => !v)}>
+          {addShowI18n ? t("quiz.item.hideLocalized") : t("quiz.item.showLocalized")}
+        </button>
+        <button type="submit" className="primary" disabled={addingItem}>
+          {addingItem ? t("quiz.item.adding") : t("quiz.item.confirmAdd")}
+        </button>
+      </div>
+    </form>
+  );
 
-            <div className="quiz-settings-grid">
-              <label className="quiz-hub-modal-field quiz-settings-col-span-2">
-                <span className="field-label">
-                  {isZh ? "Quiz 名称（默认）" : "Title (Default)"}
-                </span>
-                <input
-                  type="text"
-                  className="quiz-hub-modal-input"
-                  value={titleInput}
-                  disabled={savingBasic}
-                  onChange={(e) => {
-                    setTitleInput(e.target.value);
-                    if (basicMsg?.kind === "error") setBasicMsg(null);
-                  }}
-                />
-              </label>
-
-              <label className="quiz-hub-modal-field quiz-settings-col-span-2">
-                <span className="field-label">
-                  {isZh ? "描述（默认）" : "Description (Default)"}
-                </span>
-                <textarea
-                  className="quiz-settings-textarea"
-                  rows={2}
-                  value={descInput}
-                  disabled={savingBasic}
-                  onChange={(e) => setDescInput(e.target.value)}
-                />
-              </label>
-
-              <label className="quiz-hub-modal-field">
-                <span className="field-label">
-                  {isZh ? "标签（逗号分隔）" : "Tags (comma-separated)"}
-                </span>
-                <input
-                  type="text"
-                  className="quiz-hub-modal-input"
-                  value={tagsInput}
-                  placeholder={isZh ? "例如：地理, 欧洲" : "e.g. geography, europe"}
-                  disabled={savingBasic}
-                  onChange={(e) => setTagsInput(e.target.value)}
-                />
-              </label>
-
-              <div className="quiz-hub-modal-field">
-                <span className="field-label">
-                  {t("quiz.create.defaultPlayModeLabel")}
-                </span>
-                <CustomSelect
-                  value={defaultPlayMode}
-                  onChange={(val) =>
-                    setDefaultPlayMode(val as "" | QuizPlayModeId)
-                  }
-                  ariaLabel={t("quiz.create.defaultPlayModeLabel")}
-                  options={[
-                    { value: "", label: t("quiz.create.defaultPlayModeGlobal") },
-                    { value: "sequential_card", label: t("quiz.player.styleCard") },
-                    {
-                      value: "visual_grid_match",
-                      label: t("quiz.player.styleVisualGrid"),
-                    },
-                    {
-                      value: "visual_grid_recall",
-                      label: t("quiz.player.styleVisualGridRecall"),
-                    },
-                  ]}
-                />
-              </div>
-            </div>
-
-            {/* Structured meta.i18n editor */}
-            <div className="quiz-settings-section">
-              <div className="quiz-settings-section-title">
-                {isZh ? "多语言内容 (meta.i18n)" : "Localized Content (meta.i18n)"}
-              </div>
-              <div className="quiz-settings-i18n-cols">
-                <div className="quiz-settings-i18n-col">
-                  <div className="quiz-settings-lang-label">中文 (zh)</div>
-                  <label className="quiz-hub-modal-field">
-                    <span className="field-label">{isZh ? "名称" : "Title"}</span>
-                    <input
-                      type="text"
-                      className="quiz-hub-modal-input"
-                      value={i18nForm.zhTitle}
-                      placeholder={titleInput || undefined}
-                      disabled={savingBasic}
-                      onChange={(e) =>
-                        setI18nForm((prev) => ({ ...prev, zhTitle: e.target.value }))
-                      }
-                    />
-                  </label>
-                  <label className="quiz-hub-modal-field">
-                    <span className="field-label">
-                      {isZh ? "描述" : "Description"}
-                    </span>
-                    <textarea
-                      className="quiz-settings-textarea"
-                      rows={2}
-                      value={i18nForm.zhDescription}
-                      placeholder={descInput || undefined}
-                      disabled={savingBasic}
-                      onChange={(e) =>
-                        setI18nForm((prev) => ({
-                          ...prev,
-                          zhDescription: e.target.value,
-                        }))
-                      }
-                    />
-                  </label>
-                  {effectiveDimensions.map((dim) => (
-                    <label key={`zh-${dim.key}`} className="quiz-hub-modal-field">
-                      <span className="field-label">
-                        {isZh
-                          ? `维度 ${dim.key}`
-                          : `Dimension ${dim.key}`}
-                      </span>
-                      <input
-                        type="text"
-                        className="quiz-hub-modal-input"
-                        value={i18nForm.zhDimensions[dim.key] || ""}
-                        placeholder={dim.label || dim.key}
-                        disabled={savingBasic}
-                        onChange={(e) =>
-                          setI18nForm((prev) => ({
-                            ...prev,
-                            zhDimensions: {
-                              ...prev.zhDimensions,
-                              [dim.key]: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </label>
-                  ))}
-                </div>
-
-                <div className="quiz-settings-i18n-col">
-                  <div className="quiz-settings-lang-label">English (en)</div>
-                  <label className="quiz-hub-modal-field">
-                    <span className="field-label">{isZh ? "名称" : "Title"}</span>
-                    <input
-                      type="text"
-                      className="quiz-hub-modal-input"
-                      value={i18nForm.enTitle}
-                      placeholder={titleInput || undefined}
-                      disabled={savingBasic}
-                      onChange={(e) =>
-                        setI18nForm((prev) => ({ ...prev, enTitle: e.target.value }))
-                      }
-                    />
-                  </label>
-                  <label className="quiz-hub-modal-field">
-                    <span className="field-label">
-                      {isZh ? "描述" : "Description"}
-                    </span>
-                    <textarea
-                      className="quiz-settings-textarea"
-                      rows={2}
-                      value={i18nForm.enDescription}
-                      placeholder={descInput || undefined}
-                      disabled={savingBasic}
-                      onChange={(e) =>
-                        setI18nForm((prev) => ({
-                          ...prev,
-                          enDescription: e.target.value,
-                        }))
-                      }
-                    />
-                  </label>
-                  {effectiveDimensions.map((dim) => (
-                    <label key={`en-${dim.key}`} className="quiz-hub-modal-field">
-                      <span className="field-label">
-                        {isZh
-                          ? `维度 ${dim.key}`
-                          : `Dimension ${dim.key}`}
-                      </span>
-                      <input
-                        type="text"
-                        className="quiz-hub-modal-input"
-                        value={i18nForm.enDimensions[dim.key] || ""}
-                        placeholder={dim.label || dim.key}
-                        disabled={savingBasic}
-                        onChange={(e) =>
-                          setI18nForm((prev) => ({
-                            ...prev,
-                            enDimensions: {
-                              ...prev.enDimensions,
-                              [dim.key]: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="modal-footer quiz-settings-footer">
+  const renderItemRow = (item: QuizItemRecord, idx: number) => {
+    const draft = itemDrafts[item.id] || itemToDraft(item);
+    const busy = itemBusyId === item.id;
+    const i18nOpen = expandedI18nItemIds.has(item.id);
+    const cell = (
+      field: "prompt" | "answer_canonical" | "aliasesText" | "explanation" | "region_id",
+      label: string
+    ) => (
+      <td>
+        <input
+          type="text"
+          aria-label={label}
+          value={draft[field]}
+          disabled={busy}
+          onChange={(e) => patchItem(item, { [field]: e.target.value })}
+        />
+      </td>
+    );
+    return (
+      <React.Fragment key={item.id}>
+        <tr>
+          <td className="muted">{idx + 1}</td>
+          {cell("prompt", t("quiz.item.prompt"))}
+          {cell("answer_canonical", t("quiz.item.answer"))}
+          {cell("aliasesText", t("quiz.item.aliases"))}
+          {cell("explanation", t("quiz.item.explanation"))}
+          {isMapDeck && cell("region_id", t("quiz.map.colRegionId"))}
+          <td>
+            <div className="quiz-settings-row-actions">
               <button
                 type="button"
-                className="quiz-hub-btn"
-                onClick={onClose}
+                className={`quiz-compact-btn ${i18nOpen ? "primary" : ""}`}
+                disabled={busy}
+                aria-expanded={i18nOpen}
+                title={t("quiz.item.editLocalized")}
+                aria-label={t("quiz.item.editLocalized")}
+                onClick={() => toggleItemI18n(item.id)}
               >
-                {t("common.close")}
+                文/A
               </button>
               <button
-                type="submit"
-                className="primary quiz-hub-btn"
-                disabled={savingBasic || !titleInput.trim()}
+                type="button"
+                className="quiz-compact-btn"
+                disabled={busy}
+                onClick={() => void handleSaveItem(item)}
               >
-                {savingBasic
-                  ? isZh
-                    ? "保存中..."
-                    : "Saving..."
-                  : t("common.save")}
+                {t("common.save")}
               </button>
-            </div>
-          </form>
-        ) : (
-          <div className="quiz-settings-body">
-            <div className="quiz-settings-items-toolbar">
-              <span className="muted" style={{ fontSize: 12.5 }}>
-                {isZh
-                  ? `共 ${items.length} 道题目`
-                  : `${items.length} items total`}
-              </span>
-              <div style={{ display: "flex", gap: 6 }}>
-                <button
-                  type="button"
-                  className="quiz-hub-btn"
-                  disabled={itemsLoading}
-                  onClick={() => void loadItems()}
-                >
-                  {t("common.refresh")}
-                </button>
-                <button
-                  type="button"
-                  className="primary quiz-hub-btn"
-                  onClick={() => setShowAddItem((v) => !v)}
-                >
-                  {showAddItem
-                    ? t("common.cancel")
-                    : isZh
-                    ? "+ 添加题目"
-                    : "+ Add Item"}
-                </button>
-              </div>
-            </div>
-
-            {itemsMsg && (
-              <div
-                className={`status-inline ${
-                  itemsMsg.kind === "ok"
-                    ? "status-inline--success"
-                    : "status-inline--error"
-                }`}
-                style={{ fontSize: 12.5, padding: "7px 10px" }}
-              >
-                {itemsMsg.text}
-              </div>
-            )}
-
-            {showAddItem && (
-              <form
-                className="quiz-settings-add-form"
-                onSubmit={(e) => void handleAddItem(e)}
-              >
-                <div className="quiz-settings-grid">
-                  <label className="quiz-hub-modal-field">
-                    <span className="field-label">
-                      {isZh ? "题干 (Prompt)" : "Prompt"}
-                    </span>
-                    <input
-                      type="text"
-                      className="quiz-hub-modal-input"
-                      value={addDraft.prompt}
-                      disabled={addingItem}
-                      onChange={(e) =>
-                        setAddDraft((prev) => ({ ...prev, prompt: e.target.value }))
-                      }
-                    />
-                  </label>
-                  <label className="quiz-hub-modal-field">
-                    <span className="field-label">
-                      {isZh ? "标准答案 (Answer)" : "Canonical Answer"}
-                    </span>
-                    <input
-                      type="text"
-                      className="quiz-hub-modal-input"
-                      value={addDraft.answer_canonical}
-                      disabled={addingItem}
-                      onChange={(e) =>
-                        setAddDraft((prev) => ({
-                          ...prev,
-                          answer_canonical: e.target.value,
-                        }))
-                      }
-                    />
-                  </label>
-                  <label className="quiz-hub-modal-field">
-                    <span className="field-label">
-                      {isZh ? "别名（逗号分隔）" : "Aliases (comma-separated)"}
-                    </span>
-                    <input
-                      type="text"
-                      className="quiz-hub-modal-input"
-                      value={addDraft.aliasesText}
-                      disabled={addingItem}
-                      onChange={(e) =>
-                        setAddDraft((prev) => ({
-                          ...prev,
-                          aliasesText: e.target.value,
-                        }))
-                      }
-                    />
-                  </label>
-                  {isMapDeck && (
-                    <label className="quiz-hub-modal-field">
-                      <span className="field-label">Region ID</span>
-                      <input
-                        type="text"
-                        className="quiz-hub-modal-input"
-                        value={addDraft.region_id}
-                        disabled={addingItem}
-                        onChange={(e) =>
-                          setAddDraft((prev) => ({
-                            ...prev,
-                            region_id: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                  )}
-                  <label className="quiz-hub-modal-field quiz-settings-col-span-2">
-                    <span className="field-label">
-                      {isZh ? "解析 (Explanation)" : "Explanation"}
-                    </span>
-                    <input
-                      type="text"
-                      className="quiz-hub-modal-input"
-                      value={addDraft.explanation}
-                      disabled={addingItem}
-                      onChange={(e) =>
-                        setAddDraft((prev) => ({
-                          ...prev,
-                          explanation: e.target.value,
-                        }))
-                      }
-                    />
-                  </label>
-                </div>
-
-                <div>
+              {confirmDeleteId === item.id ? (
+                <>
+                  <button
+                    type="button"
+                    className="danger quiz-compact-btn"
+                    disabled={busy}
+                    onClick={() => void handleDeleteItem(item.id)}
+                  >
+                    {t("common.confirm")}
+                  </button>
                   <button
                     type="button"
                     className="quiz-compact-btn"
-                    onClick={() => setAddShowI18n((v) => !v)}
+                    disabled={busy}
+                    aria-label={t("common.cancel")}
+                    onClick={() => setConfirmDeleteId("")}
                   >
-                    {addShowI18n
-                      ? isZh
-                        ? "隐藏多语言字段"
-                        : "Hide i18n"
-                      : isZh
-                      ? "展开多语言字段 (zh/en)"
-                      : "Edit i18n (zh/en)"}
+                    ×
                   </button>
-                </div>
-
-                {addShowI18n && (
-                  <div className="quiz-settings-i18n-cols">
-                    <div className="quiz-settings-i18n-col">
-                      <div className="quiz-settings-lang-label">中文 (zh)</div>
-                      <input
-                        type="text"
-                        className="quiz-hub-modal-input"
-                        placeholder={isZh ? "题干 (zh)" : "Prompt (zh)"}
-                        value={addDraft.zhPrompt}
-                        disabled={addingItem}
-                        onChange={(e) =>
-                          setAddDraft((prev) => ({
-                            ...prev,
-                            zhPrompt: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        type="text"
-                        className="quiz-hub-modal-input"
-                        placeholder={isZh ? "解析 (zh)" : "Explanation (zh)"}
-                        value={addDraft.zhExplanation}
-                        disabled={addingItem}
-                        onChange={(e) =>
-                          setAddDraft((prev) => ({
-                            ...prev,
-                            zhExplanation: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className="quiz-settings-i18n-col">
-                      <div className="quiz-settings-lang-label">English (en)</div>
-                      <input
-                        type="text"
-                        className="quiz-hub-modal-input"
-                        placeholder={isZh ? "题干 (en)" : "Prompt (en)"}
-                        value={addDraft.enPrompt}
-                        disabled={addingItem}
-                        onChange={(e) =>
-                          setAddDraft((prev) => ({
-                            ...prev,
-                            enPrompt: e.target.value,
-                          }))
-                        }
-                      />
-                      <input
-                        type="text"
-                        className="quiz-hub-modal-input"
-                        placeholder={isZh ? "解析 (en)" : "Explanation (en)"}
-                        value={addDraft.enExplanation}
-                        disabled={addingItem}
-                        onChange={(e) =>
-                          setAddDraft((prev) => ({
-                            ...prev,
-                            enExplanation: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-                  <button
-                    type="button"
-                    className="quiz-hub-btn"
-                    onClick={() => setShowAddItem(false)}
-                  >
-                    {t("common.cancel")}
-                  </button>
-                  <button
-                    type="submit"
-                    className="primary quiz-hub-btn"
-                    disabled={addingItem}
-                  >
-                    {addingItem
-                      ? isZh
-                        ? "添加中..."
-                        : "Adding..."
-                      : isZh
-                      ? "确认添加"
-                      : "Create Item"}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="quiz-settings-items-scroll">
-              {itemsLoading ? (
-                <div className="muted" style={{ padding: 12 }}>
-                  {t("common.loading")}
-                </div>
-              ) : items.length === 0 ? (
-                <div className="muted" style={{ padding: 12 }}>
-                  {isZh ? "暂无题目。" : "No items yet."}
-                </div>
+                </>
               ) : (
-                <table className="quiz-settings-items-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 32 }}>#</th>
-                      <th>{isZh ? "题干" : "Prompt"}</th>
-                      <th>{isZh ? "答案" : "Answer"}</th>
-                      <th>{isZh ? "别名" : "Aliases"}</th>
-                      <th>{isZh ? "解析" : "Explanation"}</th>
-                      {isMapDeck && <th style={{ width: 110 }}>Region ID</th>}
-                      <th style={{ width: 170 }}>{isZh ? "操作" : "Actions"}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((item, idx) => {
-                      const draft = itemDrafts[item.id] || itemToDraft(item);
-                      const busy = itemBusyId === item.id;
-                      const confirming = confirmDeleteId === item.id;
-                      const i18nOpen = expandedI18nItemIds.has(item.id);
-                      const colCount = isMapDeck ? 7 : 6;
-                      return (
-                        <React.Fragment key={item.id}>
-                          <tr>
-                            <td className="muted">{idx + 1}</td>
-                            <td>
-                              <input
-                                type="text"
-                                value={draft.prompt}
-                                disabled={busy}
-                                onChange={(e) =>
-                                  setItemDrafts((prev) => ({
-                                    ...prev,
-                                    [item.id]: { ...draft, prompt: e.target.value },
-                                  }))
-                                }
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="text"
-                                value={draft.answer_canonical}
-                                disabled={busy}
-                                onChange={(e) =>
-                                  setItemDrafts((prev) => ({
-                                    ...prev,
-                                    [item.id]: {
-                                      ...draft,
-                                      answer_canonical: e.target.value,
-                                    },
-                                  }))
-                                }
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="text"
-                                value={draft.aliasesText}
-                                disabled={busy}
-                                onChange={(e) =>
-                                  setItemDrafts((prev) => ({
-                                    ...prev,
-                                    [item.id]: {
-                                      ...draft,
-                                      aliasesText: e.target.value,
-                                    },
-                                  }))
-                                }
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="text"
-                                value={draft.explanation}
-                                disabled={busy}
-                                onChange={(e) =>
-                                  setItemDrafts((prev) => ({
-                                    ...prev,
-                                    [item.id]: {
-                                      ...draft,
-                                      explanation: e.target.value,
-                                    },
-                                  }))
-                                }
-                              />
-                            </td>
-                            {isMapDeck && (
-                              <td>
-                                <input
-                                  type="text"
-                                  value={draft.region_id}
-                                  disabled={busy}
-                                  onChange={(e) =>
-                                    setItemDrafts((prev) => ({
-                                      ...prev,
-                                      [item.id]: {
-                                        ...draft,
-                                        region_id: e.target.value,
-                                      },
-                                    }))
-                                  }
-                                />
-                              </td>
-                            )}
-                            <td>
-                              <div className="quiz-settings-row-actions">
-                                <button
-                                  type="button"
-                                  className={`quiz-compact-btn ${
-                                    i18nOpen ? "primary" : ""
-                                  }`}
-                                  disabled={busy}
-                                  title={
-                                    isZh
-                                      ? "编辑多语言 (zh/en)"
-                                      : "Edit i18n (zh/en)"
-                                  }
-                                  onClick={() => toggleItemI18n(item.id)}
-                                >
-                                  i18n
-                                </button>
-                                <button
-                                  type="button"
-                                  className="quiz-compact-btn"
-                                  disabled={busy}
-                                  onClick={() => void handleSaveItem(item)}
-                                >
-                                  {t("common.save")}
-                                </button>
-                                {confirming ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="danger quiz-compact-btn"
-                                      disabled={busy}
-                                      onClick={() => void handleDeleteItem(item.id)}
-                                    >
-                                      {t("common.confirm")}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="quiz-compact-btn"
-                                      disabled={busy}
-                                      onClick={() => setConfirmDeleteId("")}
-                                    >
-                                      ×
-                                    </button>
-                                  </>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="danger quiz-compact-btn"
-                                    disabled={busy}
-                                    onClick={() => setConfirmDeleteId(item.id)}
-                                  >
-                                    {t("common.delete")}
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                          {i18nOpen && (
-                            <tr className="quiz-settings-i18n-row">
-                              <td colSpan={colCount}>
-                                <div className="quiz-settings-i18n-cols">
-                                  <div className="quiz-settings-i18n-col">
-                                    <div className="quiz-settings-lang-label">
-                                      中文 (zh)
-                                    </div>
-                                    <input
-                                      type="text"
-                                      placeholder={isZh ? "题干 (zh)" : "Prompt (zh)"}
-                                      value={draft.zhPrompt}
-                                      disabled={busy}
-                                      onChange={(e) =>
-                                        setItemDrafts((prev) => ({
-                                          ...prev,
-                                          [item.id]: {
-                                            ...draft,
-                                            zhPrompt: e.target.value,
-                                          },
-                                        }))
-                                      }
-                                    />
-                                    <input
-                                      type="text"
-                                      placeholder={
-                                        isZh ? "解析 (zh)" : "Explanation (zh)"
-                                      }
-                                      value={draft.zhExplanation}
-                                      disabled={busy}
-                                      onChange={(e) =>
-                                        setItemDrafts((prev) => ({
-                                          ...prev,
-                                          [item.id]: {
-                                            ...draft,
-                                            zhExplanation: e.target.value,
-                                          },
-                                        }))
-                                      }
-                                    />
-                                  </div>
-                                  <div className="quiz-settings-i18n-col">
-                                    <div className="quiz-settings-lang-label">
-                                      English (en)
-                                    </div>
-                                    <input
-                                      type="text"
-                                      placeholder={isZh ? "题干 (en)" : "Prompt (en)"}
-                                      value={draft.enPrompt}
-                                      disabled={busy}
-                                      onChange={(e) =>
-                                        setItemDrafts((prev) => ({
-                                          ...prev,
-                                          [item.id]: {
-                                            ...draft,
-                                            enPrompt: e.target.value,
-                                          },
-                                        }))
-                                      }
-                                    />
-                                    <input
-                                      type="text"
-                                      placeholder={
-                                        isZh ? "解析 (en)" : "Explanation (en)"
-                                      }
-                                      value={draft.enExplanation}
-                                      disabled={busy}
-                                      onChange={(e) =>
-                                        setItemDrafts((prev) => ({
-                                          ...prev,
-                                          [item.id]: {
-                                            ...draft,
-                                            enExplanation: e.target.value,
-                                          },
-                                        }))
-                                      }
-                                    />
-                                  </div>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <button
+                  type="button"
+                  className="danger quiz-compact-btn"
+                  disabled={busy}
+                  onClick={() => setConfirmDeleteId(item.id)}
+                >
+                  {t("common.delete")}
+                </button>
               )}
             </div>
-
-            <div className="modal-footer quiz-settings-footer">
-              <button type="button" className="quiz-hub-btn" onClick={onClose}>
-                {t("common.close")}
-              </button>
-            </div>
-          </div>
+          </td>
+        </tr>
+        {i18nOpen && (
+          <tr className="quiz-settings-i18n-row">
+            <td colSpan={isMapDeck ? 7 : 6}>
+              <LocalizedItemFields
+                draft={draft}
+                disabled={busy}
+                onChange={(patch) => patchItem(item, patch)}
+              />
+            </td>
+          </tr>
         )}
+      </React.Fragment>
+    );
+  };
+
+  const itemsTab = (
+    <>
+      <div className="quiz-settings-toolbar">
+        <span className="muted">{t("quiz.item.total", { count: items.length })}</span>
+        <div className="row">
+          <button type="button" disabled={itemsLoading} onClick={() => void loadItems()}>
+            {t("common.refresh")}
+          </button>
+          <button type="button" className="primary" onClick={() => setShowAddItem((v) => !v)}>
+            {showAddItem ? t("common.cancel") : t("quiz.item.add")}
+          </button>
+        </div>
       </div>
-    </div>
+      <Feedback msg={itemsMsg} />
+      {showAddItem && addItemForm}
+      {itemsLoading || items.length === 0 ? (
+        <div className="muted">{itemsLoading ? t("common.loading") : t("quiz.item.empty")}</div>
+      ) : (
+        <div className="quiz-table-scroll">
+          <table className="quiz-edit-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>{t("quiz.item.prompt")}</th>
+                <th>{t("quiz.item.answer")}</th>
+                <th>{t("quiz.item.aliases")}</th>
+                <th>{t("quiz.item.explanation")}</th>
+                {isMapDeck && <th>{t("quiz.map.colRegionId")}</th>}
+                <th>{t("common.actions")}</th>
+              </tr>
+            </thead>
+            <tbody>{items.map(renderItemRow)}</tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <ModalDialog
+      open
+      title={t("quiz.deckSettings.title", { title: displayDeckTitle })}
+      onClose={onClose}
+      tabs={{
+        items: [
+          { id: "basic", label: t("quiz.deckSettings.tabBasic") },
+          {
+            id: "items",
+            label: t("quiz.deckSettings.tabItems", { count: items.length || deck.item_count }),
+          },
+        ],
+        active: tab,
+        onChange: (id) => setTab(id as SettingsTab),
+      }}
+      onSubmit={tab === "basic" ? () => void handleSaveBasic() : undefined}
+      footer={
+        tab === "basic" && (
+          <>
+            <button type="button" onClick={onClose}>
+              {t("common.close")}
+            </button>
+            <button
+              type="submit"
+              className="primary"
+              disabled={savingBasic || !titleInput.trim()}
+            >
+              {savingBasic ? t("common.saving") : t("common.save")}
+            </button>
+          </>
+        )
+      }
+    >
+      <div className="quiz-dialog-body">{tab === "basic" ? basicTab : itemsTab}</div>
+    </ModalDialog>
   );
 };

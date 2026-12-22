@@ -261,8 +261,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
   onItemsChanged,
   onOpenCard,
 }) => {
-  const { lang } = useI18n();
-  const isZh = lang === "zh";
+  const { lang, t } = useI18n();
 
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [search, setSearch] = useState("");
@@ -413,9 +412,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
     const canonicalTrim = addDraft.answer_canonical.trim();
     if (!promptTrim || !canonicalTrim) {
       setLocalError(
-        isZh
-          ? "请填写题干与标准答案。"
-          : "Prompt and canonical answer are required."
+        t("quiz.item.needPromptAndAnswer")
       );
       return;
     }
@@ -465,9 +462,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
     const canonicalTrim = editDraft.answer_canonical.trim();
     if (!promptTrim || !canonicalTrim) {
       setLocalError(
-        isZh
-          ? "题干与标准答案不能为空。"
-          : "Prompt and canonical answer cannot be empty."
+        t("quiz.item.needPromptAndAnswer")
       );
       return;
     }
@@ -521,18 +516,18 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
   };
 
   const getStatusLabel = (st: AnkiItemStatus): string => {
-    if (st === "due") return isZh ? "待复习" : "Due";
-    if (st === "upcoming") return isZh ? "排期中" : "Upcoming";
-    if (st === "retired") return isZh ? "已暂停" : "Retired";
-    return isZh ? "未加入" : "Unenrolled";
+    if (st === "due") return t("quiz.anki.status.due");
+    if (st === "upcoming") return t("quiz.anki.status.upcoming");
+    if (st === "retired") return t("quiz.anki.retiredLabel");
+    return t("quiz.anki.status.unenrolled");
   };
 
   const filterOptions: Array<{ key: StatusFilter; label: string }> = [
-    { key: "all", label: isZh ? "全部" : "All" },
-    { key: "due", label: isZh ? "待复习" : "Due" },
-    { key: "upcoming", label: isZh ? "排期中" : "Upcoming" },
-    { key: "retired", label: isZh ? "已暂停" : "Retired" },
-    { key: "unenrolled", label: isZh ? "未加入" : "Unenrolled" },
+    { key: "all", label: t("quiz.anki.status.all") },
+    { key: "due", label: t("quiz.anki.status.due") },
+    { key: "upcoming", label: t("quiz.anki.status.upcoming") },
+    { key: "retired", label: t("quiz.anki.retiredLabel") },
+    { key: "unenrolled", label: t("quiz.anki.status.unenrolled") },
   ];
 
   const colSpan = 5;
@@ -560,9 +555,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
             className="quiz-anki-manager-search"
             value={search}
             placeholder={
-              isZh
-                ? "搜索题干、答案、维度或分组..."
-                : "Search prompt, answer, dimension, section..."
+              t("quiz.manage.searchPlaceholder")
             }
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -573,12 +566,8 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
             onClick={openAddForm}
           >
             {showAddForm
-              ? isZh
-                ? "取消新增"
-                : "Cancel"
-              : isZh
-                ? "+ 新增题目"
-                : "+ Add Item"}
+              ? t("common.cancel")
+              : t("quiz.item.add")}
           </button>
         </div>
       </div>
@@ -593,33 +582,33 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
       {showAddForm && (
         <form className="quiz-anki-manager-form" onSubmit={(e) => void handleSaveNewItem(e)}>
           <div className="quiz-anki-manager-form-title">
-            {isZh ? "新增题目条目" : "Add Quiz Item"}
+            {t("quiz.manage.addTitle")}
           </div>
           <div className="quiz-anki-manager-form-grid">
             <label className="quiz-anki-manager-field">
-              <span>{isZh ? "题干 *" : "Prompt *"}</span>
+              <span>{t("quiz.manage.promptRequired")}</span>
               <input
                 type="text"
                 value={addDraft.prompt}
                 onChange={(e) =>
                   setAddDraft((prev) => ({ ...prev, prompt: e.target.value }))
                 }
-                placeholder={isZh ? "例如：Identify this amino acid" : "e.g. Identify this amino acid"}
+                placeholder={t("quiz.manage.promptPlaceholder")}
               />
             </label>
             <label className="quiz-anki-manager-field">
-              <span>{isZh ? "分组 / 章节" : "Section"}</span>
+              <span>{t("quiz.manage.section")}</span>
               <input
                 type="text"
                 value={addDraft.section_title}
                 onChange={(e) =>
                   setAddDraft((prev) => ({ ...prev, section_title: e.target.value }))
                 }
-                placeholder={isZh ? "可选" : "Optional"}
+                placeholder={t("quiz.manage.optional")}
               />
             </label>
             <label className="quiz-anki-manager-field">
-              <span>{isZh ? "标准答案 *" : "Canonical Answer *"}</span>
+              <span>{t("quiz.manage.answerRequired")}</span>
               <input
                 type="text"
                 value={addDraft.answer_canonical}
@@ -629,7 +618,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
               />
             </label>
             <label className="quiz-anki-manager-field">
-              <span>{isZh ? "别名（逗号分隔）" : "Aliases (comma-separated)"}</span>
+              <span>{t("quiz.item.aliasesCsv")}</span>
               <input
                 type="text"
                 value={addDraft.aliases}
@@ -639,7 +628,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
               />
             </label>
             <label className="quiz-anki-manager-field">
-              <span>{isZh ? "解析 / 备注" : "Explanation"}</span>
+              <span>{t("quiz.item.explanation")}</span>
               <input
                 type="text"
                 value={addDraft.explanation}
@@ -649,7 +638,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
               />
             </label>
             <label className="quiz-anki-manager-field">
-              <span>{isZh ? "素材引用（可选，如 smiles:...）" : "Asset Ref (optional, e.g. smiles:...)"}</span>
+              <span>{t("quiz.manage.assetRef")}</span>
               <input
                 type="text"
                 value={addDraft.asset_ref}
@@ -663,7 +652,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
           {deckDimensions.length > 0 && (
             <div className="quiz-anki-manager-dims-edit">
               <div className="quiz-anki-manager-dims-title">
-                {isZh ? "多维度答案" : "Answer Dimensions"}
+                {t("quiz.manage.dimensions")}
               </div>
               <div className="quiz-anki-manager-dims-grid">
                 {deckDimensions.map((dim) => {
@@ -676,7 +665,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                       </span>
                       <input
                         type="text"
-                        placeholder={isZh ? "答案" : "Answer"}
+                        placeholder={t("quiz.item.answer")}
                         value={dd.answer}
                         onChange={(e) =>
                           setAddDraft((prev) => ({
@@ -690,7 +679,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                       />
                       <input
                         type="text"
-                        placeholder={isZh ? "别名（逗号分隔）" : "Aliases (csv)"}
+                        placeholder={t("quiz.item.aliasesCsv")}
                         value={dd.aliases}
                         onChange={(e) =>
                           setAddDraft((prev) => ({
@@ -716,7 +705,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
               disabled={addSaving}
               onClick={() => setShowAddForm(false)}
             >
-              {isZh ? "取消" : "Cancel"}
+              {t("common.cancel")}
             </button>
             <button
               type="submit"
@@ -724,12 +713,8 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
               disabled={addSaving}
             >
               {addSaving
-                ? isZh
-                  ? "保存中..."
-                  : "Saving..."
-                : isZh
-                  ? "保存题目"
-                  : "Save Item"}
+                ? t("common.saving")
+                : t("quiz.manage.saveItem")}
             </button>
           </div>
         </form>
@@ -739,9 +724,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
       {validSelectedIds.length > 0 && (
         <div className="quiz-anki-manager-batch-bar">
           <span className="quiz-anki-manager-batch-count">
-            {isZh
-              ? `已选 ${validSelectedIds.length} 项`
-              : `${validSelectedIds.length} selected`}
+            {t("quiz.manage.selected", { count: validSelectedIds.length })}
           </span>
           <div className="quiz-anki-manager-batch-actions">
             <button
@@ -750,7 +733,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
               disabled={busy}
               onClick={() => onEnqueueItems(validSelectedIds, true)}
             >
-              {isZh ? "批量加入/恢复 Anki" : "Enroll / Restore"}
+              {t("quiz.manage.batchEnroll")}
             </button>
             <button
               type="button"
@@ -758,16 +741,14 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
               disabled={busy || selectedActiveIds.length === 0}
               onClick={() => onRetireItems(selectedActiveIds)}
             >
-              {isZh
-                ? `批量暂停 (${selectedActiveIds.length})`
-                : `Retire (${selectedActiveIds.length})`}
+              {t("quiz.manage.batchRetire", { count: selectedActiveIds.length })}
             </button>
             <button
               type="button"
               className="quiz-anki-manager-btn"
               onClick={() => setSelectedIds(new Set())}
             >
-              {isZh ? "清空选择" : "Clear"}
+              {t("quiz.manage.clearSelection")}
             </button>
           </div>
         </div>
@@ -781,30 +762,29 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
               <th className="col-check">
                 <input
                   type="checkbox"
-                  className="quiz-square-checkbox"
                   checked={allFilteredSelected}
                   onChange={toggleSelectAllFiltered}
-                  aria-label={isZh ? "全选当前列表" : "Select all visible items"}
+                  aria-label={t("quiz.manage.selectAll")}
                 />
               </th>
-              <th>{isZh ? "题目 / 分组" : "Prompt / Section"}</th>
+              <th>{t("quiz.manage.colPrompt")}</th>
               <th>
-                <span>{isZh ? "答案" : "Answer"}</span>
+                <span>{t("quiz.item.answer")}</span>
                 {activeDimensionLabel && (
                   <span className="quiz-anki-dim-badge quiz-anki-dim-badge--inline">
                     {activeDimensionLabel}
                   </span>
                 )}
               </th>
-              <th className="col-status">{isZh ? "Anki 状态 / 排期" : "Anki Status / Schedule"}</th>
-              <th className="col-actions">{isZh ? "操作" : "Actions"}</th>
+              <th className="col-status">{t("quiz.manage.colStatus")}</th>
+              <th className="col-actions">{t("common.actions")}</th>
             </tr>
           </thead>
           <tbody>
             {filteredRows.length === 0 ? (
               <tr>
                 <td colSpan={colSpan} className="quiz-anki-manager-empty">
-                  {isZh ? "没有匹配的题目条目。" : "No matching items."}
+                  {t("quiz.manage.noMatch")}
                 </td>
               </tr>
             ) : (
@@ -827,7 +807,6 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                       <td className="col-check">
                         <input
                           type="checkbox"
-                          className="quiz-square-checkbox"
                           checked={isSelected}
                           onChange={() => toggleSelectRow(item.id)}
                           aria-label={promptText}
@@ -893,7 +872,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               disabled={busy}
                               onClick={() => onEnqueueItems([item.id], false)}
                             >
-                              {isZh ? "加入 Anki" : "Enroll"}
+                              {t("quiz.manage.enroll")}
                             </button>
                           )}
                           {(status === "due" || status === "upcoming") && (
@@ -903,7 +882,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               disabled={busy}
                               onClick={() => onRetireItems([item.id])}
                             >
-                              {isZh ? "暂停" : "Retire"}
+                              {t("quiz.manage.retire")}
                             </button>
                           )}
                           {status === "retired" && (
@@ -913,7 +892,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               disabled={busy}
                               onClick={() => onRestoreItems([item.id])}
                             >
-                              {isZh ? "恢复" : "Restore"}
+                              {t("quiz.manage.restore")}
                             </button>
                           )}
                           {item.card_id && (
@@ -922,7 +901,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               className="quiz-anki-row-btn"
                               onClick={() => onOpenCard(item.card_id)}
                             >
-                              {isZh ? "卡片" : "Card"}
+                              {t("quiz.manage.card")}
                             </button>
                           )}
                           <button
@@ -932,12 +911,8 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                             onClick={() => handleStartEdit(item)}
                           >
                             {isEditing
-                              ? isZh
-                                ? "收起"
-                                : "Close"
-                              : isZh
-                                ? "编辑"
-                                : "Edit"}
+                              ? t("quiz.manage.collapse")
+                              : t("common.edit")}
                           </button>
                           <button
                             type="button"
@@ -953,16 +928,10 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                             }}
                           >
                             {isDeleting
-                              ? isZh
-                                ? "删除中"
-                                : "..."
+                              ? t("quiz.manage.deleting")
                               : isConfirmDelete
-                                ? isZh
-                                  ? "确认删除?"
-                                  : "Confirm?"
-                                : isZh
-                                  ? "删除"
-                                  : "Delete"}
+                                ? t("quiz.manage.confirmDelete")
+                                : t("common.delete")}
                           </button>
                         </div>
                       </td>
@@ -974,7 +943,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                           <div className="quiz-anki-manager-edit-panel">
                             <div className="quiz-anki-manager-form-grid">
                               <label className="quiz-anki-manager-field">
-                                <span>{isZh ? "题干 *" : "Prompt *"}</span>
+                                <span>{t("quiz.manage.promptRequired")}</span>
                                 <input
                                   type="text"
                                   value={editDraft.prompt}
@@ -986,7 +955,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                 />
                               </label>
                               <label className="quiz-anki-manager-field">
-                                <span>{isZh ? "分组 / 章节" : "Section"}</span>
+                                <span>{t("quiz.manage.section")}</span>
                                 <input
                                   type="text"
                                   value={editDraft.section_title}
@@ -1000,7 +969,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                 />
                               </label>
                               <label className="quiz-anki-manager-field">
-                                <span>{isZh ? "标准答案 *" : "Canonical Answer *"}</span>
+                                <span>{t("quiz.manage.answerRequired")}</span>
                                 <input
                                   type="text"
                                   value={editDraft.answer_canonical}
@@ -1014,7 +983,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                 />
                               </label>
                               <label className="quiz-anki-manager-field">
-                                <span>{isZh ? "别名（逗号分隔）" : "Aliases (comma-separated)"}</span>
+                                <span>{t("quiz.item.aliasesCsv")}</span>
                                 <input
                                   type="text"
                                   value={editDraft.aliases}
@@ -1026,7 +995,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                 />
                               </label>
                               <label className="quiz-anki-manager-field quiz-anki-manager-field--wide">
-                                <span>{isZh ? "解析 / 备注" : "Explanation"}</span>
+                                <span>{t("quiz.item.explanation")}</span>
                                 <input
                                   type="text"
                                   value={editDraft.explanation}
@@ -1044,7 +1013,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                             {deckDimensions.length > 0 && (
                               <div className="quiz-anki-manager-dims-edit">
                                 <div className="quiz-anki-manager-dims-title">
-                                  {isZh ? "多维度答案" : "Answer Dimensions"}
+                                  {t("quiz.manage.dimensions")}
                                 </div>
                                 <div className="quiz-anki-manager-dims-grid">
                                   {deckDimensions.map((dim) => {
@@ -1064,7 +1033,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                         </span>
                                         <input
                                           type="text"
-                                          placeholder={isZh ? "答案" : "Answer"}
+                                          placeholder={t("quiz.item.answer")}
                                           value={dd.answer}
                                           onChange={(e) =>
                                             setEditDraft((prev) =>
@@ -1086,7 +1055,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                         <input
                                           type="text"
                                           placeholder={
-                                            isZh ? "别名（逗号分隔）" : "Aliases (csv)"
+                                            t("quiz.item.aliasesCsv")
                                           }
                                           value={dd.aliases}
                                           onChange={(e) =>
@@ -1123,7 +1092,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                   setEditDraft(null);
                                 }}
                               >
-                                {isZh ? "取消" : "Cancel"}
+                                {t("common.cancel")}
                               </button>
                               <button
                                 type="button"
@@ -1132,12 +1101,8 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                 onClick={() => void handleSaveEdit(item)}
                               >
                                 {editSaving
-                                  ? isZh
-                                    ? "保存中..."
-                                    : "Saving..."
-                                  : isZh
-                                    ? "保存修改"
-                                    : "Save Changes"}
+                                  ? t("common.saving")
+                                  : t("quiz.draft.saveBtn")}
                               </button>
                             </div>
                           </div>

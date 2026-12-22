@@ -6,6 +6,7 @@ import traceback
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Awaitable, Callable
 
 
@@ -203,6 +204,10 @@ class JobManager:
                 rec.progress_total = None
                 rec.progress_unit = ""
         rec.updated_at = _now()
+
+    def reporter(self, rec: JobRecord) -> Callable[..., None]:
+        """Progress callback for ``rec`` with the signature OCR providers expect."""
+        return partial(self.log, rec)
 
     def get(self, job_id: str) -> dict[str, Any] | None:
         rec = self._jobs.get(job_id)

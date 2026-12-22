@@ -47,7 +47,7 @@ export const VisualGridSummary: React.FC<VisualGridSummaryProps> = ({
     totalCount > 0 ? Math.round((firstTryCorrect / totalCount) * 100) : 0;
 
   return (
-    <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div
         className="row"
         style={{

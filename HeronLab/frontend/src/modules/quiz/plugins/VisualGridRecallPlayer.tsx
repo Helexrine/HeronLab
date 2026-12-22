@@ -60,8 +60,7 @@ export const VisualGridRecallPlayer: React.FC<VisualGridRecallPlayerProps> = ({
   onActiveCardChange,
   onRecordAttempt,
 }) => {
-  const { lang, t } = useI18n();
-  const isZh = lang === "zh";
+  const { t } = useI18n();
   const onActiveCardChangeRef = useRef(onActiveCardChange);
   onActiveCardChangeRef.current = onActiveCardChange;
 
@@ -360,7 +359,7 @@ export const VisualGridRecallPlayer: React.FC<VisualGridRecallPlayerProps> = ({
 
   if (assetItems.length === 0) {
     return (
-      <div className="panel" style={{ padding: 24 }}>
+      <div>
         <div className="muted">{t("quiz.grid.noAssets")}</div>
       </div>
     );
@@ -389,7 +388,7 @@ export const VisualGridRecallPlayer: React.FC<VisualGridRecallPlayerProps> = ({
           <div className="quiz-grid-settlement-bar">
             <div className="quiz-grid-settlement-stats">
               <span className="badge">
-                {isZh ? "本轮结算" : "Round Summary"}
+                {t("quiz.player.roundSummary")}
               </span>
               {activeDimensionLabel && (
                 <span className="badge">
@@ -397,7 +396,7 @@ export const VisualGridRecallPlayer: React.FC<VisualGridRecallPlayerProps> = ({
                 </span>
               )}
               <span className="quiz-grid-settlement-score">
-                {isZh ? "首答" : "First-try"}: {firstTryCorrect} /{" "}
+                {t("quiz.gridRecall.firstTry")}: {firstTryCorrect} /{" "}
                 {displayTiles.length} ({accuracyPct}%)
               </span>
               <span
@@ -419,9 +418,7 @@ export const VisualGridRecallPlayer: React.FC<VisualGridRecallPlayerProps> = ({
                   {unenrolledMissedIds.length === 0
                     ? t("quiz.anki.inQueue")
                     : `${
-                        isZh
-                          ? "未答/错题一键入 Anki"
-                          : "Add Missed to Anki"
+                        t("quiz.gridRecall.enrollMissed")
                       } (${unenrolledMissedIds.length})`}
                 </button>
               )}
@@ -430,7 +427,7 @@ export const VisualGridRecallPlayer: React.FC<VisualGridRecallPlayerProps> = ({
                 className="primary quiz-action-btn"
                 onClick={() => initRound(shuffle, assetItems)}
               >
-                {isZh ? "再来一轮" : t("quiz.player.restartRound")}
+                {t("quiz.player.restartRound")}
               </button>
             </div>
           </div>

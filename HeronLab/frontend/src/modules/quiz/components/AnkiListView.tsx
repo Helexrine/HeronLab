@@ -49,7 +49,6 @@ export const AnkiListView: React.FC<AnkiListViewProps> = ({
   onOpenCard,
 }) => {
   const { lang, t } = useI18n();
-  const isZh = lang === "zh";
 
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
@@ -339,7 +338,7 @@ export const AnkiListView: React.FC<AnkiListViewProps> = ({
                 value={value}
                 disabled={isRevealed || isChecking || busy}
                 placeholder={
-                  isZh ? "输入答案后按 Enter..." : "Type answer + Enter..."
+                  t("quiz.anki.listInputPlaceholder")
                 }
                 onChange={(e) => {
                   const nextVal = e.target.value;
@@ -375,9 +374,7 @@ export const AnkiListView: React.FC<AnkiListViewProps> = ({
                   >
                     <span>
                       {value.trim()
-                        ? isZh
-                          ? "核对"
-                          : "Check"
+                        ? t("quiz.anki.check")
                         : t("quiz.anki.revealBtn")}
                     </span>
                     {!value.trim() && (

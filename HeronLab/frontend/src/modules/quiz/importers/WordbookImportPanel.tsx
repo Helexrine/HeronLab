@@ -1,56 +1,20 @@
-import React, { useEffect, useMemo, useState } from "react";
-import {
-  api,
-  type LLMProfile,
-  type OCRProfile,
-  type QuizValidationIssue,
-} from "../../../api";
+import React, { useEffect, useRef, useState } from "react";
+import { api, type JobRecord, type LLMProfile, type OCRProfile } from "../../../api";
 import { hostBridge } from "../../../api/hostBridge";
+import { CustomSelect } from "../../../components/CustomSelect";
 import { FilePickerInput } from "../../../components/FilePickerInput";
+import { hasJobBanner } from "../../../components/framework/JobBanner";
+import { InlineJobProgress, isActiveJob } from "../../../components/TaskProgressCenter";
 import { useI18n } from "../../../i18n";
 
 export interface WordbookImportPanelProps {
+  /** Import jobs, newest first. */
+  jobs: JobRecord[];
+  onReloadJobs: () => Promise<void>;
   onDraftCreated: (draftId: string) => void;
 }
 
-type WordbookWarning = string | QuizValidationIssue | { path?: string; message?: string };
-
-interface WordbookImportResponse {
-  draft_id?: string;
-  status?: string;
-  title?: string;
-  items_imported?: number;
-  items_count?: number;
-  cards_upserted?: number;
-  cards_linked?: number;
-  cards_count?: number;
-  pages_processed?: number;
-  ocr_used?: boolean;
-  parser?: string;
-  warnings?: WordbookWarning[];
-  summary?: Record<string, unknown>;
-}
-
 const OFFLINE_LLM_VALUE = "offline";
-
-const CONTROL_STYLE: React.CSSProperties = {
-  height: 36,
-  boxSizing: "border-box",
-  margin: 0,
-};
-
-const LABEL_STYLE: React.CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 5,
-  fontSize: 13,
-};
-
-function formatWarning(warning: WordbookWarning): string {
-  if (typeof warning === "string") return warning;
-  const msg = warning.message || "";
-  return warning.path ? `${warning.path}: ${msg}` : msg;
-}
 
 function getFileExtension(filePath: string): string {
   const clean = filePath.trim().toLowerCase();
@@ -70,6 +34,8 @@ function parseTags(raw: string): string[] {
 }
 
 export const WordbookImportPanel: React.FC<WordbookImportPanelProps> = ({
+  jobs,
+  onReloadJobs,
   onDraftCreated,
 }) => {
   const { t } = useI18n();
@@ -88,9 +54,26 @@ export const WordbookImportPanel: React.FC<WordbookImportPanelProps> = ({
   const [ocrProfileId, setOcrProfileId] = useState("");
   const [llmProfileId, setLlmProfileId] = useState("");
 
-  const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [result, setResult] = useState<WordbookImportResponse | null>(null);
+  const followedJobId = useRef("");
+  const onDraftCreatedRef = useRef(onDraftCreated);
+  onDraftCreatedRef.current = onDraftCreated;
+
+  const activeJob = jobs.find(isActiveJob);
+  const busy = submitting || activeJob !== undefined;
+
+  // Opens the draft of the job started here, or of one that was still running on open.
+  useEffect(() => {
+    if (activeJob) followedJobId.current = activeJob.id;
+    const followed = jobs.find((job) => job.id === followedJobId.current);
+    if (!followed || isActiveJob(followed)) return;
+    followedJobId.current = "";
+    const draftId = followed.result?.draft_id;
+    if (followed.status === "done" && typeof draftId === "string") {
+      onDraftCreatedRef.current(draftId);
+    }
+  }, [jobs, activeJob]);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,9 +99,7 @@ export const WordbookImportPanel: React.FC<WordbookImportPanelProps> = ({
     };
   }, []);
 
-  const fileExt = useMemo(() => getFileExtension(filePath), [filePath]);
-  const isPdf = fileExt === "pdf";
-  const isTextLike = fileExt === "md" || fileExt === "txt";
+  const isTextLike = ["md", "txt"].includes(getFileExtension(filePath));
 
   const handleExtract = async () => {
     const trimmedPath = filePath.trim();
@@ -138,296 +119,170 @@ export const WordbookImportPanel: React.FC<WordbookImportPanelProps> = ({
       maxPages = parsed;
     }
 
-    setBusy(true);
+    setSubmitting(true);
     setErrorMsg("");
-    setResult(null);
-
     try {
-      const data = (await api.importWordbookLocal({
+      const job = await api.importWordbookLocal({
         file_path: trimmedPath,
         title: title.trim() || null,
         tags: parseTags(tagsRaw),
         ocr_profile_id: ocrProfileId,
         llm_profile_id: llmProfileId,
         max_pages: maxPages,
-      })) as WordbookImportResponse;
-      setResult(data);
-
-      if (!data.draft_id) {
-        setErrorMsg(t("quiz.wordbook.noDraftIdError"));
-        return;
-      }
-
-      onDraftCreated(data.draft_id);
+      });
+      followedJobId.current = job.id;
+      await onReloadJobs();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setSubmitting(false);
     }
   };
 
-  const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
-  const itemCount = result?.items_imported ?? result?.items_count;
-  const cardCount =
-    result?.cards_upserted ?? result?.cards_count ?? result?.cards_linked;
+  const changePath = (nextPath: string) => {
+    setFilePath(nextPath);
+    setErrorMsg("");
+  };
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 12,
-        flex: 1,
-        minHeight: 0,
-        overflow: "auto",
-      }}
-    >
+    <>
       {errorMsg && (
         <div className="status-inline status-inline--error" role="alert">
           {errorMsg}
         </div>
       )}
-
       {profilesError && (
         <div className="quiz-warning-inline">
           {t("quiz.wordbook.profilesError")} ({profilesError})
         </div>
       )}
 
-      <div style={LABEL_STYLE}>
-        <span style={{ fontWeight: 600 }}>{t("quiz.wordbook.fileLabel")}</span>
-        <FilePickerInput
-          file={localFile}
-          accept=".pdf,.md,.txt"
-          disabled={busy}
-          path={filePath}
-          onChange={(file) => {
-            setLocalFile(file);
-            setResult(null);
-            setErrorMsg("");
-          }}
-          onPathChange={(nextPath) => {
-            setFilePath(nextPath || "");
-            setResult(null);
-            setErrorMsg("");
-          }}
-        />
-        {!isDesktop && (
+      <div className="field">
+        <span className="field-label">{t("quiz.wordbook.fileLabel")}</span>
+        {isDesktop ? (
+          <FilePickerInput
+            file={localFile}
+            accept=".pdf,.md,.txt"
+            disabled={busy}
+            path={filePath}
+            onChange={setLocalFile}
+            onPathChange={(nextPath) => changePath(nextPath || "")}
+          />
+        ) : (
           <input
             type="text"
             value={filePath}
             disabled={busy}
-            onChange={(e) => {
-              setFilePath(e.target.value);
-              setResult(null);
-              setErrorMsg("");
-            }}
+            aria-label={t("quiz.wordbook.fileLabel")}
             placeholder={t("quiz.wordbook.pathPlaceholder")}
-            style={{ ...CONTROL_STYLE, width: "100%", fontSize: 12.5 }}
+            onChange={(e) => changePath(e.target.value)}
           />
-        )}
-        {filePath.trim() && (
-          <span
-            className="muted"
-            style={{
-              fontSize: 12,
-              fontFamily: "var(--font-mono, monospace)",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-            title={filePath}
-          >
-            {filePath}
-          </span>
         )}
       </div>
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: 10,
-        }}
-      >
-        <label style={LABEL_STYLE}>
-          <span>{t("quiz.wordbook.deckTitle")}</span>
+      <div className="quiz-settings-grid">
+        <label className="field">
+          <span className="field-label">{t("quiz.wordbook.deckTitle")}</span>
           <input
             type="text"
             value={title}
             disabled={busy}
-            onChange={(e) => setTitle(e.target.value)}
             placeholder={t("quiz.wordbook.deckTitlePlaceholder")}
-            style={CONTROL_STYLE}
+            onChange={(e) => setTitle(e.target.value)}
           />
         </label>
-
-        <label style={LABEL_STYLE}>
-          <span>{t("quiz.wordbook.tags")}</span>
+        <label className="field">
+          <span className="field-label">{t("quiz.wordbook.tags")}</span>
           <input
             type="text"
             value={tagsRaw}
             disabled={busy}
-            onChange={(e) => setTagsRaw(e.target.value)}
             placeholder={t("quiz.wordbook.tagsPlaceholder")}
-            style={CONTROL_STYLE}
+            onChange={(e) => setTagsRaw(e.target.value)}
           />
         </label>
-      </div>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: 10,
-          alignItems: "end",
-        }}
-      >
-        <label style={LABEL_STYLE}>
-          <span className="row" style={{ justifyContent: "space-between", gap: 6 }}>
-            <span>{t("quiz.wordbook.ocrProfile")}</span>
-            <span className="muted" style={{ fontSize: 11.5 }}>
-              {isTextLike ? t("quiz.wordbook.ocrSkipped") : t("quiz.wordbook.ocrPdfOnly")}
-            </span>
-          </span>
-          <select
-            value={ocrProfileId}
-            disabled={busy || profilesLoading || isTextLike}
-            onChange={(e) => setOcrProfileId(e.target.value)}
-            style={CONTROL_STYLE}
-          >
-            <option value="">{t("quiz.wordbook.autoDefault")}</option>
-            {ocrProfiles.map((profile) => (
-              <option key={profile.id} value={profile.id}>
-                {profile.name} ({profile.provider_type}
-                {profile.is_default ? ", default" : ""})
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label style={LABEL_STYLE}>
-          <span>{t("quiz.wordbook.llmProfile")}</span>
-          <select
+        <div className="field">
+          <span className="field-label">{t("quiz.wordbook.llmProfile")}</span>
+          <CustomSelect
             value={llmProfileId}
             disabled={busy || profilesLoading}
-            onChange={(e) => setLlmProfileId(e.target.value)}
-            style={CONTROL_STYLE}
-          >
-            <option value="">{t("quiz.wordbook.autoDefault")}</option>
-            <option value={OFFLINE_LLM_VALUE}>{t("quiz.wordbook.offlineParser")}</option>
-            {llmProfiles.map((profile) => (
-              <option key={profile.id} value={profile.id}>
-                {profile.name} ({profile.model})
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label style={LABEL_STYLE}>
-          <span className="row" style={{ justifyContent: "space-between", gap: 6 }}>
-            <span>{t("quiz.wordbook.maxPages")}</span>
-            <span className="muted" style={{ fontSize: 11.5 }}>
-              {t("quiz.wordbook.maxPagesHint")}
-            </span>
-          </span>
-          <input
-            type="number"
-            min={1}
-            step={1}
-            inputMode="numeric"
-            value={maxPagesRaw}
-            disabled={busy || isTextLike}
-            onChange={(e) => setMaxPagesRaw(e.target.value)}
-            placeholder={t("quiz.wordbook.allPagesPlaceholder")}
-            style={CONTROL_STYLE}
+            onChange={setLlmProfileId}
+            ariaLabel={t("quiz.wordbook.llmProfile")}
+            options={[
+              { value: "", label: t("quiz.wordbook.autoDefault") },
+              { value: OFFLINE_LLM_VALUE, label: t("quiz.wordbook.offlineParser") },
+              ...llmProfiles.map((profile) => ({
+                value: profile.id,
+                label: `${profile.name} (${profile.model})`,
+              })),
+            ]}
           />
-        </label>
+        </div>
+        {!isTextLike && (
+          <>
+            <div className="field">
+              <span className="field-label">
+                {t("quiz.wordbook.ocrProfile")} · {t("quiz.wordbook.ocrPdfOnly")}
+              </span>
+              <CustomSelect
+                value={ocrProfileId}
+                disabled={busy || profilesLoading}
+                onChange={setOcrProfileId}
+                ariaLabel={t("quiz.wordbook.ocrProfile")}
+                options={[
+                  { value: "", label: t("quiz.wordbook.autoDefault") },
+                  ...ocrProfiles.map((profile) => ({
+                    value: profile.id,
+                    label: `${profile.name} (${profile.provider_type})`,
+                  })),
+                ]}
+              />
+            </div>
+            <label className="field">
+              <span className="field-label">
+                {t("quiz.wordbook.maxPages")} · {t("quiz.wordbook.maxPagesHint")}
+              </span>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                inputMode="numeric"
+                value={maxPagesRaw}
+                disabled={busy}
+                placeholder={t("quiz.wordbook.allPagesPlaceholder")}
+                onChange={(e) => setMaxPagesRaw(e.target.value)}
+              />
+            </label>
+          </>
+        )}
       </div>
 
-      {busy && (
-        <div
-          className="panel"
-          role="status"
-          style={{
-            padding: "10px 12px",
-            fontSize: 13,
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          <span style={{ fontWeight: 600 }}>{t("quiz.wordbook.extracting")}</span>
-          <span className="muted">
-            {isPdf && llmProfileId !== OFFLINE_LLM_VALUE
-              ? t("quiz.wordbook.extractingPdfLlm")
-              : isPdf
-                ? t("quiz.wordbook.extractingPdfOcr")
-                : t("quiz.wordbook.extractingText")}
-          </span>
-        </div>
+      {hasJobBanner(jobs) && (
+        <InlineJobProgress
+          jobs={jobs}
+          kinds={["quiz_wordbook_import"]}
+          onReload={() => void onReloadJobs()}
+        />
       )}
 
-      {result && (
-        <div className="panel" style={{ padding: "10px 12px", fontSize: 13 }}>
-          <div style={{ fontWeight: 600, marginBottom: warnings.length > 0 ? 6 : 0 }}>
-            {t("quiz.wordbook.draftCreated")}
-            {result.draft_id ? `: ${result.draft_id}` : ""}
-            {typeof itemCount === "number" ? ` · ${itemCount} ${t("quiz.itemsUnit")}` : ""}
-            {typeof cardCount === "number" ? ` · ${cardCount} ${t("quiz.wordbook.cardsUnit")}` : ""}
-            {typeof result.pages_processed === "number"
-              ? ` · ${result.pages_processed} ${t("quiz.wordbook.pagesUnit")}`
-              : ""}
-          </div>
-          {warnings.length > 0 && (
-            <ul
-              style={{
-                margin: "4px 0 0",
-                paddingLeft: 18,
-                color: "var(--color-warning)",
-                fontSize: 12.5,
-              }}
-            >
-              {warnings.map((w, idx) => (
-                <li key={idx}>{formatWarning(w)}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      <div
-        className="row"
-        style={{
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 8,
-          marginTop: 4,
-          flexWrap: "wrap",
-        }}
-      >
-        <span className="muted" style={{ fontSize: 12 }}>
+      <div className="quiz-settings-toolbar">
+        <span className="muted">
           {profilesLoading
             ? t("quiz.wordbook.profilesLoading")
-            : t("quiz.wordbook.profilesConfigured")
-                .replace("{ocr}", String(ocrProfiles.length))
-                .replace("{llm}", String(llmProfiles.length))}
+            : t("quiz.wordbook.profilesConfigured", {
+                ocr: ocrProfiles.length,
+                llm: llmProfiles.length,
+              })}
         </span>
         <button
           type="button"
           className="primary"
           disabled={busy || !filePath.trim()}
-          style={{
-            ...CONTROL_STYLE,
-            boxShadow: "none",
-            transform: "none",
-            padding: "0 16px",
-          }}
           onClick={() => void handleExtract()}
         >
           {busy ? t("quiz.wordbook.extracting") : t("quiz.wordbook.extractBtn")}
         </button>
       </div>
-    </div>
+    </>
   );
 };
