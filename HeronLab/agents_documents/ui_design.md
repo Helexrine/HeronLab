@@ -45,7 +45,7 @@
 
 ## 7. 模块页面统一外壳
 
-- **先复用再新写**：新页面和新弹窗使用 `PageHeader`、`ModalDialog`、`JobBanner` / `InlineJobProgress`、`DirectorySidebar`（其他内容的侧栏用 `SidebarFrame` 加 `SidebarRow`）或 `GridNavigator`、`CustomSelect` 与 `.field` 表单样式；共享组件缺能力时扩展组件，不在模块内另写一套。
+- **先复用再新写**：新页面和新弹窗使用 `PageHeader`、`ModalDialog`、`JobBanner` / `InlineJobProgress`、`DirectorySidebar`（其他内容的侧栏用 `SidebarFrame` 加 `SidebarGroup`、`SidebarRow`）或 `GridNavigator`、`CustomSelect` 与 `.field` 表单样式；共享组件缺能力时扩展组件，不在模块内另写一套。
 - **文字必须落在有底色的面板上**：标题和正文不得直接放在工作区背景上，日间与夜间主题都要能看清。
 - **长耗时操作走任务系统**：显示进度并提供停止按钮，关闭弹窗后仍能在页头看到。
 - **界面文字统一走 `i18n/index.ts`**：变量用 `t(key, params)` 填充，不在组件内按语言写三元表达式。
