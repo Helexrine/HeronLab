@@ -415,6 +415,18 @@ class HeronDB:
                 conn.execute(
                     "ALTER TABLE chat_messages ADD COLUMN usage_json TEXT NOT NULL DEFAULT ''"
                 )
+            ses_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()
+            }
+            for col_name, default in (
+                ("engine_id", "api"),
+                ("engine_session_id", ""),
+                ("engine_model", ""),
+            ):
+                if col_name not in ses_cols:
+                    conn.execute(
+                        f"ALTER TABLE chat_sessions ADD COLUMN {col_name} TEXT NOT NULL DEFAULT '{default}'"
+                    )
             llm_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(llm_profiles)").fetchall()
             }
@@ -1779,14 +1791,15 @@ class HeronDB:
         title: str = "New Chat",
         model_profile_id: str = "",
         kind: str = "chat",
+        engine_id: str = "api",
     ) -> dict[str, Any]:
         sid = f"ses-{uuid.uuid4().hex[:8]}"
         now = utc_now()
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT INTO chat_sessions (id, module_type, workspace_id, title, model_profile_id, archived, kind, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+                INSERT INTO chat_sessions (id, module_type, workspace_id, title, model_profile_id, archived, kind, engine_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
                 """,
                 (
                     sid,
@@ -1795,6 +1808,7 @@ class HeronDB:
                     (title or "New Chat").strip(),
                     model_profile_id or "",
                     kind or "chat",
+                    engine_id or "api",
                     now,
                     now,
                 ),
@@ -1807,6 +1821,9 @@ class HeronDB:
         title: str | None = None,
         archived: bool | None = None,
         model_profile_id: str | None = None,
+        engine_id: str | None = None,
+        engine_session_id: str | None = None,
+        engine_model: str | None = None,
     ) -> dict[str, Any] | None:
         existing = self.get_chat_session(session_id)
         if not existing:
@@ -1820,10 +1837,21 @@ class HeronDB:
         new_profile = (
             model_profile_id if model_profile_id is not None else existing["model_profile_id"]
         )
+        engine = {
+            "engine_id": engine_id,
+            "engine_session_id": engine_session_id,
+            "engine_model": engine_model,
+        }
+        new_engine = [existing[k] if v is None else v for k, v in engine.items()]
         with self.connect() as conn:
             conn.execute(
-                "UPDATE chat_sessions SET title=?, archived=?, model_profile_id=?, updated_at=? WHERE id=?",
-                (new_title, new_archived, new_profile, utc_now(), session_id),
+                """
+                UPDATE chat_sessions
+                SET title=?, archived=?, model_profile_id=?,
+                    engine_id=?, engine_session_id=?, engine_model=?, updated_at=?
+                WHERE id=?
+                """,
+                (new_title, new_archived, new_profile, *new_engine, utc_now(), session_id),
             )
         return self.get_chat_session(session_id)
 

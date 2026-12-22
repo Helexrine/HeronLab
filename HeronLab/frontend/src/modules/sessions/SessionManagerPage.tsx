@@ -316,6 +316,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
       module_type: selectedWorkspace.moduleType,
       workspace_id: selectedWorkspace.workspace.id,
       model_profile_id: settings.agentDefaultModelId || llmProfiles[0]?.id || "",
+      engine_id: settings.agentDefaultEngineId,
     });
     setSessions((prev) => [created, ...prev]);
     setSelectedSessionId(created.id);
@@ -493,6 +494,8 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
         llmProfiles={llmProfiles}
         selectedModelId={settings.agentDefaultModelId}
         onSelectModelId={(id) => onUpdateSettings({ agentDefaultModelId: id })}
+        selectedEngineId={settings.agentDefaultEngineId}
+        onSelectEngineId={(id) => onUpdateSettings({ agentDefaultEngineId: id })}
         commandPolicy={settings.agentCommandPolicy}
         onChangeCommandPolicy={(p: AgentCommandPolicy) =>
           onUpdateSettings({ agentCommandPolicy: p })

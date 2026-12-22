@@ -9,7 +9,7 @@
 
 | 域 / 模块 | 当前状态（一句话客观描述） | 文档入口 |
 | --- | --- | --- |
-| `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽与展开/收起过渡、顶部标签长按排序、SnapBoard 分栏、AgentDock 后台解耦流式 Harness（`AgentRunManager` 切页不断流与断线续接、全局框架级轻量通知条 `GlobalNoticeBar`、通用工具审批通道、可配置 `agent_max_steps` 与一键继续、本轮灰字与会话总消耗分层 Token 展示、`workspace_mutated` 实时刷新事件）、OCR/LLM 池、存储迁移与桌面端原生 `pick_file` 均已实现；已完成 M1-1/M1-2 内置模块契约与独立「模块管理」框架页、M2-1 共享映射表 `knowledge_mappings` 与 `backend/core/mapping_store.py` 仓储，以及 M2-5 全量旧路由/shim 清理与回归验证。pending条目：(0) | `project_architecture.md` |
+| `framework`（全局壳层与核心） | Tauri v2 + Sidecar 启动、左/顶导航切换、DirectorySidebar 文件夹拖拽与展开/收起过渡、顶部标签长按排序、SnapBoard 分栏、AgentDock 后台解耦流式 Harness（`AgentRunManager` 切页不断流与断线续接、全局框架级轻量通知条 `GlobalNoticeBar`、通用工具审批通道、可配置 `agent_max_steps` 与一键继续、可选对话引擎（API / 本机 Claude Code 只读版）、本轮灰字与会话总消耗分层 Token 展示、`workspace_mutated` 实时刷新事件）、OCR/LLM 池、存储迁移与桌面端原生 `pick_file` 均已实现；已完成 M1-1/M1-2 内置模块契约与独立「模块管理」框架页、M2-1 共享映射表 `knowledge_mappings` 与 `backend/core/mapping_store.py` 仓储，以及 M2-5 全量旧路由/shim 清理与回归验证。pending条目：(0) | `project_architecture.md` |
 | `textbook`（教材解构） | 已彻底解除考纲强绑定并回归纯粹材料加工模块，并落地「浏览态 / 维护态」分离（有章节/精炼产物时默认全宽直读笔记与版本切换，空工作区自动进维护态 `SnapBoard`）：支持无考纲工作区创建、PDF/本地教材导入与 TOC 切分、按章子 Agent 精炼、多版本自动归档预览与激活回滚、`stale` 传播、顶部极简只读引用摘要条及教材章节 Obsidian 发布。pending条目：(0) | `modules/textbook/README.md` |
 | `syllabus`（考纲库与解析） | 已物理独立为 `backend/modules/syllabus/`（扁平化 `/api/modules/syllabus*` 路由，M2-5 已移除旧 `legacy_router`）与独立设置 `tool_settings['syllabus']`（含 `mapping_profile_id`）；已完成 M1-4 三层考纲模型、M1-5 考点删除迁移与前端「浏览态 / 维护态」重构，以及 M2-3/M2-4 考纲前后端 Mapping 主场（多选教材粗/细映射与 `stale` 重算、逐书独立证据审核与考纲侧 Obsidian 大纲发布）。pending条目：(0) | `modules/syllabus/README.md` |
 | `sessions`（会话管理） | 已实现跨工作区会话树浏览（折叠状态持久化至 `heron.sessionsTreeExpanded.v1`）、归档筛选、会话新建/重命名/归档/删除、统一尺寸的底部拖拽吸附行数会话卡片条（运行中/待审批圆点指示）、独立滚动条后台续接流式对话（智能贴底、本轮/会话分层 Token 展示、触顶一键继续）与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑；会话树已改为贴边全高、可折叠（48px）/可调宽的左侧栏（实验性），切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(0) | `modules/sessions/README.md` |
@@ -37,6 +37,8 @@
 5. **管理员模式文件选择**：打包版常以管理员权限运行，WebView2 的 HTML `<input type=file>` 无法弹出对话框；桌面端新增文件选择必须走 Tauri `pick_file` 并接后端 `import-local`，`FilePickerInput` 中的 HTML input 仅作浏览器开发回退。
 6. **删除即归档**：`DELETE /workspaces/{id}` 与 `DELETE /api/modules/syllabus/{id}` 将目录移入各自 `ARCHIVED`（目录名带 `YYYYMMDD-HHMMSS`，冲突追加 `-2`）并写入 `.heron_archive.json`，不物理删除；聊天会话不删；归档或后续删除失败时回滚目录/DB/绑定工作区状态，目录不存在时仅删 DB 记录（不创建空归档目录）。
 7. **本机访问白名单**：前端来源变更（Vite 端口、Tauri `useHttpsScheme` 等）时必须同步 `backend/core/local_access.py` 的 `ALLOWED_ORIGINS`，否则前端所有请求会返回 403；测试用主机名在 `tests/conftest.py` 中放行。
+
+8. **Claude Code 引擎**：配置目录固定为 `~/.claude-heronlab`，与终端里的 `claude` 登录互不影响；界面测试必须伪造 `/engines` 与 `/stream`，不得消耗真实额度。
 
 ## 已冻结跨模块契约（修改前需先评估影响面）
 

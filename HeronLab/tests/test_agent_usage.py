@@ -285,6 +285,34 @@ def test_harness_usage_events_persist_each_assistant_step_and_message_api() -> N
         reset_db_singleton(None)
 
 
+def test_system_prompt_names_the_model_that_answers_each_turn() -> None:
+    tmp = _fresh_dir("prompt_model_name")
+    try:
+        client, db = _make_client(tmp)
+        ses_id, first_id = _seed_session(client, db, name="Model name")
+        second = db.create_llm_profile(
+            {"name": "Other", "base_url": "https://b.example/v1", "api_key": "sk-other123", "model": "other-model"}
+        )
+        prompts: list[str] = []
+
+        async def fake_create(**kwargs: Any):
+            prompts.append(kwargs["messages"][0]["content"])
+
+            async def _gen():
+                yield _chunk(content="ok")
+
+            return _gen()
+
+        for profile_id in (first_id, first_id, second["id"]):
+            _collect_events(db, ses_id, profile_id, fake_create)
+        assert f"'{db.get_llm_profile(first_id)['model']}'" in prompts[0]
+        # Unchanged between turns, so the provider can keep its prompt cache.
+        assert prompts[1] == prompts[0]
+        assert "'other-model'" in prompts[2]
+    finally:
+        reset_db_singleton(None)
+
+
 def test_stream_endpoint_emits_usage_sse_event() -> None:
     tmp = _fresh_dir("usage_sse_http")
     try:

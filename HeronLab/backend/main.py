@@ -10,6 +10,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.core import process_tree
+from backend.core.agent_run_manager import agent_run_manager
 from backend.core.db import get_db
 from backend.core.local_access import ALLOWED_ORIGINS, LocalAccessMiddleware
 from backend.core.mineru_manager import mineru_manager
@@ -33,6 +35,8 @@ REGISTERED_MODULES: list[dict[str, Any]] = list_public_modules()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     yield
+    await agent_run_manager.cancel_all()
+    process_tree.kill_all()
     mineru_manager.stop_all()
 
 
