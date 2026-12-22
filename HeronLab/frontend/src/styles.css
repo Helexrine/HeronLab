@@ -478,6 +478,15 @@ code {
   min-width: 0;
 }
 
+.page-header-back,
+.page-header-back:hover:not(:disabled),
+.page-header-back:active:not(:disabled) {
+  padding: 2px 9px;
+  flex-shrink: 0;
+  box-shadow: none;
+  transform: none;
+}
+
 .page-header-actions {
   align-items: center;
   gap: 8px;
@@ -830,7 +839,7 @@ code {
 /* ============================================================================
    Form Controls & Buttons
    ============================================================================ */
-label.field {
+.field {
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -5958,22 +5967,14 @@ button.tb-ref-link:hover:not(:disabled) {
  * --------------------------------------------------------------------------- */
 
 .quiz-player-shell {
+  container-type: inline-size;
+  container-name: quiz-player;
+}
+
+.quiz-player-body {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-}
-
-.quiz-player-shell {
-  container-type: inline-size;
-  container-name: quiz-player;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border: 1.5px solid var(--color-border);
-  padding: 14px;
-  box-sizing: border-box;
 }
 
 .quiz-action-btn {
@@ -6050,18 +6051,6 @@ button.tb-ref-link:hover:not(:disabled) {
   background: var(--color-accent);
   color: var(--text-on-accent);
   font-weight: 700;
-}
-
-.quiz-player-topbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--bg-surface-alt);
-  color: var(--text-primary);
-  border: 1.5px solid var(--color-border);
 }
 
 .quiz-player-status-bar {
@@ -6725,6 +6714,11 @@ button.tb-ref-link:hover:not(:disabled) {
 }
 
 .quiz-draft-list-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
   border: none;
   border-bottom: 1px solid var(--color-border);
   background: transparent;
@@ -6747,60 +6741,6 @@ button.tb-ref-link:hover:not(:disabled) {
   flex-direction: column;
   gap: 8px;
   min-height: 0;
-}
-
-.quiz-draft-items-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  border: 1px solid var(--color-border);
-}
-
-.quiz-draft-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
-}
-
-.quiz-draft-table th,
-.quiz-draft-table td {
-  padding: 6px;
-  border-bottom: 1px solid var(--color-border);
-  text-align: left;
-  vertical-align: middle;
-}
-
-.quiz-draft-table input {
-  width: 100%;
-  height: 30px;
-  margin: 0;
-  box-sizing: border-box;
-}
-
-.quiz-draft-table button {
-  box-shadow: none !important;
-  transform: none !important;
-  margin: 0;
-}
-
-.quiz-modal-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.quiz-modal-footer--end {
-  justify-content: flex-end;
-}
-
-.quiz-modal-footer-group {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 @container quiz-player (max-width: 780px) {

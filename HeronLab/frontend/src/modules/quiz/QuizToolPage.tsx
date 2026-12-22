@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { api, type QuizDeckSummary } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
+import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
 import { GridNavigator, useGridSelection } from "../../components/framework/GridNavigator";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
@@ -10,6 +11,7 @@ import type {
   SnapBlockDef,
   SnapRow,
 } from "../../components/framework/types";
+import { useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { QuizCreateForm } from "./QuizCreateForm";
@@ -23,7 +25,7 @@ import {
   QuizTags,
 } from "./QuizHomePanels";
 import "./quizHub.css";
-import { QuizImportModal } from "./QuizImportModal";
+import { QuizImportModal, type QuizImportModalTab } from "./QuizImportModal";
 import { QuizPlayerView, type QuizPlayerMode } from "./QuizPlayerView";
 import { useQuizLibrary } from "./useQuizLibrary";
 import {
@@ -40,6 +42,8 @@ interface DeckNavItem extends NavigationItem {
 
 // SnapBoard stores layouts by these ids, so renaming them resets saved layouts.
 const BOARD_ID = "quiz-hub";
+/** Import jobs belong to no deck yet, so they share this id. */
+const IMPORT_JOBS_ID = "quiz-import";
 const DEFAULT_ROWS: SnapRow[] = [
   { type: "full", id: "quiz-decks" },
   { type: "split", left: "pending-anki", right: "overview" },
@@ -80,6 +84,9 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   const { lang, t } = useI18n();
   const { decks, folders, pendingDraftCount, loading, error, reload } =
     useQuizLibrary(reloadToken);
+  const { jobs, reload: reloadJobs } = useJobs(IMPORT_JOBS_ID, {
+    onFinished: () => void reload(),
+  });
 
   /** The deck that the Agent dock works on. */
   const [activeId, setActiveId] = useState("");
@@ -87,7 +94,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   const [settingsDeckId, setSettingsDeckId] = useState("");
   const [creating, setCreating] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [importTab, setImportTab] = useState<"json" | "drafts" | null>(null);
+  const [importTab, setImportTab] = useState<QuizImportModalTab | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [layoutResetSignal, setLayoutResetSignal] = useState(0);
@@ -428,6 +435,18 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
             },
           },
         ]}
+        banner={
+          hasJobBanner(jobs) && (
+            <JobBanner
+              jobs={jobs}
+              onCancelled={() => void reloadJobs()}
+              failedAction={{
+                label: t("quiz.import.openBtn"),
+                onClick: () => setImportTab("wordbook"),
+              }}
+            />
+          )
+        }
         msg={message && `Error: ${message}`}
       />
 
@@ -456,6 +475,8 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
           notifyQuizMutated();
         }}
         onDraftsChanged={() => void reload()}
+        jobs={jobs}
+        onReloadJobs={reloadJobs}
       />
 
       <ConfirmModal

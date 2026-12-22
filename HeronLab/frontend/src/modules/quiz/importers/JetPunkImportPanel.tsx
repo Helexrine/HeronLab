@@ -1,19 +1,11 @@
-import React, { useCallback, useState } from "react";
+import React, { useState } from "react";
+import type { QuizImporterDraftResult } from "../../../api";
 import { hostBridge } from "../../../api/hostBridge";
 import { FilePickerInput } from "../../../components/FilePickerInput";
 import { useI18n } from "../../../i18n";
 
 export interface JetPunkImportPanelProps {
   onDraftCreated: (draftId: string) => void;
-}
-
-interface JetPunkImportResponse {
-  draft_id: string;
-  title?: string;
-  item_count?: number;
-  items_imported?: number;
-  warnings?: Array<{ path?: string; message?: string } | string>;
-  has_svg?: boolean;
 }
 
 function parseTags(raw: string): string[] {
@@ -84,14 +76,6 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
   onDraftCreated,
 }) => {
   const { t } = useI18n();
-  const tr = useCallback(
-    (key: string, fallback: string) => {
-      const value = (t as (k: string) => string)(key);
-      return value && value !== key ? value : fallback;
-    },
-    [t]
-  );
-
   // Shared optional metadata
   const [deckTitle, setDeckTitle] = useState("");
   const [tagsText, setTagsText] = useState("");
@@ -115,24 +99,10 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
 
   // Feedback
   const [errorMsg, setErrorMsg] = useState("");
-  const [summaryMsg, setSummaryMsg] = useState("");
 
   const busy = fetchingUrl || importingLocal;
 
-  const handleSuccess = (res: JetPunkImportResponse) => {
-    const count =
-      typeof res.item_count === "number"
-        ? res.item_count
-        : typeof res.items_imported === "number"
-          ? res.items_imported
-          : null;
-    const warnCount = Array.isArray(res.warnings) ? res.warnings.length : 0;
-    const parts = [
-      `${tr("quiz.jetpunk.draftCreated", "Draft created")}: ${res.title || res.draft_id}`,
-    ];
-    if (count !== null) parts.push(`${count} ${tr("quiz.itemsUnit", "items")}`);
-    if (warnCount > 0) parts.push(`${warnCount} ${tr("quiz.jetpunk.warningsUnit", "warnings")}`);
-    setSummaryMsg(parts.join(" · "));
+  const handleSuccess = (res: QuizImporterDraftResult) => {
     setAntibotBlocked(false);
     setSvgMissingInfo(null);
     setErrorMsg("");
@@ -145,7 +115,6 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
     if (!trimmedUrl || busy) return;
     setFetchingUrl(true);
     setErrorMsg("");
-    setSummaryMsg("");
     setAntibotBlocked(false);
     setSvgMissingInfo(null);
     try {
@@ -174,7 +143,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
         }
         throw new Error(extractErrorMessage(res.status, parsed, rawText));
       }
-      handleSuccess(parsed as JetPunkImportResponse);
+      handleSuccess(parsed as QuizImporterDraftResult);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -188,7 +157,6 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
     if ((!trimmedPath && !htmlFile) || busy) return;
     setImportingLocal(true);
     setErrorMsg("");
-    setSummaryMsg("");
     setSvgMissingInfo(null);
     try {
       const base = await hostBridge.getBackendUrl();
@@ -230,7 +198,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
         }
         throw new Error(extractErrorMessage(res.status, parsed, rawText));
       }
-      handleSuccess(parsed as JetPunkImportResponse);
+      handleSuccess(parsed as QuizImporterDraftResult);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -241,142 +209,80 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
   const canImportLocal = Boolean(htmlPath.trim() || htmlFile) && !busy;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12, overflow: "auto" }}>
-      <div className="muted" style={{ fontSize: 12.5 }}>
-        {tr(
-          "quiz.jetpunk.subtitle",
-          "Import a JetPunk quiz into a local reviewable draft. Nothing is written back to JetPunk."
-        )}
-      </div>
+    <>
+      <div className="muted">{t("quiz.jetpunk.subtitle")}</div>
 
-      {/* Optional shared deck metadata */}
-      <div
-        className="row"
-        style={{ gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}
-      >
-        <label style={{ flex: "1 1 220px", display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
-          <span className="muted">{tr("quiz.jetpunk.deckTitle", "Deck Title (optional)")}</span>
+      <div className="quiz-settings-grid">
+        <label className="field">
+          <span className="field-label">{t("quiz.jetpunk.deckTitle")}</span>
           <input
             type="text"
             value={deckTitle}
             disabled={busy}
-            placeholder={tr("quiz.jetpunk.deckTitlePlaceholder", "Auto-detected from quiz page")}
+            placeholder={t("quiz.jetpunk.deckTitlePlaceholder")}
             onChange={(e) => setDeckTitle(e.target.value)}
-            style={{ height: 36, boxSizing: "border-box", margin: 0 }}
           />
         </label>
-        <label style={{ flex: "1 1 200px", display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
-          <span className="muted">{tr("quiz.jetpunk.tags", "Tags (comma-separated, optional)")}</span>
+        <label className="field">
+          <span className="field-label">{t("quiz.jetpunk.tags")}</span>
           <input
             type="text"
             value={tagsText}
             disabled={busy}
             placeholder={t("quiz.jetpunk.tagsPlaceholder")}
             onChange={(e) => setTagsText(e.target.value)}
-            style={{ height: 36, boxSizing: "border-box", margin: 0 }}
           />
         </label>
       </div>
 
-      {/* Feedback messages */}
-      {errorMsg && (
-        <div className="status-inline status-inline--error" style={{ fontSize: 12.5 }}>
-          {errorMsg}
-        </div>
-      )}
-      {summaryMsg && (
-        <div className="status-inline status-inline--success" style={{ fontSize: 12.5 }}>
-          {summaryMsg}
-        </div>
-      )}
+      {errorMsg && <div className="status-inline status-inline--error">{errorMsg}</div>}
 
-      {/* Anti-bot warning callout (HTTP 422 ANTIBOT_BLOCKED) */}
+      {/* HTTP 422 ANTIBOT_BLOCKED */}
       {antibotBlocked && (
         <div className="quiz-warning-callout" role="alert">
-          <div className="quiz-warning-title">
-            {t("quiz.jetpunk.antibotTitle")}
-          </div>
-          <div style={{ lineHeight: 1.5 }}>
-            {t("quiz.jetpunk.antibotDesc")}
-          </div>
+          <div className="quiz-warning-title">{t("quiz.jetpunk.antibotTitle")}</div>
+          <div>{t("quiz.jetpunk.antibotDesc")}</div>
           {retryMinutes > 0 && (
-            <div className="muted" style={{ fontSize: 12 }}>
-              {t("quiz.jetpunk.cooldown").replace("{minutes}", String(retryMinutes))}
-            </div>
+            <div className="muted">{t("quiz.jetpunk.cooldown", { minutes: retryMinutes })}</div>
           )}
         </div>
       )}
 
-      {/* Missing map SVG callout (HTTP 422 SVG_MISSING) */}
+      {/* HTTP 422 SVG_MISSING */}
       {svgMissingInfo && (
         <div className="quiz-warning-callout" role="alert">
-          <div className="quiz-warning-title">
-            {t("quiz.jetpunk.svgMissingTitle")}
-          </div>
-          <div style={{ lineHeight: 1.5 }}>
-            {t("quiz.jetpunk.svgMissingDesc")}
-          </div>
+          <div className="quiz-warning-title">{t("quiz.jetpunk.svgMissingTitle")}</div>
+          <div>{t("quiz.jetpunk.svgMissingDesc")}</div>
           {svgMissingInfo.svgUrl && (
-            <div style={{ fontSize: 12, wordBreak: "break-all" }}>
-              <span className="muted">SVG URL: </span>
-              <code>{svgMissingInfo.svgUrl}</code>
-            </div>
+            <code className="quiz-break-all">{svgMissingInfo.svgUrl}</code>
           )}
         </div>
       )}
 
-      {/* Section 1: Fetch from URL */}
-      <form
-        className="panel"
-        onSubmit={(e) => void handleFetchUrl(e)}
-        style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}
-      >
-        <strong style={{ fontSize: 13.5 }}>
-          {tr("quiz.jetpunk.sectionUrl", "1. Fetch from JetPunk URL")}
-        </strong>
-        <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      <form className="field" onSubmit={(e) => void handleFetchUrl(e)}>
+        <span className="field-label">{t("quiz.jetpunk.sectionUrl")}</span>
+        <div className="row">
           <input
-            type="url"
+            type="text"
+            inputMode="url"
+            className="quiz-row-grow"
             value={url}
             disabled={busy}
+            aria-label={t("quiz.jetpunk.sectionUrl")}
             placeholder="https://www.jetpunk.com/quizzes/..."
             onChange={(e) => setUrl(e.target.value)}
-            style={{ flex: "1 1 260px", height: 36, boxSizing: "border-box", margin: 0 }}
           />
-          <button
-            type="submit"
-            className="primary quiz-action-btn"
-            disabled={busy || !url.trim()}
-          >
-            {fetchingUrl
-              ? tr("quiz.jetpunk.fetching", "Fetching...")
-              : tr("quiz.jetpunk.fetchBtn", "Fetch URL to Draft")}
+          <button type="submit" className="primary" disabled={busy || !url.trim()}>
+            {fetchingUrl ? t("quiz.jetpunk.fetching") : t("quiz.jetpunk.fetchBtn")}
           </button>
         </div>
       </form>
 
-      {/* Section 2: Import local HTML */}
-      <div
-        className="panel"
-        style={{
-          padding: 12,
-          display: "flex",
-          flexDirection: "column",
-          gap: 8,
-          borderColor: antibotBlocked || svgMissingInfo ? "var(--color-warning)" : undefined,
-        }}
-      >
-        <strong style={{ fontSize: 13.5 }}>
-          {tr("quiz.jetpunk.sectionLocal", "2. Import Saved Local HTML")}
-        </strong>
-        <div className="muted" style={{ fontSize: 12 }}>
-          {tr(
-            "quiz.jetpunk.localHint",
-            "Fallback when URL fetching is blocked. Choose a saved .html or .htm quiz page."
-          )}
-        </div>
-        <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <div style={{ flex: "1 1 260px", minWidth: 0 }}>
+      <div className="field">
+        <span className="field-label">{t("quiz.jetpunk.sectionLocal")}</span>
+        <div className="muted">{t("quiz.jetpunk.localHint")}</div>
+        <div className="row">
+          <div className="quiz-row-grow">
             <FilePickerInput
               file={htmlFile}
               path={htmlPath}
@@ -394,35 +300,33 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
           </div>
           <button
             type="button"
-            className="primary quiz-action-btn"
+            className="primary"
             disabled={!canImportLocal}
             onClick={() => void handleImportLocal()}
           >
             {importingLocal
-              ? tr("quiz.jetpunk.importing", "Importing...")
-              : tr("quiz.jetpunk.importLocalBtn", "Import HTML to Draft")}
+              ? t("quiz.jetpunk.importing")
+              : t("quiz.jetpunk.importLocalBtn")}
           </button>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <span className="muted" style={{ fontSize: 12 }}>
-            {t("quiz.jetpunk.localSvgLabel")}
-          </span>
-          <FilePickerInput
-            file={svgFile}
-            path={svgPath}
-            accept=".svg"
-            disabled={busy}
-            onChange={(f) => {
-              setSvgFile(f);
-              setSvgMissingInfo(null);
-            }}
-            onPathChange={(p) => {
-              setSvgPath(p || "");
-              setSvgMissingInfo(null);
-            }}
-          />
-        </div>
       </div>
-    </div>
+      <div className="field">
+        <span className="field-label">{t("quiz.jetpunk.localSvgLabel")}</span>
+        <FilePickerInput
+          file={svgFile}
+          path={svgPath}
+          accept=".svg"
+          disabled={busy}
+          onChange={(f) => {
+            setSvgFile(f);
+            setSvgMissingInfo(null);
+          }}
+          onPathChange={(p) => {
+            setSvgPath(p || "");
+            setSvgMissingInfo(null);
+          }}
+        />
+      </div>
+    </>
   );
 };

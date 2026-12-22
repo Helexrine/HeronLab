@@ -9,6 +9,7 @@ import {
   type QuizReviewQueueResponse,
   type QuizToolSettings,
 } from "../../api";
+import { PageHeader } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
 import {
   loadAppSettings,
@@ -80,7 +81,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   onDeckStatsChanged,
 }) => {
   const { lang, t } = useI18n();
-  const isZh = lang === "zh";
   const [activeDeck, setActiveDeck] = useState<QuizDeckSummary>(deck);
   const [mode, setMode] = useState<QuizPlayerMode>(initialMode);
   const [playStyle, setPlayStyle] = useState<QuizPlayModeId>("sequential_card");
@@ -734,7 +734,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         return next;
       });
       setFeedbackMsg(
-        isZh ? `已暂停 ${itemIds.length} 项` : `Retired ${itemIds.length} item(s)`
+        t("quiz.anki.retiredMsg", { count: itemIds.length })
       );
       await loadReviewQueue();
       onDeckStatsChanged();
@@ -760,7 +760,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         return next;
       });
       setFeedbackMsg(
-        isZh ? `已恢复 ${itemIds.length} 项` : `Restored ${itemIds.length} item(s)`
+        t("quiz.anki.restoredMsg", { count: itemIds.length })
       );
       await loadReviewQueue();
       onDeckStatsChanged();
@@ -804,76 +804,51 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
 
   return (
     <div className="quiz-player-shell">
-      <div className="quiz-player-topbar">
-        <div className="row" style={{ gap: 10, alignItems: "center", minWidth: 0 }}>
-          <button type="button" className="quiz-compact-btn" onClick={onBack}>
-            ← {t("quiz.player.backToHub")}
-          </button>
-          <strong
-            style={{
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              color: "var(--text-primary)",
-            }}
-          >
-            {localizedDeckTitle}
-          </strong>
-          <span className="badge">{activeDeck.question_type}</span>
-          {mode === "quiz" && !isMapDeck && (
-            <span
-              className="badge"
-              style={{ fontVariantNumeric: "tabular-nums" }}
-              title={t("quiz.player.timerLabel")}
-            >
-              {formatDuration(elapsedSec)}
-            </span>
-          )}
-        </div>
-
-        <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <div className="quiz-segmented-bar">
-            <button
-              type="button"
-              className={mode === "quiz" ? "active" : ""}
-              onClick={() => setMode("quiz")}
-            >
-              {t("quiz.mode.quiz")}
+      <PageHeader
+        title={localizedDeckTitle}
+        meta={[activeDeck.question_type]}
+        back={{ label: t("quiz.player.backToHub"), onClick: onBack }}
+        actions={
+          <>
+            <div className="quiz-segmented-bar">
+              <button
+                type="button"
+                className={mode === "quiz" ? "active" : ""}
+                onClick={() => setMode("quiz")}
+              >
+                {t("quiz.mode.quiz")}
+              </button>
+              <button
+                type="button"
+                className={mode === "anki" ? "active" : ""}
+                onClick={() => {
+                  setMode("anki");
+                  void loadReviewQueue();
+                }}
+              >
+                {t("quiz.mode.anki")}
+                {stats && stats.due_count > 0 ? ` (${stats.due_count})` : ""}
+              </button>
+              <button
+                type="button"
+                className={mode === "retired" ? "active" : ""}
+                onClick={() => {
+                  setMode("retired");
+                  void loadReviewQueue();
+                }}
+              >
+                {t("quiz.mode.retired")}
+                {stats && stats.retired_count > 0 ? ` (${stats.retired_count})` : ""}
+              </button>
+            </div>
+            <button type="button" onClick={() => setDrawerOpen((v) => !v)}>
+              {drawerOpen ? t("quiz.card.hideDrawer") : t("quiz.card.openDrawer")}
             </button>
-            <button
-              type="button"
-              className={mode === "anki" ? "active" : ""}
-              onClick={() => {
-                setMode("anki");
-                void loadReviewQueue();
-              }}
-            >
-              {t("quiz.mode.anki")}
-              {stats && stats.due_count > 0 ? ` (${stats.due_count})` : ""}
-            </button>
-            <button
-              type="button"
-              className={mode === "retired" ? "active" : ""}
-              onClick={() => {
-                setMode("retired");
-                void loadReviewQueue();
-              }}
-            >
-              {t("quiz.mode.retired")}
-              {stats && stats.retired_count > 0 ? ` (${stats.retired_count})` : ""}
-            </button>
-          </div>
+          </>
+        }
+      />
 
-          <button
-            type="button"
-            className="quiz-compact-btn"
-            onClick={() => setDrawerOpen((v) => !v)}
-          >
-            {drawerOpen ? t("quiz.card.hideDrawer") : t("quiz.card.openDrawer")}
-          </button>
-        </div>
-      </div>
-
+      <div className="panel quiz-player-body">
       {/* Multi-dimension switcher & declarative PlayMode segmented bar */}
       {(mode === "quiz" || mode === "anki") &&
         !isMapDeck &&
@@ -923,9 +898,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
             <div className="muted">{t("common.loading")}</div>
           ) : mode === "quiz" ? (
             items.length === 0 ? (
-              <div className="panel" style={{ padding: 24 }}>
-                <div className="muted">{t("quiz.player.noItems")}</div>
-              </div>
+              <div className="muted">{t("quiz.player.noItems")}</div>
             ) : isMapDeck ? (
               <SvgMapPlayer
                 deck={activeDeck}
@@ -978,7 +951,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 onRecordAttempt={handleRecordGridAttempt}
               />
             ) : roundFinished ? (
-              <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                 <div
                   className="row"
                   style={{
@@ -1200,7 +1173,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       setListCardUnlocked(false);
                     }}
                   >
-                    {isZh ? "卡片模式" : "Card"}
+                    {t("quiz.settings.ankiViewCard")}
                   </button>
                   {!isMapDeck && (
                     <button
@@ -1208,7 +1181,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       className={ankiViewMode === "list" ? "active" : ""}
                       onClick={() => setAnkiViewMode("list")}
                     >
-                      {isZh ? "列表模式" : "List"}
+                      {t("quiz.settings.ankiViewList")}
                     </button>
                   )}
                   <button
@@ -1219,7 +1192,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       void loadReviewQueue();
                     }}
                   >
-                    {isZh ? "条目管理" : "Manage"}
+                    {t("quiz.anki.viewManage")}
                   </button>
                 </div>
               </div>
@@ -1246,9 +1219,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 />
               ) : !stats || stats.active_count === 0 ? (
                 <div
-                  className="panel"
                   style={{
-                    padding: 24,
                     display: "flex",
                     flexDirection: "column",
                     gap: 12,
@@ -1268,7 +1239,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                   )}
                 </div>
               ) : !currentDueEntry ? (
-                <div className="panel" style={{ padding: 24 }}>
+                <div>
                   <div style={{ fontWeight: 600 }}>{t("quiz.anki.allDoneTitle")}</div>
                   <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
                     {t("quiz.anki.allDoneDesc")}
@@ -1328,7 +1299,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
             </div>
           ) : (
             /* Retired management tab */
-            <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <h4 style={{ margin: 0 }}>{t("quiz.anki.retiredListTitle")}</h4>
               {!queueData || queueData.retired_cards.length === 0 ? (
                 <div className="muted" style={{ fontSize: 13 }}>
@@ -1368,6 +1339,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
           deckId={deck.id}
           onClose={() => setDrawerOpen(false)}
         />
+      </div>
       </div>
     </div>
   );

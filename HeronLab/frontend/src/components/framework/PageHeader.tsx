@@ -15,6 +15,8 @@ export interface PageHeaderProps {
   title: string;
   /** Short facts under the title, joined with " · ". */
   meta?: string[];
+  /** Leads back to the page this one was opened from. */
+  back?: { label: string; onClick: () => void };
   onRename?: () => void;
   onRefresh?: () => void;
   refreshDisabled?: boolean;
@@ -108,6 +110,7 @@ const MoreMenu: React.FC<{ items: PageHeaderMenuItem[] }> = ({ items }) => {
 export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
   meta = [],
+  back,
   onRename,
   onRefresh,
   refreshDisabled,
@@ -128,6 +131,17 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
       >
         <div className="page-header-title-block">
           <div className="ws-title-row">
+            {back && (
+              <button
+                type="button"
+                className="page-header-back"
+                title={back.label}
+                aria-label={back.label}
+                onClick={back.onClick}
+              >
+                ←
+              </button>
+            )}
             <h2>{title}</h2>
             {onRename && (
               <button

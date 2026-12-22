@@ -44,7 +44,6 @@ export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
   isLast,
 }) => {
   const { lang, t } = useI18n();
-  const isZh = lang === "zh";
   const [input, setInput] = useState("");
   const [showHint, setShowHint] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -224,7 +223,7 @@ export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
                 disabled={submitting}
                 onClick={onRevealAnswer}
               >
-                <span>{isZh ? "揭示答案" : "Reveal Answer"}</span>
+                <span>{t("quiz.player.revealAnswer")}</span>
                 {shortcuts.sequentialReveal && (
                   <span className="quiz-shortcut-kbd">{shortcuts.sequentialReveal}</span>
                 )}
@@ -253,12 +252,8 @@ export const TextRecallPlayer: React.FC<TextRecallPlayerProps> = ({
       {!result && wrongAttempts > 0 && (
         <div className="quiz-retry-error">
           {maxRetries === 0
-            ? isZh
-              ? "回答错误，请重试"
-              : "Incorrect, please try again"
-            : isZh
-              ? `回答错误，请重试（剩余 ${remainingRetries} 次）`
-              : `Incorrect, please try again (${remainingRetries} left)`}
+            ? t("quiz.player.retry")
+            : t("quiz.player.retryLeft", { count: remainingRetries })}
         </div>
       )}
 

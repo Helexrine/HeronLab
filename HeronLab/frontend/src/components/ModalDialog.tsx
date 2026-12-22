@@ -8,6 +8,12 @@ export interface ModalDialogProps {
   busy?: boolean;
   /** Adds a size class such as "modal-dialog--narrow". */
   className?: string;
+  /** Tab bar under the title. */
+  tabs?: {
+    items: { id: string; label: string }[];
+    active: string;
+    onChange: (id: string) => void;
+  };
   footer?: React.ReactNode;
   /** Wraps body and footer in a form, so that Enter submits. */
   onSubmit?: () => void;
@@ -21,6 +27,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   title,
   busy = false,
   className = "",
+  tabs,
   footer,
   onSubmit,
   onClose,
@@ -69,6 +76,22 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
             ×
           </button>
         </div>
+        {tabs && (
+          <div className="modal-tabs" role="tablist">
+            {tabs.items.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={tab.id === tabs.active}
+                className={`modal-tab-btn ${tab.id === tabs.active ? "active" : ""}`}
+                onClick={() => tabs.onChange(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
         {onSubmit ? (
           <form
             className="modal-form"

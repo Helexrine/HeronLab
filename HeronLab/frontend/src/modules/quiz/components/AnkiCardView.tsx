@@ -80,7 +80,6 @@ export const AnkiCardView: React.FC<AnkiCardViewProps> = ({
   onOpenCard,
 }) => {
   const { lang, t } = useI18n();
-  const isZh = lang === "zh";
   const { item, review_card: reviewCard, rating_previews: ratingPreviews } = entry;
 
   const [inputValue, setInputValue] = useState("");
@@ -256,9 +255,7 @@ export const AnkiCardView: React.FC<AnkiCardViewProps> = ({
         value={inputValue}
         disabled={revealed || checking || busy}
         placeholder={
-          isZh
-            ? "输入答案后按 Enter 核对，或留空按空格直接翻面"
-            : "Type answer + Enter to check, or leave empty to reveal"
+          t("quiz.anki.cardInputPlaceholder")
         }
         onChange={(e) => setInputValue(e.target.value)}
       />
@@ -270,9 +267,7 @@ export const AnkiCardView: React.FC<AnkiCardViewProps> = ({
         >
           <span>
             {inputValue.trim()
-              ? isZh
-                ? "核对 / 查看答案"
-                : "Check / Reveal"
+              ? t("quiz.anki.checkOrReveal")
               : t("quiz.anki.revealBtn")}
           </span>
           {!inputValue.trim() && (
@@ -302,7 +297,7 @@ export const AnkiCardView: React.FC<AnkiCardViewProps> = ({
           <span>{matchLabel}</span>
           {checkResult.normalized_input && (
             <span style={{ fontWeight: 400, fontSize: 12.5 }}>
-              {isZh ? "你的作答" : "Your input"}: {inputValue.trim()}
+              {t("quiz.anki.yourInput")}: {inputValue.trim()}
             </span>
           )}
         </div>

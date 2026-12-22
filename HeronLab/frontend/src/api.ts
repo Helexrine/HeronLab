@@ -1361,7 +1361,7 @@ export const api = {
     llm_profile_id?: string;
     max_pages?: number | null;
   }) =>
-    req<QuizImporterDraftResult>("/api/modules/quiz/importers/wordbook/import-local", {
+    req<JobRecord>("/api/modules/quiz/importers/wordbook/import-local", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
