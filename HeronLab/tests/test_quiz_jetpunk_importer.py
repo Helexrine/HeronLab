@@ -25,6 +25,7 @@ from backend.modules.quiz.importers.jetpunk import (
     JetPunkSvgMissingError,
     jetpunk_router,
 )
+from backend.modules.quiz.importers.polite_fetch import PoliteFetcher, RobotsRules
 from backend.modules.quiz.ingestion import ingest_payload, validate_payload
 from backend.modules.quiz.schema import QuizValidationError
 
@@ -99,6 +100,20 @@ SVG_ONLY_FALLBACK_HTML = """<!DOCTYPE html>
 </body>
 </html>
 """
+
+
+@pytest.fixture(autouse=True)
+def offline_polite_fetcher(monkeypatch: pytest.MonkeyPatch):
+    """Never touch the real site: unmocked GETs fail, robots.txt is pre-approved, no waiting."""
+    fetcher = PoliteFetcher(sleep=lambda _seconds: None)
+    now = fetcher._clock()
+    for host in ("www.jetpunk.com", "jetpunk.com"):
+        fetcher._robots[host] = (now, RobotsRules(""))
+    monkeypatch.setattr(jetpunk_mod, "shared_fetcher", fetcher)
+    monkeypatch.setattr(
+        httpx, "get", MagicMock(side_effect=AssertionError("Unexpected real network request"))
+    )
+    return fetcher
 
 
 @pytest.fixture()
@@ -272,12 +287,14 @@ def test_svg_only_fallback_extraction(isolated_db):
     assert validate_payload(isolated_db, payload).valid
 
 
-def test_fetch_url_get_only_and_antibot_detection(monkeypatch: pytest.MonkeyPatch):
+def test_fetch_url_get_only_and_antibot_detection(
+    offline_polite_fetcher, monkeypatch: pytest.MonkeyPatch
+):
     importer = JetPunkImporter()
     url = "https://www.jetpunk.com/quizzes/test-map"
 
     mock_get = MagicMock()
-    mock_ok = MagicMock(spec=httpx.Response)
+    mock_ok = MagicMock(spec=httpx.Response, headers={}, content=b"")
     mock_ok.status_code = 200
     mock_ok.text = REALISTIC_JETPUNK_HTML
     mock_get.return_value = mock_ok
@@ -293,7 +310,9 @@ def test_fetch_url_get_only_and_antibot_detection(monkeypatch: pytest.MonkeyPatc
     mock_post.assert_not_called()
 
     # HTTP 403 -> ANTIBOT_BLOCKED
-    mock_403 = MagicMock(spec=httpx.Response)
+    offline_polite_fetcher._cache.clear()
+    offline_polite_fetcher._blocked_until = 0.0
+    mock_403 = MagicMock(spec=httpx.Response, headers={}, content=b"")
     mock_403.status_code = 403
     mock_403.text = "<html><body>Forbidden</body></html>"
     mock_get.return_value = mock_403
@@ -304,7 +323,9 @@ def test_fetch_url_get_only_and_antibot_detection(monkeypatch: pytest.MonkeyPatc
     assert "Local HTML Import" in exc_info.value.details["hint_en"]
 
     # Cloudflare challenge body on HTTP 200 -> ANTIBOT_BLOCKED
-    mock_cf = MagicMock(spec=httpx.Response)
+    offline_polite_fetcher._cache.clear()
+    offline_polite_fetcher._blocked_until = 0.0
+    mock_cf = MagicMock(spec=httpx.Response, headers={}, content=b"")
     mock_cf.status_code = 200
     mock_cf.text = (
         "<html><head><title>Just a moment...</title></head>"
@@ -335,9 +356,11 @@ def test_produce_accepts_html_and_local_path(tmp_path: Path):
     assert from_html.deck.title == "Mini Island Map"
 
 
-def test_jetpunk_router_endpoints(client: TestClient, isolated_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_jetpunk_router_endpoints(
+    offline_polite_fetcher, client: TestClient, isolated_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     url = "https://www.jetpunk.com/quizzes/countries-of-western-europe"
-    mock_ok = MagicMock(spec=httpx.Response)
+    mock_ok = MagicMock(spec=httpx.Response, headers={}, content=b"")
     mock_ok.status_code = 200
     mock_ok.text = REALISTIC_JETPUNK_HTML
     monkeypatch.setattr(httpx, "get", MagicMock(return_value=mock_ok))
@@ -358,7 +381,9 @@ def test_jetpunk_router_endpoints(client: TestClient, isolated_db, tmp_path: Pat
     assert draft is not None and draft["status"] == "pending"
 
     # 2. fetch-url anti-bot -> 422 ANTIBOT_BLOCKED
-    mock_blocked = MagicMock(spec=httpx.Response)
+    offline_polite_fetcher._cache.clear()
+    offline_polite_fetcher._blocked_until = 0.0
+    mock_blocked = MagicMock(spec=httpx.Response, headers={}, content=b"")
     mock_blocked.status_code = 403
     mock_blocked.text = "<html><title>Attention Required!</title></html>"
     monkeypatch.setattr(jetpunk_mod.httpx, "get", MagicMock(return_value=mock_blocked))
@@ -555,7 +580,7 @@ def test_tier2_sibling_files_lookup(tmp_path: Path, isolated_db):
 
 
 def test_tier3_remote_svg_url_get_and_prefetch_link(monkeypatch: pytest.MonkeyPatch):
-    mock_ok = MagicMock(spec=httpx.Response)
+    mock_ok = MagicMock(spec=httpx.Response, headers={}, content=b"")
     mock_ok.status_code = 200
     mock_ok.text = EUROPE_MAP_SVG
     mock_get = MagicMock(return_value=mock_ok)
@@ -590,13 +615,13 @@ def test_tier3_remote_svg_url_get_and_prefetch_link(monkeypatch: pytest.MonkeyPa
 
 
 def test_tier3_antibot_or_network_error_falls_through_to_tier4_svg_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    offline_polite_fetcher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     svg_file = tmp_path / "europe_local.svg"
     svg_file.write_text(EUROPE_MAP_SVG, encoding="utf-8")
 
     # Anti-bot 403 on svgUrl falls through cleanly to explicit svg_path
-    mock_403 = MagicMock(spec=httpx.Response)
+    mock_403 = MagicMock(spec=httpx.Response, headers={}, content=b"")
     mock_403.status_code = 403
     mock_403.text = "Just a moment... cf-turnstile"
     mock_get = MagicMock(return_value=mock_403)
@@ -611,6 +636,8 @@ def test_tier3_antibot_or_network_error_falls_through_to_tier4_svg_path(
     assert any("europe_local.svg" in w for w in warnings)
 
     # Network timeout falls through cleanly to explicit svg_path
+    offline_polite_fetcher._cache.clear()
+    offline_polite_fetcher._blocked_until = 0.0
     mock_timeout = MagicMock(side_effect=httpx.ConnectTimeout("timed out"))
     monkeypatch.setattr(jetpunk_mod.httpx, "get", mock_timeout)
     payload2, warnings2 = importer.parse_html(PRE_QUIZ_VAR_PAGE_HTML, svg_path=svg_file)
@@ -1006,7 +1033,7 @@ def test_picture_quiz_online_fetch_and_antibot_block(monkeypatch: pytest.MonkeyP
       }}};
     </script></body></html>
     """
-    mock_ok = MagicMock(spec=httpx.Response)
+    mock_ok = MagicMock(spec=httpx.Response, headers={}, content=b"")
     mock_ok.status_code = 200
     mock_ok.headers = {"content-type": "image/png"}
     mock_ok.content = _TINY_PNG_BYTES
@@ -1024,21 +1051,58 @@ def test_picture_quiz_online_fetch_and_antibot_block(monkeypatch: pytest.MonkeyP
     mock_get.assert_called_once()
     assert mock_get.call_args.args[0] == "https://www.jetpunk.com/img/flags/fr.png"
 
-    # Anti-bot 403 while fetching picture immediately raises JetPunkAntiBotError
-    mock_403 = MagicMock(spec=httpx.Response)
+
+
+def test_blocked_picture_warns_and_stops_requesting(
+    offline_polite_fetcher, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    answers = ",".join(
+        f'{{"id": {i}, "display": "Country {i}", "image": "/img/flags/{i}.png"}}' for i in range(5)
+    )
+    html_file = tmp_path / "flags.html"
+    html_file.write_text(
+        "<html><head><title>Flags</title></head><body><script>var _page = "
+        f'{{"data": {{"quiz": {{"type": "picture", "answers": [{answers}]}}}}}};</script></body></html>',
+        encoding="utf-8",
+    )
+    mock_403 = MagicMock(spec=httpx.Response, headers={}, content=b"")
     mock_403.status_code = 403
     mock_403.headers = {"content-type": "text/html"}
-    mock_403.text = "Just a moment... cf-turnstile"
-    mock_403.content = b"Just a moment... cf-turnstile"
-    monkeypatch.setattr(jetpunk_mod.httpx, "get", MagicMock(return_value=mock_403))
+    mock_get = MagicMock(return_value=mock_403)
+    monkeypatch.setattr(httpx, "get", mock_get)
 
-    with pytest.raises(JetPunkAntiBotError) as exc_info:
-        importer.parse_html(
-            online_pic_html,
-            source_ref="https://www.jetpunk.com/quizzes/flag-quiz",
-        )
-    assert exc_info.value.code == "ANTIBOT_BLOCKED"
-    assert exc_info.value.details["fallback_action"] == "local_html_import"
+    resp = client.post("/importers/jetpunk/import-local", json={"file_path": str(html_file)})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["items_count"] == 5
+    assert data["missing_pictures"] == 5
+    assert sum("blocked by JetPunk" in w for w in data["warnings"]) == 1
+    mock_get.assert_called_once()
+
+    # A URL import right after the refusal stays silent and reports the cooldown.
+    blocked = client.post(
+        "/importers/jetpunk/fetch-url", json={"url": "https://www.jetpunk.com/quizzes/flags"}
+    )
+    assert blocked.status_code == 422
+    assert blocked.json()["detail"]["code"] == "ANTIBOT_BLOCKED"
+    assert blocked.json()["detail"]["retry_after_seconds"] > 0
+    mock_get.assert_called_once()
+
+
+def test_fetch_url_rejects_other_sites_without_requesting():
+    for url in ("https://example.com/quiz", "http://127.0.0.1:8000/", "https://jetpunk.com.evil.test/"):
+        with pytest.raises(QuizValidationError):
+            JetPunkImporter().fetch_url(url)
+
+
+def test_quiz_page_embedding_captcha_widget_is_not_a_challenge(monkeypatch: pytest.MonkeyPatch):
+    page = MagicMock(spec=httpx.Response, headers={}, content=b"")
+    page.status_code = 200
+    page.headers = {"content-type": "text/html"}
+    page.text = PRE_QUIZ_VAR_PAGE_HTML.replace("</head>", '<div class="g-recaptcha"></div></head>')
+    page.content = page.text.encode()
+    monkeypatch.setattr(httpx, "get", MagicMock(return_value=page))
+    assert "g-recaptcha" in JetPunkImporter().fetch_url("https://www.jetpunk.com/quizzes/europe")
 
 
 def test_unsupported_quiz_types_raise_clear_validation_error_not_svg_missing(

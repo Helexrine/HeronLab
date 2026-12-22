@@ -17,7 +17,7 @@
 | 统一入库与小卡 | `backend/modules/quiz/{ingestion,drafts,cards}.py` | 唯一入库闸门、通用草案暂存与私有小卡/别名消歧 |
 | 题型与排程引擎 | `backend/modules/quiz/plugins/{base,text_recall,svg_map_click}.py`, `scheduler.py` | `QuestionTypePlugin` 抽象与纯 Python FSRS-5 排程 |
 | 受控领域 MCP | `backend/modules/quiz/{mcp_service,mcp_router}.py`, `scripts/heron_quiz_mcp_stdio.py` | 3 个白名单数据工具（侧边栏 Agent + stdio/HTTP 双通道） |
-| 生产端适配器 | `backend/modules/quiz/importers/{base,json_package,jetpunk,wordbook_ocr}.py` | 单向依赖 `QuizImportPayload` 的可插拔来源转换器 |
+| 生产端适配器 | `backend/modules/quiz/importers/{base,json_package,jetpunk,polite_fetch,wordbook_ocr}.py` | 单向依赖 `QuizImportPayload` 的可插拔来源转换器 |
 | 前端页面与插件 | `frontend/src/modules/quiz/{QuizToolPage,QuizImportModal,QuizPlayerView,SideCardDrawer}.tsx` | 网格卡片入口、通用草案校对、双模式作答与防剧透小卡 |
 | 前端题型与导入 | `frontend/src/modules/quiz/plugins/{TextRecallPlayer,SvgMapPlayer}.tsx`, `frontend/src/modules/quiz/importers/{JetPunkImportPanel,WordbookImportPanel}.tsx` | 文本/地图作答器与 JetPunk / 单词书 OCR 导入面板 |
 

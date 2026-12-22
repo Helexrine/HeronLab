@@ -41,3 +41,4 @@
 - 共享素材必须放在 `<HERON_DATA_ROOT>/assets/quiz/` 而非 `workspaces/quiz/` 下，避免破坏 `test_data_contract_invariants.py` 对 `workspaces/quiz/` 子目录的断言。
 - 桌面端文件选择（本地 HTML / 单词书 PDF）必须走 Tauri `pick_file` + 后端 `import-local`，禁止仅依赖 WebView2 HTML `<input type=file>`。
 - `ADR-007` 已被并行 M2 分支占用，本模块架构决策统一编号为 `ADR-008`。
+- JetPunk 由 Cloudflare 保护：2026-12-22 在用户电脑上实测，如实标识的请求连 `robots.txt` 都带有 `cf-mitigated: challenge`，因此 URL 导入不保证可用，本地「网页，全部」HTML 导入才是可靠路径。禁止改用浏览器 UA、Cookie 或重试来绕过；导入器联网一律走 `polite_fetch.shared_fetcher`，测试必须模拟请求。

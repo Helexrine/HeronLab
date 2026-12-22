@@ -34,7 +34,8 @@
   3. 自动按 `quiz_card_aliases` 匹配已有私有小卡（同词自动共用 `card_id`），并记录 `quiz_import_audits`。
 - **可插拔生产者（`importers/`）**：实现 `QuizImporterPlugin`，仅产出 `QuizImportPayload`：
   - `json_package.py`（标准 JSON 导入/导出）；
-  - `jetpunk.py`（URL 抓取 + 遇反爬/人机验证明确提示回退本地 HTML 导入，绝不写回 JetPunk）；
+  - `jetpunk.py`（URL 抓取 + 遇反爬/人机验证明确提示回退本地 HTML 导入，绝不写回 JetPunk；图片取不到只告警，不中断导入）；
+  - `polite_fetch.py`（JetPunk 唯一联网出口：如实标识、仅限 jetpunk.com、串行限速、遵守 robots.txt / `Retry-After`、内存缓存，被拒绝后进入冷却期）；
   - `wordbook_ocr.py`（PDF → 全局 OCR 池 `raw.md` → LLM 抽取词条草案）。
 
 ## 5. `QuestionTypePlugin` 与 FSRS-5 双模式引擎
