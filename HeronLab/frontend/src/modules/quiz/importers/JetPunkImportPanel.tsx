@@ -60,6 +60,12 @@ function extractErrorDetailField(body: unknown, field: string): string {
   return "";
 }
 
+function extractRetryAfterSeconds(body: unknown): number {
+  const detail = (body as { detail?: { retry_after_seconds?: unknown } } | null)?.detail;
+  const seconds = detail?.retry_after_seconds;
+  return typeof seconds === "number" && seconds > 0 ? seconds : 0;
+}
+
 function extractErrorMessage(status: number, body: unknown, rawText: string): string {
   if (body && typeof body === "object") {
     const rec = body as Record<string, unknown>;
@@ -94,6 +100,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
   const [url, setUrl] = useState("");
   const [fetchingUrl, setFetchingUrl] = useState(false);
   const [antibotBlocked, setAntibotBlocked] = useState(false);
+  const [retryMinutes, setRetryMinutes] = useState(0);
 
   // Section 2: Local HTML import
   const [htmlFile, setHtmlFile] = useState<File | null>(null);
@@ -162,6 +169,7 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
       if (!res.ok) {
         if (isErrorCodePayload(res.status, parsed, rawText, "ANTIBOT_BLOCKED")) {
           setAntibotBlocked(true);
+          setRetryMinutes(Math.ceil(extractRetryAfterSeconds(parsed) / 60));
           return;
         }
         throw new Error(extractErrorMessage(res.status, parsed, rawText));
@@ -291,6 +299,11 @@ export const JetPunkImportPanel: React.FC<JetPunkImportPanelProps> = ({
           <div style={{ lineHeight: 1.5 }}>
             {t("quiz.jetpunk.antibotDesc")}
           </div>
+          {retryMinutes > 0 && (
+            <div className="muted" style={{ fontSize: 12 }}>
+              {t("quiz.jetpunk.cooldown").replace("{minutes}", String(retryMinutes))}
+            </div>
+          )}
         </div>
       )}
 
