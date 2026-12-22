@@ -1,30 +1,32 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { KnowledgeCard } from "../../api";
+import { CustomSelect } from "../../components/CustomSelect";
 import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
-import { CaretIcon } from "../../components/framework/icons";
 import { SidebarFrame } from "../../components/framework/SidebarFrame";
+import { SidebarGroup } from "../../components/framework/SidebarGroup";
 import { SidebarRow } from "../../components/framework/SidebarRow";
+import { SidebarViewSwitch } from "../../components/framework/SidebarViewSwitch";
+import { useListPrefs } from "../../components/framework/useListPrefs";
 import { useI18n } from "../../i18n";
 import { CardMenu, PopupMenu } from "./CardMenu";
 import { searchCards, similarCards } from "./cardNames";
-import { isAbove, listedBy } from "./mapLayout";
+import { listedBy } from "./mapLayout";
+import {
+  belowOf,
+  childIds,
+  hasBelow,
+  keysAlong,
+  outlineOf,
+  pathTo,
+  type OutlineEntry,
+  type OutlineGroup,
+  type PlaceRef,
+} from "./outlineData";
+import { type CardDrop, useCardDrag } from "./useCardDrag";
 
-const DRAG_THRESHOLD = 5;
-
-interface BranchRef {
-  id: string;
-  ownerId: string;
-}
-
-export interface CardDrop {
-  card: KnowledgeCard;
-  /** The place the card moves away from; missing when it stays there. */
-  fromBranchId?: string;
-  ownerId: string;
-  /** Missing when it is not clear which branch of the owner is meant. */
-  branchId?: string;
-}
+const STORAGE_KEY = "heron.knowledge.outline.v2";
+const VIEWS = ["current", "all"] as const;
 
 interface CardOutlineProps {
   /** Cards without a card above them come first. */
@@ -32,9 +34,11 @@ interface CardOutlineProps {
   centerId: string;
   /** The card shown before this one, which tells where the user came from. */
   previousId?: string;
-  cardMenu: (card: KnowledgeCard, branch?: BranchRef) => PageHeaderMenuItem[];
+  /** `lowerId` is set for a card shown as the one above another. */
+  cardMenu: (card: KnowledgeCard, place?: PlaceRef, lowerId?: string) => PageHeaderMenuItem[];
   branchMenu: (card: KnowledgeCard, branchId: string) => PageHeaderMenuItem[];
   onEnter: (cardId: string) => void;
+  onAdd: (card: KnowledgeCard, branchId?: string) => void;
   onDrop: (drop: CardDrop) => void;
   onCreate: () => void;
   collapsed: boolean;
@@ -43,24 +47,10 @@ interface CardOutlineProps {
   onWidthChange: (width: number) => void;
 }
 
-/** Where a dragged card would land. */
-interface Target {
-  key: string;
-  ownerId: string;
-  branchId?: string;
-}
-
-interface Drag {
-  card: KnowledgeCard;
-  from?: BranchRef;
-  x: number;
-  y: number;
-  target: Target | null;
-}
-
 /**
- * All cards as a tree. A row stands for a place, not for a card: a card below several
- * others has one row under each. Row keys are paths of card and branch ids.
+ * The list beside the map, built from the same parts as the list of chats. It shows either
+ * the card in the centre with its branches, or all cards. A row stands for a place, not for a
+ * card: a card below several others has one row under each.
  */
 export const CardOutline: React.FC<CardOutlineProps> = ({
   cards,
@@ -69,6 +59,7 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
   cardMenu,
   branchMenu,
   onEnter,
+  onAdd,
   onDrop,
   onCreate,
   collapsed,
@@ -77,266 +68,334 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
   onWidthChange,
 }) => {
   const { t } = useI18n();
+  const { view, setView, isOpen, setOpen, resetClosed } = useListPrefs(STORAGE_KEY, VIEWS);
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [current, setCurrent] = useState("");
-  const [drag, setDrag] = useState<Drag | null>(null);
+  const [topicId, setTopicId] = useState("");
+  const [scope, setScope] = useState<"all" | "toSort">("all");
+  /** The place the user clicked, of a card that has several. */
+  const [clicked, setClicked] = useState<{ cardId: string; ownerId?: string } | null>(null);
   const [choice, setChoice] = useState<{ drop: CardDrop; x: number; y: number } | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const draggedRef = useRef(false);
 
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
-  const parents = useMemo(() => listedBy(cards, "child"), [cards]);
-  const similar = useMemo(() => new Set(similarCards(cards).flat()), [cards]);
-  const tops = cards.filter((c) => !parents.has(c.id));
-  const hasBelow = (card: KnowledgeCard) =>
-    card.branches.some((b) => b.kind === "child" && b.card_ids.length > 0);
-  const loose = tops.filter((c) => !hasBelow(c));
+  const upper = useMemo(() => listedBy(cards, "child"), [cards]);
+  const linkedFrom = useMemo(() => listedBy(cards, "related"), [cards]);
+  const topics = useMemo(() => outlineOf(cards, byId), [cards, byId]);
+  const similar = useMemo(() => similarCards(cards), [cards]);
+  const loose = useMemo(() => cards.filter((c) => !upper.has(c.id) && !hasBelow(c)), [cards, upper]);
 
-  // Follow the map: mark the row the user came through, and open the rows above it.
+  const { drag, start, wasDragged, canTake } = useCardDrag(byId, listRef, (drop, at) => {
+    // A card that already has a place can move, or be listed in both.
+    if (drop.fromBranchId) setChoice({ drop, ...at });
+    else onDrop(drop);
+  });
+
+  const clickedOwner = clicked?.cardId === centerId ? clicked.ownerId : undefined;
+  const path = useMemo(
+    () => pathTo(centerId, upper, [clickedOwner, previousId]),
+    [centerId, upper, clickedOwner, previousId]
+  );
+  const ownerOnPath = path[path.length - 2];
+  const pathKeys = useMemo(() => keysAlong(path, byId), [path, byId]);
+  const pathKey = pathKeys.join(" ");
+
+  // Follow the map: what leads to the card in the centre opens, even if it was closed before.
   useEffect(() => {
-    const step = (ownerId: string, cardId: string) => {
-      const branch = byId
-        .get(ownerId)
-        ?.branches.find((b) => b.kind === "child" && b.card_ids.includes(cardId));
-      return branch && `/${branch.id}/${cardId}`;
-    };
-    const exists = (path: string) => {
-      const ids = path.split("/");
-      if (parents.has(ids[0])) return false;
-      for (let i = 2; i < ids.length; i += 2) {
-        const branch = byId.get(ids[i - 2])?.branches.find((b) => b.id === ids[i - 1]);
-        if (!branch?.card_ids.includes(ids[i])) return false;
-      }
-      return byId.has(ids[0]);
-    };
-    const pathTo = (cardId: string): string => {
-      let path = "";
-      let id = cardId;
-      const seen = new Set<string>();
-      while (!seen.has(id)) {
-        seen.add(id);
-        const above = parents.get(id);
-        if (!above) break;
-        const owner = above.find((c) => c.id === previousId) || above[0];
-        path = `${step(owner.id, id)}${path}`;
-        id = owner.id;
-      }
-      return `${id}${path}`;
-    };
-    const next = (() => {
-      if (current && exists(current)) {
-        if (current.endsWith(centerId)) return current;
-        const at = current.indexOf(centerId);
-        if (at >= 0) return current.slice(0, at + centerId.length);
-        const below = step(current.slice(current.lastIndexOf("/") + 1), centerId);
-        if (below) return current + below;
-      }
-      return pathTo(centerId);
-    })();
-    setCurrent(next);
-    setExpanded((open) => {
-      const ids = next.split("/");
-      const above = ids.slice(0, -1).map((_, i) => ids.slice(0, i + 1).join("/"));
-      return above.every((key) => open.has(key)) ? open : new Set([...open, ...above]);
-    });
-    // `current` is only the starting point; clicking a row must not run this again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [byId, parents, centerId, previousId]);
+    resetClosed(pathKey.split(" "));
+    setClicked((prev) => (prev && prev.cardId !== centerId ? null : prev));
+  }, [pathKey, centerId, resetClosed]);
 
   useEffect(() => {
-    listRef.current?.querySelector(".kg-row.is-selected")?.scrollIntoView({ block: "nearest" });
-  }, [current]);
+    listRef.current?.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
+  }, [pathKey, centerId, view]);
 
-  const toggle = (key: string) =>
-    setExpanded((open) => {
-      const next = new Set(open);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
+  const topic = topics.find((g) => g.card.id === topicId);
+  const inTopic = useMemo(
+    () => topic && new Set([topic.card.id, ...belowOf(topic.card, byId)]),
+    [topic, byId]
+  );
+  const showsAll = view === "all";
+  const isShown = (card: KnowledgeCard) => !showsAll || !inTopic || inTopic.has(card.id);
 
-  const go = (card: KnowledgeCard, key: string) => {
-    setCurrent(key);
+  const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title).join(" › ");
+  const upperTitles = (card: KnowledgeCard, exceptId?: string) =>
+    (upper.get(card.id) ?? [])
+      .filter((c) => c.id !== exceptId)
+      .map((c) => c.title)
+      .join("、");
+  const alsoIn = (card: KnowledgeCard, exceptId?: string) => {
+    const places = upperTitles(card, exceptId);
+    return places && t("knowledge.alsoIn", { places });
+  };
+  const isIn = (card: KnowledgeCard) =>
+    upper.has(card.id) ? t("knowledge.isIn", { places: upperTitles(card) }) : t("knowledge.noParent");
+
+  const go = (card: KnowledgeCard, place?: PlaceRef) => {
+    if (wasDragged()) return;
+    setClicked({ cardId: card.id, ownerId: place?.ownerId });
     onEnter(card.id);
   };
 
-  const canTake = (ownerId: string, card: KnowledgeCard) => !isAbove(byId, card.id, ownerId);
+  const dropProps = (key: string, ownerId: string, branchId?: string) => ({
+    "data-key": key,
+    "data-owner": ownerId,
+    "data-branch": branchId,
+    className: `${drag?.targetKey === key ? "is-drag-over" : ""} ${
+      drag && !canTake(ownerId, drag.card) ? "is-blocked" : ""
+    }`,
+  });
+  const tooltip = (card: KnowledgeCard) =>
+    `${[card.title, ...card.aliases].join("、")}\n${t("knowledge.dragHint")}`;
+  const menu = (title: string, items: PageHeaderMenuItem[]) => (
+    <CardMenu label={t("knowledge.manage", { title })} items={items} />
+  );
+  const addButton = (card: KnowledgeCard, title: string, branchId?: string) => (
+    <button
+      type="button"
+      className="side-group-new"
+      title={t("knowledge.addCard")}
+      aria-label={t("knowledge.addUnder", { title })}
+      onClick={() => onAdd(card, branchId)}
+    >
+      +
+    </button>
+  );
 
-  /** The branch a card goes to when it is dropped on another card, if that is clear. */
-  const branchFor = (owner: KnowledgeCard, from?: BranchRef) => {
-    const below = owner.branches.filter((b) => b.kind === "child");
-    const title = from && byId.get(from.ownerId)?.branches.find((b) => b.id === from.id)?.title;
-    return below.find((b) => b.title === title) || (below.length === 1 ? below[0] : undefined);
-  };
-
-  const startDrag = (e: React.PointerEvent, card: KnowledgeCard, from?: BranchRef) => {
-    draggedRef.current = false;
-    if (e.button !== 0) return;
-    const { pointerId, clientX, clientY } = e;
-    let drag: Drag | null = null;
-    const onMove = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
-      if (!drag && Math.hypot(ev.clientX - clientX, ev.clientY - clientY) < DRAG_THRESHOLD) return;
-      draggedRef.current = true;
-      const row = document
-        .elementFromPoint(ev.clientX, ev.clientY)
-        ?.closest<HTMLElement>(".kg-row[data-owner]");
-      const ownerId = row?.dataset.owner;
-      let target: Target | null = null;
-      if (row?.dataset.key && ownerId && canTake(ownerId, card)) {
-        const owner = byId.get(ownerId);
-        const branchId = row.dataset.branch || (owner && branchFor(owner, from)?.id);
-        if (!from || branchId !== from.id) target = { key: row.dataset.key, ownerId, branchId };
-      }
-      drag = { card, from, x: ev.clientX, y: ev.clientY, target };
-      setDrag(drag);
-      const list = listRef.current?.getBoundingClientRect();
-      if (list && ev.clientY < list.top + 24) listRef.current?.scrollBy(0, -12);
-      if (list && ev.clientY > list.bottom - 24) listRef.current?.scrollBy(0, 12);
-    };
-    const finish = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", finish);
-      window.removeEventListener("keydown", onKey);
-      setDrag(null);
-    };
-    const onUp = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
-      const target = drag?.target;
-      finish();
-      if (!target) return;
-      const drop: CardDrop = { card, ownerId: target.ownerId, branchId: target.branchId };
-      setExpanded((open) =>
-        new Set([...open, target.key, ...(target.branchId ? [`${target.key}/${target.branchId}`] : [])])
-      );
-      // A card that already has a place can move, or be listed in both.
-      if (from) setChoice({ drop: { ...drop, fromBranchId: from.id }, x: ev.clientX, y: ev.clientY });
-      else onDrop(drop);
-    };
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") finish();
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", finish);
-    window.addEventListener("keydown", onKey);
-  };
-
-  const caret = (key: string, title: string) => {
-    const open = expanded.has(key);
-    return (
-      <button
-        type="button"
-        className="kg-row-caret"
-        aria-expanded={open}
-        aria-label={t(open ? "knowledge.collapse" : "knowledge.expand", { title })}
-        onClick={() => toggle(key)}
-      >
-        <CaretIcon direction={open ? "down" : "right"} size={12} />
-      </button>
-    );
-  };
-
-  const rowClass = (key: string, extra: string) =>
-    `kg-row ${extra} ${drag?.target?.key === key ? "is-drag-over" : ""}`;
-
-  const cardRow = (card: KnowledgeCard, key: string, note: string, branch?: BranchRef, isTop = false) => {
-    const isCurrent = key === current && !query.trim();
-    const blocked = drag && !canTake(card.id, drag.card);
-    const canExpand = card.branches.some((b) => b.kind === "child") && !query.trim();
+  const row = (
+    card: KnowledgeCard,
+    key: string,
+    {
+      meta,
+      place,
+      lowerId,
+      isPlace = false,
+    }: {
+      meta?: string;
+      place?: PlaceRef;
+      lowerId?: string;
+      /** Whether the row stands for one of the places in the whole graph. */
+      isPlace?: boolean;
+    }
+  ) => {
+    const isCenter = isPlace && card.id === centerId;
+    const selected = isCenter && place?.ownerId === ownerOnPath;
+    const props = dropProps(key, card.id);
+    const below = childIds(card).length;
     return (
       <SidebarRow
-        className={rowClass(
-          key,
-          `${isTop ? "kg-row--top" : ""} ${card.id === centerId && !isCurrent ? "is-same" : ""} ${
-            blocked ? "is-blocked" : ""
-          }`
-        )}
-        data-key={key}
-        data-owner={card.id}
+        key={key}
+        {...props}
+        className={`${props.className} ${isCenter && !selected ? "is-same" : ""}`}
         data-outline-card={card.title}
         title={card.title}
-        tooltip={`${[card.title, ...card.aliases].join("、")}\n${t("knowledge.dragHint")}`}
-        meta={note}
-        selected={isCurrent}
-        lead={canExpand ? caret(key, card.title) : <span className="kg-row-caret" />}
-        onPress={(e) => startDrag(e, card, branch)}
-        onClick={() => {
-          if (!draggedRef.current) go(card, key);
-        }}
-        actions={
-          <CardMenu
-            label={t("knowledge.manage", { title: card.title })}
-            items={cardMenu(card, branch)}
-          />
+        tooltip={tooltip(card)}
+        meta={meta}
+        end={
+          below > 0 && (
+            <span className="side-row-time">{t("knowledge.belowCount", { count: below })}</span>
+          )
         }
+        selected={selected}
+        onPress={(e) => start(e, card, place)}
+        onClick={() => go(card, place)}
+        actions={menu(card.title, cardMenu(card, place, lowerId))}
       />
     );
   };
 
-  /** The branches of an expanded card, each with its cards. */
-  const branchesOf = (card: KnowledgeCard, key: string) =>
-    card.branches
-      .filter((b) => b.kind === "child")
-      .map((b) => {
-        const branchKey = `${key}/${b.id}`;
-        const blocked = drag && !canTake(card.id, drag.card);
-        return (
-          <React.Fragment key={branchKey}>
-            <SidebarRow
-              className={rowClass(branchKey, `kg-row--branch ${blocked ? "is-blocked" : ""}`)}
-              data-key={branchKey}
-              data-owner={card.id}
-              data-branch={b.id}
-              data-outline-branch={b.title}
-              title={b.title}
-              lead={caret(branchKey, b.title)}
-              end={<span className="side-group-count">{b.card_ids.length}</span>}
-              onClick={() => toggle(branchKey)}
-              actions={
-                <CardMenu
-                  label={t("knowledge.manage", { title: b.title })}
-                  items={branchMenu(card, b.id)}
-                />
-              }
-            />
-            {expanded.has(branchKey) &&
-              b.card_ids.map((id) => {
-                const child = byId.get(id);
-                return child && tree(child, `${branchKey}/${id}`, { id: b.id, ownerId: card.id });
-              })}
-          </React.Fragment>
-        );
-      });
-
-  const tree = (card: KnowledgeCard, key: string, branch?: BranchRef): React.ReactNode => {
-    const others = (parents.get(card.id) || []).filter((c) => c.id !== branch?.ownerId);
-    const note =
-      others.length > 0
-        ? t("knowledge.alsoIn", { places: others.map((c) => c.title).join("、") })
-        : "";
+  const renderCurrent = () => {
+    const center = byId.get(centerId);
+    if (!center) return null;
+    const above = upper.get(centerId) ?? [];
+    const linked = linkedFrom.get(centerId) ?? [];
+    const section = (key: string, title: string, count: number, children: React.ReactNode) => (
+      <SidebarGroup
+        key={key}
+        title={title}
+        count={count}
+        open={isOpen(key)}
+        onToggle={() => setOpen(key, !isOpen(key))}
+      >
+        {children}
+      </SidebarGroup>
+    );
     return (
-      <React.Fragment key={key}>
-        {cardRow(card, key, note, branch, !branch)}
-        {expanded.has(key) && <div className="kg-outline-below">{branchesOf(card, key)}</div>}
-      </React.Fragment>
+      <>
+        {above.length > 0 &&
+          section(
+            "upper",
+            t("knowledge.upper"),
+            above.length,
+            above.map((card) =>
+              row(card, `upper/${card.id}`, {
+                meta: names(pathTo(card.id, upper).slice(0, -1)),
+                lowerId: centerId,
+              })
+            )
+          )}
+        {center.branches.map((b) => (
+          <SidebarGroup
+            key={b.id}
+            title={b.title}
+            count={b.card_ids.length}
+            note={b.kind === "related" ? t("knowledge.kindRelated") : undefined}
+            open={isOpen(b.id)}
+            onToggle={() => setOpen(b.id, !isOpen(b.id))}
+            headerProps={{
+              ...(b.kind === "child" ? dropProps(b.id, centerId, b.id) : {}),
+              "data-outline-branch": b.title,
+            }}
+            actions={menu(b.title, branchMenu(center, b.id))}
+            buttons={addButton(center, b.title, b.id)}
+          >
+            {b.card_ids.map((id) => {
+              const card = byId.get(id);
+              return (
+                card &&
+                row(card, `${b.id}/${id}`, {
+                  meta: b.kind === "child" ? alsoIn(card, centerId) : undefined,
+                  place: { id: b.id, ownerId: centerId },
+                })
+              );
+            })}
+          </SidebarGroup>
+        ))}
+        {linked.length > 0 &&
+          section(
+            "linked",
+            t("knowledge.linkedFrom"),
+            linked.length,
+            linked.map((card) => row(card, `linked/${card.id}`, {}))
+          )}
+        {!hasBelow(center) && (
+          <div className="dir-empty muted kg-outline-empty">
+            {t("knowledge.noneBelow")}
+            <button type="button" onClick={() => onAdd(center)}>
+              {t("knowledge.addCard")}
+            </button>
+          </div>
+        )}
+      </>
     );
   };
 
-  const placesOf = (card: KnowledgeCard) => (parents.get(card.id) || []).map((c) => c.title).join("、");
-  const found = query.trim() ? searchCards(cards, query) : [];
-  const toSort = [...new Set([...loose, ...similar])];
+  const entryRow = ({ card, place, branchTitle }: OutlineEntry, groupKey: string) =>
+    row(card, `${groupKey}/${place?.id}/${card.id}`, {
+      meta: [branchTitle, alsoIn(card, place?.ownerId)].filter(Boolean).join(" · "),
+      place,
+      isPlace: true,
+    });
 
-  const topOfCurrent = current.split("/")[0];
+  const renderGroup = (
+    group: OutlineGroup,
+    level: "section" | "folder" | "group"
+  ): React.ReactNode => {
+    const { key, card, place } = group;
+    const open = isOpen(key, pathKeys.includes(key));
+    const isCenter = card.id === centerId;
+    const selected = isCenter && pathKeys.includes(key);
+    const props = dropProps(key, card.id);
+    return (
+      <SidebarGroup
+        key={key}
+        level={level}
+        title={card.title}
+        count={group.count}
+        note={[group.trail.join(" › "), alsoIn(card, place?.ownerId)].filter(Boolean).join(" · ")}
+        tooltip={tooltip(card)}
+        open={open}
+        onToggle={() => setOpen(key, !open)}
+        onOpen={() => go(card, place)}
+        onPress={(e) => start(e, card, place)}
+        selected={selected}
+        headerProps={{
+          ...props,
+          className: `${props.className} ${isCenter && !selected ? "is-same" : ""}`,
+          "data-outline-card": card.title,
+        }}
+        actions={menu(card.title, cardMenu(card, place))}
+        buttons={addButton(card, card.title)}
+      >
+        {open && (
+          <>
+            {group.entries.map((entry) => entryRow(entry, key))}
+            {group.groups.map((g) => renderGroup(g, level === "section" ? "folder" : "group"))}
+          </>
+        )}
+      </SidebarGroup>
+    );
+  };
+
+  const looseGroup = (
+    <SidebarGroup
+      key="loose"
+      title={t("knowledge.noParent")}
+      count={loose.length}
+      open={isOpen("loose")}
+      onToggle={() => setOpen("loose", !isOpen("loose"))}
+    >
+      {loose.map((card) => row(card, `loose/${card.id}`, { isPlace: true }))}
+    </SidebarGroup>
+  );
+
+  const renderToSort = () => {
+    const alike = similar.filter((group) => group.some(isShown));
+    const count = new Set(alike.flat()).size;
+    const showsLoose = !topic && loose.length > 0;
+    if (!showsLoose && count === 0) return null;
+    return (
+      <>
+        {showsLoose && looseGroup}
+        {count > 0 && (
+          <SidebarGroup
+            title={t("knowledge.maybeSame")}
+            count={count}
+            open={isOpen("similar")}
+            onToggle={() => setOpen("similar", !isOpen("similar"))}
+          >
+            {alike.flatMap((group, i) =>
+              group.map((card) =>
+                row(card, `similar/${i}/${card.id}`, {
+                  meta: [
+                    t("knowledge.sameAs", {
+                      titles: group.filter((c) => c !== card).map((c) => c.title).join("、"),
+                    }),
+                    isIn(card),
+                  ].join(" · "),
+                })
+              )
+            )}
+          </SidebarGroup>
+        )}
+      </>
+    );
+  };
+
+  const renderList = () => {
+    if (query.trim()) {
+      const found = searchCards(cards, query).filter(isShown);
+      return found.length > 0
+        ? found.map((card) => row(card, `found/${card.id}`, { meta: isIn(card) }))
+        : null;
+    }
+    if (!showsAll) return renderCurrent();
+    if (scope === "toSort") return renderToSort();
+    return (
+      <>
+        {topics.filter((g) => !topic || g === topic).map((g) => renderGroup(g, "section"))}
+        {!topic && loose.length > 0 && looseGroup}
+      </>
+    );
+  };
+
   const mark = (card: KnowledgeCard, shape: "square" | "circle") => (
     <button
       key={card.id}
       type="button"
-      className={`dir-shape-${shape} ${card.id === topOfCurrent ? "is-active" : ""}`}
+      className={`dir-shape-${shape} ${card.id === path[0] ? "is-active" : ""}`}
       title={card.title}
       aria-label={card.title}
-      onClick={() => go(card, card.id)}
+      onClick={() => onEnter(card.id)}
     />
   );
 
@@ -361,51 +420,56 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
         }
         collapsedList={
           <>
-            {tops.filter(hasBelow).map((card) => mark(card, "square"))}
+            {topics.map((g) => mark(g.card, "square"))}
             {loose.map((card) => mark(card, "circle"))}
           </>
         }
       >
-        <input
-          type="search"
-          className="side-list-search kg-outline-search"
-          placeholder={t("knowledge.search")}
-          aria-label={t("knowledge.search")}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setQuery("");
-          }}
-        />
-        <div ref={listRef} className={`side-list kg-outline ${drag ? "is-filing" : ""}`}>
-          {query.trim() ? (
-            <>
-              {found.length === 0 && <div className="muted dir-empty">{t("knowledge.noMatch")}</div>}
-              {found.map((card) => (
-                <React.Fragment key={card.id}>
-                  {cardRow(
-                    card,
-                    `found/${card.id}`,
-                    parents.has(card.id) ? t("knowledge.isIn", { places: placesOf(card) }) : ""
-                  )}
-                </React.Fragment>
-              ))}
-            </>
-          ) : (
-            <>
-              {tops.filter(hasBelow).map((card) => tree(card, card.id))}
-              {toSort.length > 0 && <h3 className="side-list-heading">{t("knowledge.toSort")}</h3>}
-              {toSort.map((card) => (
-                <React.Fragment key={card.id}>
-                  {cardRow(
-                    card,
-                    loose.includes(card) ? card.id : `similar/${card.id}`,
-                    t(similar.has(card) ? "knowledge.maybeSame" : "knowledge.noParent")
-                  )}
-                </React.Fragment>
-              ))}
-            </>
+        <div className="side-filters">
+          <input
+            type="search"
+            className="side-list-search"
+            placeholder={t("knowledge.search")}
+            aria-label={t("knowledge.search")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQuery("");
+            }}
+          />
+          {showsAll && (
+            <div className="side-filter-row">
+              <CustomSelect
+                compact
+                ariaLabel={t("knowledge.filter.topic")}
+                value={topic?.card.id ?? ""}
+                options={[
+                  { value: "", label: t("knowledge.filter.allTopics") },
+                  ...topics.map((g) => ({ value: g.card.id, label: g.card.title })),
+                ]}
+                onChange={setTopicId}
+              />
+              <CustomSelect
+                compact
+                ariaLabel={t("knowledge.filter.scope")}
+                value={scope}
+                options={[
+                  { value: "all", label: t("knowledge.filter.allCards") },
+                  { value: "toSort", label: t("knowledge.toSort") },
+                ]}
+                onChange={(value) => setScope(value as "all" | "toSort")}
+              />
+            </div>
           )}
+          <SidebarViewSwitch
+            label={t("knowledge.view")}
+            value={view}
+            options={VIEWS.map((value) => ({ value, label: t(`knowledge.view.${value}`) }))}
+            onChange={setView}
+          />
+        </div>
+        <div ref={listRef} className={`side-list kg-outline ${drag ? "is-filing" : ""}`}>
+          {renderList() ?? <div className="dir-empty muted">{t("knowledge.noMatch")}</div>}
         </div>
       </SidebarFrame>
       {drag &&

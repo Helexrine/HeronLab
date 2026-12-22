@@ -5,9 +5,10 @@ import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
-import { type CardDrop, CardOutline } from "./CardOutline";
+import { CardOutline } from "./CardOutline";
 import { KnowledgeMap, type OpenCard } from "./KnowledgeMap";
 import { listedBy, type MapNode, type Pin } from "./mapLayout";
+import type { CardDrop } from "./useCardDrag";
 import "./knowledge.css";
 
 const LAST_CARD_KEY = "heron.knowledge.lastCard.v1";
@@ -357,8 +358,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           cards={ordered}
           centerId={center.id}
           previousId={previous?.cardId}
-          cardMenu={(card, branch) => cardMenu(card, branch && { branch })}
+          cardMenu={(card, branch, lowerId) => cardMenu(card, { branch, lowerId })}
           branchMenu={branchMenu}
+          onAdd={(card, branchId) => setDialog({ type: "add", card, branchId })}
           onEnter={enter}
           onDrop={(dropped) => void drop(dropped)}
           onCreate={() => setDialog({ type: "create" })}
