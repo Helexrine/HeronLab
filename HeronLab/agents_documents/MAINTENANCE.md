@@ -1,6 +1,6 @@
 # 文档维护与任务收尾手册（MAINTENANCE）
 
-> 每个模块只有一份文档：`modules/<name>/README.md`，写用途、代码入口、不能违反的边界、已知坑点与待办。多 Agent 并行开发另见 `SWARM.md`。
+> 每个模块只有一份文档：`modules/<name>/README.md`，写用途、代码入口、不能违反的边界、已知坑点与待办。调用 subagent 或 Swarm 的规则见 `SWARM.md`。
 
 ## 1. 变更 → 文档更新触发矩阵
 

@@ -19,4 +19,6 @@
 
 凡涉及代码行为、架构或接口改动，提交 git 前按 [HeronLab/agents_documents/MAINTENANCE.md](HeronLab/agents_documents/MAINTENANCE.md) 同步受影响的文档，并在 `changelog/UNRELEASED.md` 追加条目。
 
-仅当用户要求多个 Agent 并行开发时，再读 [HeronLab/agents_documents/SWARM.md](HeronLab/agents_documents/SWARM.md)。
+## 单 Agent、subagent 与 Swarm
+
+默认由当前 Agent 直接完成。只有过程很长、只需要结论的旁支，或互不依赖、文件不重叠的几块工作，才调用 subagent 或 Swarm；由 Agent 自行判断，调用前先读 [HeronLab/agents_documents/SWARM.md](HeronLab/agents_documents/SWARM.md)。

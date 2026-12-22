@@ -1,41 +1,54 @@
-# Swarm 多 Agent 协作协议（SWARM）
+# 单 Agent、subagent 与 Swarm 的选择（SWARM）
 
-> 仅在用户要求多个 Agent 并行开发时读取，日常任务不需要。收尾与文档同步规则见 `MAINTENANCE.md`。
+> 主要供 Antigravity 使用，其他工具按同样的标准判断。准备调用 subagent 或 Swarm 时才读，单 Agent 直接处理时不用读。
 
-## 1. 分支隔离与写入权隔离
-- **分支隔离**：Coordinator 派单前必须为每个 Worker 准备独立分支（推荐命名 `swarm/<task>/<worker>`）；并行 Worker 必须使用各自独立的 git worktree，禁止共用工作树或直接在 `master` 上提交。环境无法隔离时改为串行派发。
-- **Coordinator 独占写入**：`README.md`、`project_architecture.md`、`project_state.md`、`changelog/*`、`RELEASE.md`、`SWARM.md`、`decisions/*`。
-- **Worker 独占写入**：仅限被指派模块的 `modules/<name>/README.md`。**Worker 严禁编辑顶层文档或其他模块的任何文档与代码。**
-- **Worker 完工提交**：Worker 完成代码修改、模块文档更新与相关自测后，只在自身分支暂存 `Allowed Write Scope` 内文件并提交，禁止 push、禁止 merge。提交信息使用 `swarm(<module>): <summary>`，回报必须附带 commit hash、验证结果与 `Doc-Sync Summary`。不得把无关工作区改动混入提交。
+## 1. 选哪一种
 
-## 2. Coordinator 派单标准模板
-Coordinator 拆单前仅读 `README.md` + `project_state.md` + 目标模块 `modules/<name>/README.md`，向每个 Worker 派单时必须包含以下字段：
+由主 Agent 自己判断，不必每次问用户。从最省的开始，确有好处才往下选；做到一半发现不合适可以换。
 
-```markdown
-- **Target Module**: `<module_name>`
-- **Task**: <合并拆分后的明确目标与验收标准>
-- **Git Branch**: `swarm/<task>/<worker>`（并行 Worker 使用独立 worktree）
-- **Allowed Read Docs**: `HeronLab/agents_documents/modules/<module_name>/README.md`（如需框架契约，仅指明 `project_architecture.md` 的具体章节）
-- **Allowed Write Scope**: `<代码路径清单>` + `HeronLab/agents_documents/modules/<module_name>/*`
-- **Forbidden Scope**: 严禁读取或修改其他模块（`modules/<other>/*` 及对应源码），严禁修改 `changelog/*`、`RELEASE.md`、`project_state.md`、`README.md`、`project_architecture.md`。
-- **Commit Requirement**: 完工后仅在自身分支提交 Allowed Write Scope 内改动并回报 commit hash；禁止 push/merge，禁止提交工作区其他改动。
-- **Closeout Requirement**: 完工后更新本模块文档、提交 git，并在回复末尾附带 commit hash 与标准 `Doc-Sync Summary`。
-```
+| 方式 | 适合 | 不适合 |
+| --- | --- | --- |
+| **单 Agent 直接做**（默认） | 改动集中在一个模块；步骤前后依赖；说清任务比做完还费事 | — |
+| **`invoke_subagent`** | 过程很长、只需要结论的旁支：大范围查代码、读长日志、跑完整测试、网页操作；或一两块独立的改动 | 主 Agent 之后还得把同样的文件再读一遍 |
+| **`/swarm`** | 至少三块较大的工作，互不依赖，改的文件不重叠，各自能单独验收 | 需要先定接口、共用同一批文件，或只是「任务很大」但拆不开 |
 
-## 3. Worker 交付 `Doc-Sync Summary` 标准格式
-每个 Worker 完工回报必须附带以下 4 行摘要，供 Coordinator 无痛收口：
+- 每个 subagent 和 Swarm 成员都有自己的上下文，各自消耗额度；Swarm 比单个对话快得多。
+- 拆不开的部分（公共接口、数据库结构、共享组件）先由主 Agent 做完并提交，再把其余部分分出去。
+- `/swarm` 通常由用户输入启动。判断适合时，说明一句理由，给出可以直接粘贴的 `/swarm <任务>`；用户没有启动就用前两种方式继续。当前环境允许 Agent 自行启动时，说明理由后可直接启动。
+
+## 2. 交代任务
+
+subagent 看不到主对话，Swarm 成员也从空白上下文开始。只写下面几项，不要粘贴大段文档：
 
 ```markdown
-### Doc-Sync Summary
-- **Module**: `<module_name>`
-- **Module Docs Updated**: `<已更新的模块文档或 None>`
-- **Cross-Module / Contract Impact**: `<None 或 简述影响的共享契约/路由>`
-- **Suggested Changelog Entry**: `<Added/Changed/Fixed: 一句话描述>`
+目标：<一句话>
+从这里看：<具体文件；需要时加 modules/<name>/README.md>
+只能改：<文件或目录；只读任务写「不改文件」>
+完成标准：<要通过的测试，或要回答的问题>
+回报：结论或提交号、测试结果、对其他模块的影响，10 行以内，不贴完整日志
 ```
 
-## 4. Coordinator 审核合并与统一收口
-1. 收集每个 Worker 的 commit hash、验证结果与 `Doc-Sync Summary`，先审查各自 diff；禁止直接合并未经检查或验证失败的提交。
-2. 按依赖顺序逐个把 Worker 分支合并回 `master`（`git merge --no-ff <worker-branch>` 或 `git cherry-pick <commit>`）；冲突只能由 Coordinator 解决，每次合并后运行相关测试。
-3. **局部回档**：某部分不满意时，未合并的直接退回对应 Worker 分支返修或弃用该分支；已合并的只回退该 Worker 的合并提交（`git revert -m 1 <merge-commit>`）。不得 `reset` 共享分支或整仓覆盖，确保其他 Worker 的改动不受影响。
-4. 全部合并完成后，再单独提交顶层文档更新：`changelog/UNRELEASED.md` 与 `project_state.md`（若模块现状或跨模块坑点变化），以及必要的 `project_architecture.md` / ADR。
-5. 运行完整测试/构建验证后完成最终提交；交付人工核验前按 `MAINTENANCE.md` 第 2.3 节完成打包。除非用户明确要求，不 push，也不清理尚未验收的 Worker 分支。
+- 方案由主 Agent 先定好，执行者不再重做一遍规划，也不再往下派生。
+- 查找类任务优先用内置的 `research`；`self` 会带上主 Agent 的全部指令和工具，只在确实需要时用。
+- 简单、重复的工作用较轻的模型（自定义 subagent 可设 `model: flash`；Swarm 可在任务里写明成员用哪个模型）。
+- 同一块工作要返修时，给原来的 subagent 发消息，不要新开一个从头读。
+
+## 3. 同时改代码时
+
+1. **一个文件只归一个执行者**。同时有两个以上在改代码时，各用独立副本（subagent 选 `branch`）；只有一个在改，或都只读，用 `inherit` 即可。
+2. **先提交再结束**：执行者只在自己的副本提交允许范围内的文件，不 push、不合并。结束 subagent 或移除 Swarm 成员会清理它的副本，主 Agent 必须先取回提交。
+3. **公共文档只由主 Agent 改**：`changelog/*`、`project_state.md`、`project_architecture.md`、`README.md`、`decisions/*`。执行者可以更新自己负责的模块文档。
+
+## 4. 使用 Swarm 时
+
+- 先用 2 到 3 个执行者，确有更多独立的部分再加；验证者最多一个，小改动由主 Agent 自己检查。
+- 当前对话是协调者：只负责拆分、裁决和汇报，不重复成员已经做过的查找。
+- 留言板只写分工、阻塞、接口变化和完成情况；用 `@名字` 只叫醒有关的人，少用 `@all`。
+- 做完的成员在取回提交后移除。
+
+## 5. 收口
+
+1. 主 Agent 先看改动范围（`git diff --stat`），再细看公共接口、数据和有疑问的部分；没有通过测试的不合并。
+2. 逐个合并到当前工作分支，每个执行者的改动保留为单独的提交，不满意时可以只撤回那一份（`git revert`）；不要 `reset` 共用分支。
+3. 执行者只跑相关测试；全部合并后完整测试跑一次，不重复跑。
+4. 按 `MAINTENANCE.md` 更新文档，涉及代码时打包，再交给用户验收。

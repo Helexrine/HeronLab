@@ -26,7 +26,7 @@
 | 修改前端 UI 视觉、交互控件、滚动条、折叠三角或布局 | `ui_design.md` → 对应模块或 `project_architecture.md` | 无关后端代码 |
 | 发版、Changelog 归档、桌面打包或提交 GitHub Release | `RELEASE.md` | 业务代码 |
 | 新增业务模块或执行任务收尾 | `MAINTENANCE.md` | 业务代码 |
-| 用户要求多个 Agent 并行开发 | `SWARM.md` | — |
+| 准备调用 subagent 或 Swarm | `SWARM.md` | — |
 | 查看中长期演进规划、或启动某里程碑分析与拆 `pending` | `roadmap/README.md` → 对应 `roadmap/M*.md` | 无关里程碑、业务代码 |
 
 ## 文档库索引与行数预算
@@ -37,7 +37,7 @@
 | `project_architecture.md` | 框架层静态架构、跨模块契约与构建命令 | ≤ 220 行 |
 | `project_state.md` | 版本基线、每个模块的现状与待办、跨模块坑点 | ≤ 120 行 |
 | `MAINTENANCE.md` | 文档更新规则与任务收尾步骤 | ≤ 100 行 |
-| `SWARM.md` | 多 Agent 并行开发协议（仅在用户要求时读取） | ≤ 80 行 |
+| `SWARM.md` | 何时直接做、何时调用 subagent 或 Swarm，以及怎样交代和收口 | ≤ 80 行 |
 | `RELEASE.md` | 发版、Changelog 归档、桌面打包与 GitHub Release | ≤ 120 行 |
 | `DATA_SCHEMA.md` | 磁盘母目录布局、SQLite 全表清单与数据/归档生命周期 5 条铁律（动 DB/目录必读） | ≤ 120 行 |
 | `ui_design.md` | 全局 UI 视觉与交互约束规范（修改 UI 必读） | ≤ 120 行 |
