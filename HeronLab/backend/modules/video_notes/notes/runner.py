@@ -26,7 +26,28 @@ def transcript_hash(paragraphs: list[Paragraph]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def _prompt(title: str, chunks: list[list[Paragraph]], index: int, feedback: str) -> str:
+def _check_names(payload: Any) -> list[str]:
+    names = payload.get("names") if isinstance(payload, dict) else None
+    if not isinstance(names, list) or not all(
+        isinstance(n, dict) and isinstance(n.get("name"), str) and isinstance(n.get("heard"), list)
+        for n in names
+    ):
+        return ["`names` must be a list of objects with `name` and `heard`."]
+    return []
+
+
+def _name_lines(payload: dict[str, Any], transcript: str) -> str:
+    lines = []
+    for item in payload["names"]:
+        heard = [h for h in item["heard"] if isinstance(h, str) and h.strip() and h in transcript]
+        if item["name"].strip() and heard:
+            lines.append(f"- {item['name'].strip()} (in the transcript: {', '.join(heard)})")
+    return "\n".join(lines)
+
+
+def _prompt(
+    title: str, chunks: list[list[Paragraph]], index: int, feedback: str, names: str = ""
+) -> str:
     parts = [f"Video title: {title}"]
     if feedback:
         parts.append(f"=== REQUESTS FROM THE USER FOR THIS RUN ===\n{feedback}")
@@ -35,6 +56,8 @@ def _prompt(title: str, chunks: list[list[Paragraph]], index: int, feedback: str
             f"This is part {index + 1} of {len(chunks)} of one video. Section counts in the "
             "instructions are for the whole video; use a proportional number here."
         )
+    if names:
+        parts.append(f"=== SPELLING OF NAMES, for all parts ===\n{names}")
     if index:
         before = chunks[index - 1][-1]["text"]
         parts.append(f"=== PRECEDING PARAGRAPH (context only, do not include) ===\n{before}")
@@ -63,14 +86,17 @@ async def _ask(
             errors = [f"The output could not be read as JSON: {str(exc)[:200]}"]
         remaining = [] if errors else concerns(payload)
         if not errors:
-            usable = (payload, remaining)
+            # A repair that leaves more concerns than it solved is not used.
+            if usable is None or len(remaining) <= len(usable[1]):
+                usable = (payload, remaining)
             if not remaining:
                 break
         previous = json.dumps(payload, ensure_ascii=False) if payload is not None else "(unreadable)"
         request = (
             f"{prompt}\n\n=== YOUR PREVIOUS OUTPUT ===\n{previous}\n\n"
             "=== PROBLEMS TO FIX ===\n" + "\n".join(f"- {e}" for e in errors + remaining)
-            + "\n\nReturn the complete corrected JSON."
+            + "\n\nReturn the complete corrected JSON. Change only what these problems concern and copy "
+            "everything else from your previous output word for word."
         )
     if usable is None:
         raise NotesError(f"{where} still failed the checks after a repair: {' '.join(errors[:5])}")
@@ -93,10 +119,12 @@ async def generate_notes(
     paragraphs = (transcript or {}).get("paragraphs")
     if not paragraphs:
         raise NotesError("There is no finished transcript to work from.")
-    title = str((read_json(work_dir / "raw" / "meta.json") or {}).get("title") or "")
+    meta = read_json(work_dir / "raw" / "meta.json") or {}
+    title = str(meta.get("title") or "")
     feedback = feedback.strip()
     chunks = chunk_paragraphs(paragraphs, template)
-    steps = len(chunks) + (1 if template.summary else 0)
+    split = len(chunks) > 1 and bool(template.names)
+    steps = len(chunks) + split + bool(template.summary)
     done = 0
     call = partial(
         client.chat_json, profile_id=profile_id, module_type="video_notes", workspace_id=workspace_id
@@ -107,13 +135,26 @@ async def generate_notes(
         done += 1
         progress(f"{done}/{steps}", done / steps)
 
+    names = ""
+    if split:
+        text = "\n\n".join(p["text"] for p in paragraphs)
+        try:
+            payload, _ = await _ask(
+                call, template.names, f"Video title: {title}\nAuthor: {meta.get('author') or ''}\n\n{text}",
+                f"{template.name} names", "The list of names", _check_names,
+            )
+            names = _name_lines(payload, text)
+        except NotesError:
+            pass  # only a help for the parts, which can be edited without it
+        advance()
+
     async def run(index: int) -> tuple[Any, list[str]]:
         chunk = chunks[index]
         span = f"{format_timestamp(chunk[0]['start'])}–{format_timestamp(chunk[-1]['end'])}"
         payload, left = await _ask(
             call,
             f"{template.instructions}\n\n{template.output_guide()}",
-            _prompt(title, chunks, index, feedback),
+            _prompt(title, chunks, index, feedback, names),
             f"{template.name} {index + 1}/{len(chunks)}",
             f"The part at {span}",
             lambda answer: validate(chunk, answer, template),

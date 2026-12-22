@@ -95,8 +95,11 @@ def render_lecture(meta: dict[str, Any], notes: dict[str, Any]) -> str:
         (d["start"], "*(sponsor segment — removed)*" if d["kind"] == "sponsor" else f"*（已删去：{d['reason']}）*")
         for d in dropped
     ]
+    previous = ""
     for _, text in sorted(body, key=lambda item: item[0]):
-        lines += [text, ""]
+        if text != previous:  # one advert may have been removed in several pieces
+            lines += [text, ""]
+        previous = text
     return "\n".join(lines).rstrip() + "\n"
 
 
