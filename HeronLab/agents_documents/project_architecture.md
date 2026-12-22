@@ -53,7 +53,7 @@
 - **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。
 
 ### 共享通用组件（`frontend/src/components/`）
-`SettingsModal.tsx`（通用/主题字体/存储/LLM/OCR 分页设置）、`OcrProfilesPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`（桌面端调用 `pick_file` 并回填本地路径，浏览器开发态回退 HTML 文件框）、`FontPicker.tsx`、`CustomSelect.tsx`、`ModalDialog.tsx`（弹窗外壳：标题、页签、底栏、Esc/点击空白关闭；`ConfirmModal.tsx` 与 `RenameModal.tsx` 基于它）、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条，目录级固定为黄色 `#fbbf24`）。
+`SettingsModal.tsx`（通用/主题字体/存储/LLM/Claude Code/OCR 分页设置）、`ClaudeCodePanel.tsx`、`OcrProfilesPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`（桌面端调用 `pick_file` 并回填本地路径，浏览器开发态回退 HTML 文件框）、`FontPicker.tsx`、`CustomSelect.tsx`、`ModalDialog.tsx`（弹窗外壳：标题、页签、底栏、Esc/点击空白关闭；`ConfirmModal.tsx` 与 `RenameModal.tsx` 基于它）、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条，目录级固定为黄色 `#fbbf24`）。
 
 ## 4. 可插拔模块注册契约
 

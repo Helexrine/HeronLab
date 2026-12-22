@@ -344,6 +344,30 @@ def test_status_reports_why_claude_code_is_unavailable(env: Env) -> None:
     assert status()["state"] == "not_installed"
 
 
+def test_settings_choose_the_model_or_turn_the_engine_off(env: Env) -> None:
+    url = "/api/agent/engines/claude_code/settings"
+    assert env.client.put(url, json={"enabled": True, "model": "gpt"}).status_code == 400
+    api_url = "/api/agent/engines/api/settings"
+    assert env.client.put(api_url, json={"enabled": False}).status_code == 400
+
+    ses = env.session()
+    env.script(INIT, *reply("m1", text("好")), SUCCESS)
+    env.send(ses, "hi")
+    assert "--model" not in env.record["args"]
+    chosen = {"enabled": True, "model": "opus"}
+    assert env.client.put(url, json=chosen).json() == chosen
+    assert env.client.get("/api/agent/engines").json()[1]["settings"] == chosen
+    env.send(ses, "hi")
+    args = env.record["args"]
+    assert args[args.index("--model") + 1] == "opus"
+
+    env.client.put(url, json={"enabled": False, "model": "opus"})
+    (env.dir / "record.json").unlink()
+    events = env.send(ses, "hi")
+    assert "停用" in next(e["error"] for e in events if e["type"] == "error")
+    assert not (env.dir / "record.json").exists()
+
+
 def test_npm_shim_resolves_to_the_real_program(tmp_path, monkeypatch) -> None:
     shim = tmp_path / "claude.cmd"
     shim.write_text("")

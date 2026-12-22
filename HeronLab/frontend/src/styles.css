@@ -4411,6 +4411,29 @@ tbody tr:hover {
   cursor: default;
 }
 
+.claude-panel-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.claude-panel-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.claude-panel-status + .harness-engine-signin {
+  padding: 8px 0 0;
+}
+
+.claude-panel-model {
+  margin-top: 14px;
+  max-width: 360px;
+}
+
 .harness-engine-access {
   font-size: 11.5px;
   color: var(--text-muted);

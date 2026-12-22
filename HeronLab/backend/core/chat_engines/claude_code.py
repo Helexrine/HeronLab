@@ -28,11 +28,13 @@ from ..agent_tools import (
     read_folder_agents_md_for_workspace,
     resolve_workspace_root,
 )
-from .base import EngineStatus, EngineTurn
+from .base import EngineSettings, EngineStatus, EngineTurn
 
 # The oldest version these options were checked against.
 MIN_VERSION = (2, 1, 355)
 READ_TOOLS = "Read,Glob,Grep"
+# Aliases, so that each keeps meaning the current version of that model.
+MODELS = ("opus", "sonnet", "haiku", "fable")
 STATUS_TTL_SECONDS = 60.0
 
 _NPM_EXE = Path("node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
@@ -84,7 +86,7 @@ def build_env() -> dict[str, str]:
     return env
 
 
-def build_command(executable: Path, rules_file: Path, resume_id: str) -> list[str | Path]:
+def build_command(executable: Path, rules_file: Path, resume_id: str, model: str = "") -> list[str | Path]:
     cmd: list[str | Path] = [
         executable,
         "-p",
@@ -105,6 +107,8 @@ def build_command(executable: Path, rules_file: Path, resume_id: str) -> list[st
         "--verbose",
         "--include-partial-messages",
     ]
+    if model:
+        cmd += ["--model", model]
     if resume_id:
         cmd += ["--resume", resume_id]
     return cmd
@@ -373,7 +377,7 @@ class _Translator:
                 "再次发送会重新开始，Claude 看不到之前的内容。"
             )
         elif self._auth_failed or "Not logged in" in detail:
-            self.error = "Claude Code 尚未登录。请在模型菜单中查看登录方法。"
+            self.error = "Claude Code 尚未登录。登录方法见“设置 → 模型 → Claude Code”。"
         elif self._limited:
             reset = (
                 f"，{datetime.fromtimestamp(self._limit_reset):%m-%d %H:%M} 恢复"
@@ -388,6 +392,7 @@ class _Translator:
 class ClaudeCodeEngine:
     id = "claude_code"
     name = "Claude Code"
+    models = MODELS
 
     def __init__(self) -> None:
         self._status: tuple[float, EngineStatus] | None = None
@@ -413,6 +418,7 @@ class ClaudeCodeEngine:
             read_only=True,
             min_version=_dotted(MIN_VERSION),
             config_dir=str(config_dir()),
+            models=MODELS,
         )
         try:
             status = self._probe(base)
@@ -473,6 +479,9 @@ class ClaudeCodeEngine:
     async def _stream(self, turn: EngineTurn) -> AsyncIterator[dict[str, Any]]:
         """Run Claude Code once and yield its JSON events."""
         db, session = turn.db, turn.session
+        settings = EngineSettings.load(db, self.id)
+        if not settings.enabled:
+            raise ClaudeCodeError("Claude Code 已在“设置 → 模型”中停用。")
         executable = await asyncio.to_thread(self._require_executable)
         module_type, workspace_id = session["module_type"], session["workspace_id"]
         try:
@@ -497,7 +506,10 @@ class ClaudeCodeEngine:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(rules)
             cmd = build_command(
-                executable, Path(rules_name), str(session.get("engine_session_id") or "")
+                executable,
+                Path(rules_name),
+                str(session.get("engine_session_id") or ""),
+                settings.model,
             )
             proc = process_tree.spawn(cmd, build_env(), cwd=ws_root, stdin=subprocess.PIPE)
             stderr_tail: deque[str] = deque(maxlen=20)

@@ -253,13 +253,21 @@ def build_llm_messages(
     workspace_id: str,
     preset_goal_id: str | None = None,
     folder_agents_content: str = "",
+    model: str = "",
 ) -> list[dict[str, Any]]:
     """Build outbound OpenAI messages strictly WITHOUT historical reasoning/CoT."""
+    base_rules = [
+        f"You are Heron Workspace Agent operating strictly inside the '{module_type}' workspace '{workspace_id}' (root: {ws_root}).",
+        "Use the provided workspace tools to inspect, search, edit, or create files. Never attempt to access paths outside the workspace.",
+    ]
+    if model:
+        # Models rarely know their own name; earlier replies may come from another one.
+        base_rules.append(
+            f"The model answering now is '{model}'. Say so when asked which model you are, "
+            "even if an earlier reply in this chat named a different one."
+        )
     system_prompt = build_workspace_rules(
-        [
-            f"You are Heron Workspace Agent operating strictly inside the '{module_type}' workspace '{workspace_id}' (root: {ws_root}).",
-            "Use the provided workspace tools to inspect, search, edit, or create files. Never attempt to access paths outside the workspace.",
-        ],
+        base_rules,
         ws_root=ws_root,
         preset_goal_id=preset_goal_id,
         folder_agents_content=folder_agents_content,
@@ -554,6 +562,7 @@ async def run_agent_turn_stream(
             workspace_id=session["workspace_id"],
             preset_goal_id=preset_goal_id,
             folder_agents_content=folder_agents_content,
+            model=profile["model"],
         )
 
         asst_msg = db.add_chat_message(session_id, role="assistant", status="streaming")

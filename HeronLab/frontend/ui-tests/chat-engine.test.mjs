@@ -22,6 +22,8 @@ const claude = {
   min_version: "9.0.0",
   account: "pro",
   config_dir: "C:\\Users\\me\\.claude-heronlab",
+  models: ["opus", "sonnet"],
+  settings: { enabled: true, model: "" },
 };
 
 const sessions = () =>
@@ -91,4 +93,30 @@ test("signing in is explained and the engine can't be picked before that", async
     await page.locator(".harness-engine-signin code").innerText(),
     /CLAUDE_CONFIG_DIR="C:\\Users\\me\\\.claude-heronlab"; claude auth login/
   );
+});
+
+test("settings show the sign-in state, pick a model and turn Claude Code off", async () => {
+  await openChat({}, { agentDefaultEngineId: "claude_code" });
+  const saved = [];
+  await page.route("**/api/agent/engines/claude_code/settings", async (route) => {
+    saved.push(route.request().postDataJSON());
+    await route.fulfill({ json: saved.at(-1) });
+  });
+  await page.getByRole("button", { name: /设置/ }).first().click();
+  await page.getByRole("tab", { name: "模型" }).click();
+  await page.getByRole("tab", { name: "Claude Code" }).click();
+  await page.getByText("已登录（pro）").waitFor();
+
+  await page.getByRole("button", { name: "默认模型" }).click();
+  await page.getByText("Opus", { exact: true }).click();
+  await page.getByRole("button", { name: "默认模型" }).getByText("Opus").waitFor();
+  await page.getByLabel("在对话中启用 Claude Code").uncheck();
+  await page.waitForFunction(
+    () =>
+      JSON.parse(localStorage.getItem("heron.appSettings.v1")).agentDefaultEngineId === "api"
+  );
+  assert.deepEqual(saved, [
+    { enabled: true, model: "opus" },
+    { enabled: false, model: "opus" },
+  ]);
 });

@@ -4,11 +4,31 @@ import { useI18n } from "../../i18n";
 
 export const API_ENGINE_ID = "api";
 
-const ENGINE_NAMES: Record<string, string> = { claude_code: "Claude Code" };
+export const CLAUDE_CODE_ENGINE_ID = "claude_code";
+
+const ENGINE_NAMES: Record<string, string> = { [CLAUDE_CODE_ENGINE_ID]: "Claude Code" };
 
 export function engineName(id: string, engines: ChatEngineStatus[] | null): string {
   return engines?.find((e) => e.id === id)?.name || ENGINE_NAMES[id] || id;
 }
+
+/** The command that fixes a missing, outdated or signed-out Claude Code. */
+export const EngineSetupHint: React.FC<{ engine: ChatEngineStatus }> = ({ engine }) => {
+  const { t } = useI18n();
+  const commands: Partial<Record<ChatEngineStatus["state"], string>> = {
+    not_installed: "npm install -g @anthropic-ai/claude-code",
+    outdated: "claude update",
+    signed_out: `$env:CLAUDE_CONFIG_DIR="${engine.config_dir}"; claude auth login`,
+  };
+  const command = commands[engine.state];
+  if (!command) return null;
+  return (
+    <div className="harness-engine-signin">
+      <span>{t(`agent.engine.setup.${engine.state}` as "agent.engine.setup.signed_out")}</span>
+      <code>{command}</code>
+    </div>
+  );
+};
 
 interface EngineOptionsProps {
   /** `null` while the installed engines are still being checked. */
@@ -32,7 +52,7 @@ export const EngineOptions: React.FC<EngineOptionsProps> = ({
   return (
     <>
       {engines
-        .filter((engine) => engine.id !== API_ENGINE_ID)
+        .filter((engine) => engine.id !== API_ENGINE_ID && engine.settings.enabled)
         .map((engine) => {
           const isCurrent = engine.id === currentId;
           const details =
@@ -63,12 +83,7 @@ export const EngineOptions: React.FC<EngineOptionsProps> = ({
                   {details.filter(Boolean).join(" · ")}
                 </span>
               </button>
-              {engine.state === "signed_out" && (
-                <div className="harness-engine-signin">
-                  <span>{t("agent.engine.signInHint")}</span>
-                  <code>{`$env:CLAUDE_CONFIG_DIR="${engine.config_dir}"; claude auth login`}</code>
-                </div>
-              )}
+              <EngineSetupHint engine={engine} />
             </React.Fragment>
           );
         })}

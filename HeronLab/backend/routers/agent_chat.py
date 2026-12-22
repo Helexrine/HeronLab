@@ -23,7 +23,13 @@ from backend.core.agent_tools import (
     write_agents_md,
     write_folder_agents_md,
 )
-from backend.core.chat_engines import DEFAULT_ENGINE_ID, get_engine, list_engine_status
+from backend.core.chat_engines import (
+    DEFAULT_ENGINE_ID,
+    EngineSettings,
+    get_engine,
+    list_engine_status,
+    save_engine_settings,
+)
 from backend.core.db import HeronDB, get_db
 from backend.core.module_registry import (
     list_workspace_modules,
@@ -46,6 +52,11 @@ class UpdateSessionPayload(BaseModel):
     archived: bool | None = None
     model_profile_id: str | None = None
     engine_id: str | None = None
+
+
+class EngineSettingsPayload(BaseModel):
+    enabled: bool
+    model: str = ""
 
 
 class ApproveCommandPayload(BaseModel):
@@ -141,7 +152,17 @@ def _require_engine(engine_id: str) -> str:
 @router.get("/engines")
 def list_engines(refresh: bool = Query(default=False)) -> list[dict[str, Any]]:
     """Report which chat engines are installed and signed in; never sends a model request."""
-    return list_engine_status(refresh=refresh)
+    return list_engine_status(get_db(), refresh=refresh)
+
+
+@router.put("/engines/{engine_id}/settings")
+def update_engine_settings(engine_id: str, payload: EngineSettingsPayload) -> dict[str, Any]:
+    try:
+        return save_engine_settings(
+            get_db(), engine_id, EngineSettings(enabled=payload.enabled, model=payload.model)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/sessions")

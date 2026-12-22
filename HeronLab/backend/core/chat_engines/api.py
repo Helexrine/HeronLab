@@ -9,6 +9,7 @@ from .base import EngineStatus, EngineTurn
 
 class ApiEngine:
     id = "api"
+    models: tuple[str, ...] = ()
 
     def probe(self, refresh: bool = False) -> EngineStatus:
         return EngineStatus(id=self.id, name="API")

@@ -14,7 +14,8 @@
 2. **一个会话固定一个引擎**：`chat_sessions.engine_id` 在首条消息后不可更改，因为各引擎各自保存上下文。外部引擎的会话 ID 存 `engine_session_id`，SQLite 始终保留完整的显示记录。
 3. **直接运行官方 Claude Code**：每轮启动一次 `claude -p`，提示词走 stdin，规则（基础约束 → 文件夹 `Agents.md` → 工作区 `Agents.md` → preset）走临时文件，`--resume` 续接。
 4. **只读且限于工作区**：`--restricted` + `--tools Read,Glob,Grep` + `--permission-mode dontAsk`，工作目录为当前工作区。
-5. **独立配置目录**：固定使用 `~/.claude-heronlab`，并清除继承的 `CLAUDE*` / `ANTHROPIC*` 环境变量，避免请求被终端里的第三方 API 配置改道。
+5. **设置**：启用与默认模型存于 `global_settings`（键 `engine.<id>.*`），模型只用别名（`opus` 等），由 Claude Code 解析为当前版本；留空则不传 `--model`。
+6. **独立配置目录**：固定使用 `~/.claude-heronlab`，并清除继承的 `CLAUDE*` / `ANTHROPIC*` 环境变量，避免请求被终端里的第三方 API 配置改道。
 
 ## 放弃的备选方案（Rejected Alternatives）
 

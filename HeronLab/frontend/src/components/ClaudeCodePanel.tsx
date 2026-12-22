@@ -1,0 +1,119 @@
+import React, { useEffect, useState } from "react";
+import { api, type ChatEngineSettings, type ChatEngineStatus } from "../api";
+import { useI18n } from "../i18n";
+import { CustomSelect } from "./CustomSelect";
+import { CLAUDE_CODE_ENGINE_ID, EngineSetupHint } from "./framework/EngineOptions";
+
+const modelLabel = (alias: string) => alias.charAt(0).toUpperCase() + alias.slice(1);
+
+/** Settings → Models → Claude Code. */
+export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabled }) => {
+  const { t } = useI18n();
+  const [engine, setEngine] = useState<ChatEngineStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState("");
+
+  const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+  const check = async (refresh: boolean) => {
+    setChecking(true);
+    setError("");
+    try {
+      const engines = await api.listChatEngines(refresh);
+      setEngine(engines.find((e) => e.id === CLAUDE_CODE_ENGINE_ID) ?? null);
+    } catch (e: unknown) {
+      setError(errorText(e));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    void check(true);
+  }, []);
+
+  const save = async (patch: Partial<ChatEngineSettings>) => {
+    if (!engine) return;
+    setError("");
+    try {
+      const settings = await api.updateChatEngineSettings(engine.id, {
+        ...engine.settings,
+        ...patch,
+      });
+      setEngine((prev) => prev && { ...prev, settings });
+      if (!settings.enabled) onDisabled();
+    } catch (e: unknown) {
+      setError(errorText(e));
+    }
+  };
+
+  if (!engine) {
+    return <div className="muted">{error || t("agent.engine.checking")}</div>;
+  }
+
+  const status =
+    engine.state === "ready"
+      ? t("settings.claude.signedIn", { account: engine.account })
+      : t(`agent.engine.state.${engine.state}` as const, {
+          version: engine.version,
+          required: engine.min_version,
+        });
+
+  return (
+    <div>
+      {error && <div className="status-inline status-inline--error">{error}</div>}
+      <label className="claude-panel-toggle">
+        <input
+          type="checkbox"
+          checked={engine.settings.enabled}
+          onChange={(e) => void save({ enabled: e.target.checked })}
+        />
+        {t("settings.claude.enable")}
+      </label>
+
+      <table>
+        <tbody>
+          <tr>
+            <th>{t("settings.claude.status")}</th>
+            <td>
+              <div className="claude-panel-status">
+                <span>{checking ? t("agent.engine.checking") : status}</span>
+                <button type="button" disabled={checking} onClick={() => void check(true)}>
+                  {t("common.refresh")}
+                </button>
+              </div>
+              {!checking && <EngineSetupHint engine={engine} />}
+            </td>
+          </tr>
+          <tr>
+            <th>{t("settings.claude.version")}</th>
+            <td>{engine.version || "--"}</td>
+          </tr>
+          <tr>
+            <th>{t("settings.claude.configDir")}</th>
+            <td>{engine.config_dir}</td>
+          </tr>
+          <tr>
+            <th>{t("settings.claude.access")}</th>
+            <td>{t("settings.claude.accessReadOnly")}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div className="field claude-panel-model">
+        {t("settings.claude.model")}
+        <CustomSelect
+          value={engine.settings.model}
+          ariaLabel={t("settings.claude.model")}
+          disabled={!engine.settings.enabled}
+          options={[
+            { value: "", label: t("settings.claude.modelDefault") },
+            ...engine.models.map((alias) => ({ value: alias, label: modelLabel(alias) })),
+          ]}
+          onChange={(model) => void save({ model })}
+        />
+        <span className="muted">{t("settings.claude.modelHint")}</span>
+      </div>
+    </div>
+  );
+};

@@ -31,13 +31,36 @@ class EngineStatus:
     min_version: str = ""
     account: str = ""
     config_dir: str = ""
+    # Models the user can choose as default; empty when the engine has no settings.
+    models: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class EngineSettings:
+    """What the user chose for an engine in the settings page."""
+
+    enabled: bool = True
+    model: str = ""  # empty leaves the choice to the engine
+
+    @classmethod
+    def load(cls, db: HeronDB, engine_id: str) -> EngineSettings:
+        stored = db.get_global_settings()
+        return cls(
+            enabled=stored.get(f"engine.{engine_id}.enabled", "1") == "1",
+            model=stored.get(f"engine.{engine_id}.model", ""),
+        )
+
+    def save(self, db: HeronDB, engine_id: str) -> None:
+        db.set_global_setting(f"engine.{engine_id}.enabled", "1" if self.enabled else "0")
+        db.set_global_setting(f"engine.{engine_id}.model", self.model)
+
+
 class ChatEngine(Protocol):
     id: str
+    models: tuple[str, ...]
 
     def probe(self, refresh: bool = False) -> EngineStatus:
         """Check the engine without sending a model request. May block."""

@@ -13,12 +13,14 @@ import {
   ThemePreference,
   ZH_FONT_PRESETS,
 } from "../settings/appSettings";
+import { ClaudeCodePanel } from "./ClaudeCodePanel";
 import { ConfirmModal } from "./ConfirmModal";
 import { FontPicker } from "./FontPicker";
+import { API_ENGINE_ID, CLAUDE_CODE_ENGINE_ID } from "./framework/EngineOptions";
 import { OcrProfilesPanel } from "./OcrProfilesPanel";
 
 type SettingsTab = "general" | "theme" | "models";
-type ModelsSubTab = "llm" | "ocr";
+type ModelsSubTab = "llm" | "claude_code" | "ocr";
 type StorageTarget = "data_root" | "obsidian_vault";
 
 interface SettingsModalProps {
@@ -563,7 +565,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {activeTab === "models" && (
             <div>
               <div className="theme-switcher" role="tablist" style={{ marginBottom: 14 }}>
-                {(["llm", "ocr"] as ModelsSubTab[]).map((sub) => (
+                {(["llm", "claude_code", "ocr"] as ModelsSubTab[]).map((sub) => (
                   <button
                     key={sub}
                     type="button"
@@ -832,6 +834,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </tbody>
               </table>
                 </div>
+              )}
+
+              {modelsSubTab === "claude_code" && (
+                <ClaudeCodePanel
+                  onDisabled={() => {
+                    if (settings.agentDefaultEngineId === CLAUDE_CODE_ENGINE_ID) {
+                      onUpdateSettings({ agentDefaultEngineId: API_ENGINE_ID });
+                    }
+                  }}
+                />
               )}
 
               {modelsSubTab === "ocr" && <OcrProfilesPanel onStatus={setStatusMsg} />}

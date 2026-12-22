@@ -562,6 +562,14 @@ export interface ChatEngineStatus {
   min_version: string;
   account: string;
   config_dir: string;
+  models: string[];
+  settings: ChatEngineSettings;
+}
+
+export interface ChatEngineSettings {
+  enabled: boolean;
+  /** Empty leaves the choice to the engine. */
+  model: string;
 }
 
 export interface ChatToolCall {
@@ -2023,6 +2031,12 @@ export const api = {
     req<SessionTreeModule[]>(`/api/agent/tree?include_archived=${includeArchived ? "true" : "false"}`),
   listChatEngines: (refresh = false) =>
     req<ChatEngineStatus[]>(`/api/agent/engines?refresh=${refresh ? "true" : "false"}`),
+  updateChatEngineSettings: (id: string, body: ChatEngineSettings) =>
+    req<ChatEngineSettings>(`/api/agent/engines/${encodeURIComponent(id)}/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   listAgentSessions: (moduleType: string, workspaceId: string, includeArchived = false) =>
     req<ChatSession[]>(
       `/api/agent/sessions?module_type=${encodeURIComponent(moduleType)}&workspace_id=${encodeURIComponent(
