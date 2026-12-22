@@ -25,20 +25,24 @@ export function useJobs(
   options?: { onFinished?: (job: JobRecord) => void; enabled?: boolean }
 ): { jobs: JobRecord[]; reload: () => Promise<void> } {
   const [jobs, setJobs] = useState<JobRecord[]>([]);
-  const prevStatus = useRef<Record<string, string>>({});
+  /** Null until the first list has arrived. */
+  const prevStatus = useRef<Record<string, string> | null>(null);
   const onFinishedRef = useRef(options?.onFinished);
   onFinishedRef.current = options?.onFinished;
+  const workspaceRef = useRef(workspaceId);
+  workspaceRef.current = workspaceId;
   const enabled = options?.enabled ?? true;
 
   const reload = useCallback(async () => {
     try {
       const list = await api.listJobs(workspaceId);
+      if (workspaceRef.current !== workspaceId) return;
+      const previous = prevStatus.current;
+      prevStatus.current = Object.fromEntries(list.map((j) => [j.id, j.status]));
       for (const j of list) {
-        const before = prevStatus.current[j.id];
-        if (before && ACTIVE.has(before) && !ACTIVE.has(j.status)) {
-          onFinishedRef.current?.(j);
-        }
-        prevStatus.current[j.id] = j.status;
+        // A job can also start and finish between two polls.
+        const wasOpen = previous !== null && (!previous[j.id] || ACTIVE.has(previous[j.id]));
+        if (wasOpen && !ACTIVE.has(j.status)) onFinishedRef.current?.(j);
       }
       setJobs(list);
     } catch {
@@ -50,7 +54,7 @@ export function useJobs(
 
   useEffect(() => {
     if (!enabled) return;
-    prevStatus.current = {};
+    prevStatus.current = null;
     reload();
   }, [reload, enabled]);
 

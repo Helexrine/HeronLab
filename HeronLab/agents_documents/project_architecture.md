@@ -30,6 +30,7 @@
 | `local_access.py` | 本机访问守卫（纯 ASGI 中间件，不缓冲 SSE）：拒绝非白名单 `Origin` 与非本机 `Host` 的请求；额外主机名经环境变量 `HERON_ALLOWED_HOSTS`（逗号分隔）放行。 |
 | `jobs.py` | 内存异步任务队列与实时 Reasoning Trace 缓冲；长耗时步骤用 `job_manager.reporter(job)` 汇报阶段与进度，取消也由它触发。 |
 | `archive.py` | 删除工作区/考纲时将目录移入对应 `ARCHIVED` 目录（追加 `YYYYMMDD-HHMMSS` 时间戳及冲突后缀）并写入 `.heron_archive.json` 侧车元数据，按模块声明附带 `.heron_archive_state.json` 数据库行；提供旧归档降级推断与防路径穿越的归档列举/解析。 |
+| `workspace_rows.py` | 使用 `workspaces` 表的模块共用：归档并删除行（失败回滚）、恢复原行、迁移母目录时只改写本模块的路径。 |
 | `storage_migrator.py` | 母数据目录与 Obsidian Vault 路径迁移（含 `workspaces` / `assets` 等子目录与 DB 内的工作区、卡组路径；原子切换指针并重绑 `HeronDB`）。 |
 | `vault_publisher.py` | Mother/Child 发布契约：仅读取工作区 `output/manifest.json`，向 Obsidian Vault 同步文档与图片；覆盖前强制校验目标文件头含 `heron_managed: true`（详见 `decisions/ADR-002`）。 |
 

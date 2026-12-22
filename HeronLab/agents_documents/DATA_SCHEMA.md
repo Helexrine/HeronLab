@@ -25,7 +25,9 @@
 │   │           ├── .heron_archive.json
 │   │           └── .heron_archive_state.json # 题目、作答记录与 FSRS 排程的数据库行
 │   ├── past_papers/             # 预留（未开发）
-│   ├── video_notes/             # 预留（未开发）
+│   ├── video_notes/
+│   │   ├── <视频 key>/          # raw/、parsed/transcript.json、output/<模板>/vNNNN.{json,md}
+│   │   └── ARCHIVED/
 │   └── external/                # 预留（未开发）
 ├── assets/
 │   └── quiz/                    # Memory Quiz 模块级共享素材（独立于 workspaces/quiz/）

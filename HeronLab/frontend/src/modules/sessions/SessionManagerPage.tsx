@@ -292,11 +292,8 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   const selectedWorkspace = selectedTarget?.kind === "workspace" ? selectedTarget : null;
   const sidebarCollapsed = sidebarPrefs.collapsed;
 
-  const getModuleLabel = (moduleType: string) => {
-    if (moduleType === "textbook") return t("tab.textbook");
-    if (moduleType === "syllabus") return t("tab.syllabus");
-    return moduleType;
-  };
+  const getModuleLabel = (moduleType: string) =>
+    t(`tab.${moduleType}` as TranslationKey) || moduleType;
 
   const handleSelectWorkspace = (moduleType: string, ws: SessionTreeWorkspace, sessionId?: string) => {
     setSelectedTarget({ kind: "workspace", moduleType, workspace: ws });

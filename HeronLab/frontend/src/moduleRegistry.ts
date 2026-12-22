@@ -13,6 +13,8 @@ import { SyllabusSettingsPanel } from "./modules/syllabus/SyllabusSettingsPanel"
 import { SyllabusToolPage } from "./modules/syllabus/SyllabusToolPage";
 import { TextbookSettingsPanel } from "./modules/textbook/TextbookSettingsPanel";
 import { TextbookToolPage } from "./modules/textbook/TextbookToolPage";
+import { VideoNotesPage } from "./modules/video_notes/VideoNotesPage";
+import { VideoNotesSettingsPanel } from "./modules/video_notes/VideoNotesSettings";
 import type { AppSettings } from "./settings/appSettings";
 
 export type HeronModuleRole = "framework" | "source" | "target" | "tool";
@@ -29,6 +31,7 @@ export type HeronNavigationMode = "directory" | "grid" | "none";
 export type HeronTabIcon =
   | "syllabus"
   | "textbook"
+  | "video"
   | "quiz"
   | "knowledge"
   | "sessions"
@@ -92,6 +95,17 @@ export const HERON_TABS: HeronTabModule[] = [
     togglable: true,
     component: TextbookToolPage,
     settingsComponent: TextbookSettingsPanel,
+  },
+  {
+    id: "video_notes",
+    labelKey: "tab.video_notes",
+    icon: "video",
+    role: "source",
+    navigationMode: "directory",
+    usesAgentDock: true,
+    togglable: true,
+    component: VideoNotesPage,
+    settingsComponent: VideoNotesSettingsPanel,
   },
   {
     id: "quiz",

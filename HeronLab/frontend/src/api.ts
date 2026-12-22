@@ -25,6 +25,130 @@ export interface KnowledgeCard {
   branches: { id: string; title: string; card_ids: string[] }[];
 }
 
+export interface VideoInfo {
+  key: string;
+  platform: "bilibili" | "youtube" | "local";
+  title: string;
+  url: string;
+  local_path: string;
+  author: string;
+  duration: number;
+  published: string;
+  subtitle_lang: string;
+}
+
+export interface VideoWorkspace {
+  id: string;
+  title: string;
+  /** created: nothing done yet; transcribed: no notes yet; done: has notes. */
+  status: "created" | "transcribed" | "done";
+  meta: { video: VideoInfo };
+  folder_id: string;
+  sort_order: number;
+  updated_at: string;
+}
+
+export interface VideoTranscript {
+  source: "manual" | "auto" | "asr";
+  language: string;
+  model: string;
+  device: string;
+  warnings: string[] | null;
+  paragraphs: { id: string; start: number; end: number; text: string }[];
+}
+
+export interface VideoNotesVersion {
+  version: number;
+  created_at: string;
+  model: string;
+  feedback: string;
+  /** Made from an earlier transcript. */
+  outdated: boolean;
+}
+
+export interface VideoWorkspaceDetail extends VideoWorkspace {
+  transcript: VideoTranscript | null;
+  notes: Record<string, { active: number; versions: VideoNotesVersion[] }>;
+  notes_error: string;
+}
+
+export interface VideoNotesBlock {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface VideoNotes {
+  template: string;
+  template_name: string;
+  version: number;
+  created_at: string;
+  model: string;
+  language: string;
+  warnings: string[];
+  summary?: {
+    thesis: string;
+    points: { section: string; title: string; text: string }[];
+    quotes: { section: string; text: string }[];
+  };
+  sections: {
+    id: string;
+    title: string;
+    digest?: string;
+    start: number;
+    end: number;
+    blocks: VideoNotesBlock[];
+  }[];
+  dropped: { start: number; kind: "sponsor" | "other"; reason: string; facts: string }[];
+  unclear: {
+    id: string;
+    block: string;
+    start: number;
+    text: string;
+    guess: string;
+    reason: string;
+    status: "open" | "settled";
+  }[];
+  corrections: {
+    id: string;
+    from: string;
+    to: string;
+    status: "applied" | "reverted";
+    /** `at` counts characters as Python does, that is by code point. */
+    places: { block: string; at: number; start: number }[];
+  }[];
+  markdown: string;
+  markdown_path: string;
+}
+
+export interface VideoNotesSettings {
+  settings: {
+    toolchain_dir: string;
+    online_profile_id: string;
+    local_profile_id: string;
+    instructions: Record<string, string>;
+  };
+  templates: { id: string; name: string; instructions: string; builtin_instructions: string }[];
+  toolchain: {
+    root: string;
+    ready: boolean;
+    parts: Record<string, boolean>;
+    cookies_configured: Record<string, boolean>;
+  };
+  default_profiles: { online: string; local: string };
+  local_profile_ids: string[];
+}
+
+export interface VideoRunRequest {
+  template: string;
+  profile_id: string;
+  feedback: string;
+  language: string;
+  use_subtitles: boolean;
+  force_transcribe: boolean;
+}
+
 export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli";
 
 export interface OCRProfile {
@@ -1074,6 +1198,16 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+const jsonBody = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+const VIDEO_API = "/api/modules/video_notes";
+const videoNotesUrl = (id: string, template: string, version: number) =>
+  `${VIDEO_API}/workspaces/${id}/notes/${template}/versions/${version}`;
+
 async function consumeAgentSseStream(
   res: Response,
   onEvent: (ev: AgentStreamEvent) => void
@@ -2005,6 +2139,51 @@ export const api = {
     req<{ deleted: boolean; archived_to?: string }>(`/api/modules/textbook/workspaces/${id}`, {
       method: "DELETE",
     }),
+
+  // Video notes
+  getVideoNotesSettings: () => req<VideoNotesSettings>(`${VIDEO_API}/settings`),
+  saveVideoNotesSettings: (body: Partial<VideoNotesSettings["settings"]>) =>
+    req<VideoNotesSettings>(`${VIDEO_API}/settings`, jsonBody("PUT", body)),
+  listVideos: () => req<VideoWorkspace[]>(`${VIDEO_API}/workspaces`),
+  openVideo: (source: string) =>
+    req<VideoWorkspace & { existed: boolean }>(
+      `${VIDEO_API}/workspaces`,
+      jsonBody("POST", { source })
+    ),
+  getVideo: (id: string) => req<VideoWorkspaceDetail>(`${VIDEO_API}/workspaces/${id}`),
+  renameVideo: (id: string, title: string) =>
+    req<VideoWorkspace>(`${VIDEO_API}/workspaces/${id}`, jsonBody("PUT", { title })),
+  archiveVideo: (id: string) =>
+    req<{ deleted: boolean }>(`${VIDEO_API}/workspaces/${id}`, { method: "DELETE" }),
+  runVideo: (id: string, body: VideoRunRequest) =>
+    req<JobRecord>(`${VIDEO_API}/workspaces/${id}/run`, jsonBody("POST", body)),
+  getVideoNotes: (id: string, template: string, version: number) =>
+    req<VideoNotes>(`${VIDEO_API}/workspaces/${id}/notes/${template}?version=${version}`),
+  activateVideoNotes: (id: string, template: string, version: number) =>
+    req<VideoNotes>(`${videoNotesUrl(id, template, version)}/activate`, { method: "POST" }),
+  /** Without a replacement the words are kept as they are. */
+  settleUnclearWords: (
+    id: string,
+    template: string,
+    version: number,
+    itemId: string,
+    replacement: string | null
+  ) =>
+    req<VideoNotes>(
+      `${videoNotesUrl(id, template, version)}/unclear/${itemId}`,
+      jsonBody("POST", { replacement })
+    ),
+  setVideoCorrection: (
+    id: string,
+    template: string,
+    version: number,
+    itemId: string,
+    applied: boolean
+  ) =>
+    req<VideoNotes>(
+      `${videoNotesUrl(id, template, version)}/corrections/${itemId}`,
+      jsonBody("POST", { applied })
+    ),
 
   // Reasoning Traces
   listReasoning: (limit = 30) => req<ReasoningTrace[]>(`/api/jobs/reasoning?limit=${limit}`),

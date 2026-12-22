@@ -14,7 +14,7 @@
 | `syllabus`（考纲库与解析） | 已物理独立为 `backend/modules/syllabus/`（扁平化 `/api/modules/syllabus*` 路由，M2-5 已移除旧 `legacy_router`）与独立设置 `tool_settings['syllabus']`（含 `mapping_profile_id`）；已完成 M1-4 三层考纲模型、M1-5 考点删除迁移与前端「浏览态 / 维护态」重构，以及 M2-3/M2-4 考纲前后端 Mapping 主场（多选教材粗/细映射与 `stale` 重算、逐书独立证据审核与考纲侧 Obsidian 大纲发布）。pending条目：(0) | `modules/syllabus/README.md` |
 | `sessions`（会话管理） | 已实现跨工作区会话树浏览（折叠状态持久化至 `heron.sessionsTreeExpanded.v1`）、归档筛选、会话新建/重命名/归档/删除、统一尺寸的底部拖拽吸附行数会话卡片条（运行中/待审批圆点指示）、独立滚动条后台续接流式对话（智能贴底、本轮/会话分层 Token 展示、触顶一键继续）与工作区/虚拟文件夹两级 `Agents.md` 在线创建/编辑；会话树已改为贴边全高、可折叠（48px）/可调宽的左侧栏（实验性），切换该页时自动隐藏 DirectorySidebar 与右侧绑定上下文。pending条目：(0) | `modules/sessions/README.md` |
 | `quiz`（Memory Quiz） | 已完成 `M3-1`~`M3-5` 全部开发与两轮体验/视觉收口：落地底座契约、统一入库闸门/私有小卡/受控 MCP、AgentDock 审批式局部编辑与快照回滚、纯 Python FSRS-5 引擎、SVG/化学结构式渲染（去除手性 `this enantiomer`）、结构化 `i18n` 多语言适配、点格填名平铺红/绿框结算与小卡解锁修复、逐题可配置重试/揭示答案/回车下一题/近似拼写开关、可自定义快捷键、Anki 维度切换与分维度判题+输入框/有图双栏/列表模式/全量条目列表管理 `AnkiManagerView`+侧栏角标/顶部通知提醒、Quiz 主界面全局风格统一与 `SnapBoard` 悬浮可排布（题库/Pending Anki/Overview）、复用全局 `⚙` 齿轮图标、贴边边框色三角拖拽手柄与 Deck 重名校验，并已换用框架共享的页头、弹窗、网格导航与任务进度。pending条目：(0) | `modules/quiz/README.md` |
-| `video_notes`（视频笔记） | 仅完成后端转写引擎与 AI 整理（知识笔记、随想稿），尚未注册为模块，无路由与界面。pending条目：(0) | `modules/video_notes/README.md` |
+| `video_notes`（视频笔记） | 已注册为模块：B 站 / YouTube 链接或本地视频转写，整理成知识笔记或随想稿，页面可核对存疑词并改回 AI 的改字；尚无 Obsidian 发布与专属 Agent 工具，待桌面版验收。pending条目：(0) | `modules/video_notes/README.md` |
 | `knowledge`（知识图谱，框架级） | M4 第一步已实现，待验收：独立卡片与分支存储、可缩放导图（就地展开 / 进入 / 返回 / 就地放大）、短文编辑与示例卡片。尚不能在界面中新建或调整卡片，也未接入教材整合。pending条目：(0) | `decisions/ADR-011`、`roadmap/M4-*` |
 | `past_papers` / `knowledge_hub` | 仅在 `backend/core/config.py` 与 `db.py` 中预留了工作区目录骨架及 `question_items` / `vault_documents` 表，尚未开始业务代码开发。 | — |
 

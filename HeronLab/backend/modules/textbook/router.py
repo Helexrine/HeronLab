@@ -14,11 +14,11 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from backend.core import mapping_store
-from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.ocr_providers import run_ocr_with_profile
 from backend.core.vault_publisher import build_obsidian_uri
+from backend.core.workspace_rows import archive_workspace
 from backend.modules.textbook.book_ingestor import (
     extract_toc_from_pdf_bookmarks,
     extract_toc_with_llm,
@@ -258,44 +258,11 @@ def api_update_workspace(workspace_id: str, payload: WorkspaceUpdate) -> dict[st
 def api_delete_workspace(workspace_id: str) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
     db = get_db()
-    ws_dir = Path(ws["workspace_path"])
     archive_root = db.get_data_root() / "workspaces" / "textbook" / "ARCHIVED"
-    metadata = {
-        "module_type": "textbook",
-        "original_id": ws["id"],
-        "title": ws.get("title", ""),
-        "slug": ws.get("slug", ""),
-        "subject": ws.get("subject", ""),
-        "meta": ws.get("meta") or {},
-        "status": ws.get("status", ""),
-    }
     try:
-        archived = move_to_archive(ws_dir, archive_root, metadata=metadata)
+        return archive_workspace(db, ws, archive_root)
     except Exception as exc:
-        raise HTTPException(
-            status_code=500, detail=f"Failed to archive workspace directory: {exc}"
-        ) from exc
-    try:
-        db.delete_workspace(ws["id"])
-    except Exception as exc:
-        if archived is not None:
-            try:
-                ws_dir.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(archived), str(ws_dir))
-                try:
-                    (ws_dir / ARCHIVE_META_FILENAME).unlink(missing_ok=True)
-                except OSError:
-                    pass
-                try:
-                    archived.parent.rmdir()
-                except OSError:
-                    pass
-            except Exception:
-                pass
-        raise HTTPException(
-            status_code=500, detail=f"Failed to delete workspace from database: {exc}"
-        ) from exc
-    return {"deleted": True, "archived_to": str(archived) if archived is not None else ""}
+        raise HTTPException(status_code=500, detail=f"Failed to archive workspace: {exc}") from exc
 
 
 # ---- Shared ingestion helpers ----

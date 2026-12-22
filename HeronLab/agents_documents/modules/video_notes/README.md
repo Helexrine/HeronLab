@@ -1,6 +1,6 @@
 # Video Notes 模块 — 小地图（README）
 
-> **一句话定位**：把 B 站 / YouTube 链接或本地视频变成带时间戳的转写稿，后续再由 AI 整理成笔记。目前只有转写引擎，尚未注册为模块，界面中不可见。
+> **一句话定位**：把 B 站 / YouTube 链接或本地视频变成带时间戳的转写稿，再由 AI 整理成笔记，并让用户核对 AI 改过和没把握的词。
 
 ## 核心入口文件
 
@@ -14,11 +14,18 @@
 | `process.py` | 运行外部程序；取消时结束整个进程树 |
 | `toolchain.py` | 定位外部运行环境并检查缺少什么 |
 
-`files.py` 提供两部分共用的原子写入；`notes/` 是 AI 整理，见 [architecture.md](architecture.md)。
+`notes/` 是 AI 整理，见 [architecture.md](architecture.md)。接入框架的部分：
 
-测试：`tests/test_video_transcribe.py`、`tests/test_video_notes.py`（不需要网络、显卡或外部工具）。
+| 路径 | 职责 |
+| --- | --- |
+| `manifest.py` / `router.py` | 模块契约；`/api/modules/video_notes` 路由 |
+| `service.py` | 每个视频一个工作区；转写与整理任务 |
+| `settings.py` | 工具目录、默认模型、可编辑的整理要求 |
+| `frontend/src/modules/video_notes/` | 页面、运行弹窗、核对栏、设置；`messages.ts` 把后端英文信息换成界面文字 |
+
+测试：`tests/test_video_transcribe.py`、`tests/test_video_notes.py`、`tests/test_video_notes_module.py`、`frontend/ui-tests/video-notes.test.mjs`（不需要网络、显卡、外部工具或真实模型）。
 
 ## 隔离边界
 
-- 不依赖其它业务模块，也尚未接入框架。
+- 不依赖其它业务模块。
 - 运行环境（yt-dlp、ffmpeg、Whisper、模型）在外部目录，默认 `D:\Tools\video-text`，不打进安装包。
