@@ -33,6 +33,8 @@ export interface MapNode extends Rect {
   branch?: { id: string; ownerId: string };
   /** A card above the centre; expanding it shows the cards above it in turn. */
   isParent: boolean;
+  /** For a card above: the card below it on the map. */
+  lowerId?: string;
   expandable: boolean;
   expanded: boolean;
   /** Where the user dragged the node; missing when it is placed automatically. */
@@ -158,17 +160,18 @@ export function layoutMap(
     return node;
   };
 
-  const makeParent = (key: string, card: KnowledgeCard, side: Side): MapNode => {
+  const makeParent = (key: string, card: KnowledgeCard, lowerId: string, side: Side): MapNode => {
     const above = parentsOf.get(card.id) || [];
     const node = makeNode(key, card.title, side, above.length > 0, card, true);
-    if (node.expanded) node.children = above.map((c) => makeParent(`${key}/${c.id}`, c, node.side));
+    node.lowerId = lowerId;
+    if (node.expanded) node.children = above.map((c) => makeParent(`${key}/${c.id}`, c, card.id, node.side));
     return node;
   };
 
   const root = makeNode(ROOT_KEY, center.title, "right", false, center);
   root.expanded = true;
   const parents = (parentsOf.get(centerId) || []).filter((c) => c.id !== centerId);
-  root.children = parents.map((c) => makeParent(`${ROOT_KEY}/${PARENTS}/${c.id}`, c, "up"));
+  root.children = parents.map((c) => makeParent(`${ROOT_KEY}/${PARENTS}/${c.id}`, c, centerId, "up"));
   const branches: ShownBranch[] = [...center.branches];
   const linkedFrom = listedBy(cards.values(), "related").get(centerId);
   if (linkedFrom) {

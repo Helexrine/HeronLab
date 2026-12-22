@@ -8,6 +8,20 @@ import { useI18n } from "../../i18n";
 import { findByName, searchCards } from "./cardNames";
 import { isAbove, listedBy } from "./mapLayout";
 
+/** That one card is listed below another, in one or more of its branches. */
+export interface CardLink {
+  lower: KnowledgeCard;
+  upper: KnowledgeCard;
+  branches: KnowledgeCard["branches"];
+}
+
+/** Ends the link; both cards stay. */
+export async function removeLink({ lower, branches: [first, ...rest] }: CardLink): Promise<KnowledgeGraph> {
+  let graph = await api.removeFromKnowledgeBranch(first.id, lower.id);
+  for (const branch of rest) graph = await api.removeFromKnowledgeBranch(branch.id, lower.id);
+  return graph;
+}
+
 export type CardDialog =
   | { type: "create" }
   | { type: "add"; card: KnowledgeCard; branchId?: string; onAdded?: (branchId: string) => void }
@@ -16,7 +30,7 @@ export type CardDialog =
   | { type: "move"; card: KnowledgeCard; fromBranchId?: string; toTitle?: string }
   | { type: "merge"; card: KnowledgeCard }
   | { type: "delete"; card: KnowledgeCard }
-  | { type: "trash"; card: KnowledgeCard; branchId: string }
+  | { type: "trash"; card: KnowledgeCard; link: CardLink }
   | { type: "renameBranch"; card: KnowledgeCard; branchId: string }
   | { type: "deleteBranch"; card: KnowledgeCard; branchId: string };
 
@@ -96,8 +110,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
         .filter(Boolean)
         .join(" ");
       if (dialog.type === "trash") {
-        const { branchId } = dialog;
-        const branch = all.flatMap((c) => c.branches).find((b) => b.id === branchId)?.title || "";
+        const { link } = dialog;
         return (
           <ModalDialog
             open
@@ -120,7 +133,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
                   type="button"
                   className="primary"
                   autoFocus
-                  onClick={() => void confirm(() => api.removeFromKnowledgeBranch(branchId, card.id))}
+                  onClick={() => void confirm(() => removeLink(link))}
                 >
                   {t("knowledge.onlyTakeOut")}
                 </button>
@@ -130,7 +143,11 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
             <div className="kg-form">
               <div>
                 <strong>{t("knowledge.onlyTakeOut")}</strong>
-                {t("knowledge.onlyTakeOutEffect", { branch })}
+                {t("knowledge.onlyTakeOutEffect", {
+                  lower: link.lower.title,
+                  upper: link.upper.title,
+                  branch: link.branches.map((b) => b.title).join("、"),
+                })}
               </div>
               <div>
                 <strong>{t("knowledge.deleteCard")}</strong>

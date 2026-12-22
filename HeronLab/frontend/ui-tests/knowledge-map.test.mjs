@@ -171,7 +171,7 @@ test("cards are added, moved, taken out and deleted in the map", async () => {
 
   await menu("碘", "从「元素」移出");
   await node("碘").waitFor({ state: "detached" });
-  await page.getByText("卡片还在").waitFor();
+  await page.getByText("两张卡片都还在").waitFor();
   await row("碘").getByText("还没有上级").waitFor();
 
   await menu("砹", "删除卡片");
@@ -190,7 +190,7 @@ test("the outline follows the map and tells the places of a shared card apart", 
   await node("PCl₃").getByText("也在：氯").waitFor();
   await enter("PCl₃").click();
   await heading("PCl₃").waitFor();
-  const current = page.locator(".kg-row.is-current");
+  const current = page.locator(".kg-row.active");
   assert.match(await current.innerText(), /PCl₃[\s\S]*也在：氯/);
 
   // The row under chlorine is another place of the same card.
@@ -204,16 +204,24 @@ test("the outline follows the map and tells the places of a shared card apart", 
   assert.match(await current.innerText(), /也在：磷/);
   assert.equal(await page.locator(".kg-row.is-same").count(), 1);
 
-  await page.getByRole("button", { name: "收起大纲" }).click();
-  assert.equal(await page.locator(".kg-outline").count(), 0);
-  await page.getByRole("button", { name: "显示大纲" }).click();
+  // It folds and unfolds like the sidebar of every other module.
+  const sidebar = page.locator(".dir-sidebar");
+  await sidebar.getByRole("button", { name: "折叠目录栏" }).click();
+  await page.mouse.move(900, 880);
+  await settle();
+  assert.equal((await sidebar.boundingBox()).width, 48);
+  await sidebar.hover();
+  await row("PCl₃").first().waitFor();
+  await sidebar.getByRole("button", { name: "展开目录栏" }).click();
+  await page.mouse.move(900, 880);
+  await settle();
+  assert.equal((await sidebar.boundingBox()).width, 300);
 });
 
 test("cards are filed by dragging them in the outline", async () => {
   await openAt("微积分");
   const add = async (title) => {
-    await page.getByRole("button", { name: "更多操作" }).click();
-    await page.getByRole("menuitem", { name: "新建卡片" }).click();
+    await page.getByRole("button", { name: "新建卡片" }).click();
     await page.getByRole("dialog").getByLabel("卡片名称").fill(title);
     await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
     await heading(title).waitFor();
@@ -264,8 +272,7 @@ test("cards are filed by dragging them in the outline", async () => {
 
 test("likely duplicates are listed and can be merged or renamed", async () => {
   await openAt("卤素");
-  await page.getByRole("button", { name: "更多操作" }).click();
-  await page.getByRole("menuitem", { name: "新建卡片" }).click();
+  await page.getByRole("button", { name: "新建卡片" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("卡片名称").fill("卤素的互化物");
   await dialog.getByRole("button", { name: "保存" }).click();
@@ -411,6 +418,36 @@ test("the bin asks before it removes a shared card", async () => {
   await drop("经典化合物");
   await dialog.getByText("删除分支「经典化合物」").waitFor();
   await page.keyboard.press("Escape");
+});
+
+test("a card above can be taken out without deleting either card", async () => {
+  await openAt("氮族");
+  const linked = async () => {
+    const { cards } = await app.get("/api/knowledge/graph");
+    const id = cards.find((c) => c.title === "氮族").id;
+    const upper = cards.find((c) => c.title === "主族元素");
+    return upper.branches.some((b) => b.card_ids.includes(id));
+  };
+  const menu = () => canvas().getByRole("button", { name: "管理「主族元素」", exact: true });
+  const at = await menu().boundingBox();
+  await page.mouse.move(at.x + 5, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.locator(".kg-trash").waitFor();
+  const bin = await page.locator(".kg-trash").boundingBox();
+  await page.mouse.move(bin.x + 40, bin.y + 40, { steps: 6 });
+  await page.mouse.up();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("「氮族」不再放在「主族元素」的「族」里").waitFor();
+  await shot("20-trash-upper");
+  assert.equal(await linked(), true);
+  await dialog.getByRole("button", { name: "取消" }).click();
+
+  await menu().click();
+  await page.getByRole("menuitem", { name: "从这里移出「氮族」" }).click();
+  await node("主族元素").waitFor({ state: "detached" });
+  assert.equal(await linked(), false);
+  await heading("氮族").waitFor();
+  await row("主族元素").waitFor();
 });
 
 test("with auto zoom off nothing changes the zoom, also after a restart", async () => {
