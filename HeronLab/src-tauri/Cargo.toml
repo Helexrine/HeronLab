@@ -1,6 +1,6 @@
 [package]
 name = "heronlab"
-version = "0.7.8-rc1"
+version = "0.7.8-rc2"
 description = "HeronLab — Modular Learning Toolbox"
 authors = ["HeronLab"]
 edition = "2021"
