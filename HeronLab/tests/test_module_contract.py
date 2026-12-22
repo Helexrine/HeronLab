@@ -180,4 +180,4 @@ def test_app_runs_without_a_module(removed: str, tmp_path: Path) -> None:
     statuses, module_ids = (json.loads(line) for line in result.stdout.splitlines()[-2:])
     absent = {_LIST_URLS[module_id] for module_id in gone}
     assert statuses == {url: 404 if url in absent else 200 for url in statuses}
-    assert module_ids == [m for m in BUILTIN_MODULE_IDS if m not in gone] + ["sessions", "modules"]
+    assert module_ids == [m for m in BUILTIN_MODULE_IDS if m not in gone] + ["knowledge", "sessions", "modules"]
