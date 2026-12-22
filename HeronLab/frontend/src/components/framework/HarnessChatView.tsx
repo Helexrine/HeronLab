@@ -1279,7 +1279,9 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
         )}
       </div>
 
-      {!liveTrace && (
+      {session?.kind === "pipeline_trace" ? (
+        <div className="harness-readonly-note muted">{t("sessions.traceNotice")}</div>
+      ) : !liveTrace && (
         <div className="harness-composer-shell">
           <div
             className="harness-composer-resizer"

@@ -1,3 +1,4 @@
+import type { AgentActiveRun } from "./api";
 import React from "react";
 import type {
   ActiveWorkspaceRef,
@@ -49,6 +50,12 @@ export interface HeronModuleProps {
   reloadToken?: number;
   initialWorkspaceId?: string;
   onConsumeInitialWorkspace?: () => void;
+  /** Running and recently finished chats, for pages that show chats themselves. */
+  activeRuns?: AgentActiveRun[];
+  initialSessionId?: string;
+  onConsumeInitialSession?: () => void;
+  /** The chat in view, which needs no notice when it finishes. */
+  onActiveSessionChange?: (sessionId: string | null) => void;
 }
 
 export interface HeronModuleSettingsProps {

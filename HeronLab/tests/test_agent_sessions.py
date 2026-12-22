@@ -63,3 +63,24 @@ def test_only_messages_change_the_session_order(db: HeronDB) -> None:
 
     db.add_chat_message(session["id"], role="user", content="hi")
     assert not db.get_chat_session(session["id"])["updated_at"].startswith("2020")
+
+
+def test_batch_changes_every_session_once(db: HeronDB) -> None:
+    ids = [db.create_chat_session("textbook", "w", f"Chat {i}")["id"] for i in range(3)]
+
+    def batch(action: str, session_ids: list[str]) -> httpx.Response:
+        async def send() -> httpx.Response:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+                return await client.post(
+                    "/api/agent/sessions/batch", json={"session_ids": session_ids, "action": action}
+                )
+
+        return asyncio.run(send())
+
+    assert batch("archive", ids[:2]).json() == {"changed": 2}
+    assert [s["id"] for s in db.list_chat_sessions("textbook", "w")] == [ids[2]]
+    assert batch("unarchive", [ids[0]]).json() == {"changed": 1}
+    assert batch("delete", [ids[1], "ses-gone"]).json() == {"changed": 1}
+    assert {s["id"] for s in db.list_chat_sessions("textbook", "w", True)} == {ids[0], ids[2]}
+    assert batch("rename", ids).status_code == 422

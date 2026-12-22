@@ -1,170 +1,81 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
-  type AgentCommandPolicy,
+  type AgentActiveRun,
   type AgentRunStatus,
   type ChatSession,
   type LLMProfile,
-  type SessionTreeFolder,
   type SessionTreeModule,
-  type SessionTreeWorkspace,
 } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { API_ENGINE_ID, engineName } from "../../components/framework/EngineOptions";
 import { HarnessChatView } from "../../components/framework/HarnessChatView";
-import { SessionCardStrip } from "../../components/framework/SessionCardStrip";
+import { CaretIcon } from "../../components/framework/icons";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
-import { clampSidebarWidth } from "../../settings/appSettings";
 import { AgentsMdEditor } from "./AgentsMdEditor";
+import { SessionList, type SessionBatchAction } from "./SessionList";
+import { moduleWorkspaces, type SessionScope } from "./sessionList";
+import "./sessions.css";
+import { useSidebarWidth } from "./useSidebarWidth";
 
-const SESSIONS_SIDEBAR_STORAGE_KEY = "heron.sessionsSidebar.v1";
-const SESSIONS_TREE_EXPANDED_STORAGE_KEY = "heron.sessionsTreeExpanded.v1";
-const SESSIONS_SIDEBAR_COLLAPSED_WIDTH = 48;
-const SESSIONS_SIDEBAR_DEFAULT_WIDTH = 300;
+const COLLAPSED_WIDTH = 48;
+const NO_RUNS: AgentActiveRun[] = [];
 
-interface SessionsSidebarPrefs {
-  width: number;
-  collapsed: boolean;
-}
-
-interface SessionsTreeExpandedPrefs {
-  modules: Record<string, boolean>;
-  folders: Record<string, boolean>;
-  workspaces: Record<string, boolean>;
-}
-
-const DEFAULT_EXPANDED_MODULES: Record<string, boolean> = {
-  textbook: true,
-  syllabus: true,
-};
-
-function sanitizeBooleanMap(
-  value: unknown,
-  fallback: Record<string, boolean> = {}
-): Record<string, boolean> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return { ...fallback };
-  }
-  const result: Record<string, boolean> = { ...fallback };
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof entry === "boolean") {
-      result[key] = entry;
-    }
-  }
-  return result;
-}
-
-function loadSessionsTreeExpandedPrefs(): SessionsTreeExpandedPrefs {
-  try {
-    const raw = window.localStorage.getItem(SESSIONS_TREE_EXPANDED_STORAGE_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const record = parsed as Record<string, unknown>;
-        return {
-          modules: sanitizeBooleanMap(record.modules, DEFAULT_EXPANDED_MODULES),
-          folders: sanitizeBooleanMap(record.folders),
-          workspaces: sanitizeBooleanMap(record.workspaces),
-        };
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return {
-    modules: { ...DEFAULT_EXPANDED_MODULES },
-    folders: {},
-    workspaces: {},
-  };
-}
-
-function loadSessionsSidebarPrefs(): SessionsSidebarPrefs {
-  try {
-    const raw = window.localStorage.getItem(SESSIONS_SIDEBAR_STORAGE_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        const record = parsed as Record<string, unknown>;
-        const width =
-          typeof record.width === "number"
-            ? clampSidebarWidth(record.width)
-            : SESSIONS_SIDEBAR_DEFAULT_WIDTH;
-        const collapsed =
-          typeof record.collapsed === "boolean" ? record.collapsed : false;
-        return { width, collapsed };
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return { width: SESSIONS_SIDEBAR_DEFAULT_WIDTH, collapsed: false };
-}
-
-interface SelectedWorkspaceTarget {
-  kind: "workspace";
+/** The workspace or folder shown on the right. */
+interface Target {
+  kind: "workspace" | "folder";
   moduleType: string;
-  workspace: SessionTreeWorkspace;
+  id: string;
+  title: string;
 }
 
-interface SelectedFolderTarget {
-  kind: "folder";
-  moduleType: string;
-  folder: SessionTreeFolder;
+interface PendingDelete {
+  sessions: ChatSession[];
+  settle: (confirmed: boolean) => void;
 }
-
-type SelectedTarget = SelectedWorkspaceTarget | SelectedFolderTarget;
 
 export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
+  activeRuns = NO_RUNS,
+  initialSessionId,
+  onConsumeInitialSession,
+  onActiveSessionChange,
 }) => {
   const { t } = useI18n();
-  const [tree, setTree] = useState<SessionTreeModule[]>([]);
-  const [showArchived, setShowArchived] = useState<boolean>(false);
-  const [showTraces, setShowTraces] = useState<boolean>(false);
-  const [loadingTree, setLoadingTree] = useState<boolean>(false);
-  const [treeFailed, setTreeFailed] = useState<boolean>(false);
-  const [actionFailed, setActionFailed] = useState<boolean>(false);
-
-  const [treeExpanded, setTreeExpanded] = useState<SessionsTreeExpandedPrefs>(
-    loadSessionsTreeExpandedPrefs
-  );
-  const expandedModules = treeExpanded.modules;
-  const expandedFolders = treeExpanded.folders;
-  const expandedWorkspaces = treeExpanded.workspaces;
-
-  const [selectedTarget, setSelectedTarget] = useState<SelectedTarget | null>(null);
-  const [selectedSessionId, setSelectedSessionId] = useState<string>("");
-  const [detailTab, setDetailTab] = useState<"chat" | "agentsMd">("chat");
-
-  const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [sessionStatusMap, setSessionStatusMap] = useState<Record<string, AgentRunStatus>>({});
+  const sidebar = useSidebarWidth();
+  const [tree, setTree] = useState<SessionTreeModule[] | null>(null);
+  const [scope, setScope] = useState<SessionScope>("chats");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
-  const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
+  const [target, setTarget] = useState<Target | null>(null);
+  /** `null` is a new chat, which is stored once its first message is sent. */
+  const [session, setSession] = useState<ChatSession | null>(null);
+  const [detailTab, setDetailTab] = useState<"chat" | "agentsMd">("chat");
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
 
-  const [sidebarPrefs, setSidebarPrefs] = useState<SessionsSidebarPrefs>(
-    loadSessionsSidebarPrefs
-  );
-  const [resizingSidebar, setResizingSidebar] = useState<boolean>(false);
-  const sidebarRef = useRef<HTMLElement | null>(null);
-  const sidebarResizeCleanupRef = useRef<(() => void) | null>(null);
-
+  const requestRef = useRef(0);
   const loadTree = useCallback(async () => {
-    setLoadingTree(true);
+    const request = ++requestRef.current;
     try {
-      const data = await api.getAgentTree(showArchived);
+      const data = await api.getAgentTree(scope !== "chats");
+      if (requestRef.current !== request) return;
       setTree(data);
-      setTreeFailed(false);
+      setLoadFailed(false);
+      const sessions = data.flatMap(moduleWorkspaces).flatMap((ws) => ws.sessions);
+      setSession((prev) => prev && (sessions.find((s) => s.id === prev.id) ?? null));
     } catch {
-      setTreeFailed(true);
-    } finally {
-      setLoadingTree(false);
+      if (requestRef.current === request) setLoadFailed(true);
     }
-  }, [showArchived]);
+  }, [scope]);
 
+  // A run that starts or ends changes titles and the order.
+  const runsKey = activeRuns.map((run) => `${run.run_id}:${run.status}`).join();
   useEffect(() => {
     void loadTree();
-  }, [loadTree]);
+  }, [loadTree, runsKey]);
 
   useEffect(() => {
     api
@@ -173,618 +84,278 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
       .catch(() => setLlmProfiles([]));
   }, []);
 
+  const runStatuses = useMemo(() => {
+    const map: Record<string, AgentRunStatus> = {};
+    for (const run of activeRuns) map[run.session_id] = run.status;
+    return map;
+  }, [activeRuns]);
+
+  const showsChat = target?.kind === "workspace" && detailTab === "chat";
+  const viewedSessionId = showsChat && session ? session.id : null;
   useEffect(() => {
-    let cancelled = false;
-    const pollRuns = async () => {
-      try {
-        const runs = await api.listActiveAgentRuns();
-        if (cancelled) return;
-        const map: Record<string, AgentRunStatus> = {};
-        for (const r of runs) {
-          map[r.session_id] = r.status;
-        }
-        setSessionStatusMap(map);
-      } catch {
-        // ignore transient polling errors
-      }
-    };
-    void pollRuns();
-    const timer = window.setInterval(() => void pollRuns(), 2500);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, []);
+    onActiveSessionChange?.(viewedSessionId);
+    return () => onActiveSessionChange?.(null);
+  }, [viewedSessionId, onActiveSessionChange]);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        SESSIONS_SIDEBAR_STORAGE_KEY,
-        JSON.stringify(sidebarPrefs)
-      );
-    } catch {
-      // ignore storage errors
-    }
-  }, [sidebarPrefs]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        SESSIONS_TREE_EXPANDED_STORAGE_KEY,
-        JSON.stringify(treeExpanded)
-      );
-    } catch {
-      // ignore storage errors
-    }
-  }, [treeExpanded]);
-
-  useEffect(() => {
-    return () => {
-      sidebarResizeCleanupRef.current?.();
-    };
-  }, []);
-
-  const selectedWorkspace = selectedTarget?.kind === "workspace" ? selectedTarget : null;
-  const selectedWorkspaceKey = selectedWorkspace
-    ? `${selectedWorkspace.moduleType}:${selectedWorkspace.workspace.id}`
-    : "";
-  // Lets a late response see that another workspace, or a newer request, has taken over.
-  const workspaceKeyRef = useRef("");
-  workspaceKeyRef.current = selectedWorkspaceKey;
-  const sessionsRequestRef = useRef(0);
-
-  const loadWorkspaceSessions = useCallback(
-    async (moduleType: string, workspaceId: string) => {
-      if (workspaceKeyRef.current !== `${moduleType}:${workspaceId}`) return;
-      const request = ++sessionsRequestRef.current;
-      try {
-        const all = await api.listAgentSessions(moduleType, workspaceId, showArchived);
-        if (sessionsRequestRef.current !== request) return;
-        const list = showTraces ? all : all.filter((s) => s.kind !== "pipeline_trace");
-        setSessions(list);
-        setSelectedSessionId((prev) => {
-          if (prev && list.some((s) => s.id === prev)) return prev;
-          return list[0]?.id || "";
-        });
-      } catch {
-        if (sessionsRequestRef.current === request) setActionFailed(true);
-      }
+  const openWorkspace = useCallback(
+    (
+      moduleType: string,
+      workspace: { id: string; title: string },
+      nextSession: ChatSession | null,
+      tab: "chat" | "agentsMd" = "chat"
+    ) => {
+      setTarget({ kind: "workspace", moduleType, id: workspace.id, title: workspace.title });
+      setSession(nextSession);
+      setDetailTab(tab);
+      setActionFailed(false);
     },
-    [showArchived, showTraces]
+    []
+  );
+
+  const openSession = useCallback(
+    (next: ChatSession) => {
+      const workspace = tree
+        ?.filter((mod) => mod.module_type === next.module_type)
+        .flatMap(moduleWorkspaces)
+        .find((ws) => ws.id === next.workspace_id);
+      if (workspace) openWorkspace(next.module_type, workspace, next);
+    },
+    [tree, openWorkspace]
   );
 
   useEffect(() => {
-    sessionsRequestRef.current += 1;
-    setSessions([]);
-    setActionFailed(false);
-    if (!selectedWorkspaceKey) setSelectedSessionId("");
-  }, [selectedWorkspaceKey]);
+    if (!initialSessionId || !tree) return;
+    const next = tree
+      .flatMap(moduleWorkspaces)
+      .flatMap((ws) => ws.sessions)
+      .find((s) => s.id === initialSessionId);
+    if (next) openSession(next);
+    onConsumeInitialSession?.();
+  }, [initialSessionId, tree, openSession, onConsumeInitialSession]);
 
-  useEffect(() => {
-    if (selectedTarget?.kind !== "workspace") return;
-    void loadWorkspaceSessions(selectedTarget.moduleType, selectedTarget.workspace.id);
-  }, [selectedTarget, loadWorkspaceSessions]);
-
-  const selectedSession = useMemo(
-    () => sessions.find((s) => s.id === selectedSessionId) || null,
-    [sessions, selectedSessionId]
-  );
-
-  const sidebarCollapsed = sidebarPrefs.collapsed;
-
-  const getModuleLabel = (moduleType: string) =>
+  const moduleLabel = (moduleType: string) =>
     t(`tab.${moduleType}` as TranslationKey) || moduleType;
 
-  const handleSelectWorkspace = (moduleType: string, ws: SessionTreeWorkspace, sessionId?: string) => {
-    setSelectedTarget({ kind: "workspace", moduleType, workspace: ws });
-    if (sessionId) {
-      setSelectedSessionId(sessionId);
-      setDetailTab("chat");
-    }
-  };
+  const modelName = (s: ChatSession) =>
+    s.engine_id === API_ENGINE_ID
+      ? llmProfiles.find((p) => p.id === s.model_profile_id)?.name || ""
+      : [engineName(s.engine_id, null), s.engine_model.replace(/^claude-/, "")]
+          .filter(Boolean)
+          .join(" ");
 
-  const handleSelectFolder = (moduleType: string, folder: SessionTreeFolder) => {
-    setSelectedTarget({ kind: "folder", moduleType, folder });
-  };
-
-  const addSession = (created: ChatSession) => {
-    if (workspaceKeyRef.current === `${created.module_type}:${created.workspace_id}`) {
-      setSessions((prev) => [created, ...prev]);
-      setSelectedSessionId(created.id);
-    }
-    void loadTree();
-  };
-
-  /** Runs a change on the selected workspace's sessions, then reloads them and the tree. */
-  const changeSessions = async (change: () => Promise<unknown>) => {
-    if (!selectedWorkspace) return;
+  const change = async (action: () => Promise<unknown>): Promise<boolean> => {
     setActionFailed(false);
     try {
-      await change();
+      await action();
+      return true;
     } catch {
       setActionFailed(true);
+      return false;
+    } finally {
+      void loadTree();
     }
-    void loadWorkspaceSessions(selectedWorkspace.moduleType, selectedWorkspace.workspace.id);
-    void loadTree();
   };
 
-  const handleCreateSession = async () => {
-    if (!selectedWorkspace) return;
-    setActionFailed(false);
-    try {
-      addSession(
-        await api.createAgentSession({
-          module_type: selectedWorkspace.moduleType,
-          workspace_id: selectedWorkspace.workspace.id,
-          model_profile_id: settings.agentDefaultModelId || llmProfiles[0]?.id || "",
-          engine_id: settings.agentDefaultEngineId,
-        })
+  const handleBatch = async (sessions: ChatSession[], action: SessionBatchAction) => {
+    if (action === "delete") {
+      const confirmed = await new Promise<boolean>((settle) =>
+        setPendingDelete({ sessions, settle })
       );
-    } catch {
-      setActionFailed(true);
+      setPendingDelete(null);
+      if (!confirmed) return false;
     }
+    return change(() => api.batchAgentSessions(sessions.map((s) => s.id), action));
   };
 
-  const handleRenameSession = (sessionId: string, newTitle: string) =>
-    changeSessions(() => api.updateAgentSession(sessionId, { title: newTitle }));
-
-  const handleArchiveToggle = (session: ChatSession) =>
-    changeSessions(() => api.updateAgentSession(session.id, { archived: !session.archived }));
-
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    const targetId = deleteTarget.id;
-    setDeleteTarget(null);
-    await changeSessions(() => api.deleteAgentSession(targetId));
-  };
-
-  const toggleSidebarCollapsed = () => {
-    setSidebarPrefs((prev) => ({ ...prev, collapsed: !prev.collapsed }));
-  };
-
-  const startSidebarResize = (e: React.MouseEvent) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    sidebarResizeCleanupRef.current?.();
-    const startX = e.clientX;
-    const startWidth =
-      sidebarRef.current?.getBoundingClientRect().width ?? sidebarPrefs.width;
-    setResizingSidebar(true);
-
-    function onMouseMove(ev: MouseEvent) {
-      const nextWidth = clampSidebarWidth(startWidth + (ev.clientX - startX));
-      setSidebarPrefs((prev) =>
-        prev.width === nextWidth ? prev : { ...prev, width: nextWidth }
-      );
-    }
-
-    function removeListeners() {
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", stopResize);
-      window.removeEventListener("blur", stopResize);
-    }
-
-    function stopResize() {
-      removeListeners();
-      sidebarResizeCleanupRef.current = null;
-      setResizingSidebar(false);
-    }
-
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", stopResize);
-    window.addEventListener("blur", stopResize);
-    sidebarResizeCleanupRef.current = removeListeners;
-  };
-
-  const renderAgentsMdEditor = (target: SelectedTarget) => {
-    const targetId = target.kind === "workspace" ? target.workspace.id : target.folder.id;
-    return (
-      <AgentsMdEditor
-        key={`${target.kind}:${target.moduleType}:${targetId}`}
-        kind={target.kind}
-        moduleType={target.moduleType}
-        targetId={targetId}
-        onSaved={() => void loadTree()}
-      />
-    );
-  };
-
-  const renderWorkspaceChat = (target: SelectedWorkspaceTarget) => (
-    <div className="sessions-chat-tab">
-      <SessionCardStrip
-        sessions={sessions}
-        selectedId={selectedSessionId}
-        sessionStatuses={sessionStatusMap}
-        layout="grid"
-        collapsible
-        onSelect={setSelectedSessionId}
-        onCreateSession={() => void handleCreateSession()}
-        onRename={handleRenameSession}
-        onArchive={handleArchiveToggle}
-        onDelete={setDeleteTarget}
-      />
-
-      <HarnessChatView
-        moduleType={target.moduleType}
-        workspaceId={target.workspace.id}
-        session={selectedSession}
-        llmProfiles={llmProfiles}
-        selectedModelId={settings.agentDefaultModelId}
-        onSelectModelId={(id) => onUpdateSettings({ agentDefaultModelId: id })}
-        selectedEngineId={settings.agentDefaultEngineId}
-        onSelectEngineId={(id) => onUpdateSettings({ agentDefaultEngineId: id })}
-        commandPolicy={settings.agentCommandPolicy}
-        onChangeCommandPolicy={(p: AgentCommandPolicy) =>
-          onUpdateSettings({ agentCommandPolicy: p })
-        }
-        onSessionCreated={addSession}
-        onSessionUpdated={() => {
-          void loadWorkspaceSessions(target.moduleType, target.workspace.id);
-          void loadTree();
-        }}
-      />
-    </div>
-  );
-
-  const renderWorkspaceNode = (moduleType: string, ws: SessionTreeWorkspace) => {
-    const wsKey = `${moduleType}:${ws.id}`;
-    const wsSessions = showTraces
-      ? ws.sessions
-      : ws.sessions.filter((s) => s.kind !== "pipeline_trace");
-    const isWsExpanded = expandedWorkspaces[wsKey] ?? true;
-    const isSelectedWs =
-      selectedTarget?.kind === "workspace" &&
-      selectedTarget.moduleType === moduleType &&
-      selectedTarget.workspace.id === ws.id;
-
-    return (
-      <div key={wsKey} className="sessions-tree-ws">
-        <div
-          className={`sessions-tree-ws-row ${isSelectedWs ? "is-selected" : ""}`}
-          onClick={() => handleSelectWorkspace(moduleType, ws)}
-        >
-          <button
-            type="button"
-            className="sessions-tree-caret"
-            onClick={(e) => {
-              e.stopPropagation();
-              setTreeExpanded((prev) => ({
-                ...prev,
-                workspaces: { ...prev.workspaces, [wsKey]: !isWsExpanded },
-              }));
-            }}
-            aria-label={ws.title}
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-              {isWsExpanded ? (
-                <polygon points="4,7 20,7 12,18" />
-              ) : (
-                <polygon points="7,4 18,12 7,20" />
-              )}
-            </svg>
-          </button>
-          <span className="sessions-tree-ws-title" title={ws.title}>
-            {ws.title}
-          </span>
-          {ws.has_agents_md && <span className="sessions-agents-badge">Agents.md</span>}
-        </div>
-
-        {isWsExpanded && wsSessions.length > 0 && (
-          <div className="sessions-tree-session-list">
-            {wsSessions.map((s) => {
-              const isSessionActive = isSelectedWs && selectedSessionId === s.id;
-              const runStatus = sessionStatusMap[s.id];
-              const showRunDot = runStatus === "running" || runStatus === "waiting_approval";
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={`sessions-tree-session-item ${isSessionActive ? "is-selected" : ""} ${
-                    s.archived ? "is-archived" : ""
-                  }`}
-                  onClick={() => handleSelectWorkspace(moduleType, ws, s.id)}
-                  title={s.title || t("agent.newSession")}
-                >
-                  {showRunDot && (
-                    <span
-                      className={`session-run-dot status-${runStatus}`}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="sessions-tree-session-title">
-                    {s.title || t("agent.newSession")}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
-  };
+  const isTrace = session?.kind === "pipeline_trace";
+  const deleting = pendingDelete?.sessions ?? [];
 
   return (
     <div
-      className={`sessions-page-split ${sidebarCollapsed ? "is-sidebar-collapsed" : ""} ${
-        resizingSidebar ? "is-resizing-sidebar" : ""
+      className={`sessions-page-split ${sidebar.collapsed ? "is-sidebar-collapsed" : ""} ${
+        sidebar.resizing ? "is-resizing-sidebar" : ""
       }`}
       style={
         {
-          "--sessions-sidebar-width": `${
-            sidebarCollapsed ? SESSIONS_SIDEBAR_COLLAPSED_WIDTH : sidebarPrefs.width
-          }px`,
+          "--sessions-sidebar-width": `${sidebar.collapsed ? COLLAPSED_WIDTH : sidebar.width}px`,
         } as React.CSSProperties
       }
     >
       <aside
-        ref={sidebarRef}
-        className={`sessions-tree-pane ${sidebarCollapsed ? "is-collapsed" : ""}`}
+        ref={sidebar.sidebarRef}
+        className={`sessions-sidebar ${sidebar.collapsed ? "is-collapsed" : ""}`}
         aria-label={t("sessions.title")}
       >
-        {sidebarCollapsed && (
+        <div className="sessions-sidebar-header">
           <button
             type="button"
             className="dir-collapse-btn sessions-sidebar-toggle"
-            title={t("dir.expand")}
-            aria-label={t("dir.expand")}
-            aria-expanded={false}
-            onClick={toggleSidebarCollapsed}
+            title={t(sidebar.collapsed ? "dir.expand" : "dir.collapse")}
+            aria-label={t(sidebar.collapsed ? "dir.expand" : "dir.collapse")}
+            aria-expanded={!sidebar.collapsed}
+            onClick={sidebar.toggleCollapsed}
           >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-              <polygon points="7,4 18,12 7,20" />
-            </svg>
+            <CaretIcon direction={sidebar.collapsed ? "right" : "left"} size={18} />
           </button>
-        )}
-
-        <div className="sessions-tree-header">
-          <div className="sessions-tree-header-left">
-            <button
-              type="button"
-              className="dir-collapse-btn sessions-sidebar-toggle"
-              title={t("dir.collapse")}
-              aria-label={t("dir.collapse")}
-              aria-expanded={true}
-              onClick={toggleSidebarCollapsed}
-            >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                <polygon points="17,4 6,12 17,20" />
-              </svg>
-            </button>
-            <h2 className="sessions-tree-title">{t("sessions.title")}</h2>
-          </div>
-          <div className="sessions-tree-actions">
-            <button type="button" onClick={() => void loadTree()} disabled={loadingTree}>
-              {t("common.refresh")}
-            </button>
-          </div>
+          {!sidebar.collapsed && (
+            <>
+              <h2 className="sessions-sidebar-title">{t("sessions.title")}</h2>
+              <button
+                type="button"
+                className="sessions-refresh"
+                onClick={() => void loadTree()}
+              >
+                {t("common.refresh")}
+              </button>
+            </>
+          )}
         </div>
-
-        <label className="sessions-archived-toggle">
-          <input
-            type="checkbox"
-            checked={showArchived}
-            onChange={(e) => setShowArchived(e.target.checked)}
-          />
-          <span>{t("sessions.showArchived")}</span>
-        </label>
-        <label className="sessions-archived-toggle">
-          <input
-            type="checkbox"
-            checked={showTraces}
-            onChange={(e) => setShowTraces(e.target.checked)}
-          />
-          <span>{t("sessions.showTraces")}</span>
-        </label>
-
-        <div className="sessions-tree-list">
-          {treeFailed && (
+        {/* Kept mounted while collapsed, so the search and the filters stay. */}
+        <div className="sessions-sidebar-body" hidden={sidebar.collapsed}>
+          {loadFailed && (
             <div className="status-inline status-inline--error" role="alert">
               {t("sessions.loadFailed")}
             </div>
           )}
-          {tree.length === 0 ? (
-            !treeFailed &&
-            !loadingTree && (
-              <div className="sessions-tree-empty muted">{t("sessions.emptyTree")}</div>
-            )
-          ) : (
-            tree.map((mod) => {
-              const isModExpanded = expandedModules[mod.module_type] ?? true;
-              return (
-                <div key={mod.module_type} className="sessions-tree-module">
-                  <button
-                    type="button"
-                    className="sessions-tree-module-row"
-                    onClick={() =>
-                      setTreeExpanded((prev) => ({
-                        ...prev,
-                        modules: {
-                          ...prev.modules,
-                          [mod.module_type]: !isModExpanded,
-                        },
-                      }))
-                    }
-                  >
-                    <span className="sessions-tree-caret" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-                        {isModExpanded ? (
-                          <polygon points="4,7 20,7 12,18" />
-                        ) : (
-                          <polygon points="7,4 18,12 7,20" />
-                        )}
-                      </svg>
-                    </span>
-                    <span>{getModuleLabel(mod.module_type)}</span>
-                  </button>
-
-                  {isModExpanded && (
-                    <div className="sessions-tree-module-children">
-                      {mod.folders.map((folder) => {
-                        const fKey = `${mod.module_type}:${folder.id}`;
-                        const isFolderExpanded = expandedFolders[fKey] ?? true;
-                        const isSelectedFolder =
-                          selectedTarget?.kind === "folder" &&
-                          selectedTarget.moduleType === mod.module_type &&
-                          selectedTarget.folder.id === folder.id;
-                        return (
-                          <div key={fKey} className="sessions-tree-folder">
-                            <div
-                              role="button"
-                              tabIndex={0}
-                              className={`sessions-tree-folder-row ${
-                                isSelectedFolder ? "is-selected" : ""
-                              }`}
-                              onClick={() => handleSelectFolder(mod.module_type, folder)}
-                              onKeyDown={(e) => {
-                                if (e.target !== e.currentTarget) return;
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  handleSelectFolder(mod.module_type, folder);
-                                }
-                              }}
-                            >
-                              <button
-                                type="button"
-                                className="sessions-tree-caret"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setTreeExpanded((prev) => ({
-                                    ...prev,
-                                    folders: {
-                                      ...prev.folders,
-                                      [fKey]: !isFolderExpanded,
-                                    },
-                                  }));
-                                }}
-                                aria-label={folder.name}
-                                aria-expanded={isFolderExpanded}
-                              >
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-                                  {isFolderExpanded ? (
-                                    <polygon points="4,7 20,7 12,18" />
-                                  ) : (
-                                    <polygon points="7,4 18,12 7,20" />
-                                  )}
-                                </svg>
-                              </button>
-                              <span className="sessions-tree-ws-title" title={folder.name}>
-                                {folder.name}
-                              </span>
-                              {folder.has_agents_md && (
-                                <span className="sessions-agents-badge">Agents.md</span>
-                              )}
-                            </div>
-                            {isFolderExpanded && (
-                              <div className="sessions-tree-folder-children">
-                                {folder.workspaces.map((ws) =>
-                                  renderWorkspaceNode(mod.module_type, ws)
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-
-                      {mod.ungrouped_workspaces.length > 0 && (
-                        <div className="sessions-tree-folder">
-                          <div className="sessions-tree-folder-row sessions-tree-folder-row--ungrouped">
-                            <span>{t("dir.ungrouped")}</span>
-                          </div>
-                          <div className="sessions-tree-folder-children">
-                            {mod.ungrouped_workspaces.map((ws) =>
-                              renderWorkspaceNode(mod.module_type, ws)
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })
+          {actionFailed && (
+            <div className="status-inline status-inline--error" role="alert">
+              {t("sessions.actionFailed")}
+            </div>
+          )}
+          {tree && (
+            <SessionList
+              tree={tree}
+              scope={scope}
+              runStatuses={runStatuses}
+              selectedSessionId={viewedSessionId ?? ""}
+              selectedAgentsMdKey={
+                target && !showsChat ? `${target.kind}:${target.moduleType}:${target.id}` : ""
+              }
+              moduleLabel={moduleLabel}
+              modelName={modelName}
+              onChangeScope={setScope}
+              onOpen={openSession}
+              onNewSession={(moduleType, ws) => openWorkspace(moduleType, ws, null)}
+              onOpenWorkspaceAgentsMd={(moduleType, ws) => {
+                const same = target?.moduleType === moduleType && target.id === ws.id;
+                openWorkspace(moduleType, ws, same ? session : null, "agentsMd");
+              }}
+              onOpenFolderAgentsMd={(moduleType, folder) => {
+                setTarget({ kind: "folder", moduleType, id: folder.id, title: folder.name });
+                setSession(null);
+              }}
+              onRename={(s, title) => void change(() => api.updateAgentSession(s.id, { title }))}
+              onBatch={handleBatch}
+            />
           )}
         </div>
       </aside>
 
-      {!sidebarCollapsed && (
+      {!sidebar.collapsed && (
         <div
           role="separator"
           aria-orientation="vertical"
           className={`split-resizer sessions-sidebar-resizer ${
-            resizingSidebar ? "is-dragging" : ""
+            sidebar.resizing ? "is-dragging" : ""
           }`}
-          onMouseDown={startSidebarResize}
+          onMouseDown={sidebar.startResize}
         />
       )}
 
       <section className="sessions-detail-pane">
-        {!selectedTarget ? (
-          <div className="sessions-empty-detail muted">{t("sessions.selectWorkspace")}</div>
+        {!target ? (
+          <div className="sessions-empty-detail muted">{t("sessions.selectSession")}</div>
         ) : (
           <>
             <header className="sessions-detail-header">
               <div className="sessions-detail-title-group">
                 <h2 className="sessions-detail-title">
-                  {selectedTarget.kind === "workspace"
-                    ? selectedTarget.workspace.title
-                    : selectedTarget.folder.name}
+                  {showsChat ? session?.title || t("agent.newSession") : target.title}
                 </h2>
-                <span className="sessions-detail-badge">
-                  {getModuleLabel(selectedTarget.moduleType)}
-                </span>
-                {selectedTarget.kind === "folder" && (
+                {showsChat && <span className="sessions-detail-badge">{target.title}</span>}
+                <span className="sessions-detail-badge">{moduleLabel(target.moduleType)}</span>
+                {target.kind === "folder" && (
                   <span className="sessions-detail-badge">{t("sessions.folderBadge")}</span>
+                )}
+                {showsChat && isTrace && (
+                  <span className="sessions-detail-badge">{t("sessions.readOnly")}</span>
                 )}
               </div>
 
-              {selectedTarget.kind === "workspace" && (
-                <div className="sessions-subtabs" role="tablist">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={detailTab === "chat"}
-                    className={`sessions-subtab-btn ${detailTab === "chat" ? "active" : ""}`}
-                    onClick={() => setDetailTab("chat")}
-                  >
-                    {t("sessions.tab.chat")}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={detailTab === "agentsMd"}
-                    className={`sessions-subtab-btn ${detailTab === "agentsMd" ? "active" : ""}`}
-                    onClick={() => setDetailTab("agentsMd")}
-                  >
-                    {t("sessions.tab.agentsMd")}
-                  </button>
+              {target.kind === "workspace" && (
+                <div className="sessions-detail-actions">
+                  {showsChat && session && (
+                    <button type="button" onClick={() => setSession(null)}>
+                      {t("agent.newSession")}
+                    </button>
+                  )}
+                  <div className="sessions-subtabs" role="tablist">
+                    {(["chat", "agentsMd"] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        role="tab"
+                        aria-selected={detailTab === tab}
+                        className={`sessions-subtab-btn ${detailTab === tab ? "active" : ""}`}
+                        onClick={() => setDetailTab(tab)}
+                      >
+                        {t(`sessions.tab.${tab}`)}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </header>
-            {actionFailed && (
-              <div className="status-inline status-inline--error" role="alert">
-                {t("sessions.actionFailed")}
-              </div>
-            )}
 
-            {selectedTarget.kind === "folder" ? (
-              renderAgentsMdEditor(selectedTarget)
-            ) : detailTab === "chat" ? (
-              renderWorkspaceChat(selectedTarget)
+            {showsChat ? (
+              <div className="sessions-chat-tab">
+                <HarnessChatView
+                  // A new chat in another workspace must not keep the previous one's state.
+                  key={`${target.moduleType}:${target.id}`}
+                  moduleType={target.moduleType}
+                  workspaceId={target.id}
+                  session={session}
+                  llmProfiles={llmProfiles}
+                  selectedModelId={settings.agentDefaultModelId}
+                  onSelectModelId={(id) => onUpdateSettings({ agentDefaultModelId: id })}
+                  selectedEngineId={settings.agentDefaultEngineId}
+                  onSelectEngineId={(id) => onUpdateSettings({ agentDefaultEngineId: id })}
+                  commandPolicy={settings.agentCommandPolicy}
+                  onChangeCommandPolicy={(policy) =>
+                    onUpdateSettings({ agentCommandPolicy: policy })
+                  }
+                  onSessionCreated={(created) => {
+                    setSession(created);
+                    void loadTree();
+                  }}
+                  onSessionUpdated={() => void loadTree()}
+                />
+              </div>
             ) : (
-              renderAgentsMdEditor(selectedTarget)
+              <AgentsMdEditor
+                key={`${target.kind}:${target.moduleType}:${target.id}`}
+                kind={target.kind}
+                moduleType={target.moduleType}
+                targetId={target.id}
+                onSaved={() => void loadTree()}
+              />
             )}
           </>
         )}
       </section>
 
       <ConfirmModal
-        open={Boolean(deleteTarget)}
+        open={pendingDelete !== null}
         title={t("agent.deleteSession")}
-        message={t("agent.deleteSessionMsg")}
-        detail={deleteTarget?.title}
+        message={
+          deleting.length > 1
+            ? t("sessions.deleteManyMsg", { count: deleting.length })
+            : t("agent.deleteSessionMsg")
+        }
+        detail={deleting.length === 1 ? deleting[0].title : undefined}
         confirmLabel={t("common.delete")}
-        onConfirm={() => void handleConfirmDelete()}
-        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => pendingDelete?.settle(true)}
+        onCancel={() => pendingDelete?.settle(false)}
       />
     </div>
   );
