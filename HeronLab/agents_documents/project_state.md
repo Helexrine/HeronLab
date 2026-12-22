@@ -35,6 +35,7 @@
 4. **工作区响应式边界**：工作区内部断点跟随停靠栏/目录栏挤压后的实际宽度，不跟随视口宽度；改布局时不要在工作区祖先上启用 CSS size containment 或容器查询，否则工作区内 `position: fixed` 弹窗会改以工作区为定位基准。
 5. **管理员模式文件选择**：打包版常以管理员权限运行，WebView2 的 HTML `<input type=file>` 无法弹出对话框；桌面端新增文件选择必须走 Tauri `pick_file` 并接后端 `import-local`，`FilePickerInput` 中的 HTML input 仅作浏览器开发回退。
 6. **删除即归档**：`DELETE /workspaces/{id}` 与 `DELETE /api/modules/syllabus/{id}` 将目录移入各自 `ARCHIVED`（目录名带 `YYYYMMDD-HHMMSS`，冲突追加 `-2`）并写入 `.heron_archive.json`，不物理删除；聊天会话不删；归档或后续删除失败时回滚目录/DB/绑定工作区状态，目录不存在时仅删 DB 记录（不创建空归档目录）。
+7. **本机访问白名单**：前端来源变更（Vite 端口、Tauri `useHttpsScheme` 等）时必须同步 `backend/core/local_access.py` 的 `ALLOWED_ORIGINS`，否则前端所有请求会返回 403；测试用主机名在 `tests/conftest.py` 中放行。
 
 ## 已冻结跨模块契约（修改前需先评估影响面）
 

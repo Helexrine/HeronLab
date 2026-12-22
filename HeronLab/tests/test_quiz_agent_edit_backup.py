@@ -12,13 +12,14 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from backend.core import agent_harness
-from backend.core.agent_run_manager import agent_run_manager
+from backend.core.agent_run_manager import AgentRunState, agent_run_manager
 from backend.core.agent_tools import execute_tool, get_openai_tools
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.modules.quiz.deck_backup import list_deck_backups
 from backend.modules.quiz.ingestion import ingest_payload
 from backend.modules.quiz.mcp_service import (
     AGENT_DOCK_QUIZ_TOOLS,
+    _resolve_session_and_loop,
     execute_quiz_mcp_tool,
     get_quiz_mcp_tools,
     get_quiz_openai_tools,
@@ -547,6 +548,18 @@ def test_end_to_end_agent_run_manager_approval_and_workspace_mutated_sse() -> No
                     chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create))
                 ),
             ):
+                # Another session is already running on the same deck; the approval card must
+                # still go to the session that requested the edit.
+                other_run = AgentRunState(
+                    run_id="run-other",
+                    session_id="ses-other",
+                    module_type="quiz",
+                    workspace_id=deck_id,
+                    workspace_title="",
+                    session_title="",
+                )
+                agent_run_manager._runs[other_run.session_id] = other_run
+
                 run = agent_run_manager.start_run(
                     db=db,
                     session_id=ses["id"],
@@ -571,6 +584,8 @@ def test_end_to_end_agent_run_manager_approval_and_workspace_mutated_sse() -> No
                 await asyncio.wait_for(run.task, timeout=5.0)
                 assert run.status == "done"
 
+                assert other_run.events == [] and other_run.pending_approval is None
+
                 event_types = [ev.get("type") for ev in run.events]
                 assert "tool_approval_required" in event_types
                 assert "workspace_mutated" in event_types
@@ -588,3 +603,30 @@ def test_end_to_end_agent_run_manager_approval_and_workspace_mutated_sse() -> No
     finally:
         agent_run_manager.reset_for_tests()
         reset_db_singleton(None)
+
+
+def test_approval_session_fallback_refuses_to_guess_between_sessions() -> None:
+    def _add_run(session_id: str) -> None:
+        agent_run_manager._runs[session_id] = AgentRunState(
+            run_id=f"run-{session_id}",
+            session_id=session_id,
+            module_type="quiz",
+            workspace_id="deck-1",
+            workspace_title="",
+            session_title="",
+        )
+
+    def _resolve() -> str:
+        return _resolve_session_and_loop(
+            session_id=None, module_type="quiz", workspace_id="deck-1"
+        )[0]
+
+    agent_run_manager.reset_for_tests()
+    try:
+        assert _resolve() == ""
+        _add_run("ses-a")
+        assert _resolve() == "ses-a"
+        _add_run("ses-b")
+        assert _resolve() == ""
+    finally:
+        agent_run_manager.reset_for_tests()
