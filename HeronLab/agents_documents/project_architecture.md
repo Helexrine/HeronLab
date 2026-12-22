@@ -23,10 +23,11 @@
 | `module_registry.py` | 模块契约 `ModuleManifest` 与注册表。各模块在 `backend/modules/<id>/manifest.py` 自我声明（`role`、`api_prefix`、能力标志、工作区列表、目录解析器、归档/恢复处理器、存储路径改写），内置清单只列在 `backend/modules/builtin.py`；`agent`（`ModuleAgentCapability`：工作区摘要、预设目标、工具定义与执行）和 `get_attention`（`ModuleAttention`：待办数量与是否提醒）同样由模块声明，框架代码不得出现业务模块名（详见 `decisions/ADR-005`、`ADR-008`）。 |
 | `text_models.py` | 用同一个接口向 API 模型或本机 Claude Code 要一段文字或 JSON；Claude Code 不带工具、不保存会话，取消时结束进程。 |
 | `speech.py` & `speech_api.py` | 各模块共用的语音识别设置：本机 Whisper（定位运行环境、列出模型、检测显卡），或任何 OpenAI 格式的 `/audio/transcriptions` 接口（模型不返回时间时按约 30 秒切段）；设置存于 `global_settings.speech`，优先于运行环境自带的 `config.json`，且不改写该文件。 |
-| `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加所属模块声明的摘要、预设目标与工具（工作区级优先），含通用工具审批 Future 机制（`request_tool_approval`，覆盖 `run_command` 与 Quiz 写工具）、`workspace_mutated` 实时刷新透传与出站历史剥离 CoT；每步 usage 经 SSE `usage` 事件推送并持久化。 |
+| `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加所属模块声明的摘要、预设目标与工具（工作区级优先），含通用工具审批 Future 机制（`request_tool_approval`，覆盖 `run_command` 与 Quiz 写工具）、`workspace_mutated` 实时刷新透传与出站历史剥离 CoT（DeepSeek 思考模式要求带回，除外）；每步 usage 经 SSE `usage` 事件推送并持久化。 |
 | `chat_engines/` | 对话引擎（`ChatEngine`：`probe` / `run_turn`）：`api` 为上述自有执行循环，`claude_code` 以只读方式运行用户本机的 Claude Code。会话的 `engine_id` 决定由谁回复，首条消息后不可更改（`ADR-010`）。 |
 | `process_tree.py` | 启动外部程序并能结束整个进程树（取消、应用退出时），Windows 下不弹窗口。 |
 | `page_anchors.py` & `workspace_state.py` | 教材与考纲共用：Markdown 页码锚点切分；教材工作区 `state.json` 的原子读写。 |
+| `reasoning_effort.py` | API 模型的思考强度：按服务商文档列出各模型支持的档位（未列出的不显示、不发送），会话设置优先于模型配置。新增服务商在此登记；Claude Code 的档位由其引擎声明。 |
 | `llm_client.py` | 统一 OpenAI-compatible 异步/同步调用与并发控制。 |
 | `ocr_providers.py` & `mineru_manager.py` | 多 OCR 引擎适配（含 MinerU 4.1.7 `middle_json` 解析与本地服务进程生命周期管理，在 `lifespan` 关闭时 `stop_all()`）。 |
 | `local_access.py` | 本机访问守卫（纯 ASGI 中间件，不缓冲 SSE）：拒绝非白名单 `Origin` 与非本机 `Host` 的请求；额外主机名经环境变量 `HERON_ALLOWED_HOSTS`（逗号分隔）放行。 |

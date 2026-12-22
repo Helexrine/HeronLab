@@ -47,7 +47,7 @@ export const EngineOptions: React.FC<EngineOptionsProps> = ({
 }) => {
   const { t } = useI18n();
   if (!engines) {
-    return <div className="harness-popover-empty muted">{t("agent.engine.checking")}</div>;
+    return <div className="harness-popover-empty muted">{t("agent.engine.state.checking")}</div>;
   }
   return (
     <>

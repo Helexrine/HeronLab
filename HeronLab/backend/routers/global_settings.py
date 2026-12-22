@@ -16,6 +16,7 @@ from backend.core.db import get_db
 from backend.core.llm_client import LLMClient
 from backend.core.mineru_manager import mineru_manager
 from backend.core.ocr_providers import test_ocr_profile
+from backend.core.reasoning_effort import supported_efforts
 from backend.core.speech import check_speech, save_speech_settings, speech_status
 from backend.core.storage_migrator import migrate_data_root, migrate_obsidian_vault
 
@@ -74,6 +75,7 @@ class LLMProfileCreate(BaseModel):
     model: str = Field(..., min_length=1)
     max_concurrency: int = Field(default=4, ge=1, le=32)
     agent_max_steps: int | None = Field(default=None, ge=0, le=1000)
+    reasoning_effort: str | None = None
     supports_vision: bool = False
 
 
@@ -84,6 +86,7 @@ class LLMProfileUpdate(BaseModel):
     model: str | None = None
     max_concurrency: int | None = Field(default=None, ge=1, le=32)
     agent_max_steps: int | None = Field(default=None, ge=0, le=1000)
+    reasoning_effort: str | None = None
     supports_vision: bool | None = None
 
 
@@ -209,12 +212,22 @@ def list_llm_profiles() -> list[dict[str, Any]]:
     items = db.list_llm_profiles(mask_keys=True)
     for it in items:
         it.pop("api_key", None)
+        it["efforts"] = supported_efforts(it)
     return items
+
+
+def _check_effort(profile: dict[str, Any]) -> None:
+    effort = profile.get("reasoning_effort")
+    if effort and effort not in supported_efforts(profile):
+        raise HTTPException(
+            status_code=400, detail=f"'{profile['model']}' has no thinking level '{effort}'"
+        )
 
 
 @router.post("/llm-profiles")
 def create_llm_profile(payload: LLMProfileCreate) -> dict[str, Any]:
     db = get_db()
+    _check_effort(payload.model_dump())
     created = db.create_llm_profile(payload.model_dump())
     created["api_key_masked"] = (
         created["api_key"][:4] + "…" + created["api_key"][-4:]
@@ -222,13 +235,17 @@ def create_llm_profile(payload: LLMProfileCreate) -> dict[str, Any]:
         else "****"
     )
     created.pop("api_key", None)
+    created["efforts"] = supported_efforts(created)
     return created
 
 
 @router.put("/llm-profiles/{profile_id}")
 def update_llm_profile(profile_id: str, payload: LLMProfileUpdate) -> dict[str, Any]:
     db = get_db()
-    updated = db.update_llm_profile(profile_id, payload.model_dump(exclude_unset=True))
+    changes = payload.model_dump(exclude_unset=True)
+    if changes.get("reasoning_effort"):
+        _check_effort({**(db.get_llm_profile(profile_id) or {}), **changes})
+    updated = db.update_llm_profile(profile_id, changes)
     if not updated:
         raise HTTPException(status_code=404, detail="LLM profile not found")
     updated["api_key_masked"] = (
@@ -237,6 +254,7 @@ def update_llm_profile(profile_id: str, payload: LLMProfileUpdate) -> dict[str, 
         else "****"
     )
     updated.pop("api_key", None)
+    updated["efforts"] = supported_efforts(updated)
     return updated
 
 

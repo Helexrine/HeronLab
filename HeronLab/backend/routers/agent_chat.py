@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -39,12 +39,17 @@ from backend.core.module_registry import (
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
 
+# A model without the chosen level falls back to its default when the message is sent.
+Effort = Literal["", "none", "low", "medium", "high", "xhigh", "max"]
+
+
 class CreateSessionPayload(BaseModel):
     module_type: str = Field(..., min_length=1)
     workspace_id: str = Field(..., min_length=1)
     title: str = "New Chat"
     model_profile_id: str = ""
     engine_id: str = DEFAULT_ENGINE_ID
+    reasoning_effort: Effort = ""
 
 
 class UpdateSessionPayload(BaseModel):
@@ -52,11 +57,13 @@ class UpdateSessionPayload(BaseModel):
     archived: bool | None = None
     model_profile_id: str | None = None
     engine_id: str | None = None
+    reasoning_effort: Effort | None = None
 
 
 class EngineSettingsPayload(BaseModel):
     enabled: bool
     model: str = ""
+    effort: str = ""
 
 
 class ApproveCommandPayload(BaseModel):
@@ -150,16 +157,23 @@ def _require_engine(engine_id: str) -> str:
 
 
 @router.get("/engines")
-def list_engines(refresh: bool = Query(default=False)) -> list[dict[str, Any]]:
-    """Report which chat engines are installed and signed in; never sends a model request."""
-    return list_engine_status(get_db(), refresh=refresh)
+def list_engines(
+    refresh: bool = Query(default=False), probe: bool = Query(default=True)
+) -> list[dict[str, Any]]:
+    """Report which chat engines are installed and signed in; never sends a model request.
+
+    ``probe=false`` answers at once with what is already known.
+    """
+    return list_engine_status(get_db(), refresh=refresh, probe=probe)
 
 
 @router.put("/engines/{engine_id}/settings")
 def update_engine_settings(engine_id: str, payload: EngineSettingsPayload) -> dict[str, Any]:
     try:
         return save_engine_settings(
-            get_db(), engine_id, EngineSettings(enabled=payload.enabled, model=payload.model)
+            get_db(),
+            engine_id,
+            EngineSettings(enabled=payload.enabled, model=payload.model, effort=payload.effort),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -188,6 +202,7 @@ def create_session(payload: CreateSessionPayload) -> dict[str, Any]:
         title=payload.title,
         model_profile_id=payload.model_profile_id,
         engine_id=engine_id,
+        reasoning_effort=payload.reasoning_effort,
     )
 
 
@@ -195,17 +210,20 @@ def create_session(payload: CreateSessionPayload) -> dict[str, Any]:
 def update_session(session_id: str, payload: UpdateSessionPayload) -> dict[str, Any]:
     db = get_db()
     session = db.get_chat_session(session_id)
+    effort = payload.reasoning_effort
     if session and payload.engine_id and payload.engine_id != session["engine_id"]:
         _require_engine(payload.engine_id)
         # Each engine keeps its own context, so a started conversation stays on its engine.
         if agent_run_manager.has_active_run(session_id) or db.list_chat_messages(session_id):
             raise HTTPException(status_code=409, detail="A started chat cannot change its engine")
+        effort = effort or ""  # the same level name means something else to another engine
     updated = db.update_chat_session(
         session_id,
         title=payload.title,
         archived=payload.archived,
         model_profile_id=payload.model_profile_id,
         engine_id=payload.engine_id or None,
+        reasoning_effort=effort,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Chat session not found")

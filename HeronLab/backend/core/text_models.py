@@ -64,6 +64,8 @@ async def _ask_claude(db: HeronDB, system_prompt: str, user_prompt: str) -> str:
         ]
         if settings.model:
             cmd += ["--model", settings.model]
+        if settings.effort:
+            cmd += ["--effort", settings.effort]
         # An empty directory, so that no project instructions are picked up.
         proc = process_tree.spawn(cmd, build_env(), cwd=tmp, stdin=subprocess.PIPE)
         try:

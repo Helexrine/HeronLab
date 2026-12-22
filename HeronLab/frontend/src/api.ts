@@ -6,6 +6,9 @@ export interface StorageSettings {
   obsidian_vault_exists: boolean;
 }
 
+/** How hard a model thinks before it answers. */
+export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface LLMProfile {
   id: string;
   name: string;
@@ -13,6 +16,10 @@ export interface LLMProfile {
   model: string;
   max_concurrency: number;
   agent_max_steps?: number | null;
+  /** Empty leaves the choice to the model. */
+  reasoning_effort: ReasoningEffort | "";
+  /** Levels the model accepts; empty when they are unknown. */
+  efforts: ReasoningEffort[];
   supports_vision: boolean;
   api_key_masked?: string;
 }
@@ -714,6 +721,8 @@ export interface ChatSession {
   kind: "chat" | "pipeline_trace";
   engine_id: string;
   engine_model: string;
+  /** Empty follows the settings. */
+  reasoning_effort: ReasoningEffort | "";
   created_at: string;
   updated_at: string;
 }
@@ -721,13 +730,14 @@ export interface ChatSession {
 export interface ChatEngineStatus {
   id: string;
   name: string;
-  state: "ready" | "not_installed" | "outdated" | "signed_out" | "error";
+  state: "checking" | "ready" | "not_installed" | "outdated" | "signed_out" | "error";
   read_only: boolean;
   version: string;
   min_version: string;
   account: string;
   config_dir: string;
   models: string[];
+  efforts: ReasoningEffort[];
   settings: ChatEngineSettings;
 }
 
@@ -735,6 +745,7 @@ export interface ChatEngineSettings {
   enabled: boolean;
   /** Empty leaves the choice to the engine. */
   model: string;
+  effort: ReasoningEffort | "";
 }
 
 export interface ChatToolCall {
@@ -2266,8 +2277,10 @@ export const api = {
   // Framework Agent Chat, Sessions & Agents.md
   getAgentTree: (includeArchived = false) =>
     req<SessionTreeModule[]>(`/api/agent/tree?include_archived=${includeArchived ? "true" : "false"}`),
-  listChatEngines: (refresh = false) =>
-    req<ChatEngineStatus[]>(`/api/agent/engines?refresh=${refresh ? "true" : "false"}`),
+  /** Checks installation and sign-in, which takes about a second. */
+  checkChatEngines: () => req<ChatEngineStatus[]>("/api/agent/engines?refresh=true"),
+  /** What is known already; the state may be "checking". */
+  listChatEngines: () => req<ChatEngineStatus[]>("/api/agent/engines?probe=false"),
   updateChatEngineSettings: (id: string, body: ChatEngineSettings) =>
     req<ChatEngineSettings>(`/api/agent/engines/${encodeURIComponent(id)}/settings`, {
       method: "PUT",
@@ -2286,6 +2299,7 @@ export const api = {
     title?: string;
     model_profile_id?: string;
     engine_id?: string;
+    reasoning_effort?: ReasoningEffort | "";
   }) =>
     req<ChatSession>("/api/agent/sessions", {
       method: "POST",
@@ -2294,7 +2308,13 @@ export const api = {
     }),
   updateAgentSession: (
     id: string,
-    body: { title?: string; archived?: boolean; model_profile_id?: string; engine_id?: string }
+    body: {
+      title?: string;
+      archived?: boolean;
+      model_profile_id?: string;
+      engine_id?: string;
+      reasoning_effort?: ReasoningEffort | "";
+    }
   ) =>
     req<ChatSession>(`/api/agent/sessions/${encodeURIComponent(id)}`, {
       method: "PATCH",
