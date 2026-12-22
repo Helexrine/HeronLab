@@ -8,11 +8,13 @@ import {
 } from "../../api";
 import { hostBridge } from "../../api/hostBridge";
 import { CustomSelect } from "../../components/CustomSelect";
+import { CLAUDE_CODE_ENGINE_ID } from "../../components/framework/EngineOptions";
 import { FilePickerInput } from "../../components/FilePickerInput";
 import { ModalDialog } from "../../components/ModalDialog";
 import { speechLanguageOptions, speechSummary } from "../../components/SpeechPanel";
 import { useI18n } from "../../i18n";
 import { errorText } from "./messages";
+import { useNoteModels } from "./noteModels";
 
 const TRANSCRIPT_ONLY = "";
 const MEDIA = ".mp4,.mkv,.mov,.webm,.flv,.avi,.mp3,.m4a,.wav,.flac,.aac,.ogg";
@@ -39,12 +41,14 @@ export const RunDialog: React.FC<RunDialogProps> = ({
   onStarted,
 }) => {
   const { t } = useI18n();
+  const models = useNoteModels(profiles, open);
   const [source, setSource] = useState("");
   const [template, setTemplate] = useState("lecture");
   const [pickedProfile, setPickedProfile] = useState<string | null>(null);
   const [pickedLanguage, setPickedLanguage] = useState<string | null>(null);
   const [useSubtitles, setUseSubtitles] = useState(true);
   const [again, setAgain] = useState(false);
+  const [allowUpload, setAllowUpload] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,6 +60,7 @@ export const RunDialog: React.FC<RunDialogProps> = ({
     setPickedLanguage(null);
     setUseSubtitles(true);
     setAgain(false);
+    setAllowUpload(false);
     setFeedback("");
     setError("");
   }, [open, video?.id]);
@@ -70,6 +75,8 @@ export const RunDialog: React.FC<RunDialogProps> = ({
   const leavesComputer =
     writesNotes && isLocal && profileId !== "" && !config?.local_profile_ids.includes(profileId);
   const willTranscribe = !video?.transcript || again;
+  const uploadHost =
+    isLocal && (willTranscribe || !writesNotes) ? (config?.speech.upload_host ?? "") : "";
 
   const submit = async () => {
     setBusy(true);
@@ -83,6 +90,7 @@ export const RunDialog: React.FC<RunDialogProps> = ({
         language: willTranscribe ? language : "",
         use_subtitles: useSubtitles,
         force_transcribe: again || (!writesNotes && Boolean(video?.transcript)),
+        allow_upload: allowUpload,
       });
       onStarted(workspace);
     } catch (err) {
@@ -113,7 +121,12 @@ export const RunDialog: React.FC<RunDialogProps> = ({
           <button
             type="submit"
             className="primary"
-            disabled={busy || (!video && !source.trim()) || (writesNotes && !profileId)}
+            disabled={
+              busy ||
+              (!video && !source.trim()) ||
+              (writesNotes && !profileId) ||
+              (uploadHost !== "" && !allowUpload)
+            }
           >
             {busy ? t(video ? "video.run.starting" : "video.run.reading") : t("video.run.start")}
           </button>
@@ -166,7 +179,7 @@ export const RunDialog: React.FC<RunDialogProps> = ({
               ariaLabel={t("video.run.model")}
               value={profileId}
               placeholder={t("video.run.pickModel")}
-              options={profiles.map((p) => ({ value: p.id, label: `${p.name} (${p.model})` }))}
+              options={models}
               onChange={setPickedProfile}
             />
           </div>
@@ -181,13 +194,16 @@ export const RunDialog: React.FC<RunDialogProps> = ({
               : "video.template.noneHint"
         )}
       </p>
-      {writesNotes && profiles.length === 0 && (
+      {writesNotes && models.length === 0 && (
         <div className="status-inline status-inline--error">{t("video.run.noModel")}</div>
       )}
-      {writesNotes && isLocal && !profileId && profiles.length > 0 && (
+      {writesNotes && isLocal && !profileId && models.length > 0 && (
         <div className="status-inline">{t("video.run.noLocalModel")}</div>
       )}
       {leavesComputer && <div className="status-inline">{t("video.run.leaves")}</div>}
+      {writesNotes && profileId === CLAUDE_CODE_ENGINE_ID && (
+        <p className="vn-hint">{t("video.run.claude")}</p>
+      )}
 
       {writesNotes && (
         <label className="field">
@@ -241,6 +257,16 @@ export const RunDialog: React.FC<RunDialogProps> = ({
             {t("video.settings.openSpeech")}
           </button>
         </div>
+      )}
+      {uploadHost && (
+        <label className="vn-check">
+          <input
+            type="checkbox"
+            checked={allowUpload}
+            onChange={(e) => setAllowUpload(e.target.checked)}
+          />
+          {t("video.run.upload", { host: uploadHost })}
+        </label>
       )}
       {error && <div className="status-inline status-inline--error">{error}</div>}
     </ModalDialog>

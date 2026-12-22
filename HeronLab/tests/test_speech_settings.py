@@ -76,10 +76,25 @@ def test_choices_win_over_the_config_file_and_reach_the_video_module(
     assert (root / "config.json").read_text(encoding="utf-8") == before
 
 
-@pytest.mark.parametrize("bad", [{"device": "tpu"}, {"model": "../x"}, {"language": "--help"}])
+@pytest.mark.parametrize("bad", [{"device": "tpu"}, {"model": "../x"}, {"language": "--help"},
+                                 {"engine": "x"}, {"api_base_url": "ftp://x"}])
 def test_bad_choices_are_refused(client: TestClient, bad: dict[str, str]) -> None:
+    before = client.get(API).json()
     assert client.put(API, json=bad).status_code == 422
-    assert not any(client.get(API).json()["settings"].values())
+    assert client.get(API).json() == before
+
+
+def test_another_service_can_be_used_and_its_key_stays_here(client: TestClient, root: Path) -> None:
+    status = client.put(API, json={"root": str(root), "engine": "api"}).json()
+    assert status["parts"] == {"ffmpeg": True, "speech-api": False} and not status["ready"]
+    choice = {"api_base_url": "https://asr.example.com/v1", "api_model": "m", "api_key": "sk-secret"}
+    status = client.put(API, json=choice).json()
+    assert status["ready"] and status["has_api_key"] and status["upload_host"] == "asr.example.com"
+    assert (status["model"], status["device"]) == ("m", "asr.example.com")
+    assert "sk-secret" not in json.dumps(status)
+    status = client.put(API, json={"api_base_url": "http://127.0.0.1:8000/v1"}).json()
+    assert status["ready"] and not status["has_api_key"] and status["upload_host"] == ""
+    assert client.put(API, json={"engine": "whisper"}).json()["model"] == "small"
 
 
 def test_check_reports_the_gpu_or_the_error(

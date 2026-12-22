@@ -262,6 +262,32 @@ def test_failed_rerun_keeps_previous_transcript(
     assert not (work / ".transcribe_tmp").exists()
 
 
+class FakeApi:
+    model, host, is_local = "asr-1", "asr.example.com", False
+
+    async def transcribe(self, path: Path, language: str, progress) -> dict:
+        assert path.is_file()
+        progress(1.0)
+        return {"segments": [{"start": 0, "end": 3, "text": "在线结果。"}], "language": language,
+                "model": self.model, "device": self.host, "warnings": []}
+
+
+def test_a_local_video_is_uploaded_only_when_allowed(
+    fake: FakeTools, tools: Toolchain, tmp_path: Path
+) -> None:
+    online = Toolchain(tools.root, api=FakeApi())
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"x")
+    info = asyncio.run(resolve_video(parse_source(str(clip)), online))
+    with pytest.raises(TranscribeError, match="asr.example.com unasked"):
+        asyncio.run(transcribe(info, tmp_path / "ws", online))
+    options = TranscribeOptions(language="zh", allow_upload=True)
+    result = asyncio.run(transcribe(info, tmp_path / "ws", online, options))
+    assert (result.model, result.device) == ("asr-1", "asr.example.com")
+    assert result.paragraphs[0]["text"] == "在线结果。"
+    assert (tmp_path / "ws/raw/asr.json").is_file() and "python" not in fake.names()
+
+
 def test_whisper_runs_one_at_a_time(fake: FakeTools, tools: Toolchain, tmp_path: Path) -> None:
     async def go():
         jobs = []

@@ -122,8 +122,11 @@ export interface VideoNotes {
   markdown_path: string;
 }
 
-/** An empty value follows the config file of the speech runtime, or else the default. */
+/** Empty folders, model and device follow the speech runtime's config file, or else the default. */
 export interface SpeechSettings {
+  engine: "whisper" | "api";
+  api_base_url: string;
+  api_model: string;
   root: string;
   model_dir: string;
   model: string;
@@ -134,9 +137,13 @@ export interface SpeechSettings {
 /** The saved choices, and what is really used on this computer. */
 export interface SpeechStatus {
   settings: SpeechSettings;
+  has_api_key: boolean;
+  /** The online service that gets the audio; empty when it stays on this computer. */
+  upload_host: string;
   root: string;
   model_dir: string;
   model: string;
+  /** "cuda", "cpu" or the host name of the service. */
   device: string;
   models: string[];
   parts: Record<string, boolean>;
@@ -171,6 +178,8 @@ export interface VideoRunRequest {
   language: string;
   use_subtitles: boolean;
   force_transcribe: boolean;
+  /** Send the sound of a local video to an online speech service. */
+  allow_upload: boolean;
 }
 
 export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli";
@@ -1300,7 +1309,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getSpeech: () => req<SpeechStatus>("/api/global/speech"),
-  updateSpeech: (body: Partial<SpeechSettings>) =>
+  updateSpeech: (body: Partial<SpeechSettings & { api_key: string }>) =>
     req<SpeechStatus>("/api/global/speech", jsonBody("PUT", body)),
   checkSpeech: () => req<SpeechCheck>("/api/global/speech/check", { method: "POST" }),
   updateStorage: (body: { data_root: string; obsidian_vault_path: string }) =>

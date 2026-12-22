@@ -221,7 +221,7 @@ test("speech recognition can be set up from the video notes page", async () => {
   await settings.getByText("Whisper 运行环境，应在").waitFor({ state: "detached" });
   await page.getByLabel("模型文件夹").fill(models);
   await page.getByLabel("模型文件夹").press("Enter");
-  await settings.getByText("需要的文件都找到了").waitFor();
+  await settings.getByText("还不能使用").waitFor({ state: "detached" });
 
   await button("Whisper 模型", settings).click();
   await page.getByRole("option", { name: "small" }).click();
@@ -232,8 +232,8 @@ test("speech recognition can be set up from the video notes page", async () => {
   await page.route("**/api/global/speech/check", (route) =>
     route.fulfill({ json: { ok: true, gpu: "RTX", error: "" } })
   );
-  await button("检测运行环境", settings).click();
-  await settings.getByText("可用显卡：RTX").waitFor();
+  await button("测试能不能用", settings).click();
+  await settings.getByText("可以使用，会用处理器运行。").waitFor();
   await shot("speech-ready");
   await button("关闭", settings).click();
 
@@ -246,4 +246,44 @@ test("speech recognition can be set up from the video notes page", async () => {
   await page.getByRole("menuitem", { name: "视频笔记设置" }).click();
   await page.getByText("small · 处理器").waitFor();
   await shot("speech-video-settings");
+});
+
+test("another speech service and Claude Code can be chosen", async () => {
+  page = await app.openTab("video_notes");
+  const claude = {
+    id: "claude_code", name: "Claude Code", state: "ready", read_only: true, version: "2.1.355",
+    min_version: "2.1.355", account: "pro", config_dir: "", models: ["sonnet"], efforts: [],
+    settings: { enabled: true, model: "sonnet", effort: "" },
+  };
+  await page.route("**/api/agent/engines?*", (route) => route.fulfill({ json: [claude] }));
+  await page.getByRole("button", { name: /设置/ }).first().click();
+  await page.getByRole("tab", { name: "模型" }).click();
+  await page.getByRole("tab", { name: "语音识别" }).click();
+  const settings = page.getByRole("dialog", { name: "设置" });
+  await button("识别方式", settings).click();
+  await page.getByRole("option", { name: "其他模型（通过接口）" }).click();
+  await settings.getByText("接口地址和模型 ID 要填好").waitFor();
+  const fill = async (label, value) => {
+    await settings.getByLabel(label).fill(value);
+    await settings.getByLabel(label).press("Enter");
+  };
+  await fill("接口地址", "https://asr.example.com/v1");
+  await settings.getByText("视频的声音会上传到 asr.example.com").waitFor();
+  await fill("模型 ID", "some-asr");
+  await settings.getByText("还不能使用").waitFor({ state: "detached" });
+  await fill("API Key", "sk-test-not-real");
+  await settings.getByPlaceholder("已保存，输入新的可以替换").waitFor();
+  await shot("speech-api");
+  await button("关闭", settings).click();
+
+  await page.locator('[data-directory-create], button[title="添加视频"]').first().click();
+  await page.getByText("没有字幕时用 some-asr · asr.example.com 转写。").waitFor();
+  await page.getByLabel("视频链接或本地路径").fill("D:\\录像\\课.mp4");
+  await button("模型", page.getByRole("dialog", { name: "添加视频" })).click();
+  await page.getByRole("option", { name: "Claude Code (sonnet)" }).click();
+  await page.getByText("会消耗你的 Claude 订阅额度").waitFor();
+  assert.ok(await button("开始").isDisabled(), "the sound may not be uploaded yet");
+  await page.getByLabel("允许把这个视频的声音上传到 asr.example.com").check();
+  assert.ok(await button("开始").isEnabled());
+  await shot("speech-api-run");
 });

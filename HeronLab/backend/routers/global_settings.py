@@ -16,12 +16,7 @@ from backend.core.db import get_db
 from backend.core.llm_client import LLMClient
 from backend.core.mineru_manager import mineru_manager
 from backend.core.ocr_providers import test_ocr_profile
-from backend.core.speech import (
-    SpeechRuntime,
-    get_speech_settings,
-    save_speech_settings,
-    speech_status,
-)
+from backend.core.speech import check_speech, save_speech_settings, speech_status
 from backend.core.storage_migrator import migrate_data_root, migrate_obsidian_vault
 
 router = APIRouter(prefix="/api/global", tags=["global"])
@@ -58,6 +53,10 @@ class SpeechSettingsUpdate(BaseModel):
     model: str | None = None
     device: str | None = None
     language: str | None = None
+    engine: str | None = None
+    api_base_url: str | None = None
+    api_model: str | None = None
+    api_key: str | None = None
 
 
 class StorageMigratePayload(BaseModel):
@@ -200,8 +199,8 @@ def update_speech(payload: SpeechSettingsUpdate) -> dict[str, Any]:
 
 
 @router.post("/speech/check")
-def check_speech() -> dict[str, Any]:
-    return SpeechRuntime.from_settings(get_speech_settings(get_db())).check()
+async def test_speech() -> dict[str, Any]:
+    return await check_speech(get_db())
 
 
 @router.get("/llm-profiles")

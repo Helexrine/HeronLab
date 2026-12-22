@@ -20,7 +20,7 @@
 | --- | --- |
 | `manifest.py` / `router.py` | 模块契约；`/api/modules/video_notes` 路由 |
 | `service.py` | 每个视频一个工作区；转写与整理任务 |
-| `settings.py` | 默认模型、可编辑的整理要求（Whisper 模型、设备与目录属于框架设置） |
+| `settings.py` | 默认模型、可编辑的整理要求（语音识别属于框架设置） |
 | `frontend/src/modules/video_notes/` | 页面、运行弹窗、核对栏、设置；`messages.ts` 把后端英文信息换成界面文字 |
 
 测试：`tests/test_video_transcribe.py`、`tests/test_video_notes.py`、`tests/test_video_notes_module.py`、`frontend/ui-tests/video-notes.test.mjs`（不需要网络、显卡、外部工具或真实模型）。
@@ -28,4 +28,6 @@
 ## 隔离边界
 
 - 不依赖其它业务模块。
-- 运行环境（yt-dlp、ffmpeg、Whisper、模型）在外部目录，默认 `D:\Tools\video-text`，不打进安装包；位置、Whisper 模型、设备与默认语言在「设置 → 模型 → 语音识别」修改，页面与运行弹窗可直接跳转。
+- 整理笔记通过 `backend/core/text_models.py`，可用模型池里的 API 模型或本机 Claude Code（无工具、不保存会话）。
+- 本地视频的声音只有在用户本次勾选允许后，才会发给在线语音服务（`allow_upload`）。
+- 运行环境（yt-dlp、ffmpeg、Whisper、模型）在外部目录，默认 `D:\Tools\video-text`，不打进安装包；语音识别的方式、模型与位置在「设置 → 模型 → 语音识别」修改，页面与运行弹窗可直接跳转。

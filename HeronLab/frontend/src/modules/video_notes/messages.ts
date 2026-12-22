@@ -3,6 +3,8 @@ import type { Translate, TranslationKey } from "../../i18n";
 
 /** Messages of the backend, which are English, and the text to show for them. */
 const MESSAGES: [RegExp, TranslationKey][] = [
+  [/Missing in .+: speech-api\./, "video.error.speechApi"],
+  [/sound of a local video is not sent to (.+) unasked/, "video.error.upload"],
   [/Missing in (.+): (.+?)\. Install/, "video.error.tools"],
   [/File not found: (.+)/, "video.error.file"],
   [/Only Bilibili and YouTube links/, "video.error.link"],

@@ -6,6 +6,7 @@ import { speechSummary } from "../../components/SpeechPanel";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
 import { errorText } from "./messages";
+import { useNoteModels } from "./noteModels";
 import "./videoNotes.css";
 
 const VideoNotesSettingsForm: React.FC<{
@@ -20,6 +21,7 @@ const VideoNotesSettingsForm: React.FC<{
   const { t } = useI18n();
   const [config, setConfig] = useState<VideoNotesSettings | null>(null);
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
+  const models = useNoteModels(profiles);
   const [templateId, setTemplateId] = useState("lecture");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
@@ -84,7 +86,7 @@ const VideoNotesSettingsForm: React.FC<{
         value={settings[key]}
         options={[
           { value: "", label: empty },
-          ...profiles.map((p) => ({ value: p.id, label: `${p.name} (${p.model})` })),
+          ...models,
         ]}
         onChange={(value) => change({ [key]: value })}
       />
@@ -103,11 +105,13 @@ const VideoNotesSettingsForm: React.FC<{
       <h3>{t("video.settings.speech")}</h3>
       <div className="vn-speech-row">
         <span>{speechSummary(config.speech, t)}</span>
-        {Object.entries(config.tools).map(([name, found]) => (
-          <span key={name} className={`badge ${found ? "done" : "failed"}`}>
-            {name} {found ? "✓" : "✗"}
-          </span>
-        ))}
+        {Object.entries(config.tools)
+          .filter(([, found]) => !found)
+          .map(([name]) => (
+            <span key={name} className="badge failed">
+              {t("video.settings.missing", { name })}
+            </span>
+          ))}
         <button type="button" className="form-row-btn" onClick={onOpenSpeech}>
           {t("video.settings.openSpeech")}
         </button>

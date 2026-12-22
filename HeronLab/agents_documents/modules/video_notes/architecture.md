@@ -7,7 +7,7 @@
 ```text
 <工作区>/
 ├── raw/meta.json                     # 视频信息
-├── raw/subtitle.srt 或 whisper.json  # 原始文字
+├── raw/subtitle.srt、whisper.json 或 asr.json  # 原始文字
 ├── parsed/transcript.md              # 供阅读
 └── parsed/transcript.json            # 供程序使用；最后写入，存在即表示转写完整
 ```

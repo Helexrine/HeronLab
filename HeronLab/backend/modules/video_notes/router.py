@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.core.db import get_db
+from backend.core.text_models import text_model_name
 from backend.core.workspace_rows import archive_workspace
 
 from . import service
@@ -32,6 +33,7 @@ class RunRequest(BaseModel):
     language: str = Field("", pattern=r"^[A-Za-z-]{0,12}$")
     use_subtitles: bool = True
     force_transcribe: bool = False
+    allow_upload: bool = False  # send the sound of a local video to an online speech service
 
 
 class UnclearDecision(BaseModel):
@@ -120,9 +122,11 @@ async def api_run(workspace_id: str, payload: RunRequest) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         # A local video is never sent to an online model unless the user picks one.
         profile_id = payload.profile_id or default_profile_id(db, ws["meta"]["video"]["platform"])
-        if not db.get_llm_profile(profile_id):
+        if not text_model_name(db, profile_id):
             raise HTTPException(status_code=400, detail="Choose a model first.")
-    options = TranscribeOptions(payload.language, payload.use_subtitles, payload.force_transcribe)
+    options = TranscribeOptions(
+        payload.language, payload.use_subtitles, payload.force_transcribe, payload.allow_upload
+    )
     return service.start_run(db, ws, options, template, profile_id, payload.feedback).to_dict()
 
 

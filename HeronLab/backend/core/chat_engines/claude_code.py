@@ -442,7 +442,7 @@ class ClaudeCodeEngine:
             return replace(base, state="signed_out")
         return replace(base, account=str(auth.get("subscriptionType") or auth.get("authMethod") or ""))
 
-    def _require_executable(self) -> Path:
+    def require_executable(self) -> Path:
         executable = find_executable()
         if executable is None:
             raise ClaudeCodeError("没有找到 Claude Code。安装后请重启 HeronLab。")
@@ -482,7 +482,7 @@ class ClaudeCodeEngine:
         settings = EngineSettings.load(db, self.id)
         if not settings.enabled:
             raise ClaudeCodeError("Claude Code 已在“设置 → 模型”中停用。")
-        executable = await asyncio.to_thread(self._require_executable)
+        executable = await asyncio.to_thread(self.require_executable)
         module_type, workspace_id = session["module_type"], session["workspace_id"]
         try:
             ws_root = resolve_workspace_root(db, module_type, workspace_id)

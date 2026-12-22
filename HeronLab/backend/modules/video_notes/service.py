@@ -7,7 +7,7 @@ from typing import Any
 
 from backend.core.db import HeronDB
 from backend.core.jobs import JobRecord, job_manager
-from backend.core.llm_client import LLMClient
+from backend.core.text_models import TextClient, text_model_name
 
 from .files import read_json
 from .notes import NotesError, NotesStore, Template, generate_notes
@@ -86,7 +86,7 @@ def start_run(
     """Transcribe unless that is done already, then write notes if a template is given."""
     info = VideoInfo(**ws["meta"]["video"])
     root, tools = work_dir(ws), get_toolchain(db)
-    model = (db.get_llm_profile(profile_id) or {}).get("model", "")
+    model = text_model_name(db, profile_id)
 
     async def run(rec: JobRecord) -> dict[str, Any]:
         last: tuple[str, str, int | None] | None = None
@@ -105,7 +105,7 @@ def start_run(
             return {"reused": result.reused}
         report("notes", "Writing notes", None)
         notes = await generate_notes(
-            root, template, profile_id=profile_id, client=LLMClient(db), model=model,
+            root, template, profile_id=profile_id, client=TextClient(db), model=model,
             feedback=feedback, workspace_id=ws["id"],
             progress=lambda message, fraction: report("notes", f"Writing notes {message}", fraction),
         )

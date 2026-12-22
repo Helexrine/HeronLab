@@ -4441,6 +4441,11 @@ tbody tr:hover {
   gap: 0 16px;
 }
 
+.speech-panel .field > input {
+  height: 36px;
+  box-sizing: border-box;
+}
+
 .speech-panel .field > .muted {
   font-weight: 400;
 }

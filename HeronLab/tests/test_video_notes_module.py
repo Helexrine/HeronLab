@@ -51,7 +51,7 @@ class FakeTools:
                                         "paragraphs": PARAGRAPHS}), encoding="utf-8")
         return TranscriptResult("asr", "zh", PARAGRAPHS, reused=reused)
 
-    def LLMClient(self, _db):  # noqa: N802
+    def TextClient(self, _db):  # noqa: N802
         return self
 
     async def chat_json(self, profile_id, system_prompt, **_):
@@ -66,7 +66,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db.set_global_setting("data_root", str(tmp_path / "data"))
     reset_db_singleton(db)
     tools = FakeTools()
-    for name in ("resolve_video", "transcribe", "LLMClient"):
+    for name in ("resolve_video", "transcribe", "TextClient"):
         monkeypatch.setattr(service, name, getattr(tools, name))
     with TestClient(create_app(), base_url="http://127.0.0.1") as client:
         yield client, db, tools
@@ -132,6 +132,21 @@ def test_a_local_video_is_not_sent_to_an_online_model_by_default(env, tmp_path: 
     assert tools.used_profiles == [online, local]
     client.put(f"{API}/settings", json={"online_profile_id": local, "local_profile_id": "gone"})
     assert default_profile_id(db, "bilibili") == default_profile_id(db, "local") == local
+
+
+def test_claude_code_can_write_the_notes_unless_it_is_turned_off(env) -> None:
+    client, _, tools = env
+    ws = open_video(client)
+    run(client, ws, template="musing", profile_id="claude_code")
+    assert tools.used_profiles == ["claude_code"]
+    notes = client.get(f"{API}/workspaces/{ws['id']}/notes/musing").json()
+    assert notes["model"] == "Claude Code"
+    settings = client.put(f"{API}/settings", json={"online_profile_id": "claude_code"}).json()
+    assert settings["default_profiles"] == {"online": "claude_code", "local": ""}
+    engine = "/api/agent/engines/claude_code/settings"
+    client.put(engine, json={"enabled": False, "model": ""})
+    refused = client.post(f"{API}/workspaces/{ws['id']}/run", json={"template": "musing"})
+    assert refused.status_code == 400
 
 
 def test_edited_instructions_are_used_until_they_are_reset(env) -> None:

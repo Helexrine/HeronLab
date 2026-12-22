@@ -1,13 +1,13 @@
 """Module settings: default models and the editable template instructions."""
 from __future__ import annotations
 
-import ipaddress
 from dataclasses import replace
 from typing import Any
-from urllib.parse import urlsplit
 
 from backend.core.db import HeronDB
+from backend.core.local_access import is_local_url
 from backend.core.speech import get_speech_settings, speech_status
+from backend.core.text_models import text_model_name
 
 from .notes import TEMPLATES, NotesError, Template
 from .transcribe import Toolchain
@@ -53,23 +53,14 @@ def get_template(db: HeronDB, template_id: str) -> Template:
     return replace(template, instructions=text) if text else template
 
 
-def is_local_model(base_url: str) -> bool:
-    host = (urlsplit(base_url).hostname or "").lower()
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return host == "localhost"
-    return address.is_loopback or address.is_private
-
-
 def default_profile_id(db: HeronDB, platform: str) -> str:
     """The model offered first; empty when a local video has no local model to go to."""
     settings, profiles = get_settings(db), db.list_llm_profiles()
     local = platform == "local"
     chosen = settings["local_profile_id" if local else "online_profile_id"]
-    if any(p["id"] == chosen for p in profiles):
+    if text_model_name(db, chosen):
         return chosen
-    usable = [p for p in profiles if not local or is_local_model(p["base_url"])]
+    usable = [p for p in profiles if not local or is_local_url(p["base_url"])]
     return usable[0]["id"] if usable else ""
 
 
@@ -90,5 +81,5 @@ def public_settings(db: HeronDB) -> dict[str, Any]:
         "tools": get_toolchain(db).parts(),
         "default_profiles": {p: default_profile_id(db, p) for p in ("online", "local")},
         # For a warning before the transcript of a local video leaves the computer.
-        "local_profile_ids": [p["id"] for p in db.list_llm_profiles() if is_local_model(p["base_url"])],
+        "local_profile_ids": [p["id"] for p in db.list_llm_profiles() if is_local_url(p["base_url"])],
     }
