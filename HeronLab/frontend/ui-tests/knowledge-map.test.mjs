@@ -15,7 +15,10 @@ const node = (title) => page.locator(`[data-kg-node="${title}"]`);
 const name = (title) => node(title).locator(".kg-node-name");
 const reader = (title) => page.getByRole("region", { name: title });
 const heading = (title) => page.getByRole("heading", { name: title, exact: true });
-const enter = (title) => page.getByRole("button", { name: `进入「${title}」`, exact: true });
+const canvas = () => page.locator(".kg-canvas");
+const row = (title) => page.locator(`[data-outline-card="${title}"]`);
+const branchRow = (title) => page.locator(`[data-outline-branch="${title}"]`);
+const enter = (title) => canvas().getByRole("button", { name: `进入「${title}」`, exact: true });
 const box = (title) => node(title).boundingBox();
 const settle = () => page.waitForTimeout(450);
 
@@ -29,10 +32,16 @@ async function shot(label) {
 async function openAt(title, options) {
   await app.post("/api/knowledge/sample");
   page = await app.openTab("knowledge", options);
-  await page.getByRole("button", { name: "选择卡片" }).click();
-  await page.getByRole("option", { name: title, exact: true }).click();
-  await heading(title).waitFor();
+  await goTo(title);
   await settle();
+}
+
+async function goTo(title) {
+  const search = page.getByLabel("搜索名称或别名");
+  await search.fill(title);
+  await row(title).locator(".kg-row-name").click();
+  await heading(title).waitFor();
+  await search.fill("");
 }
 
 async function cardBody(title) {
@@ -73,7 +82,7 @@ test("one shared card leads from phosphorus to chlorine and back", async () => {
     const above = await box(parent);
     assert.ok(above.y + above.height < card.y, `${parent} is above the shared card`);
   }
-  await page.getByRole("button", { name: "展开「磷」的上级" }).click();
+  await canvas().getByRole("button", { name: "展开「磷」的上级" }).click();
   await settle();
   assert.ok((await box("氮族")).y < (await box("磷")).y);
   await shot("4-shared");
@@ -93,7 +102,11 @@ test("one shared card leads from phosphorus to chlorine and back", async () => {
 
 test("parents and branches surround the card without overlapping", async () => {
   await openAt("氮族");
-  for (const title of ["特性", "元素", "氢化物", "适用规律"]) await name(title).click();
+  for (const title of ["特性", "元素", "氢化物", "适用规律"]) {
+    await name(title).click();
+    await page.getByRole("button", { name: "看全图" }).click();
+    await settle();
+  }
   await page.getByRole("button", { name: "看全图" }).click();
   await settle();
   const center = await box("氮族");
@@ -114,9 +127,7 @@ test("parents and branches surround the card without overlapping", async () => {
   );
   await shot("9-four-sides");
 
-  await page.getByRole("button", { name: "选择卡片" }).click();
-  await page.getByRole("option", { name: "极限", exact: true }).click();
-  await heading("极限").waitFor();
+  await goTo("极限");
   assert.equal(await page.locator(".kg-node--parent").count(), 1, "only 微积分 is above 极限");
   await name("关联自").click();
   await node("导数").waitFor();
@@ -125,7 +136,7 @@ test("parents and branches surround the card without overlapping", async () => {
 test("cards are added, moved, taken out and deleted in the map", async () => {
   await openAt("卤素");
   const menu = async (title, item) => {
-    await page.getByRole("button", { name: `管理「${title}」`, exact: true }).click();
+    await canvas().getByRole("button", { name: `管理「${title}」`, exact: true }).click();
     await shot("11-menu");
     await page.getByRole("menuitem", { name: item }).click();
   };
@@ -161,6 +172,7 @@ test("cards are added, moved, taken out and deleted in the map", async () => {
   await menu("碘", "从「元素」移出");
   await node("碘").waitFor({ state: "detached" });
   await page.getByText("卡片还在").waitFor();
+  await row("碘").getByText("还没有上级").waitFor();
 
   await menu("砹", "删除卡片");
   await dialog.getByText("它现在还出现在「卤素」").waitFor();
@@ -172,41 +184,141 @@ test("cards are added, moved, taken out and deleted in the map", async () => {
   assert.deepEqual(find("溴").branches.map((b) => [b.title, b.card_ids]), [["对比", [find("PCl₃").id]]]);
 });
 
-test("the table finds, renames and merges cards", async () => {
-  await openAt("氮族");
+test("the outline follows the map and tells the places of a shared card apart", async () => {
+  await openAt("磷");
+  await name("经典化合物").click();
+  await node("PCl₃").getByText("也在：氯").waitFor();
+  await enter("PCl₃").click();
+  await heading("PCl₃").waitFor();
+  const current = page.locator(".kg-row.is-current");
+  assert.match(await current.innerText(), /PCl₃[\s\S]*也在：氯/);
+
+  // The row under chlorine is another place of the same card.
+  await row("卤素").getByRole("button", { name: "展开「卤素」" }).click();
+  await branchRow("元素").last().locator(".kg-row-name").click();
+  await row("氯").getByRole("button", { name: "展开「氯」" }).click();
+  await branchRow("经典化合物").last().locator(".kg-row-name").click();
+  assert.equal(await row("PCl₃").count(), 2);
+  await shot("18-outline");
+  await row("PCl₃").last().locator(".kg-row-name").click();
+  assert.match(await current.innerText(), /也在：磷/);
+  assert.equal(await page.locator(".kg-row.is-same").count(), 1);
+
+  await page.getByRole("button", { name: "收起大纲" }).click();
+  assert.equal(await page.locator(".kg-outline").count(), 0);
+  await page.getByRole("button", { name: "显示大纲" }).click();
+});
+
+test("cards are filed by dragging them in the outline", async () => {
+  await openAt("微积分");
+  const add = async (title) => {
+    await page.getByRole("button", { name: "更多操作" }).click();
+    await page.getByRole("menuitem", { name: "新建卡片" }).click();
+    await page.getByRole("dialog").getByLabel("卡片名称").fill(title);
+    await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+    await heading(title).waitFor();
+  };
+  await add("不定积分");
+  const drag = async (from, to) => {
+    const a = await from.locator(".kg-row-name").boundingBox();
+    const b = await to.locator(".kg-row-name").boundingBox();
+    await page.mouse.move(a.x + 20, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 20, b.y + b.height / 2, { steps: 6 });
+    await shot("19-filing");
+    await page.mouse.up();
+  };
+  const places = async (title) => {
+    const { cards } = await app.get("/api/knowledge/graph");
+    const { id } = cards.find((c) => c.title === title);
+    return cards.filter((c) => c.branches.some((b) => b.card_ids.includes(id))).map((c) => c.title);
+  };
+
+  // A loose card goes straight to where it is dropped.
+  await row("微积分").getByRole("button", { name: "展开「微积分」" }).click();
+  await drag(row("不定积分"), branchRow("核心概念"));
+  await row("不定积分").getByText("还没有上级").waitFor({ state: "detached" });
+  assert.deepEqual(await places("不定积分"), ["微积分"]);
+
+  // A card with a place can be listed in a second one, and then moved without touching the first.
+  await drag(row("不定积分"), branchRow("关键定理"));
+  const moved = page.waitForResponse("**/api/knowledge/placements");
+  await page.getByRole("menuitem", { name: "移到这里" }).click();
+  await moved;
+  await settle();
+  await drag(row("不定积分"), row("主族元素"));
+  await page.getByRole("menuitem", { name: /同时放在这里/ }).click();
+  const dialog = page.getByRole("dialog");
+  // 主族元素 has two branches, so the dialog asks which one.
+  assert.equal(await dialog.getByLabel("放到哪张卡片下").inputValue(), "主族元素");
+  await dialog.getByRole("button", { name: "添加", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await places("不定积分")).sort(), ["主族元素", "微积分"].sort());
+
+  // A card cannot go below itself.
+  await goTo("磷");
+  await drag(row("主族元素"), row("磷"));
+  assert.equal(await page.getByRole("menu").count(), 0);
+  assert.deepEqual(await places("主族元素"), []);
+});
+
+test("likely duplicates are listed and can be merged or renamed", async () => {
+  await openAt("卤素");
   await page.getByRole("button", { name: "更多操作" }).click();
   await page.getByRole("menuitem", { name: "新建卡片" }).click();
-  await page.getByRole("dialog").getByLabel("卡片名称").fill("卤素的互化物");
-  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
-  await heading("卤素的互化物").waitFor();
-
-  await page.getByRole("tab", { name: "总表" }).click();
-  await shot("13-table");
-  const rows = page.locator(".kg-table tbody tr");
-  await page.getByRole("button", { name: "疑似重复 2" }).click();
-  assert.equal(await rows.count(), 2);
-  await page.getByRole("button", { name: /没有内容/ }).click();
-  await rows.getByRole("button", { name: "管理「卤素的互化物」" }).click();
-  await page.getByRole("menuitem", { name: "合并到…" }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("卡片名称").fill("卤素的互化物");
+  await dialog.getByRole("button", { name: "保存" }).click();
+  await heading("卤素的互化物").waitFor();
+  await row("卤素的互化物").getByText("可能重复").waitFor();
+  await row("卤素的互化物").getByRole("button", { name: /^管理/ }).click();
+  await page.getByRole("menuitem", { name: "合并到…" }).click();
   await dialog.getByLabel("合并到哪张卡片").fill("互化");
   await dialog.getByRole("button", { name: "卤素互化物" }).click();
   await shot("14-merge");
   await dialog.getByRole("button", { name: "合并", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
 
-  await page.getByRole("button", { name: /^全部/ }).click();
   await page.getByLabel("搜索名称或别名").fill("的互化");
-  assert.equal(await rows.count(), 1);
-  await rows.getByRole("button", { name: /^管理/ }).click();
+  await row("卤素互化物").getByRole("button", { name: /^管理/ }).click();
   await page.getByRole("menuitem", { name: "名称与别名…" }).click();
   await dialog.getByLabel("卡片名称").fill("PCl3");
   await dialog.getByText("「PCl₃」已经用了这个名称").waitFor();
   await dialog.getByLabel("卡片名称").fill("卤素间化合物");
   await dialog.getByRole("button", { name: "保存" }).click();
-  await rows.getByRole("button", { name: "卤素间化合物", exact: true }).click();
+  await row("卤素间化合物").locator(".kg-row-name").click();
   await heading("卤素间化合物").waitFor();
   await node("卤素").waitFor();
+});
+
+test("several texts stay open together until the whole map is shown", async () => {
+  await openAt("氮族");
+  await name("特性").click();
+  await name("适用规律").click();
+  await name("氮族的氧化态").click();
+  await reader("氮族的氧化态").waitFor();
+  await settle();
+  await name("惰性电子对效应").evaluate((el) => el.click());
+  await reader("惰性电子对效应").waitFor();
+  assert.equal(await page.locator(".kg-reader").count(), 2);
+
+  // Changing something else leaves them open, with the text being written.
+  const frame = reader("氮族的氧化态");
+  await frame.getByRole("tab", { name: "编辑" }).evaluate((el) => el.click());
+  await frame.getByRole("textbox").fill("还在写");
+  await row("氮族").getByRole("button", { name: /^管理/ }).click();
+  await page.getByRole("menuitem", { name: "名称与别名…" }).click();
+  await page.getByRole("dialog").getByLabel("别名（每行一个）").fill("VA 族");
+  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+  assert.equal(await frame.getByRole("textbox").inputValue(), "还在写");
+  await settle();
+  await shot("20-two-readers");
+
+  await page.getByRole("button", { name: "看全图" }).click();
+  await settle();
+  assert.equal(await page.locator(".kg-reader").count(), 0);
+  assert.equal(await cardBody("氮族的氧化态"), "还在写");
 });
 
 test("a card is dragged by its menu button and stays there", async () => {
@@ -214,7 +326,7 @@ test("a card is dragged by its menu button and stays there", async () => {
   await name("元素").click();
   await page.getByRole("button", { name: "看全图" }).click();
   await settle();
-  const handle = (title) => page.getByRole("button", { name: `管理「${title}」`, exact: true });
+  const handle = (title) => canvas().getByRole("button", { name: `管理「${title}」`, exact: true });
   const grab = async (title) => {
     const at = await handle(title).boundingBox();
     const x = at.x + at.width / 2;
@@ -271,7 +383,7 @@ test("the bin asks before it removes a shared card", async () => {
   await name("经典化合物").click();
   await settle();
   const drop = async (title) => {
-    const at = await page.getByRole("button", { name: `管理「${title}」`, exact: true }).boundingBox();
+    const at = await canvas().getByRole("button", { name: `管理「${title}」`, exact: true }).boundingBox();
     await page.mouse.move(at.x + 5, at.y + at.height / 2);
     await page.mouse.down();
     await page.locator(".kg-trash").waitFor();
@@ -315,8 +427,8 @@ test("with auto zoom off nothing changes the zoom, also after a restart", async 
   await settle();
   assert.ok(Math.abs((await box("氮族")).width - root.width) < 1, "opening text kept the zoom");
   const frame = await reader("氮族的氧化态").boundingBox();
-  const canvas = await page.locator(".kg-canvas").boundingBox();
-  assert.ok(frame.x >= canvas.x && frame.x + frame.width <= canvas.x + canvas.width);
+  const area = await canvas().boundingBox();
+  assert.ok(frame.x >= area.x && frame.x + frame.width <= area.x + area.width);
   await shot("10-no-zoom-reader");
   await page.keyboard.press("Escape");
   await settle();
@@ -348,7 +460,7 @@ test("the arrow expands a card in place and the clicked node does not jump", asy
   await name("元素").click();
   await settle();
   const before = await node("磷").boundingBox();
-  await page.getByRole("button", { name: "展开「磷」" }).click();
+  await canvas().getByRole("button", { name: "展开「磷」" }).click();
   await settle();
   const after = await node("磷").boundingBox();
   await heading("氮族").waitFor();
@@ -361,12 +473,12 @@ test("the arrow expands a card in place and the clicked node does not jump", asy
   await node("经典化合物").nth(1).waitFor({ state: "detached" });
   await settle();
   assert.ok(Math.abs(before.y - after.y) < 3, `moved from ${before.y} to ${after.y}`);
-  const canvas = await page.locator(".kg-canvas").boundingBox();
+  const area = await canvas().boundingBox();
   const branch = await node("经典化合物").boundingBox();
-  assert.ok(branch.x >= canvas.x && branch.x + branch.width <= canvas.x + canvas.width, "new nodes are visible");
+  assert.ok(branch.x >= area.x && branch.x + branch.width <= area.x + area.width, "new nodes are visible");
   await shot("5-inline");
 
-  await page.getByRole("button", { name: "收起「磷」" }).click();
+  await canvas().getByRole("button", { name: "收起「磷」" }).click();
   await node("经典化合物").waitFor({ state: "detached" });
 });
 
@@ -434,7 +546,7 @@ test("text that could not be saved is still there when the card is reopened", as
 test("the same cards work for calculus, at night and in a narrow window", async () => {
   await openAt("微积分", { settings: { theme: "night" }, viewport: { width: 820, height: 640 } });
   await name("核心概念").click();
-  await page.getByRole("button", { name: "展开「导数」" }).click();
+  await canvas().getByRole("button", { name: "展开「导数」" }).click();
   await page.locator('[data-kg-node="联系"]').waitFor();
   await shot("7-calculus");
   await enter("导数").click();

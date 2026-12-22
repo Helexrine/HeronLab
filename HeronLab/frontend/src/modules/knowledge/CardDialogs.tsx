@@ -10,9 +10,10 @@ import { isAbove, listedBy } from "./mapLayout";
 
 export type CardDialog =
   | { type: "create" }
-  | { type: "add"; card: KnowledgeCard; branchId?: string; nodeKey?: string }
+  | { type: "add"; card: KnowledgeCard; branchId?: string; onAdded?: (branchId: string) => void }
   | { type: "names"; card: KnowledgeCard }
-  | { type: "move"; card: KnowledgeCard; fromBranchId: string }
+  /** `toTitle` fills in the card to move under; without `fromBranchId` it is only added there. */
+  | { type: "move"; card: KnowledgeCard; fromBranchId?: string; toTitle?: string }
   | { type: "merge"; card: KnowledgeCard }
   | { type: "delete"; card: KnowledgeCard }
   | { type: "trash"; card: KnowledgeCard; branchId: string }
@@ -23,10 +24,9 @@ interface CardDialogsProps {
   dialog: CardDialog;
   cards: Map<string, KnowledgeCard>;
   onClose: () => void;
-  /** Runs a change and shows its result; rejects when the change failed. */
-  onChange: <T extends KnowledgeGraph>(change: () => Promise<T>) => Promise<T>;
+  /** Runs a change and shows its result; rejects when the change failed. `closeText` is for changes to texts. */
+  onChange: <T extends KnowledgeGraph>(change: () => Promise<T>, closeText?: boolean) => Promise<T>;
   onCreated: (cardId: string) => void;
-  onAdded: (branchId: string | undefined, nodeKey: string | undefined) => void;
 }
 
 type Kind = "child" | "related";
@@ -45,9 +45,9 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
   const [failure, setFailure] = useState("");
   const all = [...cards.values()];
 
-  const confirm = async (change: () => Promise<KnowledgeGraph>) => {
+  const confirm = async (change: () => Promise<KnowledgeGraph>, closeText = false) => {
     try {
-      await onChange(change);
+      await onChange(change, closeText);
       onClose();
     } catch (err) {
       setFailure(err instanceof Error ? err.message : String(err));
@@ -87,7 +87,9 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
       );
       const names = [...new Set(places)].map((c) => `「${c.title}」`).join("");
       const effects = [
-        t("knowledge.deleteMessage", { title: card.title }),
+        dialog.type === "delete"
+          ? t("knowledge.deleteMessage", { title: card.title })
+          : t("knowledge.trashDeletes"),
         names && t("knowledge.deletePlaces", { places: names }),
         card.branches.length > 0 && t("knowledge.deleteKeepsChildren"),
       ]
@@ -110,7 +112,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
                 <button
                   type="button"
                   className="danger-solid"
-                  onClick={() => void confirm(() => api.deleteKnowledgeCard(card.id))}
+                  onClick={() => void confirm(() => api.deleteKnowledgeCard(card.id), true)}
                 >
                   {t("knowledge.deleteCard")}
                 </button>
@@ -147,7 +149,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
           message={failure || effects}
           confirmLabel={t("common.delete")}
           onCancel={onClose}
-          onConfirm={() => void confirm(() => api.deleteKnowledgeCard(card.id))}
+          onConfirm={() => void confirm(() => api.deleteKnowledgeCard(card.id), true)}
         />
       );
     }
@@ -329,7 +331,7 @@ const BranchField: React.FC<{
 /** Lists a card under another one: a new or known card here, or this card somewhere else. */
 const PlaceDialog: React.FC<
   CardDialogsProps & { dialog: CardDialog & { type: "add" | "move" } }
-> = ({ dialog, cards, onClose, onChange, onAdded }) => {
+> = ({ dialog, cards, onClose, onChange }) => {
   const { t } = useI18n();
   const all = [...cards.values()];
   const moving = dialog.type === "move";
@@ -339,14 +341,15 @@ const PlaceDialog: React.FC<
 
   const firstChoice = (owner: KnowledgeCard | undefined): BranchChoice => {
     const known = moving
-      ? owner?.branches.find((b) => b.title === fromBranch?.title)
+      ? owner?.branches.find((b) => (fromBranch ? b.title === fromBranch.title : b.kind === "child"))
       : owner?.branches.find((b) => b.id === dialog.branchId) || owner?.branches[0];
     if (known) return { ...known };
     return { id: NEW_BRANCH, title: fromBranch?.title || "", kind: fromBranch?.kind || "child" };
   };
 
-  const [name, setName] = useState("");
-  const [branch, setBranch] = useState(() => firstChoice(moving ? undefined : dialog.card));
+  const staying = moving && !dialog.fromBranchId;
+  const [name, setName] = useState((moving && dialog.toTitle) || "");
+  const [branch, setBranch] = useState(() => firstChoice(moving ? findByName(all, name) : dialog.card));
   const found = findByName(all, name);
   const owner = moving ? found : dialog.card;
   const placed = moving ? dialog.card : found;
@@ -375,8 +378,11 @@ const PlaceDialog: React.FC<
 
   return (
     <FormDialog
-      title={t(moving ? "knowledge.moveTitle" : "knowledge.addTitle", { title: dialog.card.title })}
-      submitLabel={t(moving ? "knowledge.move" : "knowledge.add")}
+      title={t(
+        staying ? "knowledge.placeTitle" : moving ? "knowledge.moveTitle" : "knowledge.addTitle",
+        { title: dialog.card.title }
+      )}
+      submitLabel={t(moving && !staying ? "knowledge.move" : "knowledge.add")}
       canSubmit={Boolean(owner && (moving || name.trim()) && branch.title.trim() && !problem)}
       onClose={onClose}
       onSubmit={async () => {
@@ -386,17 +392,18 @@ const PlaceDialog: React.FC<
             owner_id: owner.id,
             ...(placed ? { card_id: placed.id } : { title: name.trim() }),
             ...(known ? { branch_id: known.id } : { branch_title: branch.title.trim(), kind }),
-            ...(moving ? { from_branch_id: dialog.fromBranchId } : {}),
+            ...(moving && dialog.fromBranchId ? { from_branch_id: dialog.fromBranchId } : {}),
           })
         );
         if (dialog.type === "add") {
           const branches = updated.find((c) => c.id === owner.id)?.branches;
-          onAdded(branches?.find((b) => b.title === branch.title.trim())?.id, dialog.nodeKey);
+          const added = branches?.find((b) => b.title === branch.title.trim());
+          if (added) dialog.onAdded?.(added.id);
         }
       }}
     >
       <CardField
-        label={t(moving ? "knowledge.moveUnder" : "knowledge.cardName")}
+        label={t(staying ? "knowledge.placeUnder" : moving ? "knowledge.moveUnder" : "knowledge.cardName")}
         cards={all.filter((c) => c.id !== dialog.card.id)}
         value={name}
         onChange={(value) => {
@@ -468,7 +475,7 @@ const MergeDialog: React.FC<CardDialogsProps & { dialog: CardDialog & { type: "m
       canSubmit={Boolean(target)}
       onClose={onClose}
       onSubmit={async () => {
-        if (target) await onChange(() => api.mergeKnowledgeCard(card.id, target.id));
+        if (target) await onChange(() => api.mergeKnowledgeCard(card.id, target.id), true);
       }}
     >
       <CardField label={t("knowledge.mergeInto")} cards={others} value={name} onChange={setName} />

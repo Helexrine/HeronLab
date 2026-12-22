@@ -14,40 +14,40 @@ interface CardMenuProps {
 const HOLD_MS = 300;
 const DRAG_THRESHOLD = 5;
 
-/** A "⋯" menu drawn outside the canvas and the table, which would both cut it off. */
-export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = "", onOpen, onDrag }) => {
-  const [open, setOpen] = useState(false);
+interface PopupMenuProps {
+  /** The menu opens below this area, or above it when there is no room. */
+  anchor: { left: number; top: number; bottom: number };
+  items: PageHeaderMenuItem[];
+  onClose: () => void;
+}
+
+/** A menu drawn outside the canvas and the outline, which would both cut it off. */
+export const PopupMenu: React.FC<PopupMenuProps> = ({ anchor, items, onClose }) => {
   const [position, setPosition] = useState({ left: 0, top: 0 });
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const draggedRef = useRef(false);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useLayoutEffect(() => {
-    const button = buttonRef.current;
     const menu = menuRef.current;
-    if (!open || !button || !menu) return;
-    const box = button.getBoundingClientRect();
+    if (!menu) return;
     const { offsetWidth: width, offsetHeight: height } = menu;
-    const below = box.bottom + 4;
+    const below = anchor.bottom + 4;
     setPosition({
-      left: Math.max(4, Math.min(box.left, window.innerWidth - width - 4)),
-      top: below + height > window.innerHeight - 4 ? Math.max(4, box.top - height - 4) : below,
+      left: Math.max(4, Math.min(anchor.left, window.innerWidth - width - 4)),
+      top: below + height > window.innerHeight - 4 ? Math.max(4, anchor.top - height - 4) : below,
     });
-    menu.querySelector("button")?.focus();
-  }, [open]);
+    menu.querySelector("button")?.focus({ preventScroll: true });
+  }, [anchor]);
 
   useEffect(() => {
-    if (!open) return;
     const onOutside = (e: Event) => {
-      const target = e.target as Node;
-      if (!menuRef.current?.contains(target) && !buttonRef.current?.contains(target)) setOpen(false);
+      if (!menuRef.current?.contains(e.target as Node)) closeRef.current();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      buttonRef.current?.focus();
+      if (e.key === "Escape") closeRef.current();
     };
-    const close = () => setOpen(false);
+    const close = () => closeRef.current();
     window.addEventListener("pointerdown", onOutside, true);
     window.addEventListener("wheel", onOutside, true);
     window.addEventListener("keydown", onKey);
@@ -58,7 +58,44 @@ export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = ""
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", close);
     };
-  }, [open]);
+  }, []);
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      className="more-menu kg-menu"
+      role="menu"
+      style={position}
+      // React passes portal events on to the canvas, which would start panning.
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {items.map((item, i) => (
+        <React.Fragment key={item.id}>
+          {item.danger && i > 0 && <div className="more-menu-divider" role="separator" />}
+          <button
+            type="button"
+            role="menuitem"
+            className={`more-menu-item ${item.danger ? "more-menu-item--danger" : ""}`}
+            onClick={() => {
+              onClose();
+              item.onSelect();
+            }}
+          >
+            {item.label}
+          </button>
+        </React.Fragment>
+      ))}
+    </div>,
+    document.body
+  );
+};
+
+/** The "⋯" button of a card or branch, with its menu. */
+export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = "", onOpen, onDrag }) => {
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const draggedRef = useRef(false);
+  const wasOpenRef = useRef(false);
 
   const press = (e: React.PointerEvent) => {
     draggedRef.current = false;
@@ -74,7 +111,6 @@ export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = ""
     const begin = () => {
       finish();
       draggedRef.current = true;
-      setOpen(false);
       onDrag({ pointerId, clientX, clientY });
     };
     const onMove = (ev: PointerEvent) => {
@@ -93,9 +129,13 @@ export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = ""
         type="button"
         className={className}
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={Boolean(anchor)}
         aria-label={label}
         title={label}
+        // The menu closes on this press, before the click arrives.
+        onPointerDownCapture={() => {
+          wasOpenRef.current = Boolean(anchor);
+        }}
         onPointerDown={press}
         onClick={() => {
           // Letting go after a drag also counts as a click.
@@ -103,41 +143,24 @@ export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = ""
             draggedRef.current = false;
             return;
           }
-          if (!open) onOpen?.();
-          setOpen(!open);
+          // Pressing the button has already closed an open menu.
+          if (wasOpenRef.current) return;
+          onOpen?.();
+          setAnchor(buttonRef.current?.getBoundingClientRect() ?? null);
         }}
       >
         ⋯
       </button>
-      {open &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="more-menu kg-menu"
-            role="menu"
-            style={position}
-            // React passes portal events on to the canvas, which would start panning.
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            {items.map((item, i) => (
-              <React.Fragment key={item.id}>
-                {item.danger && i > 0 && <div className="more-menu-divider" role="separator" />}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={`more-menu-item ${item.danger ? "more-menu-item--danger" : ""}`}
-                  onClick={() => {
-                    setOpen(false);
-                    item.onSelect();
-                  }}
-                >
-                  {item.label}
-                </button>
-              </React.Fragment>
-            ))}
-          </div>,
-          document.body
-        )}
+      {anchor && (
+        <PopupMenu
+          anchor={anchor}
+          items={items}
+          onClose={() => {
+            setAnchor(null);
+            buttonRef.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
     </>
   );
 };

@@ -54,11 +54,6 @@ export interface MapLayout {
   root: MapNode;
 }
 
-export interface OpenReader {
-  key: string;
-  height: number;
-}
-
 /** For every card, the cards whose branches of one kind list it. */
 export function listedBy(
   cards: Iterable<KnowledgeCard>,
@@ -94,7 +89,8 @@ export function layoutMap(
   cards: Map<string, KnowledgeCard>,
   centerId: string,
   expanded: Set<string>,
-  reader: OpenReader | null,
+  /** Heights of the cards whose text is open, by node key. */
+  readers: ReadonlyMap<string, number>,
   pins: Readonly<Record<string, Pin>>,
   linkedFromTitle: string
 ): MapLayout | null {
@@ -111,7 +107,7 @@ export function layoutMap(
     card?: KnowledgeCard,
     isParent = false
   ): MapNode => {
-    const isOpen = reader?.key === key;
+    const readerHeight = readers.get(key);
     const pin = pins[key];
     // What hangs on a dragged node grows away from the centre on its new side.
     const side = pin ? pin[2] : autoSide;
@@ -127,8 +123,8 @@ export function layoutMap(
       children: [],
       x: 0,
       y: 0,
-      width: isOpen ? READER_WIDTH : NODE_WIDTH,
-      height: isOpen ? reader.height : NODE_HEIGHT,
+      width: readerHeight ? READER_WIDTH : NODE_WIDTH,
+      height: readerHeight ?? NODE_HEIGHT,
     };
     nodes.set(key, node);
     return node;

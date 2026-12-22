@@ -1,18 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type KnowledgeCard, type KnowledgeGraph } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { CustomSelect } from "../../components/CustomSelect";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs } from "./CardDialogs";
-import { CardTable } from "./CardTable";
+import { type CardDrop, CardOutline } from "./CardOutline";
 import { KnowledgeMap, type OpenCard } from "./KnowledgeMap";
 import { listedBy, type MapNode, type Pin } from "./mapLayout";
 import "./knowledge.css";
 
 const LAST_CARD_KEY = "heron.knowledge.lastCard.v1";
 
+const OUTLINE_KEY = "heron.knowledge.outline.v1";
 const NO_PINS = {};
 
 interface Place {
@@ -20,17 +20,27 @@ interface Place {
   expanded: Set<string>;
 }
 
+const nextTick = () => new Promise((resolve) => window.setTimeout(resolve));
+
 /** Cards without a card above them come first: they are the entrances to the graph. */
 function entrancesFirst(cards: KnowledgeCard[]): KnowledgeCard[] {
   const listed = listedBy(cards, "child");
   return [...cards.filter((c) => !listed.has(c.id)), ...cards.filter((c) => listed.has(c.id))];
 }
 
-function readLastCard(): string {
+function readStored(key: string): string {
   try {
-    return window.localStorage.getItem(LAST_CARD_KEY) || "";
+    return window.localStorage.getItem(key) || "";
   } catch {
     return "";
+  }
+}
+
+function store(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -40,13 +50,13 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   const [positions, setPositions] = useState<KnowledgeGraph["positions"]>({});
   const [place, setPlace] = useState<Place | null>(null);
   const [history, setHistory] = useState<Place[]>([]);
-  const [openCard, setOpenCard] = useState<OpenCard | null>(null);
+  const [openCards, setOpenCards] = useState<OpenCard[]>([]);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [dialog, setDialog] = useState<CardDialog | null>(null);
-  const [showTable, setShowTable] = useState(false);
+  const [showOutline, setShowOutline] = useState(() => readStored(OUTLINE_KEY) !== "off");
   const [msg, setMsg] = useState("");
   const openRequestRef = useRef(0);
-  const savingRef = useRef<Promise<void>>(Promise.resolve());
+  const savingRef = useRef(new Map<string, Promise<void>>());
   const draftsRef = useRef(new Map<string, string>());
 
   const byId = useMemo(() => new Map((cards || []).map((c) => [c.id, c])), [cards]);
@@ -68,19 +78,23 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
     void reload();
   }, [reload, reloadToken]);
 
-  const closeReader = useCallback(() => {
+  const closeAll = useCallback(() => {
     openRequestRef.current += 1;
-    setOpenCard(null);
+    setOpenCards((open) => (open.length > 0 ? [] : open));
   }, []);
 
   const openReader = useCallback(
     async (key: string, cardId: string) => {
-      const request = ++openRequestRef.current;
+      const request = openRequestRef.current;
+      // One card can be shown in several places, but its text is open in one of them only.
+      setOpenCards((open) => open.filter((c) => c.cardId !== cardId));
       try {
-        await savingRef.current;
+        await nextTick();
+        await savingRef.current.get(cardId);
         const { body } = await api.getKnowledgeCardBody(cardId);
         if (request === openRequestRef.current) {
-          setOpenCard({ key, cardId, body, draft: draftsRef.current.get(cardId) });
+          const opened = { key, cardId, body, draft: draftsRef.current.get(cardId) };
+          setOpenCards((open) => [...open.filter((c) => c.cardId !== cardId), opened]);
         }
       } catch (err) {
         showError(err instanceof Error ? err.message : String(err));
@@ -91,30 +105,25 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
 
   const goTo = useCallback(
     (next: Place) => {
-      closeReader();
+      closeAll();
       setMsg("");
       setPlace(next);
-      try {
-        window.localStorage.setItem(LAST_CARD_KEY, next.cardId);
-      } catch {
-        // ignore storage errors
-      }
+      store(LAST_CARD_KEY, next.cardId);
     },
-    [closeReader]
+    [closeAll]
   );
 
   // Keep a valid centre card after loading, and after cards were removed.
   useEffect(() => {
     if (!cards || (place && byId.has(place.cardId))) return;
-    closeReader();
+    closeAll();
     setHistory([]);
-    const last = readLastCard();
+    const last = readStored(LAST_CARD_KEY);
     const start = byId.get(last) || ordered[0];
     setPlace(start ? { cardId: start.id, expanded: new Set() } : null);
-  }, [cards, place, byId, ordered, closeReader]);
+  }, [cards, place, byId, ordered, closeAll]);
 
   const enter = (cardId: string) => {
-    setShowTable(false);
     if (!place || cardId === place.cardId) return;
     setHistory((h) => [...h, place]);
     goTo({ cardId, expanded: new Set() });
@@ -129,8 +138,10 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   };
 
   const toggle = (key: string) => {
-    // The open card may sit below the node being collapsed.
-    if (openCard && (openCard.key === key || openCard.key.startsWith(`${key}/`))) closeReader();
+    // Open cards below the node being collapsed.
+    if (place?.expanded.has(key)) {
+      setOpenCards((open) => open.filter((c) => !c.key.startsWith(`${key}/`)));
+    }
     setPlace((p) => {
       if (!p) return p;
       const expanded = new Set(p.expanded);
@@ -150,16 +161,17 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   };
 
   /** Expands the branch that now lists a new card. */
-  const showAdded = (branchId: string | undefined, nodeKey: string | undefined) => {
-    if (!nodeKey || !branchId) return;
+  const showAdded = (nodeKey: string) => (branchId: string) => {
     setPlace((p) => p && { ...p, expanded: new Set([...p.expanded, nodeKey, `${nodeKey}/${branchId}`]) });
   };
 
-  const change = async <T extends KnowledgeGraph>(action: () => Promise<T>): Promise<T> => {
-    closeReader();
-    // Closing the reader saves its text; the change must come after that.
-    await new Promise((resolve) => window.setTimeout(resolve));
-    await savingRef.current;
+  const change = async <T extends KnowledgeGraph>(action: () => Promise<T>, closeText = false): Promise<T> => {
+    if (closeText) {
+      closeAll();
+      // Closing saves the texts; the change must come after that.
+      await nextTick();
+      await Promise.all(savingRef.current.values());
+    }
     const result = await action();
     setMsg("");
     setCards(result.cards);
@@ -202,7 +214,32 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
     }
   };
 
-  const cardMenu = (card: KnowledgeCard, node?: MapNode): PageHeaderMenuItem[] => {
+  /** Files a card dragged in the outline. */
+  const drop = async ({ card, fromBranchId, ownerId, branchId }: CardDrop) => {
+    const owner = byId.get(ownerId);
+    if (!owner) return;
+    if (!branchId) {
+      setDialog({ type: "move", card, fromBranchId, toTitle: owner.title });
+      return;
+    }
+    try {
+      await change(() =>
+        api.placeKnowledgeCard({
+          owner_id: ownerId,
+          card_id: card.id,
+          branch_id: branchId,
+          ...(fromBranchId ? { from_branch_id: fromBranchId } : {}),
+        })
+      );
+    } catch (err) {
+      showError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const cardMenu = (
+    card: KnowledgeCard,
+    node?: Pick<MapNode, "branch" | "key" | "isParent">
+  ): PageHeaderMenuItem[] => {
     const branchId = node?.branch?.id;
     const branch = node?.branch && byId.get(node.branch.ownerId)?.branches.find((b) => b.id === branchId);
     const nodeKey = node?.isParent ? undefined : node?.key;
@@ -210,7 +247,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
       {
         id: "add",
         label: t("knowledge.addCard"),
-        onSelect: () => setDialog({ type: "add", card, nodeKey }),
+        onSelect: () => setDialog({ type: "add", card, onAdded: nodeKey ? showAdded(nodeKey) : undefined }),
       },
       { id: "names", label: t("knowledge.names"), onSelect: () => setDialog({ type: "names", card }) },
       ...(branch
@@ -241,13 +278,16 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
     if (node.card) return cardMenu(node.card, node);
     const card = node.branch && byId.get(node.branch.ownerId);
     if (!node.branch || !card) return [];
-    const branchId = node.branch.id;
+    return branchMenu(card, node.branch.id, node.key.slice(0, node.key.lastIndexOf("/")));
+  };
+
+  const branchMenu = (card: KnowledgeCard, branchId: string, ownerKey?: string): PageHeaderMenuItem[] => {
     return [
       {
         id: "add",
         label: t("knowledge.addCard"),
         onSelect: () =>
-          setDialog({ type: "add", card, branchId, nodeKey: node.key.slice(0, node.key.lastIndexOf("/")) }),
+          setDialog({ type: "add", card, branchId, onAdded: ownerKey ? showAdded(ownerKey) : undefined }),
       },
       {
         id: "rename",
@@ -303,48 +343,39 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
         }
         actions={
           center && (
-            <>
-              <div className="md-mode-group" role="tablist">
-                {([false, true] as const).map((table) => (
-                  <button
-                    key={String(table)}
-                    type="button"
-                    role="tab"
-                    aria-selected={showTable === table}
-                    className={`md-mode-btn ${showTable === table ? "active" : ""}`}
-                    onClick={() => {
-                      closeReader();
-                      setShowTable(table);
-                    }}
-                  >
-                    {t(table ? "knowledge.viewTable" : "knowledge.viewMap")}
-                  </button>
-                ))}
-              </div>
-              <CustomSelect
-                className="kg-picker"
-                ariaLabel={t("knowledge.goToCard")}
-                value={center.id}
-                options={ordered.map((c) => ({ value: c.id, label: c.title }))}
-                onChange={enter}
-              />
-            </>
+            <button
+              type="button"
+              aria-pressed={showOutline}
+              onClick={() => {
+                store(OUTLINE_KEY, showOutline ? "off" : "on");
+                setShowOutline(!showOutline);
+              }}
+            >
+              {t(showOutline ? "knowledge.hideOutline" : "knowledge.showOutline")}
+            </button>
           )
         }
         menuItems={center ? menuItems : []}
         msg={msg}
       />
-      {center && showTable ? (
+      {place && center ? (
         <div className="panel kg-map-panel">
-          <CardTable cards={ordered} menuFor={(card) => cardMenu(card)} onEnter={enter} />
-        </div>
-      ) : place && center ? (
-        <div className="panel kg-map-panel">
+          {showOutline && (
+            <CardOutline
+              cards={ordered}
+              centerId={center.id}
+              previousId={previous?.cardId}
+              cardMenu={(card, branch) => cardMenu(card, branch && { branch, key: "", isParent: true })}
+              branchMenu={branchMenu}
+              onEnter={enter}
+              onDrop={(dropped) => void drop(dropped)}
+            />
+          )}
           <KnowledgeMap
             cards={byId}
             centerId={place.cardId}
             expanded={place.expanded}
-            openCard={openCard}
+            openCards={openCards}
             menuFor={nodeMenu}
             pins={positions[place.cardId] || NO_PINS}
             onPin={(key, offset) => void pin(place.cardId, key, offset)}
@@ -353,9 +384,10 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
             onToggle={toggle}
             onEnter={enter}
             onOpen={(key, cardId) => void openReader(key, cardId)}
-            onClose={closeReader}
-            onSaving={(done) => {
-              savingRef.current = done;
+            onClose={(key) => setOpenCards((open) => open.filter((c) => c.key !== key))}
+            onCloseAll={closeAll}
+            onSaving={(cardId, done) => {
+              savingRef.current.set(cardId, done);
             }}
             onSaved={(cardId, body) => {
               draftsRef.current.delete(cardId);
@@ -393,11 +425,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
           onClose={() => setDialog(null)}
           onChange={change}
           onCreated={(cardId) => {
-            setShowTable(false);
             setHistory((h) => (place ? [...h, place] : h));
             goTo({ cardId, expanded: new Set() });
           }}
-          onAdded={showAdded}
         />
       )}
       <ConfirmModal

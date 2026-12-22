@@ -15,11 +15,11 @@ import {
   boundsOf,
   layoutMap,
   linkPath,
+  listedBy,
   type MapLayout,
   type MapNode,
   movePin,
   NODE_HEIGHT,
-  type OpenReader,
   type Pin,
   pinOf,
   ROOT_KEY,
@@ -52,7 +52,7 @@ interface KnowledgeMapProps {
   cards: Map<string, KnowledgeCard>;
   centerId: string;
   expanded: Set<string>;
-  openCard: OpenCard | null;
+  openCards: OpenCard[];
   menuFor: (node: MapNode) => PageHeaderMenuItem[];
   /** Where nodes were dragged on this map. */
   pins: Readonly<Record<string, Pin>>;
@@ -62,8 +62,9 @@ interface KnowledgeMapProps {
   onToggle: (key: string) => void;
   onEnter: (cardId: string) => void;
   onOpen: (key: string, cardId: string) => void;
-  onClose: () => void;
-  onSaving: (done: Promise<void>) => void;
+  onClose: (key: string) => void;
+  onCloseAll: () => void;
+  onSaving: (cardId: string, done: Promise<void>) => void;
   onSaved: (cardId: string, body: string) => void;
   onSaveFailed: (cardId: string, body: string, message: string) => void;
 }
@@ -85,7 +86,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   cards,
   centerId,
   expanded,
-  openCard,
+  openCards,
   menuFor,
   pins,
   onPin,
@@ -95,6 +96,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   onEnter,
   onOpen,
   onClose,
+  onCloseAll,
   onSaving,
   onSaved,
   onSaveFailed,
@@ -103,24 +105,25 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<Viewport>({ x: 0, y: 0, scale: 1 });
   const [dragging, setDragging] = useState(false);
-  const [readerHeight, setReaderHeight] = useState(NODE_HEIGHT);
+  const [readerHeights, setReaderHeights] = useState<ReadonlyMap<string, number>>(new Map());
   const [autoZoom, setAutoZoom] = useState(readAutoZoom);
   const autoZoomRef = useRef(autoZoom);
   const nextMoveRef = useRef<NextMove | null>({ kind: "start" });
-  const shownRef = useRef<{ layout: MapLayout; openKey?: string } | null>(null);
-  const beforeOpenRef = useRef<Viewport | null>(null);
+  const shownRef = useRef<{ layout: MapLayout; openKeys: Set<string> } | null>(null);
+  /** The view from before the card opened last, for going back to when it is closed. */
+  const beforeOpenRef = useRef<{ key: string; view: Viewport } | null>(null);
 
-  const openKey = openCard?.key;
-  const reader = useMemo<OpenReader | null>(
-    () => (openKey ? { key: openKey, height: readerHeight } : null),
-    [openKey, readerHeight]
+  const readers = useMemo(
+    () => new Map(openCards.map(({ key }) => [key, readerHeights.get(key) ?? NODE_HEIGHT])),
+    [openCards, readerHeights]
   );
+  const parents = useMemo(() => listedBy(cards.values(), "child"), [cards]);
   const [held, setHeld] = useState<{ key: string; pin: Pin; overTrash: boolean } | null>(null);
   const trashRef = useRef<HTMLDivElement | null>(null);
   const shownPins = useMemo(() => (held ? { ...pins, [held.key]: held.pin } : pins), [pins, held]);
   const layout = useMemo(
-    () => layoutMap(cards, centerId, expanded, reader, shownPins, t("knowledge.linkedFrom")),
-    [cards, centerId, expanded, reader, shownPins, t]
+    () => layoutMap(cards, centerId, expanded, readers, shownPins, t("knowledge.linkedFrom")),
+    [cards, centerId, expanded, readers, shownPins, t]
   );
 
   const canvasSize = () => ({
@@ -136,7 +139,8 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   useLayoutEffect(() => {
     if (!layout) return;
     const shown = shownRef.current;
-    shownRef.current = { layout, openKey };
+    const openKeys = new Set(readers.keys());
+    shownRef.current = { layout, openKeys };
     const move = nextMoveRef.current;
     nextMoveRef.current = null;
     const autoZoom = autoZoomRef.current;
@@ -154,9 +158,14 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
       setView(move.view);
       return;
     }
-    const openNode = openKey ? layout.nodes.get(openKey) : undefined;
-    const openBefore = openKey ? shown?.layout.nodes.get(openKey) : undefined;
-    if (openNode && (openKey !== shown?.openKey || openNode.height !== openBefore?.height)) {
+    const before = (key: string) => shown?.layout.nodes.get(key);
+    // The card that was just opened, or whose text just changed its height.
+    const changed =
+      [...openKeys].find((key) => !shown?.openKeys.has(key)) ??
+      [...openKeys].find((key) => before(key)?.height !== layout.nodes.get(key)?.height);
+    const openNode = changed ? layout.nodes.get(changed) : undefined;
+    const openBefore = changed ? before(changed) : undefined;
+    if (openNode) {
       setView((v) =>
         autoZoom
           ? fitRect(openNode, size, READING_SCALE)
@@ -165,13 +174,13 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
       return;
     }
     const node = move && layout.nodes.get(move.key);
-    const before = move && shown?.layout.nodes.get(move.key);
-    if (!node || !before) return;
+    const nodeBefore = move && before(move.key);
+    if (!node || !nodeBefore) return;
     setView((v) => {
-      const kept = keepInPlace(v, before, node);
+      const kept = keepInPlace(v, nodeBefore, node);
       return autoZoom ? reveal(kept, boundsOf(subtreeOf(node)), size, true) : kept;
     });
-  }, [layout, openKey]);
+  }, [layout, readers]);
 
   const toggle = (key: string) => {
     nextMoveRef.current = { kind: "keep", key };
@@ -180,16 +189,17 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   };
 
   const open = (key: string, cardId: string) => {
-    if (!openKey) beforeOpenRef.current = view;
+    beforeOpenRef.current = { key, view };
     onOpen(key, cardId);
   };
 
-  const close = () => {
+  const close = (key: string) => {
     // Without a move of the user's own in between, closing brings back the earlier view.
-    if (beforeOpenRef.current) nextMoveRef.current = { kind: "back", view: beforeOpenRef.current };
-    else if (openKey) nextMoveRef.current = { kind: "keep", key: openKey };
+    const earlier = beforeOpenRef.current;
+    nextMoveRef.current =
+      earlier?.key === key ? { kind: "back", view: earlier.view } : { kind: "keep", key };
     beforeOpenRef.current = null;
-    onClose();
+    onClose(key);
   };
 
   /** A move made by the user, which closing a card must not undo. */
@@ -200,9 +210,10 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
 
   const fitAll = () => {
     if (!layout) return;
-    if (openKey) {
+    beforeOpenRef.current = null;
+    if (openCards.length > 0) {
       nextMoveRef.current = { kind: "fit" };
-      onClose();
+      onCloseAll();
     } else {
       setView(fitRect(boundsOf(layout.nodes.values()), canvasSize(), OVERVIEW_SCALE));
     }
@@ -328,7 +339,11 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     window.addEventListener("keydown", onKey);
   };
 
-  const handleReaderHeight = useCallback((height: number) => setReaderHeight(height), []);
+  const setReaderHeight = useCallback(
+    (key: string, height: number) =>
+      setReaderHeights((all) => (all.get(key) === height ? all : new Map(all).set(key, height))),
+    []
+  );
 
   if (!layout) return null;
   const nodes = [...layout.nodes.values()];
@@ -346,7 +361,8 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
       transform: `translate(${node.x}px, ${node.y}px)`,
       width: node.width,
     };
-    if (openCard && node.key === openKey) {
+    const openCard = openCards.find((c) => c.key === node.key);
+    if (openCard) {
       return (
         <div key={node.key} className="kg-node kg-node--open" style={style}>
           <CardReader
@@ -356,15 +372,19 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
             savedBody={openCard.body}
             draft={openCard.draft}
             onEnter={isRoot ? undefined : () => onEnter(openCard.cardId)}
-            onClose={close}
-            onHeightChange={handleReaderHeight}
-            onSaving={onSaving}
+            onClose={() => close(node.key)}
+            onHeightChange={(height) => setReaderHeight(node.key, height)}
+            onSaving={(done) => onSaving(openCard.cardId, done)}
             onSaved={(body) => onSaved(openCard.cardId, body)}
             onSaveFailed={(body, message) => onSaveFailed(openCard.cardId, body, message)}
           />
         </div>
       );
     }
+    const ownerId = node.branch?.ownerId;
+    const owners = (node.card && parents.get(node.card.id)) || [];
+    // Only where the card is listed as one below; a related card is not at home here anyway.
+    const elsewhere = owners.some((c) => c.id === ownerId) ? owners.filter((c) => c.id !== ownerId) : [];
     const caret = (
       <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
         <polygon points={CARETS[node.expanded ? OPPOSITE[node.side] : node.side]} />
@@ -408,7 +428,12 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
           onClick={() => activate(node)}
         >
           {!node.card && caret}
-          <span>{node.title}</span>
+          <span className="kg-node-text">
+            <span className="kg-node-title">{node.title}</span>
+            {elsewhere.length > 0 && (
+              <small>{t("knowledge.alsoIn", { places: elsewhere.map((c) => c.title).join("、") })}</small>
+            )}
+          </span>
           {node.card?.has_body && (isRoot || node.expandable) && (
             <svg
               className="kg-node-text-mark"
