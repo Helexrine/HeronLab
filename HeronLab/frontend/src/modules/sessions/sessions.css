@@ -13,7 +13,6 @@
 /* Small buttons without the global shadow and shift */
 .sessions-refresh,
 .session-pick-toggle,
-.session-view-switch button,
 .session-batch-bar button,
 .sessions-detail-actions > button {
   margin: 0;
@@ -24,8 +23,6 @@
 .sessions-refresh:active:not(:disabled),
 .session-pick-toggle:hover:not(:disabled),
 .session-pick-toggle:active:not(:disabled),
-.session-view-switch button:hover:not(:disabled),
-.session-view-switch button:active:not(:disabled),
 .session-batch-bar button:hover:not(:disabled),
 .session-batch-bar button:active:not(:disabled),
 .sessions-detail-actions > button:hover:not(:disabled),
@@ -36,52 +33,12 @@
 
 .sessions-refresh,
 .session-pick-toggle,
-.session-view-switch button,
 .session-batch-bar button,
 .sessions-detail-actions > button {
   height: 28px;
   padding: 0 10px;
   font-size: 12px;
   white-space: nowrap;
-}
-
-/* Search and filters */
-.session-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.session-filter-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.session-filter-row > .custom-select {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.session-view-switch {
-  flex: 1;
-  display: flex;
-  border: 2px solid var(--color-border);
-}
-
-.session-view-switch button {
-  flex: 1;
-  height: 24px;
-  padding: 0 6px;
-  border: none;
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-}
-
-.session-view-switch button.active {
-  background: var(--color-accent);
-  color: var(--text-on-accent);
 }
 
 /* List */
@@ -94,16 +51,6 @@
 /* Groups */
 .session-module {
   margin-bottom: 10px;
-}
-
-.session-folder-children {
-  padding-left: 12px;
-}
-
-.session-folder > .side-group-header {
-  background: transparent;
-  border-color: transparent;
-  border-bottom-color: var(--color-border);
 }
 
 .side-group-header .side-group-agents {
@@ -128,23 +75,6 @@
   background: var(--bg-select-selected);
   border-style: solid;
   border-color: var(--color-accent);
-}
-
-.side-group-header .side-group-new {
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  font-size: 15px;
-  line-height: 1;
-  border: none;
-  background: transparent;
-  color: var(--text-primary);
-}
-
-.side-group-header .side-group-new:hover {
-  background: transparent;
-  color: var(--color-accent);
 }
 
 /* Actions on the picked rows */

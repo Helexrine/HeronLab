@@ -7,7 +7,9 @@ import type {
   SessionTreeWorkspace,
 } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
-import { CaretIcon } from "../../components/framework/icons";
+import { SidebarGroup } from "../../components/framework/SidebarGroup";
+import { SidebarViewSwitch } from "../../components/framework/SidebarViewSwitch";
+import { useListPrefs } from "../../components/framework/useListPrefs";
 import { useI18n } from "../../i18n";
 import { SessionRow } from "./SessionRow";
 import {
@@ -21,27 +23,10 @@ import {
 } from "./sessionListData";
 
 const STORAGE_KEY = "heron.sessionList.v1";
+const VIEWS = ["recent", "grouped"] as const;
 const PAGE_SIZE = 200;
 
 export type SessionBatchAction = "archive" | "unarchive" | "delete";
-
-interface ListPrefs {
-  grouped: boolean;
-  /** Keys of the closed groups. */
-  closed: string[];
-}
-
-function loadPrefs(): ListPrefs {
-  try {
-    const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}");
-    return {
-      grouped: stored?.grouped === true,
-      closed: Array.isArray(stored?.closed) ? stored.closed.map(String) : [],
-    };
-  } catch {
-    return { grouped: false, closed: [] };
-  }
-}
 
 interface SessionListProps {
   tree: SessionTreeModule[];
@@ -79,20 +64,13 @@ export const SessionList: React.FC<SessionListProps> = ({
   onBatch,
 }) => {
   const { t } = useI18n();
-  const [prefs, setPrefs] = useState<ListPrefs>(loadPrefs);
+  const { view, setView, isOpen, setOpen } = useListPrefs(STORAGE_KEY, VIEWS);
+  const grouped = view === "grouped";
   const [query, setQuery] = useState("");
   const [moduleType, setModuleType] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   /** `null` while rows open on click. */
   const [picked, setPicked] = useState<Set<string> | null>(null);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-    } catch {
-      // ignore storage errors
-    }
-  }, [prefs]);
 
   // What is hidden by a new filter must not stay picked for deletion.
   useEffect(() => {
@@ -111,15 +89,6 @@ export const SessionList: React.FC<SessionListProps> = ({
     .filter((session) => picked?.has(session.id));
   const allPicked = matching.length > 0 && pickedSessions.length === matching.length;
 
-  const isClosed = (key: string) => prefs.closed.includes(key);
-  const toggleGroup = (key: string) =>
-    setPrefs((prev) => ({
-      ...prev,
-      closed: prev.closed.includes(key)
-        ? prev.closed.filter((k) => k !== key)
-        : [...prev.closed, key],
-    }));
-
   const togglePicked = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -135,7 +104,7 @@ export const SessionList: React.FC<SessionListProps> = ({
     <SessionRow
       key={session.id}
       session={session}
-      workspaceTitle={prefs.grouped ? undefined : workspaceTitle}
+      workspaceTitle={grouped ? undefined : workspaceTitle}
       modelName={modelName(session)}
       runStatus={runStatuses[session.id]}
       selected={session.id === selectedSessionId}
@@ -173,36 +142,33 @@ export const SessionList: React.FC<SessionListProps> = ({
       const key = workspaceKey(type, ws.id);
       const own = rows.get(key) ?? [];
       if (own.length === 0 && !showEmpty) return null;
-      const open = !isClosed(key);
+      const open = isOpen(key);
       return (
-        <section key={key} className="side-group">
-          <header className="side-group-header">
-            <button
-              type="button"
-              className="side-group-toggle"
-              aria-expanded={open}
-              title={ws.title}
-              onClick={() => toggleGroup(key)}
-            >
-              <CaretIcon direction={open ? "down" : "right"} />
-              <span className="side-group-title">{ws.title}</span>
-              {own.length > 0 && <span className="side-group-count">{own.length}</span>}
-            </button>
-            {agentsMdButton(`workspace:${key}`, ws.has_agents_md, () =>
-              onOpenWorkspaceAgentsMd(type, ws)
-            )}
-            <button
-              type="button"
-              className="side-group-new"
-              title={t("agent.newSession")}
-              aria-label={`${t("agent.newSession")}: ${ws.title}`}
-              onClick={() => onNewSession(type, ws)}
-            >
-              +
-            </button>
-          </header>
-          {open && own.map(renderRow)}
-        </section>
+        <SidebarGroup
+          key={key}
+          title={ws.title}
+          count={own.length || undefined}
+          open={open}
+          onToggle={() => setOpen(key, !open)}
+          buttons={
+            <>
+              {agentsMdButton(`workspace:${key}`, ws.has_agents_md, () =>
+                onOpenWorkspaceAgentsMd(type, ws)
+              )}
+              <button
+                type="button"
+                className="side-group-new"
+                title={t("agent.newSession")}
+                aria-label={`${t("agent.newSession")}: ${ws.title}`}
+                onClick={() => onNewSession(type, ws)}
+              >
+                +
+              </button>
+            </>
+          }
+        >
+          {own.map(renderRow)}
+        </SidebarGroup>
       );
     };
 
@@ -221,26 +187,20 @@ export const SessionList: React.FC<SessionListProps> = ({
               const children = folder.workspaces.map((ws) => renderWorkspace(type, ws));
               if (!showEmpty && children.every((child) => child === null)) return null;
               const key = `folder:${type}:${folder.id}`;
-              const open = !isClosed(key);
+              const open = isOpen(key);
               return (
-                <div key={key} className="session-folder">
-                  <header className="side-group-header">
-                    <button
-                      type="button"
-                      className="side-group-toggle"
-                      aria-expanded={open}
-                      title={folder.name}
-                      onClick={() => toggleGroup(key)}
-                    >
-                      <CaretIcon direction={open ? "down" : "right"} />
-                      <span className="side-group-title">{folder.name}</span>
-                    </button>
-                    {agentsMdButton(key, folder.has_agents_md, () =>
-                      onOpenFolderAgentsMd(type, folder)
-                    )}
-                  </header>
-                  {open && <div className="session-folder-children">{children}</div>}
-                </div>
+                <SidebarGroup
+                  key={key}
+                  level="folder"
+                  title={folder.name}
+                  open={open}
+                  onToggle={() => setOpen(key, !open)}
+                  buttons={agentsMdButton(key, folder.has_agents_md, () =>
+                    onOpenFolderAgentsMd(type, folder)
+                  )}
+                >
+                  {children}
+                </SidebarGroup>
               );
             })}
             {mod.ungrouped_workspaces.map((ws) => renderWorkspace(type, ws))}
@@ -249,12 +209,12 @@ export const SessionList: React.FC<SessionListProps> = ({
       });
   };
 
-  const groups = prefs.grouped ? renderGroups() : null;
+  const groups = grouped ? renderGroups() : null;
   const isEmpty = groups ? groups.every((group) => group === null) : shown.length === 0;
 
   return (
     <>
-      <div className="session-filters">
+      <div className="side-filters">
         <input
           type="search"
           className="side-list-search"
@@ -263,7 +223,7 @@ export const SessionList: React.FC<SessionListProps> = ({
           aria-label={t("sessions.search")}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <div className="session-filter-row">
+        <div className="side-filter-row">
           <CustomSelect
             compact
             ariaLabel={t("sessions.filter.module")}
@@ -285,20 +245,13 @@ export const SessionList: React.FC<SessionListProps> = ({
             onChange={(value) => onChangeScope(value as SessionScope)}
           />
         </div>
-        <div className="session-filter-row">
-          <div className="session-view-switch" role="group" aria-label={t("sessions.view")}>
-            {[false, true].map((grouped) => (
-              <button
-                key={String(grouped)}
-                type="button"
-                aria-pressed={prefs.grouped === grouped}
-                className={prefs.grouped === grouped ? "active" : ""}
-                onClick={() => setPrefs((prev) => ({ ...prev, grouped }))}
-              >
-                {t(grouped ? "sessions.view.grouped" : "sessions.view.recent")}
-              </button>
-            ))}
-          </div>
+        <div className="side-filter-row">
+          <SidebarViewSwitch
+            label={t("sessions.view")}
+            value={view}
+            options={VIEWS.map((value) => ({ value, label: t(`sessions.view.${value}`) }))}
+            onChange={setView}
+          />
           <button
             type="button"
             className="session-pick-toggle"
