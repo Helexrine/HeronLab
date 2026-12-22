@@ -27,9 +27,33 @@ export interface LLMProfile {
 export interface KnowledgeCard {
   id: string;
   title: string;
+  aliases: string[];
   has_body: boolean;
   is_sample: boolean;
-  branches: { id: string; title: string; card_ids: string[] }[];
+  /** `child` lists cards one level below this one, `related` cards without a level. */
+  branches: { id: string; title: string; kind: "child" | "related"; card_ids: string[] }[];
+}
+
+/** Offset of a dragged node from the node it hangs on, and on which side of it. */
+export type KnowledgePin = readonly [dx: number, dy: number, side: "right" | "left" | "down" | "up"];
+
+export interface KnowledgeGraph {
+  cards: KnowledgeCard[];
+  /** Dragged nodes: centre card, then path of the node, then its offset. */
+  positions: Record<string, Record<string, KnowledgePin>>;
+}
+
+export interface KnowledgePlacement {
+  owner_id: string;
+  /** An existing card, or a title that names an existing or a new one. */
+  card_id?: string;
+  title?: string;
+  /** An existing branch, or a title for a new one. */
+  branch_id?: string;
+  branch_title?: string;
+  kind?: "child" | "related";
+  /** Moves the card out of this branch. */
+  from_branch_id?: string;
 }
 
 export interface VideoInfo {
@@ -2238,7 +2262,7 @@ export const api = {
   clearReasoning: () => req<{ cleared: boolean }>("/api/jobs/reasoning", { method: "DELETE" }),
 
   // Virtual Folders (Framework Directory Sidebar)
-  getKnowledgeGraph: () => req<{ cards: KnowledgeCard[] }>("/api/knowledge/graph"),
+  getKnowledgeGraph: () => req<KnowledgeGraph>("/api/knowledge/graph"),
   getKnowledgeCardBody: (cardId: string) =>
     req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`),
   saveKnowledgeCardBody: (cardId: string, body: string) =>
@@ -2246,6 +2270,48 @@ export const api = {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ body }),
+    }),
+  createKnowledgeCard: (title: string) =>
+    req<KnowledgeGraph & { card_id: string }>("/api/knowledge/cards", jsonBody("POST", { title })),
+  renameKnowledgeCard: (cardId: string, title: string, aliases: string[]) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}`,
+      jsonBody("PATCH", { title, aliases })
+    ),
+  deleteKnowledgeCard: (cardId: string) =>
+    req<KnowledgeGraph>(`/api/knowledge/cards/${encodeURIComponent(cardId)}`, { method: "DELETE" }),
+  mergeKnowledgeCard: (cardId: string, into: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/merge`,
+      jsonBody("POST", { into })
+    ),
+  placeKnowledgeCard: (placement: KnowledgePlacement) =>
+    req<KnowledgeGraph & { card_id: string }>(
+      "/api/knowledge/placements",
+      jsonBody("POST", placement)
+    ),
+  renameKnowledgeBranch: (branchId: string, title: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/branches/${encodeURIComponent(branchId)}`,
+      jsonBody("PATCH", { title })
+    ),
+  deleteKnowledgeBranch: (branchId: string) =>
+    req<KnowledgeGraph>(`/api/knowledge/branches/${encodeURIComponent(branchId)}`, {
+      method: "DELETE",
+    }),
+  removeFromKnowledgeBranch: (branchId: string, cardId: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/branches/${encodeURIComponent(branchId)}/cards/${encodeURIComponent(cardId)}`,
+      { method: "DELETE" }
+    ),
+  saveKnowledgePosition: (centerId: string, nodeKey: string, [dx, dy, side]: KnowledgePin) =>
+    req<{ saved: boolean }>(
+      `/api/knowledge/cards/${encodeURIComponent(centerId)}/positions`,
+      jsonBody("PUT", { node_key: nodeKey, dx, dy, side })
+    ),
+  resetKnowledgePositions: (centerId: string) =>
+    req<KnowledgeGraph>(`/api/knowledge/cards/${encodeURIComponent(centerId)}/positions`, {
+      method: "DELETE",
     }),
   addKnowledgeSample: () =>
     req<{ created: number }>("/api/knowledge/sample", { method: "POST" }),

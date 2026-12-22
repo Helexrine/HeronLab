@@ -401,6 +401,7 @@ CREATE TABLE IF NOT EXISTS kg_branches (
     card_id TEXT NOT NULL,
     title TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'child', -- child: cards one level below; related: no level
     UNIQUE(card_id, title)
 );
 
@@ -412,6 +413,16 @@ CREATE TABLE IF NOT EXISTS kg_branch_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_kbi_card ON kg_branch_items(card_id);
+
+-- Nodes the user dragged, on the map of one card; an offset from the node they hang on
+CREATE TABLE IF NOT EXISTS kg_positions (
+    center_id TEXT NOT NULL,
+    node_key TEXT NOT NULL,
+    dx REAL NOT NULL,
+    dy REAL NOT NULL,
+    side TEXT NOT NULL, -- right, left, down or up of that node
+    PRIMARY KEY (center_id, node_key)
+);
 """
 
 
@@ -475,6 +486,17 @@ class HeronDB:
             if "reasoning_effort" not in llm_cols:
                 conn.execute(
                     "ALTER TABLE llm_profiles ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT ''"
+                )
+            branch_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(kg_branches)").fetchall()
+            }
+            if "kind" not in branch_cols:
+                conn.execute(
+                    "ALTER TABLE kg_branches ADD COLUMN kind TEXT NOT NULL DEFAULT 'child'"
+                )
+                # Only the sample data could create branches before this column existed.
+                conn.execute(
+                    "UPDATE kg_branches SET kind = 'related' WHERE title IN ('依赖', '联系', '相关')"
                 )
             now = utc_now()
             defaults = {

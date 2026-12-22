@@ -41,8 +41,8 @@ export const CardReader: React.FC<CardReaderProps> = ({
   const savedRef = useRef(savedBody);
   const latestRef = useRef(draft ?? savedBody);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
-  const callbacksRef = useRef({ onSaving, onSaved, onSaveFailed });
-  callbacksRef.current = { onSaving, onSaved, onSaveFailed };
+  const callbacksRef = useRef({ onSaving, onSaved, onSaveFailed, onHeightChange });
+  callbacksRef.current = { onSaving, onSaved, onSaveFailed, onHeightChange };
 
   // Saves run one after another, so an older text never overwrites a newer one.
   const save = useRef(() => {
@@ -73,12 +73,12 @@ export const CardReader: React.FC<CardReaderProps> = ({
   useLayoutEffect(() => {
     const el = frameRef.current;
     if (!el) return;
-    const report = () => onHeightChange(el.offsetHeight);
+    const report = () => callbacksRef.current.onHeightChange(el.offsetHeight);
     report();
     const observer = new ResizeObserver(report);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [onHeightChange]);
+  }, []);
 
   const setMode = (next: boolean) => {
     if (!next) save();
