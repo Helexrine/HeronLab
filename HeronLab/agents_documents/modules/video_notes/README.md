@@ -14,7 +14,9 @@
 | `process.py` | 运行外部程序；取消时结束整个进程树 |
 | `toolchain.py` | 定位外部运行环境并检查缺少什么 |
 
-测试：`tests/test_video_transcribe.py`（不需要网络、显卡或外部工具）。
+`files.py` 提供两部分共用的原子写入；`notes/` 是 AI 整理，见 [architecture.md](architecture.md)。
+
+测试：`tests/test_video_transcribe.py`、`tests/test_video_notes.py`（不需要网络、显卡或外部工具）。
 
 ## 隔离边界
 
