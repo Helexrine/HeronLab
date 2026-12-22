@@ -105,7 +105,7 @@ test("settings show the sign-in state, pick a model and turn Claude Code off", a
   });
   await page.getByRole("button", { name: /设置/ }).first().click();
   await page.getByRole("tab", { name: "模型" }).click();
-  await page.getByRole("tab", { name: "Claude Code" }).click();
+  await page.getByRole("button", { name: "Claude Code 设置" }).click();
   await page.getByText("已登录（pro）").waitFor();
 
   await page.getByRole("button", { name: "默认模型" }).click();
@@ -124,6 +124,43 @@ test("settings show the sign-in state, pick a model and turn Claude Code off", a
     { enabled: true, model: "opus", effort: "high" },
     { enabled: false, model: "opus", effort: "high" },
   ]);
+  await page.getByRole("button", { name: "返回大模型" }).click();
+  await page.getByText("API 模型（OpenAI 兼容）").waitFor();
+});
+
+test("a long list of API models scrolls on its own, and Escape closes one dialog at a time", async () => {
+  for (let i = 1; i <= 12; i++) {
+    await app.post("/api/global/llm-profiles", {
+      name: `Long ${i}`,
+      model: "some-model",
+      base_url: "https://example.com/v1",
+      api_key: "sk-test-not-real",
+    });
+  }
+  await openChat();
+  await page.getByRole("button", { name: /设置/ }).first().click();
+  await page.getByRole("tab", { name: "模型" }).click();
+  await page.getByText("Long 12", { exact: true }).waitFor();
+  const scrolls = (selector) =>
+    page.locator(selector).evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+  assert.equal(await scrolls(".llm-table-scroll"), true);
+  assert.equal(await scrolls(".modal-body"), false);
+  await page.getByRole("button", { name: "+ 添加" }).click();
+  await page.getByLabel("API Key").waitFor();
+  assert.equal(await scrolls(".modal-body"), false);
+
+  // Too low for that: the page scrolls instead of squeezing the table away.
+  await page.setViewportSize({ width: 1280, height: 600 });
+  assert.equal(await scrolls(".modal-body"), true);
+  assert.ok((await page.locator(".llm-table-scroll").boundingBox()).height >= 120);
+
+  await page.getByRole("row", { name: /Long 12/ }).getByRole("button", { name: "删除" }).click();
+  await page.getByText("删除模型配置").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByText("删除模型配置").waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("dialog").count(), 1);
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "detached" });
 });
 
 test("the Claude Code page shows its content while the sign-in state is still being checked", async () => {
@@ -139,7 +176,7 @@ test("the Claude Code page shows its content while the sign-in state is still be
   });
   await page.getByRole("button", { name: /设置/ }).first().click();
   await page.getByRole("tab", { name: "模型" }).click();
-  await page.getByRole("tab", { name: "Claude Code" }).click();
+  await page.getByRole("button", { name: "Claude Code 设置" }).click();
   await page.getByRole("button", { name: "默认模型" }).waitFor();
   await page.getByRole("cell", { name: /正在检查/ }).waitFor();
   const panel = page.locator(".claude-panel-model").last();
@@ -162,6 +199,8 @@ test("a chat can use its own thinking level, and only the levels its model has",
   const toolbar = await openChat();
   await page.getByRole("button", { name: /设置/ }).first().click();
   await page.getByRole("tab", { name: "模型" }).click();
+  // An open menu closes when the table scrolls, so scroll first.
+  await page.getByRole("row", { name: /DS/ }).scrollIntoViewIfNeeded();
   await page.getByRole("button", { name: "DS 思考强度" }).click();
   await page.getByText("低", { exact: true }).click();
   await page.getByRole("row", { name: /DS/ }).getByRole("button", { name: "保存" }).click();
