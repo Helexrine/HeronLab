@@ -49,7 +49,7 @@
 - **功能区导航模式**：模块用 `navigationMode` 声明 `directory`（左侧目录栏）、`grid`（页面内网格 `GridNavigator.tsx`）或 `none`；两种视图共用 `NavigationRegistration` 数据与 `useFolderBoard.ts` 的文件夹增删改、排序和拖拽逻辑。
 - **统一页面外壳**：`PageHeader.tsx`（返回、标题、重命名、刷新、常用操作、`⋯` 低频菜单、反馈）、`JobBanner.tsx`（任务进度与停止）、`ModuleAttention.tsx`（导航角标与顶部提醒条，数据来自 `/attention`）。
 - **右侧 LLM 交互坞（`AgentDockPanel.tsx` + `HarnessChatView.tsx` + `SessionCardStrip.tsx`）**：绑定当前 `activeWorkspace`，提供多会话卡片条、模型与对话引擎选择（`EngineOptions.tsx`）、SSE 流式对话、工具调用与命令审批卡片；对话栏 Token 用量来自后端实时采集与消息持久化。
-- **可拖拽重组面板（`SnapBoard.tsx`）**：基于 `full` / `split` 行模型与指针拖拽（左/右/中/上下边吸附），布局按 `boardId` 持久化在 `localStorage`（前缀 `heron.snapBoard.v1.`，详见 `decisions/ADR-003`）。
+- **可拖拽重组面板（`SnapBoard.tsx`）**：基于 `full` / `split` 行模型与指针拖拽（左/右/中/上下边吸附）；`split` 的每一列可上下叠放多个面板，列宽与上下高度由 `SnapSplitter.tsx` 分隔条调整，含叠放列的行铺满页面剩余高度、各面板独立滚动；布局计算在 `snapLayout.ts`，结果按 `boardId` 持久化在 `localStorage`（前缀 `heron.snapBoard.v1.`，详见 `decisions/ADR-003`）。
 - **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。
 
 ### 共享通用组件（`frontend/src/components/`）

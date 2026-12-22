@@ -343,3 +343,15 @@ button.grid-nav-move-option.is-active {
 .grid-nav-card > .grid-nav-title-row {
   flex: 0 0 auto;
 }
+
+/* In a tiled SnapBoard row the card area takes the height that is left. */
+.container--workspace:not(.workspace--narrow) .snap-row--tiled .grid-nav-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.container--workspace:not(.workspace--narrow) .snap-row--tiled .grid-nav-scroll {
+  flex: 1 1 0;
+  min-height: 220px;
+  max-height: none;
+}
