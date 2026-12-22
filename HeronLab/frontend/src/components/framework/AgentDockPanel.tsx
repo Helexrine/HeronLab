@@ -98,18 +98,22 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
     [liveTraces, hasActiveRun]
   );
 
+  const requestRef = useRef(0);
   const loadSessions = useCallback(async () => {
+    const request = ++requestRef.current;
     if (!activeWorkspace) {
       setSessions([]);
       setSelectedId("");
       return;
     }
     try {
-      const list = await api.listAgentSessions(
+      const all = await api.listAgentSessions(
         activeWorkspace.moduleType,
         activeWorkspace.workspaceId,
         false
       );
+      if (requestRef.current !== request) return; // the workspace changed meanwhile
+      const list = all.filter((s) => s.kind !== "pipeline_trace");
       setSessions(list);
       setSelectedId((prev) => {
         if (prev === "__live__") return prev;
@@ -117,7 +121,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
         return list[0]?.id || "";
       });
     } catch {
-      setSessions([]);
+      if (requestRef.current === request) setSessions([]);
     }
   }, [activeWorkspace]);
 
@@ -273,7 +277,9 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
               selectedId={selectedId}
               liveTraces={workspaceTraces}
               sessionStatuses={sessionStatusMap}
-              layout="strip"
+              layout="grid"
+              collapsible
+              rowsStorageKey="heron.agentDock.sessionRows"
               onSelect={setSelectedId}
               onCreateSession={() => void handleCreateSession()}
               onRename={handleRenameSession}

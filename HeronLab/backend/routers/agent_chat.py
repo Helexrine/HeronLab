@@ -213,7 +213,9 @@ def update_session(session_id: str, payload: UpdateSessionPayload) -> dict[str, 
 
 
 @router.delete("/sessions/{session_id}")
-def delete_session(session_id: str) -> dict[str, bool]:
+async def delete_session(session_id: str) -> dict[str, bool]:
+    # A run left behind would keep using the model and store messages without a session.
+    await agent_run_manager.cancel_run(session_id)
     if not get_db().delete_chat_session(session_id):
         raise HTTPException(status_code=404, detail="Chat session not found")
     return {"deleted": True}

@@ -609,6 +609,9 @@ const zh = {
   // Session Manager & Agents.md
   "sessions.title": "会话管理",
   "sessions.showArchived": "显示已归档",
+  "sessions.showTraces": "显示自动处理记录",
+  "sessions.loadFailed": "会话列表读取失败，请点「刷新」重试。",
+  "sessions.actionFailed": "操作没有成功，请重试。",
   "sessions.tab.chat": "会话",
   "sessions.tab.agentsMd": "Agents.md",
   "sessions.agentsMd.empty": "当前工作区尚未创建 Agents.md。",
@@ -1743,6 +1746,9 @@ const en: Record<TranslationKey, string> = {
   // Session Manager & Agents.md
   "sessions.title": "Sessions",
   "sessions.showArchived": "Show archived",
+  "sessions.showTraces": "Show processing records",
+  "sessions.loadFailed": "Could not load the sessions. Click Refresh to try again.",
+  "sessions.actionFailed": "That didn't work. Please try again.",
   "sessions.tab.chat": "Sessions",
   "sessions.tab.agentsMd": "Agents.md",
   "sessions.agentsMd.empty": "No Agents.md in this workspace yet.",

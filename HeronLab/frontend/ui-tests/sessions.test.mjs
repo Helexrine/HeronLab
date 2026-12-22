@@ -113,3 +113,79 @@ test("a failed save keeps the edit, and an outside change is pointed out", async
   await waitForEditor("MY EDIT");
   await page.getByText("文件在你编辑期间已被更改").waitFor();
 });
+
+const newSession = (ws, title) =>
+  app.post("/api/agent/sessions", { module_type: "textbook", workspace_id: ws.id, title });
+
+test("processing records are hidden until asked for", async () => {
+  await newSession(alpha, "My chat");
+  const withTrace = async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const trace = { ...(await newSessionShape()), id: "ses-trace", title: "Mapping 1/12", kind: "pipeline_trace" };
+    if (route.request().url().includes("/tree")) {
+      for (const mod of body)
+        for (const ws of mod.ungrouped_workspaces) if (ws.id === alpha.id) ws.sessions.unshift(trace);
+    } else body.unshift(trace);
+    await route.fulfill({ json: body });
+  };
+  const newSessionShape = async () =>
+    (await app.get(`/api/agent/sessions?module_type=textbook&workspace_id=${alpha.id}`))[0];
+  await page.route("**/api/agent/tree*", withTrace);
+  await page.route("**/api/agent/sessions?*", withTrace);
+  await page.getByRole("button", { name: "刷新" }).click();
+  await row("Alpha").click();
+  await page.locator(".session-card.is-selected", { hasText: "My chat" }).waitFor();
+  assert.equal(await page.getByText("Mapping 1/12").count(), 0);
+
+  await page.getByLabel("显示自动处理记录").check();
+  await page.locator(".session-card", { hasText: "Mapping 1/12" }).waitFor();
+  assert.equal(await page.locator(".sessions-tree-session-item", { hasText: "Mapping" }).count(), 1);
+});
+
+test("failures are shown instead of an empty list", async () => {
+  await newSession(beta, "Keep me");
+  await page.getByRole("button", { name: "刷新" }).click();
+  await row("Beta").click();
+  const card = page.locator(".session-card", { hasText: "Keep me" });
+  await card.waitFor();
+
+  await page.route("**/api/agent/sessions/*", (route) => route.fulfill({ status: 500, body: "" }));
+  await card.hover();
+  await card.getByRole("button", { name: "归档会话" }).click();
+  await page.getByText("操作没有成功，请重试。").waitFor();
+  assert.equal(await card.count(), 1);
+
+  await page.route("**/api/agent/tree*", (route) => route.fulfill({ status: 500, body: "" }));
+  await page.getByRole("button", { name: "刷新" }).click();
+  await page.getByText("会话列表读取失败").waitFor();
+  assert.equal(await row("Beta").count(), 1);
+});
+
+test("the chat dock's session bar can be dragged open and remembers its size", async () => {
+  for (let i = 1; i <= 8; i++) await newSession(alpha, `Chat ${i}`);
+  const dock = await app.openTab("textbook", { settings: { agentDockOpen: true } });
+  try {
+    await dock.getByText("Alpha").first().click();
+    const strip = dock.locator(".agent-dock-panel .session-card-strip");
+    const handle = dock.locator(".agent-dock-panel .session-strip-drag-handle");
+    await dock.locator(".agent-dock-panel .session-card", { hasText: "Chat 1" }).waitFor();
+    const before = (await strip.boundingBox()).height;
+    const box = await handle.boundingBox();
+    await dock.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await dock.mouse.down();
+    await dock.mouse.move(box.x + box.width / 2, box.y + 110, { steps: 5 });
+    await dock.mouse.up();
+    await dock.waitForTimeout(200);
+    const after = (await strip.boundingBox()).height;
+    assert.ok(after > before + 60, `${before} -> ${after}`);
+    if (process.env.HERON_UI_SHOT) await dock.screenshot({ path: process.env.HERON_UI_SHOT });
+    assert.equal(await dock.evaluate(() => localStorage.getItem("heron.agentDock.sessionRows")), "2");
+    assert.equal(await dock.evaluate(() => localStorage.getItem("heron.sessionStrip.rows")), null);
+
+    await dock.locator(".agent-dock-panel .session-card", { hasText: "Chat 5" }).click();
+    await dock.locator(".agent-dock-panel .session-card.is-selected", { hasText: "Chat 5" }).waitFor();
+  } finally {
+    await dock.context().close();
+  }
+});
