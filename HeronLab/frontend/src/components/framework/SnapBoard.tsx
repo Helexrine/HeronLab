@@ -1,20 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
+import {
+  applySnapDrop,
+  normalizeRows,
+  type SnapDropTarget,
+  type SnapLayoutRow,
+  type SnapPane,
+  type SnapSide,
+  type SnapSplitRow,
+} from "./snapLayout";
+import { SnapSplitter } from "./SnapSplitter";
 import type { SnapBlockDef, SnapRow } from "./types";
 
-export type SnapDropZone = "left" | "right" | "center";
-
-export type SnapDropTarget =
-  | {
-      kind: "block";
-      targetId: string;
-      zone: SnapDropZone;
-      placement?: "above" | "below";
-    }
-  | {
-      kind: "edge";
-      edge: "top" | "bottom";
-    };
+const MIN_COLUMN_PX = 220;
+const MIN_PANE_PX = 110;
 
 export interface SnapBoardProps {
   boardId: string;
@@ -55,148 +54,11 @@ export function resetSnapBoardLayout(boardId: string): void {
   }
 }
 
-/**
- * Reconciles a stored or candidate row layout against the current set of block IDs,
- * ensuring every valid block appears exactly once and no orphaned IDs remain.
- */
-export function normalizeRows(
-  rows: SnapRow[],
-  blockIds: string[],
-  defaultRows: SnapRow[],
-): SnapRow[] {
-  const validSet = new Set(blockIds);
-  const seen = new Set<string>();
-  const source = Array.isArray(rows) && rows.length > 0 ? rows : defaultRows;
-  const result: SnapRow[] = [];
-
-  for (const row of source) {
-    if (!row || typeof row !== "object") continue;
-
-    if (row.type === "full") {
-      if (typeof row.id === "string" && validSet.has(row.id) && !seen.has(row.id)) {
-        seen.add(row.id);
-        result.push({ type: "full", id: row.id });
-      }
-    } else if (row.type === "split") {
-      const leftOk =
-        typeof row.left === "string" && validSet.has(row.left) && !seen.has(row.left);
-      const rightOk =
-        typeof row.right === "string" &&
-        validSet.has(row.right) &&
-        !seen.has(row.right) &&
-        row.right !== row.left;
-
-      if (leftOk && rightOk) {
-        seen.add(row.left);
-        seen.add(row.right);
-        result.push({ type: "split", left: row.left, right: row.right });
-      } else if (leftOk) {
-        seen.add(row.left);
-        result.push({ type: "full", id: row.left });
-      } else if (rightOk) {
-        seen.add(row.right);
-        result.push({ type: "full", id: row.right });
-      }
-    }
-  }
-
-  for (const id of blockIds) {
-    if (!seen.has(id)) {
-      seen.add(id);
-      result.push({ type: "full", id });
-    }
-  }
-
-  return result;
-}
-
-function removeBlockFromRows(rows: SnapRow[], blockId: string): SnapRow[] {
-  const next: SnapRow[] = [];
-  for (const row of rows) {
-    if (row.type === "full") {
-      if (row.id !== blockId) {
-        next.push(row);
-      }
-    } else {
-      if (row.left === blockId && row.right === blockId) {
-        continue;
-      }
-      if (row.left === blockId) {
-        next.push({ type: "full", id: row.right });
-      } else if (row.right === blockId) {
-        next.push({ type: "full", id: row.left });
-      } else {
-        next.push(row);
-      }
-    }
-  }
-  return next;
-}
-
-/**
- * Pure layout transition helper for SnapBoard drag-and-drop.
- * Guarantees no block is ever duplicated or lost across full/split/edge drops.
- */
-export function applySnapDrop(
-  rows: SnapRow[],
-  draggedId: string,
-  target: SnapDropTarget,
-): SnapRow[] {
-  if (target.kind === "block" && target.targetId === draggedId) {
-    return rows;
-  }
-
-  const withoutDragged = removeBlockFromRows(rows, draggedId);
-
-  if (target.kind === "edge") {
-    const inserted: SnapRow = { type: "full", id: draggedId };
-    return target.edge === "top"
-      ? [inserted, ...withoutDragged]
-      : [...withoutDragged, inserted];
-  }
-
-  const { targetId, zone, placement = "below" } = target;
-  const targetIndex = withoutDragged.findIndex((row) =>
-    row.type === "full"
-      ? row.id === targetId
-      : row.left === targetId || row.right === targetId,
-  );
-
-  if (targetIndex === -1) {
-    return [...withoutDragged, { type: "full", id: draggedId }];
-  }
-
-  const targetRow = withoutDragged[targetIndex];
-  const before = withoutDragged.slice(0, targetIndex);
-  const after = withoutDragged.slice(targetIndex + 1);
-
-  if (zone === "center") {
-    const inserted: SnapRow = { type: "full", id: draggedId };
-    return placement === "above"
-      ? [...before, inserted, targetRow, ...after]
-      : [...before, targetRow, inserted, ...after];
-  }
-
-  const splitRow: SnapRow =
-    zone === "left"
-      ? { type: "split", left: draggedId, right: targetId }
-      : { type: "split", left: targetId, right: draggedId };
-
-  if (targetRow.type === "full") {
-    return [...before, splitRow, ...after];
-  }
-
-  // Target row was already a 2-column split: displace non-target sibling right below.
-  const siblingId = targetRow.left === targetId ? targetRow.right : targetRow.left;
-  const displacedRow: SnapRow = { type: "full", id: siblingId };
-  return [...before, splitRow, displacedRow, ...after];
-}
-
 function loadPersistedRows(
   boardId: string,
   blockIds: string[],
   defaultRows: SnapRow[],
-): SnapRow[] {
+): SnapLayoutRow[] {
   try {
     const raw = window.localStorage.getItem(storageKey(boardId));
     if (raw) {
@@ -211,7 +73,7 @@ function loadPersistedRows(
   return normalizeRows(defaultRows, blockIds, defaultRows);
 }
 
-function savePersistedRows(boardId: string, rows: SnapRow[]): void {
+function savePersistedRows(boardId: string, rows: SnapLayoutRow[]): void {
   try {
     window.localStorage.setItem(storageKey(boardId), JSON.stringify(rows));
   } catch {
@@ -229,7 +91,9 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
   const boardRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
 
-  const blockIds = useMemo(() => blocks.map((b) => b.id), [blocks]);
+  // Pages pass new block objects on every render; only the ids affect the layout.
+  const blockKey = blocks.map((b) => b.id).join("\n");
+  const blockIds = useMemo(() => blockKey.split("\n"), [blockKey]);
   const blockMap = useMemo(() => {
     const map = new Map<string, SnapBlockDef>();
     for (const block of blocks) {
@@ -238,7 +102,7 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
     return map;
   }, [blocks]);
 
-  const [rows, setRows] = useState<SnapRow[]>(() =>
+  const [rows, setRows] = useState<SnapLayoutRow[]>(() =>
     loadPersistedRows(boardId, blockIds, defaultRows),
   );
   const [dragState, setDragState] = useState<DragState | null>(null);
@@ -267,6 +131,17 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
       setRows(normalizeRows(defaultRows, blockIds, defaultRows));
     }
   }, [resetSignal, boardId, blockIds, defaultRows]);
+
+  const updateRows = useCallback(
+    (change: (prev: SnapLayoutRow[]) => SnapLayoutRow[]) => {
+      setRows((prev) => {
+        const next = normalizeRows(change(prev), blockIds, defaultRows);
+        savePersistedRows(boardId, next);
+        return next;
+      });
+    },
+    [boardId, blockIds, defaultRows],
+  );
 
   const computeDropHit = useCallback(
     (
@@ -408,6 +283,18 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
       }
 
       const placement: "above" | "below" = relY < 0.5 ? "above" : "below";
+      if (rowEl?.classList.contains("snap-row--split")) {
+        // The block joins this column, above or below the target.
+        return {
+          target: { kind: "block", targetId, zone: "center", placement },
+          previewRect: {
+            left: rect.left - boardRect.left,
+            top: rect.top - boardRect.top + (placement === "above" ? 0 : rect.height / 2),
+            width: rect.width,
+            height: rect.height / 2,
+          },
+        };
+      }
       const bandHeight = Math.min(rowHeight, Math.max(56, rowHeight * 0.48));
       return {
         target: { kind: "block", targetId, zone: "center", placement },
@@ -448,15 +335,7 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
       if (commit && current?.target) {
         const dropTarget = current.target;
         const draggedId = current.draggedId;
-        setRows((prev) => {
-          const next = normalizeRows(
-            applySnapDrop(prev, draggedId, dropTarget),
-            blockIds,
-            defaultRows,
-          );
-          savePersistedRows(boardId, next);
-          return next;
-        });
+        updateRows((prev) => applySnapDrop(prev, draggedId, dropTarget));
       }
     };
 
@@ -479,7 +358,7 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
       window.removeEventListener("pointercancel", handlePointerCancel);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [dragState !== null, boardId, blockIds, defaultRows, computeDropHit]);
+  }, [dragState !== null, updateRows, computeDropHit]);
 
   const handleDragStart = (
     e: React.PointerEvent<HTMLElement>,
@@ -501,7 +380,7 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
     setDragState(initial);
   };
 
-  const renderBlock = (blockId: string) => {
+  const renderBlock = (blockId: string, size?: number) => {
     const def = blockMap.get(blockId);
     if (!def) return null;
     const isDragging = dragState?.draggedId === blockId;
@@ -511,7 +390,7 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
         key={blockId}
         className={`snap-block${isDragging ? " snap-block--dragging" : ""}`}
         data-snap-id={blockId}
-        style={{ position: "relative" }}
+        style={{ position: "relative", flexGrow: size }}
       >
         <button
           type="button"
@@ -521,6 +400,45 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
           onPointerDown={(e) => handleDragStart(e, blockId)}
         />
         {def.render()}
+      </div>
+    );
+  };
+
+  const renderColumn = (row: SnapSplitRow, rowIndex: number, side: SnapSide) => {
+    const panes = row[side];
+    const resizePanes = (index: number, share: number) => {
+      const total = panes[index].size + panes[index + 1].size;
+      const resized: SnapPane[] = panes.map((pane, i) =>
+        i === index
+          ? { ...pane, size: total * share }
+          : i === index + 1
+            ? { ...pane, size: total * (1 - share) }
+            : pane,
+      );
+      updateRows((prev) =>
+        prev.map((r, i) => (i === rowIndex ? { ...row, [side]: resized } : r)),
+      );
+    };
+
+    return (
+      <div
+        className="snap-column"
+        style={{ flexGrow: side === "left" ? row.leftShare : 1 - row.leftShare }}
+      >
+        {panes.map((pane, i) => (
+          <React.Fragment key={pane.id}>
+            {i > 0 && (
+              <SnapSplitter
+                orientation="horizontal"
+                share={panes[i - 1].size / (panes[i - 1].size + pane.size)}
+                minSize={MIN_PANE_PX}
+                label={t("layout.resizeRows")}
+                onChange={(share) => resizePanes(i - 1, share)}
+              />
+            )}
+            {renderBlock(pane.id, pane.size)}
+          </React.Fragment>
+        ))}
       </div>
     );
   };
@@ -544,11 +462,24 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
           </div>
         ) : (
           <div
-            key={`row-split-${row.left}-${row.right}-${idx}`}
-            className="snap-row snap-row--split"
+            key={`row-split-${row.left[0].id}-${row.right[0].id}-${idx}`}
+            className={`snap-row snap-row--split${
+              row.left.length > 1 || row.right.length > 1 ? " snap-row--tiled" : ""
+            }`}
           >
-            {renderBlock(row.left)}
-            {renderBlock(row.right)}
+            {renderColumn(row, idx, "left")}
+            <SnapSplitter
+              orientation="vertical"
+              share={row.leftShare}
+              minSize={MIN_COLUMN_PX}
+              label={t("layout.resizeColumns")}
+              onChange={(leftShare) =>
+                updateRows((prev) =>
+                  prev.map((r, i) => (i === idx ? { ...row, leftShare } : r)),
+                )
+              }
+            />
+            {renderColumn(row, idx, "right")}
           </div>
         ),
       )}

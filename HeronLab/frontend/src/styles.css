@@ -3488,17 +3488,95 @@ tbody tr:hover {
   grid-template-columns: 1fr;
 }
 
-.snap-row--split {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+/* One column by default; side by side only when the workspace is wide enough. */
+.snap-row--split,
+.snap-column {
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  align-items: start;
 }
 
-@media (max-width: 980px) {
-  .snap-row--split {
-    grid-template-columns: 1fr;
-  }
+.snap-row--split .snap-splitter {
+  display: none;
+}
+
+.container--workspace:not(.workspace--narrow) .snap-row--split {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.container--workspace:not(.workspace--narrow) .snap-column {
+  flex-basis: 0;
+  min-width: 200px;
+  gap: 0;
+}
+
+.container--workspace:not(.workspace--narrow) .snap-splitter {
+  display: flex;
+  touch-action: none;
+}
+
+.snap-splitter:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* The padding centres the grip in the gap that the panel shadow leaves free. */
+.snap-splitter--vertical {
+  width: 22px;
+  padding-left: 7px;
+  box-sizing: border-box;
+}
+
+.snap-splitter--horizontal {
+  width: auto;
+  height: 22px;
+  padding-top: 7px;
+  box-sizing: border-box;
+  cursor: row-resize;
+}
+
+.snap-splitter--horizontal::after {
+  width: 56px;
+  height: 3px;
+  transition: opacity 0.15s ease, width 0.15s ease;
+}
+
+.snap-splitter--horizontal:hover::after,
+.snap-splitter--horizontal.is-dragging::after {
+  width: 110px;
+  height: 3px;
+}
+
+/* A row with stacked blocks is tiled: it fills the rest of the page and each
+   block scrolls on its own. */
+.container--workspace:not(.workspace--narrow) .workbench-main:has(.snap-row--tiled) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.container--workspace:not(.workspace--narrow) .snap-board:has(> .snap-row--tiled) {
+  flex: 1 0 auto;
+}
+
+.container--workspace:not(.workspace--narrow) .snap-row--tiled {
+  flex: 1 0 460px;
+  align-items: stretch;
+}
+
+.container--workspace:not(.workspace--narrow) .snap-row--tiled .snap-block {
+  display: flex;
+  flex-direction: column;
+  flex-basis: 0;
+  min-height: 90px;
+}
+
+.container--workspace:not(.workspace--narrow) .snap-row--tiled .snap-block > .panel {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 .snap-block {
@@ -5077,10 +5155,6 @@ tbody tr:hover {
 
 .harness-composer {
   flex-wrap: wrap;
-}
-
-.container--workspace.workspace--narrow .snap-row--split {
-  grid-template-columns: 1fr;
 }
 
 .container--workspace.workspace--narrow .grid-2 {

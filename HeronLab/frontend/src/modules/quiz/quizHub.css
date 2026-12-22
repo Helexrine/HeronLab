@@ -142,6 +142,7 @@
 .quiz-side-panel-body.quiz-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  align-content: start;
 }
 
 .quiz-stat {
@@ -176,4 +177,16 @@ button.quiz-pending-row:active:not(:disabled) {
 
 button.quiz-pending-row:hover:not(:disabled) {
   background: var(--bg-surface-alt);
+}
+
+/* In a tiled row the list scrolls and the panel title stays in view. */
+.container--workspace:not(.workspace--narrow) .snap-row--tiled .quiz-side-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.container--workspace:not(.workspace--narrow) .snap-row--tiled .quiz-side-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }

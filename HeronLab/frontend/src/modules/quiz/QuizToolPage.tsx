@@ -41,12 +41,11 @@ interface DeckNavItem extends NavigationItem {
 }
 
 // SnapBoard stores layouts by these ids, so renaming them resets saved layouts.
-const BOARD_ID = "quiz-hub";
+const BOARD_ID = "quiz-home";
 /** Import jobs belong to no deck yet, so they share this id. */
 const IMPORT_JOBS_ID = "quiz-import";
 const DEFAULT_ROWS: SnapRow[] = [
-  { type: "full", id: "quiz-decks" },
-  { type: "split", left: "pending-anki", right: "overview" },
+  { type: "split", left: ["pending-anki", "overview"], right: "quiz-decks", leftShare: 0.27 },
 ];
 
 /** Renames a deck, along with its localized title in the current language. */

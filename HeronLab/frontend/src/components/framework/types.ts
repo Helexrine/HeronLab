@@ -51,6 +51,15 @@ export interface SnapBlockDef {
   render: () => React.ReactNode;
 }
 
+/** A column of a split row: one block, or several from top to bottom. */
+export type SnapColumnSpec = string | Array<string | { id: string; size: number }>;
+
 export type SnapRow =
   | { type: "full"; id: string }
-  | { type: "split"; left: string; right: string };
+  | {
+      type: "split";
+      left: SnapColumnSpec;
+      right: SnapColumnSpec;
+      /** Width of the left column as a fraction of the row; half by default. */
+      leftShare?: number;
+    };
