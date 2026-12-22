@@ -37,6 +37,7 @@
 
 ## 已知坑点与约束（Gotchas）
 
+- 新增按 `deck_id` 关联的表时，必须加入 `repository.py` 的 `_QUIZ_DECK_CHILD_TABLES` 与 `restore_deck_children` 的 `id_prefixes`，否则归档恢复会丢失该表数据。
 - 共享素材必须放在 `<HERON_DATA_ROOT>/assets/quiz/` 而非 `workspaces/quiz/` 下，避免破坏 `test_data_contract_invariants.py` 对 `workspaces/quiz/` 子目录的断言。
 - 桌面端文件选择（本地 HTML / 单词书 PDF）必须走 Tauri `pick_file` + 后端 `import-local`，禁止仅依赖 WebView2 HTML `<input type=file>`。
 - `ADR-007` 已被并行 M2 分支占用，本模块架构决策统一编号为 `ADR-008`。

@@ -22,7 +22,8 @@
 │   │   ├── <deck-slug>/         # Memory Quiz 卡组工作区（创建即写 deck.json 归属标记 + assets/）
 │   │   └── ARCHIVED/            # 已归档卡组：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
 │   │       └── <archive>/
-│   │           └── .heron_archive.json
+│   │           ├── .heron_archive.json
+│   │           └── .heron_archive_state.json # 题目、作答记录与 FSRS 排程的数据库行
 │   ├── past_papers/             # 预留（未开发）
 │   ├── video_notes/             # 预留（未开发）
 │   └── external/                # 预留（未开发）
@@ -37,6 +38,8 @@
 > **历史迁移兼容**：旧版 `<HERON_DATA_ROOT>/syllabi/` 会在启动（`main.py::create_app`）与存储目录迁移（`storage_migrator.py`）时通过 `migrate_legacy_syllabi_dir()` 自动幂等迁入 `workspaces/syllabus/`，并同步重写 `syllabi.source_file` 与已绑定教材的 `state.json`。
 
 > **归档侧车文件 `.heron_archive.json` 标准字段**：`module_type`、`original_id`、`title`、`slug`、`subject`、`archived_at`（以及模块附加字段如 `source_file`、`status`、`point_count`）。旧归档无此文件时由 `archive.py::read_archive_metadata` 降级推断。
+
+> **归档数据文件 `.heron_archive_state.json`**：仅由 `ModuleRestoreHandler.persist_state_in_archive=True` 的模块写入（目前为 `quiz`），格式 `{"schema_version": 1, "state": {<表名>: [<行>...]}}`。恢复成功后删除；文件缺失（旧归档）时只恢复卡组本身，文件损坏时拒绝恢复（422）且不改动归档。
 
 ## 2. SQLite 核心表清单（`heron.db`，26 张表）
 
@@ -65,6 +68,6 @@
 
 1. **目录归属即时落盘**：凡创建业务工作区/考纲目录（如 `syllabus_dir()`、`workspaces` 创建），**必须立即写入含唯一 ID 的归属文件**（`state.json` / `syllabus.json`），禁止等后续流水线步骤再补写，否则半成品在删除或改名时无法识别归属。
 2. **只读接口绝不建目录**：`GET` 查询、树遍历（`agent_chat.py::get_agent_tree`）及 `resolve_workspace_dir(..., create=False)` **严禁**调用会 `makedirs` 的写路径解析器。
-3. **删除即归档 + 失败回滚**：活跃工作区/考纲删除必须调用 `archive.py::move_to_archive(..., metadata=...)` 移入 `ARCHIVED/` 并写 `.heron_archive.json`；目录不存在时仅删 DB 行、不建空归档目录；后续 DB/解绑失败必须完整回滚目录与数据；默认保留 `chat_sessions`。
+3. **删除即归档 + 失败回滚**：活跃工作区/考纲删除必须调用 `archive.py::move_to_archive(..., metadata=...)` 移入 `ARCHIVED/` 并写 `.heron_archive.json`；业务数据只存在于 DB 的模块必须同时写 `.heron_archive_state.json`，保证可完整恢复；目录不存在时仅删 DB 行、不建空归档目录；后续 DB/解绑失败必须完整回滚目录与数据；默认保留 `chat_sessions`。
 4. **必须接入模块契约注册表**：新业务模块只要 `supports_workspaces=True`，必须在 `backend/core/module_registry.py` 注册 `list_workspaces`、`resolve_workspace_dir`、`get_archive_root`，并确保通过自动化契约测试 `HeronLab/tests/test_data_contract_invariants.py`。
 5. **表结构变更必须幂等迁移**：新增列/表统一在 `backend/core/db.py` 初始化时做幂等检查（`CREATE TABLE IF NOT EXISTS` / `PRAGMA table_info` 检查后 `ALTER TABLE`），禁止破坏老库启动。

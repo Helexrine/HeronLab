@@ -11,6 +11,9 @@ from .config import ensure_data_root_layout, is_disk_root, write_pointer_data_ro
 from .db import HeronDB, utc_now
 
 
+_MIGRATED_SUBDIRS = ("workspaces", "syllabi", "presets", "folders", "assets")
+
+
 def validate_migration_target(old_path: Path | None, target_path: Path) -> None:
     """Validate that target_path is a safe, non-root, non-overlapping directory."""
     raw = str(target_path).strip()
@@ -82,7 +85,7 @@ def _safe_rmtree(path: Path, warnings: list[str]) -> None:
 
 
 def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
-    """Migrate Heron data_root (workspaces, syllabi, presets, folders, heron.db) to target_path."""
+    """Migrate Heron data_root (workspaces, syllabi, presets, folders, assets, heron.db) to target_path."""
     old_root = db.get_data_root()
     validate_migration_target(old_root, target_path)
     target_resolved = target_path.resolve(strict=False)
@@ -93,7 +96,7 @@ def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
     old_roots = [old_root, old_resolved]
 
     # 1. Copy subdirectories (merging/preserving)
-    for sub in ("workspaces", "syllabi", "presets", "folders"):
+    for sub in _MIGRATED_SUBDIRS:
         src_dir = old_root / sub
         dst_dir = target_resolved / sub
         if src_dir.is_dir():
@@ -132,6 +135,15 @@ def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
                     "UPDATE workspaces SET workspace_path=?, output_path=?, updated_at=? WHERE id=?",
                     (new_ws, new_out, now, r["id"]),
                 )
+        deck_rows = conn.execute("SELECT id, workspace_path FROM quiz_decks").fetchall()
+        for r in deck_rows:
+            new_ws = _rewrite_prefix(r["workspace_path"], old_roots, target_resolved)
+            if new_ws != r["workspace_path"]:
+                # Keep updated_at: it drives the visible deck order.
+                conn.execute(
+                    "UPDATE quiz_decks SET workspace_path=? WHERE id=?",
+                    (new_ws, r["id"]),
+                )
         syl_rows = conn.execute("SELECT id, source_file FROM syllabi").fetchall()
         for r in syl_rows:
             new_src = _rewrite_prefix(r["source_file"], old_roots, target_resolved)
@@ -152,7 +164,7 @@ def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
     migrate_legacy_syllabi_dir(db)
 
     # 5. Best-effort cleanup of old subdirs (leave old heron.db if locked)
-    for sub in ("workspaces", "syllabi", "presets", "folders"):
+    for sub in _MIGRATED_SUBDIRS:
         _safe_rmtree(old_root / sub, warnings)
 
     return {

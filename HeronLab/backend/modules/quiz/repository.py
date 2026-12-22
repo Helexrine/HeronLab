@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
+from backend.core.archive import move_to_archive, remove_archive_sidecars
 from backend.core.db import utc_now
 
 from .storage import (
@@ -287,6 +287,60 @@ def restore_deck_row_and_children(
                     )
 
 
+def _replace_ids(value: Any, id_map: dict[str, str]) -> Any:
+    if isinstance(value, str):
+        return id_map.get(value, value)
+    if isinstance(value, list):
+        return [_replace_ids(v, id_map) for v in value]
+    if isinstance(value, dict):
+        return {id_map.get(k, k): _replace_ids(v, id_map) for k, v in value.items()}
+    return value
+
+
+def restore_deck_children(
+    db: "HeronDB", deck_id: str, children: dict[str, Any]
+) -> None:
+    """Insert archived items, review cards and attempts under ``deck_id``.
+
+    Original ids are kept when free. An id already used by a live row (for
+    example the same deck was re-imported from JSON) gets a new one, and review
+    cards and attempt details are re-pointed to it. All rows go in together or
+    not at all.
+    """
+    id_prefixes = {"quiz_items": "item", "quiz_attempts": "att", "review_cards": "rc"}
+    item_id_map: dict[str, str] = {}
+    with db.connect() as conn:
+        for table in _QUIZ_DECK_CHILD_TABLES:
+            rows = children.get(table) or []
+            known_cols = {
+                r["name"] for r in conn.execute(f"PRAGMA table_info({table})")
+            }
+            for raw in rows:
+                row = {k: v for k, v in raw.items() if k in known_cols}
+                row["deck_id"] = deck_id
+                old_id = str(row["id"])
+                taken = conn.execute(
+                    f"SELECT 1 FROM {table} WHERE id = ?", (old_id,)
+                ).fetchone()
+                if taken is not None:
+                    row["id"] = f"{id_prefixes[table]}-{uuid.uuid4().hex[:12]}"
+                    if table == "quiz_items":
+                        item_id_map[old_id] = row["id"]
+                if table == "review_cards":
+                    row["item_id"] = item_id_map.get(row["item_id"], row["item_id"])
+                elif table == "quiz_attempts" and item_id_map:
+                    detail = _replace_ids(
+                        _loads_dict(row.get("detail_json")), item_id_map
+                    )
+                    row["detail_json"] = json.dumps(detail, ensure_ascii=False)
+                cols = list(row)
+                conn.execute(
+                    f"INSERT INTO {table} ({', '.join(cols)}) "
+                    f"VALUES ({', '.join('?' for _ in cols)})",
+                    tuple(row[c] for c in cols),
+                )
+
+
 def build_deck_archive_metadata(deck: dict[str, Any]) -> dict[str, Any]:
     return {
         "module_type": "quiz",
@@ -310,6 +364,7 @@ def archive_deck(db: "HeronDB", deck_id: str) -> dict[str, Any]:
 
     Follows DATA_SCHEMA.md invariant 3:
     - Moves existing directory into ``workspaces/quiz/ARCHIVED/`` with ``.heron_archive.json``.
+    - Saves items, attempts and review cards in ``.heron_archive_state.json`` for restore.
     - If directory is missing on disk, deletes only the DB row without creating an empty archive.
     - Rolls back the archive move if DB deletion fails.
     - Preserves ``chat_sessions``.
@@ -325,16 +380,14 @@ def archive_deck(db: "HeronDB", deck_id: str) -> dict[str, Any]:
             deck_dir,
             quiz_archive_root(db),
             metadata=build_deck_archive_metadata(deck),
+            state=snapshot_deck_children(db, deck_id),
         )
 
     try:
         delete_deck_row(db, deck_id)
     except Exception:
         if archived_path is not None and archived_path.is_dir():
-            try:
-                (archived_path / ARCHIVE_META_FILENAME).unlink(missing_ok=True)
-            except OSError:
-                pass
+            remove_archive_sidecars(archived_path)
             try:
                 shutil.move(str(archived_path), str(deck_dir))
             except Exception:

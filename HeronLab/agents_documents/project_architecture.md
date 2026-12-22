@@ -25,8 +25,8 @@
 | `ocr_providers.py` & `mineru_manager.py` | 多 OCR 引擎适配（含 MinerU 4.1.7 `middle_json` 解析与本地服务进程生命周期管理，在 `lifespan` 关闭时 `stop_all()`）。 |
 | `local_access.py` | 本机访问守卫（纯 ASGI 中间件，不缓冲 SSE）：拒绝非白名单 `Origin` 与非本机 `Host` 的请求；额外主机名经环境变量 `HERON_ALLOWED_HOSTS`（逗号分隔）放行。 |
 | `jobs.py` | 内存异步任务队列与实时 Reasoning Trace 缓冲。 |
-| `archive.py` | 删除工作区/考纲时将目录移入对应 `ARCHIVED` 目录（追加 `YYYYMMDD-HHMMSS` 时间戳及冲突后缀）并写入 `.heron_archive.json` 侧车元数据；提供旧归档降级推断与防路径穿越的归档列举/解析。 |
-| `storage_migrator.py` | 母数据目录与 Obsidian Vault 路径迁移（原子切换指针并重绑 `HeronDB`）。 |
+| `archive.py` | 删除工作区/考纲时将目录移入对应 `ARCHIVED` 目录（追加 `YYYYMMDD-HHMMSS` 时间戳及冲突后缀）并写入 `.heron_archive.json` 侧车元数据，按模块声明附带 `.heron_archive_state.json` 数据库行；提供旧归档降级推断与防路径穿越的归档列举/解析。 |
+| `storage_migrator.py` | 母数据目录与 Obsidian Vault 路径迁移（含 `workspaces` / `assets` 等子目录与 DB 内的工作区、卡组路径；原子切换指针并重绑 `HeronDB`）。 |
 | `vault_publisher.py` | Mother/Child 发布契约：仅读取工作区 `output/manifest.json`，向 Obsidian Vault 同步文档与图片；覆盖前强制校验目标文件头含 `heron_managed: true`（详见 `decisions/ADR-002`）。 |
 
 ### 全局路由（`backend/routers/`）
