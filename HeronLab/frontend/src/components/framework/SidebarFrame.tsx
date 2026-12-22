@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import { clampSidebarWidth } from "../../settings/appSettings";
+import { CaretIcon } from "./icons";
 
 interface SidebarFrameProps {
   title: string;
@@ -13,7 +14,7 @@ interface SidebarFrameProps {
   /** Buttons at the right of the title. */
   actions?: React.ReactNode;
   /** The `dir-shape-*` marks shown while the sidebar is collapsed. */
-  collapsedList: React.ReactNode;
+  collapsedList?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -35,6 +36,7 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
   const [hovered, setHovered] = useState(false);
   const [draggingSplit, setDraggingSplit] = useState(false);
   const sidebarRef = useRef<HTMLElement | null>(null);
+  const stopResizeRef = useRef<(() => void) | null>(null);
   const hoverExpanded = collapsed && hoverExpand && hovered;
   const effectiveCollapsed = collapsed && !hoverExpanded;
 
@@ -55,6 +57,8 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
     if (hiddenView?.contains(active)) active.blur();
   }, [effectiveCollapsed]);
 
+  useEffect(() => () => stopResizeRef.current?.(), []);
+
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -64,14 +68,17 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
     const onMove = (ev: MouseEvent) => {
       onWidthChange(clampSidebarWidth(startW + (ev.clientX - startX)));
     };
-    const onUp = (ev: MouseEvent) => {
-      onWidthChange(clampSidebarWidth(startW + (ev.clientX - startX)));
-      setDraggingSplit(false);
+    const stop = () => {
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("mouseup", stop);
+      window.removeEventListener("blur", stop);
+      stopResizeRef.current = null;
+      setDraggingSplit(false);
     };
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", stop);
+    window.addEventListener("blur", stop);
+    stopResizeRef.current = stop;
   };
 
   return (
@@ -103,9 +110,7 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
             aria-expanded={false}
             onClick={onToggleCollapsed}
           >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-              <polygon points="7,4 18,12 7,20" />
-            </svg>
+            <CaretIcon direction="right" size={18} />
           </button>
           <div className="dir-collapsed-list">{collapsedList}</div>
         </div>
@@ -128,9 +133,7 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
                   onToggleCollapsed();
                 }}
               >
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                  <polygon points={hoverExpanded ? "7,4 18,12 7,20" : "17,4 6,12 17,20"} />
-                </svg>
+                <CaretIcon direction={hoverExpanded ? "right" : "left"} size={18} />
               </button>
               <h3 className="dir-title">{title}</h3>
             </div>

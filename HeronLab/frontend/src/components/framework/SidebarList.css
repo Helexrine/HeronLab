@@ -1,0 +1,214 @@
+/* The rows and headings in a sidebar's list, shared by the chats and the outline. */
+.side-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.side-list > * {
+  flex-shrink: 0;
+}
+
+.side-list button {
+  margin: 0;
+  box-shadow: none;
+}
+
+.side-list button:hover:not(:disabled),
+.side-list button:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.side-list-search {
+  flex-shrink: 0;
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px;
+  box-sizing: border-box;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 2px solid var(--color-border);
+  border-radius: 0;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.side-list-search:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.side-list .side-list-heading {
+  margin: 4px 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.side-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  border: 1.5px solid transparent;
+}
+
+.side-row:hover {
+  background: var(--bg-surface-alt);
+}
+
+.side-row.is-selected {
+  background: var(--bg-select-selected);
+  border-color: var(--color-accent);
+}
+
+.side-row > input[type="checkbox"] {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.side-row.is-editing {
+  padding: 6px;
+}
+
+.side-row.is-editing input {
+  width: 100%;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.side-row .side-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.side-row-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.side-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-row-time,
+.side-row-meta {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.side-row-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.side-row-actions {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: flex;
+  gap: 2px;
+  background: inherit;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.side-row:hover .side-row-actions,
+.side-row:has(:focus-visible) .side-row-actions,
+.side-row-actions:has([aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+  background: var(--bg-surface-alt);
+}
+
+.side-row .side-row-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1.5px solid var(--color-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.side-row .side-row-actions button:hover {
+  background: var(--color-accent);
+  color: var(--text-on-accent);
+}
+
+.side-row .side-row-actions button.is-danger:hover {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+.side-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+  padding: 0 6px 0 2px;
+  background: var(--bg-surface-alt);
+  border: 1.5px solid var(--color-border);
+}
+
+.side-group-header .side-group-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.side-group-header .side-group-toggle:hover {
+  background: transparent;
+  color: var(--color-accent);
+}
+
+.side-group-toggle svg {
+  flex-shrink: 0;
+}
+
+.side-group-title {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-group-count {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}

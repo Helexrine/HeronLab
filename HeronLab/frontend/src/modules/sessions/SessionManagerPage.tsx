@@ -10,16 +10,14 @@ import {
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { API_ENGINE_ID, engineName } from "../../components/framework/EngineOptions";
 import { HarnessChatView } from "../../components/framework/HarnessChatView";
-import { CaretIcon } from "../../components/framework/icons";
+import { SidebarFrame } from "../../components/framework/SidebarFrame";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { AgentsMdEditor } from "./AgentsMdEditor";
 import { SessionList, type SessionBatchAction } from "./SessionList";
 import { moduleWorkspaces, type SessionScope } from "./sessionList";
 import "./sessions.css";
-import { useSidebarWidth } from "./useSidebarWidth";
 
-const COLLAPSED_WIDTH = 48;
 const NO_RUNS: AgentActiveRun[] = [];
 
 /** The workspace or folder shown on the right. */
@@ -44,7 +42,6 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   onActiveSessionChange,
 }) => {
   const { t } = useI18n();
-  const sidebar = useSidebarWidth();
   const [tree, setTree] = useState<SessionTreeModule[] | null>(null);
   const [scope, setScope] = useState<SessionScope>("chats");
   const [loadFailed, setLoadFailed] = useState(false);
@@ -172,46 +169,25 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
 
   return (
     <div
-      className={`sessions-page-split ${sidebar.collapsed ? "is-sidebar-collapsed" : ""} ${
-        sidebar.resizing ? "is-resizing-sidebar" : ""
+      className={`sessions-page-split ${
+        settings.directorySidebarCollapsed ? "is-sidebar-collapsed" : ""
       }`}
-      style={
-        {
-          "--sessions-sidebar-width": `${sidebar.collapsed ? COLLAPSED_WIDTH : sidebar.width}px`,
-        } as React.CSSProperties
-      }
     >
-      <aside
-        ref={sidebar.sidebarRef}
-        className={`sessions-sidebar ${sidebar.collapsed ? "is-collapsed" : ""}`}
-        aria-label={t("sessions.title")}
-      >
-        <div className="sessions-sidebar-header">
-          <button
-            type="button"
-            className="dir-collapse-btn sessions-sidebar-toggle"
-            title={t(sidebar.collapsed ? "dir.expand" : "dir.collapse")}
-            aria-label={t(sidebar.collapsed ? "dir.expand" : "dir.collapse")}
-            aria-expanded={!sidebar.collapsed}
-            onClick={sidebar.toggleCollapsed}
-          >
-            <CaretIcon direction={sidebar.collapsed ? "right" : "left"} size={18} />
+      <SidebarFrame
+        title={t("sessions.title")}
+        collapsed={settings.directorySidebarCollapsed}
+        width={settings.sidebarWidth}
+        onToggleCollapsed={() =>
+          onUpdateSettings({ directorySidebarCollapsed: !settings.directorySidebarCollapsed })
+        }
+        onWidthChange={(sidebarWidth) => onUpdateSettings({ sidebarWidth })}
+        actions={
+          <button type="button" className="sessions-refresh" onClick={() => void loadTree()}>
+            {t("common.refresh")}
           </button>
-          {!sidebar.collapsed && (
-            <>
-              <h2 className="sessions-sidebar-title">{t("sessions.title")}</h2>
-              <button
-                type="button"
-                className="sessions-refresh"
-                onClick={() => void loadTree()}
-              >
-                {t("common.refresh")}
-              </button>
-            </>
-          )}
-        </div>
-        {/* Kept mounted while collapsed, so the search and the filters stay. */}
-        <div className="sessions-sidebar-body" hidden={sidebar.collapsed}>
+        }
+      >
+        <div className="sessions-sidebar-body">
           {loadFailed && (
             <div className="status-inline status-inline--error" role="alert">
               {t("sessions.loadFailed")}
@@ -249,18 +225,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
             />
           )}
         </div>
-      </aside>
-
-      {!sidebar.collapsed && (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          className={`split-resizer sessions-sidebar-resizer ${
-            sidebar.resizing ? "is-dragging" : ""
-          }`}
-          onMouseDown={sidebar.startResize}
-        />
-      )}
+      </SidebarFrame>
 
       <section className="sessions-detail-pane">
         {!target ? (

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import type { AgentRunStatus, ChatSession } from "../../api";
 import { ArchiveIcon, PencilIcon, TrashIcon } from "../../components/framework/icons";
+import { SidebarRow } from "../../components/framework/SidebarRow";
 import { useI18n } from "../../i18n";
 import { formatSessionTime } from "./sessionList";
 
@@ -47,7 +48,7 @@ export const SessionRow: React.FC<SessionRowProps> = ({
 
   if (draft !== null) {
     return (
-      <div className="session-row is-editing">
+      <div className="side-row is-editing">
         <input
           type="text"
           value={draft}
@@ -64,66 +65,63 @@ export const SessionRow: React.FC<SessionRowProps> = ({
     );
   }
 
-  const meta = [workspaceTitle, modelName].filter(Boolean).join(" · ");
   return (
-    <div className={`session-row ${selected && !picking ? "is-selected" : ""}`}>
-      {picking && (
-        <input type="checkbox" checked={picked} aria-label={title} onChange={onPick} />
-      )}
-      <button
-        type="button"
-        className="session-row-main"
-        aria-current={selected && !picking}
-        title={title}
-        onClick={picking ? onPick : onOpen}
-      >
-        <span className="session-row-line">
-          {running && (
-            <span
-              className={`session-run-dot status-${runStatus}`}
-              title={t(`agent.runStatus.${runStatus}`)}
-            />
-          )}
-          <span className="session-row-title">{title}</span>
-          <time
-            className="session-row-time"
-            dateTime={session.updated_at}
-            title={new Date(session.updated_at).toLocaleString()}
-          >
-            {formatSessionTime(session.updated_at, lang)}
-          </time>
-        </span>
-        {meta && <span className="session-row-meta">{meta}</span>}
-      </button>
-      {!picking && (
-        <span className="session-row-actions">
-          <button
-            type="button"
-            title={t("agent.renameSession")}
-            aria-label={t("agent.renameSession")}
-            onClick={() => setDraft(session.title)}
-          >
-            <PencilIcon />
-          </button>
-          <button
-            type="button"
-            title={t(session.archived ? "agent.unarchiveSession" : "agent.archiveSession")}
-            aria-label={t(session.archived ? "agent.unarchiveSession" : "agent.archiveSession")}
-            onClick={onArchive}
-          >
-            <ArchiveIcon />
-          </button>
-          <button
-            type="button"
-            className="is-danger"
-            title={t("agent.deleteSession")}
-            aria-label={t("agent.deleteSession")}
-            onClick={onDelete}
-          >
-            <TrashIcon />
-          </button>
-        </span>
-      )}
-    </div>
+    <SidebarRow
+      title={title}
+      selected={selected && !picking}
+      lead={
+        picking && <input type="checkbox" checked={picked} aria-label={title} onChange={onPick} />
+      }
+      mark={
+        running && (
+          <span
+            className={`session-run-dot status-${runStatus}`}
+            title={t(`agent.runStatus.${runStatus}`)}
+          />
+        )
+      }
+      end={
+        <time
+          className="side-row-time"
+          dateTime={session.updated_at}
+          title={new Date(session.updated_at).toLocaleString()}
+        >
+          {formatSessionTime(session.updated_at, lang)}
+        </time>
+      }
+      meta={[workspaceTitle, modelName].filter(Boolean).join(" · ")}
+      onClick={picking ? onPick : onOpen}
+      actions={
+        !picking && (
+          <>
+            <button
+              type="button"
+              title={t("agent.renameSession")}
+              aria-label={t("agent.renameSession")}
+              onClick={() => setDraft(session.title)}
+            >
+              <PencilIcon />
+            </button>
+            <button
+              type="button"
+              title={t(session.archived ? "agent.unarchiveSession" : "agent.archiveSession")}
+              aria-label={t(session.archived ? "agent.unarchiveSession" : "agent.archiveSession")}
+              onClick={onArchive}
+            >
+              <ArchiveIcon />
+            </button>
+            <button
+              type="button"
+              className="is-danger"
+              title={t("agent.deleteSession")}
+              aria-label={t("agent.deleteSession")}
+              onClick={onDelete}
+            >
+              <TrashIcon />
+            </button>
+          </>
+        )
+      }
+    />
   );
 };

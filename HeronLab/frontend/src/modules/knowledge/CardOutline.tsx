@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { KnowledgeCard } from "../../api";
 import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
+import { CaretIcon } from "../../components/framework/icons";
 import { SidebarFrame } from "../../components/framework/SidebarFrame";
+import { SidebarRow } from "../../components/framework/SidebarRow";
 import { useI18n } from "../../i18n";
 import { CardMenu, PopupMenu } from "./CardMenu";
 import { searchCards, similarCards } from "./cardNames";
@@ -143,7 +145,7 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
   }, [byId, parents, centerId, previousId]);
 
   useEffect(() => {
-    listRef.current?.querySelector(".kg-row.active")?.scrollIntoView({ block: "nearest" });
+    listRef.current?.querySelector(".kg-row.is-selected")?.scrollIntoView({ block: "nearest" });
   }, [current]);
 
   const toggle = (key: string) =>
@@ -226,14 +228,12 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
     return (
       <button
         type="button"
-        className="dir-folder-toggle"
+        className="kg-row-caret"
         aria-expanded={open}
         aria-label={t(open ? "knowledge.collapse" : "knowledge.expand", { title })}
         onClick={() => toggle(key)}
       >
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
-          <polygon points={open ? "4,7 20,7 12,18" : "7,4 18,12 7,20"} />
-        </svg>
+        <CaretIcon direction={open ? "down" : "right"} size={12} />
       </button>
     );
   };
@@ -244,47 +244,34 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
   const cardRow = (card: KnowledgeCard, key: string, note: string, branch?: BranchRef, isTop = false) => {
     const isCurrent = key === current && !query.trim();
     const blocked = drag && !canTake(card.id, drag.card);
+    const canExpand = card.branches.some((b) => b.kind === "child") && !query.trim();
     return (
-      <div
+      <SidebarRow
         className={rowClass(
           key,
-          `${isTop ? "dir-folder-header" : "ws-card ws-card--draggable"} ${
-            isCurrent ? "active" : card.id === centerId ? "is-same" : ""
-          } ${blocked ? "is-blocked" : ""}`
+          `${isTop ? "kg-row--top" : ""} ${card.id === centerId && !isCurrent ? "is-same" : ""} ${
+            blocked ? "is-blocked" : ""
+          }`
         )}
         data-key={key}
         data-owner={card.id}
         data-outline-card={card.title}
-      >
-        <div
-          className="dir-drag-handle"
-          title={t("knowledge.dragHint")}
-          onPointerDown={(e) => startDrag(e, card, branch)}
-        />
-        {card.branches.some((b) => b.kind === "child") && !query.trim() && caret(key, card.title)}
-        <button
-          type="button"
-          className="kg-row-name"
-          title={[card.title, ...card.aliases].join("、")}
-          aria-current={isCurrent || undefined}
-          onPointerDown={(e) => startDrag(e, card, branch)}
-          onClick={() => {
-            if (!draggedRef.current) go(card, key);
-          }}
-        >
-          <span className={isTop ? "dir-folder-title" : "ws-card-title"}>{card.title}</span>
-          {note && (
-            <span className="ws-card-path" title={note}>
-              {note}
-            </span>
-          )}
-        </button>
-        <CardMenu
-          className="dir-folder-action-btn"
-          label={t("knowledge.manage", { title: card.title })}
-          items={cardMenu(card, branch)}
-        />
-      </div>
+        title={card.title}
+        tooltip={`${[card.title, ...card.aliases].join("、")}\n${t("knowledge.dragHint")}`}
+        meta={note}
+        selected={isCurrent}
+        lead={canExpand ? caret(key, card.title) : <span className="kg-row-caret" />}
+        onPress={(e) => startDrag(e, card, branch)}
+        onClick={() => {
+          if (!draggedRef.current) go(card, key);
+        }}
+        actions={
+          <CardMenu
+            label={t("knowledge.manage", { title: card.title })}
+            items={cardMenu(card, branch)}
+          />
+        }
+      />
     );
   };
 
@@ -297,45 +284,41 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
         const blocked = drag && !canTake(card.id, drag.card);
         return (
           <React.Fragment key={branchKey}>
-            <div
+            <SidebarRow
               className={rowClass(branchKey, `kg-row--branch ${blocked ? "is-blocked" : ""}`)}
               data-key={branchKey}
               data-owner={card.id}
               data-branch={b.id}
               data-outline-branch={b.title}
-            >
-              {caret(branchKey, b.title)}
-              <button type="button" className="kg-row-name" onClick={() => toggle(branchKey)}>
-                <span>{b.title}</span>
-              </button>
-              <span className="dir-folder-count">{b.card_ids.length}</span>
-              <CardMenu
-                className="dir-folder-action-btn"
-                label={t("knowledge.manage", { title: b.title })}
-                items={branchMenu(card, b.id)}
-              />
-            </div>
-            {expanded.has(branchKey) && b.card_ids.length > 0 && (
-              <div className="kg-outline-below">
-                {b.card_ids.map((id) => {
-                  const child = byId.get(id);
-                  return child && tree(child, `${branchKey}/${id}`, { id: b.id, ownerId: card.id });
-                })}
-              </div>
-            )}
+              title={b.title}
+              lead={caret(branchKey, b.title)}
+              end={<span className="side-group-count">{b.card_ids.length}</span>}
+              onClick={() => toggle(branchKey)}
+              actions={
+                <CardMenu
+                  label={t("knowledge.manage", { title: b.title })}
+                  items={branchMenu(card, b.id)}
+                />
+              }
+            />
+            {expanded.has(branchKey) &&
+              b.card_ids.map((id) => {
+                const child = byId.get(id);
+                return child && tree(child, `${branchKey}/${id}`, { id: b.id, ownerId: card.id });
+              })}
           </React.Fragment>
         );
       });
 
-  const tree = (card: KnowledgeCard, key: string, branch: BranchRef): React.ReactNode => {
-    const others = (parents.get(card.id) || []).filter((c) => c.id !== branch.ownerId);
+  const tree = (card: KnowledgeCard, key: string, branch?: BranchRef): React.ReactNode => {
+    const others = (parents.get(card.id) || []).filter((c) => c.id !== branch?.ownerId);
     const note =
       others.length > 0
         ? t("knowledge.alsoIn", { places: others.map((c) => c.title).join("、") })
         : "";
     return (
       <React.Fragment key={key}>
-        {cardRow(card, key, note, branch)}
+        {cardRow(card, key, note, branch, !branch)}
         {expanded.has(key) && <div className="kg-outline-below">{branchesOf(card, key)}</div>}
       </React.Fragment>
     );
@@ -384,8 +367,8 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
         }
       >
         <input
-          type="text"
-          className="kg-outline-search"
+          type="search"
+          className="side-list-search kg-outline-search"
           placeholder={t("knowledge.search")}
           aria-label={t("knowledge.search")}
           value={query}
@@ -394,9 +377,9 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
             if (e.key === "Escape") setQuery("");
           }}
         />
-        <div ref={listRef} className={`dir-body kg-outline ${drag ? "is-filing" : ""}`}>
+        <div ref={listRef} className={`side-list kg-outline ${drag ? "is-filing" : ""}`}>
           {query.trim() ? (
-            <div className="ws-list">
+            <>
               {found.length === 0 && <div className="muted dir-empty">{t("knowledge.noMatch")}</div>}
               {found.map((card) => (
                 <React.Fragment key={card.id}>
@@ -407,38 +390,20 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
                   )}
                 </React.Fragment>
               ))}
-            </div>
+            </>
           ) : (
             <>
-              <div className="dir-folder-list">
-                {tops.filter(hasBelow).map((card) => (
-                  <div
-                    key={card.id}
-                    className={`dir-folder-card ${expanded.has(card.id) ? "" : "is-collapsed"}`}
-                  >
-                    {cardRow(card, card.id, "", undefined, true)}
-                    {expanded.has(card.id) && (
-                      <div className="dir-folder-items">{branchesOf(card, card.id)}</div>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {toSort.length > 0 && (
-                <div className="dir-ungrouped-zone">
-                  <div className="dir-ungrouped-label">{t("knowledge.toSort")}</div>
-                  <div className="ws-list">
-                    {toSort.map((card) => (
-                      <React.Fragment key={card.id}>
-                        {cardRow(
-                          card,
-                          loose.includes(card) ? card.id : `similar/${card.id}`,
-                          t(similar.has(card) ? "knowledge.maybeSame" : "knowledge.noParent")
-                        )}
-                      </React.Fragment>
-                    ))}
-                  </div>
-                </div>
-              )}
+              {tops.filter(hasBelow).map((card) => tree(card, card.id))}
+              {toSort.length > 0 && <h3 className="side-list-heading">{t("knowledge.toSort")}</h3>}
+              {toSort.map((card) => (
+                <React.Fragment key={card.id}>
+                  {cardRow(
+                    card,
+                    loose.includes(card) ? card.id : `similar/${card.id}`,
+                    t(similar.has(card) ? "knowledge.maybeSame" : "knowledge.noParent")
+                  )}
+                </React.Fragment>
+              ))}
             </>
           )}
         </div>

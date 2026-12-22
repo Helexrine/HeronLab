@@ -18,6 +18,11 @@ const heading = (title) => page.getByRole("heading", { name: title, exact: true 
 const canvas = () => page.locator(".kg-canvas");
 const row = (title) => page.locator(`[data-outline-card="${title}"]`);
 const branchRow = (title) => page.locator(`[data-outline-branch="${title}"]`);
+// The button shows only while the row is hovered.
+const openRowMenu = async (title) => {
+  await row(title).hover();
+  await row(title).getByRole("button", { name: /^管理/ }).click();
+};
 const enter = (title) => canvas().getByRole("button", { name: `进入「${title}」`, exact: true });
 const box = (title) => node(title).boundingBox();
 const settle = () => page.waitForTimeout(450);
@@ -39,7 +44,7 @@ async function openAt(title, options) {
 async function goTo(title) {
   const search = page.getByLabel("搜索名称或别名");
   await search.fill(title);
-  await row(title).locator(".kg-row-name").click();
+  await row(title).locator(".side-row-main").click();
   await heading(title).waitFor();
   await search.fill("");
 }
@@ -190,17 +195,17 @@ test("the outline follows the map and tells the places of a shared card apart", 
   await node("PCl₃").getByText("也在：氯").waitFor();
   await enter("PCl₃").click();
   await heading("PCl₃").waitFor();
-  const current = page.locator(".kg-row.active");
+  const current = page.locator(".kg-row.is-selected");
   assert.match(await current.innerText(), /PCl₃[\s\S]*也在：氯/);
 
   // The row under chlorine is another place of the same card.
   await row("卤素").getByRole("button", { name: "展开「卤素」" }).click();
-  await branchRow("元素").last().locator(".kg-row-name").click();
+  await branchRow("元素").last().locator(".side-row-main").click();
   await row("氯").getByRole("button", { name: "展开「氯」" }).click();
-  await branchRow("经典化合物").last().locator(".kg-row-name").click();
+  await branchRow("经典化合物").last().locator(".side-row-main").click();
   assert.equal(await row("PCl₃").count(), 2);
   await shot("18-outline");
-  await row("PCl₃").last().locator(".kg-row-name").click();
+  await row("PCl₃").last().locator(".side-row-main").click();
   assert.match(await current.innerText(), /也在：磷/);
   assert.equal(await page.locator(".kg-row.is-same").count(), 1);
 
@@ -228,8 +233,8 @@ test("cards are filed by dragging them in the outline", async () => {
   };
   await add("不定积分");
   const drag = async (from, to) => {
-    const a = await from.locator(".kg-row-name").boundingBox();
-    const b = await to.locator(".kg-row-name").boundingBox();
+    const a = await from.locator(".side-row-main").boundingBox();
+    const b = await to.locator(".side-row-main").boundingBox();
     await page.mouse.move(a.x + 20, a.y + a.height / 2);
     await page.mouse.down();
     await page.mouse.move(b.x + 20, b.y + b.height / 2, { steps: 6 });
@@ -278,7 +283,7 @@ test("likely duplicates are listed and can be merged or renamed", async () => {
   await dialog.getByRole("button", { name: "保存" }).click();
   await heading("卤素的互化物").waitFor();
   await row("卤素的互化物").getByText("可能重复").waitFor();
-  await row("卤素的互化物").getByRole("button", { name: /^管理/ }).click();
+  await openRowMenu("卤素的互化物");
   await page.getByRole("menuitem", { name: "合并到…" }).click();
   await dialog.getByLabel("合并到哪张卡片").fill("互化");
   await dialog.getByRole("button", { name: "卤素互化物" }).click();
@@ -287,13 +292,13 @@ test("likely duplicates are listed and can be merged or renamed", async () => {
   await dialog.waitFor({ state: "detached" });
 
   await page.getByLabel("搜索名称或别名").fill("的互化");
-  await row("卤素互化物").getByRole("button", { name: /^管理/ }).click();
+  await openRowMenu("卤素互化物");
   await page.getByRole("menuitem", { name: "名称与别名…" }).click();
   await dialog.getByLabel("卡片名称").fill("PCl3");
   await dialog.getByText("「PCl₃」已经用了这个名称").waitFor();
   await dialog.getByLabel("卡片名称").fill("卤素间化合物");
   await dialog.getByRole("button", { name: "保存" }).click();
-  await row("卤素间化合物").locator(".kg-row-name").click();
+  await row("卤素间化合物").locator(".side-row-main").click();
   await heading("卤素间化合物").waitFor();
   await node("卤素").waitFor();
 });
@@ -313,7 +318,7 @@ test("several texts stay open together until the whole map is shown", async () =
   const frame = reader("氮族的氧化态");
   await frame.getByRole("tab", { name: "编辑" }).evaluate((el) => el.click());
   await frame.getByRole("textbox").fill("还在写");
-  await row("氮族").getByRole("button", { name: /^管理/ }).click();
+  await openRowMenu("氮族");
   await page.getByRole("menuitem", { name: "名称与别名…" }).click();
   await page.getByRole("dialog").getByLabel("别名（每行一个）").fill("VA 族");
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();

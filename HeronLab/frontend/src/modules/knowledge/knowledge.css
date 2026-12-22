@@ -56,7 +56,6 @@
 }
 
 .kg-outline-search {
-  flex: none;
   margin-bottom: 10px;
 }
 
@@ -64,29 +63,65 @@
   user-select: none;
 }
 
+.kg-outline .side-list-heading {
+  margin-top: 14px;
+}
+
 .kg-outline-below {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-left: 6px;
-  padding-left: 6px;
-  border-left: 2px solid var(--color-row-divider);
+  gap: 2px;
+  margin-left: 10px;
+  padding-left: 8px;
+  border-left: 1.5px solid var(--color-row-divider);
 }
 
-.kg-row.ws-card--draggable {
-  align-items: center;
-  padding-right: 4px;
+.kg-row.side-row {
+  gap: 4px;
+  padding-left: 2px;
 }
 
-.kg-row.dir-folder-header.active {
-  background: var(--bg-select-selected);
-  box-shadow: inset 4px 0 0 var(--color-accent);
+.kg-row .kg-row-caret {
+  flex: none;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: inherit;
+}
+
+.kg-row button.kg-row-caret:hover {
+  color: var(--color-accent);
+}
+
+.kg-row--top:not(.is-selected, .is-same) {
+  background: var(--bg-surface-alt);
+  border-color: var(--color-border);
+}
+
+.kg-row--branch,
+.kg-row--branch .side-row-main {
+  color: var(--text-muted);
+}
+
+.kg-row--branch .side-row-main {
+  padding: 4px 2px;
+}
+
+.kg-row--branch .side-row-title {
+  font-size: 11.5px;
+}
+
+.kg-row--branch .side-row-actions {
+  top: 1px;
 }
 
 /* Another place of the card in the centre. */
 .kg-row.is-same {
-  border-color: var(--color-accent);
-  border-style: dashed;
+  border: 1.5px dashed var(--color-accent);
 }
 
 .kg-row.is-drag-over {
@@ -94,54 +129,20 @@
   outline-offset: -2px;
 }
 
-.kg-outline.is-filing .kg-row {
+.kg-outline.is-filing button {
   cursor: grabbing;
+}
+
+.kg-outline.is-filing .side-row-actions {
+  display: none;
 }
 
 .kg-outline.is-filing .kg-row.is-blocked {
   opacity: 0.4;
+}
+
+.kg-outline.is-filing .kg-row.is-blocked button {
   cursor: not-allowed;
-}
-
-.kg-row--branch {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding-right: 4px;
-}
-
-.kg-outline button.kg-row-name {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  padding: 7px 6px;
-  border: none;
-  background: transparent;
-  color: var(--text-primary);
-  box-shadow: none;
-  transform: none;
-  text-align: left;
-  cursor: inherit;
-}
-
-.kg-outline .dir-folder-header button.kg-row-name,
-.kg-outline .kg-row--branch button.kg-row-name {
-  padding: 2px 0;
-}
-
-.kg-outline .kg-row--branch button.kg-row-name {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text-secondary);
-}
-
-.kg-row--branch .kg-row-name > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .kg-drag-label {

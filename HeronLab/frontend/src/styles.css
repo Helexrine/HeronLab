@@ -4544,10 +4544,6 @@ tbody tr:hover {
   overflow: hidden;
 }
 
-.sessions-page-split.is-resizing-sidebar {
-  user-select: none;
-}
-
 .sessions-detail-pane {
   flex: 1 1 0;
   min-width: 0;

@@ -31,9 +31,9 @@ const listSessions = (ws, archived = false) =>
     `/api/agent/sessions?module_type=textbook&workspace_id=${ws.id}&include_archived=${archived}`
   );
 
-const group = (title) => page.locator(".session-group", { hasText: title });
-const row = (title) => page.locator(".session-row", { hasText: title });
-const titles = () => page.locator(".session-row-title").allInnerTexts();
+const group = (title) => page.locator(".side-group", { hasText: title });
+const row = (title) => page.locator(".side-row", { hasText: title });
+const titles = () => page.locator(".side-row-title").allInnerTexts();
 const groupByWorkspace = () => page.getByRole("button", { name: "按工作区" }).click();
 const pickOption = async (select, option) => {
   await page.getByRole("button", { name: select }).click();
@@ -164,7 +164,7 @@ test("chats are listed by last use, searched, filtered and grouped", async () =>
   await pickOption("模块", "全部模块");
 
   await groupByWorkspace();
-  assert.equal(await group("Alpha").locator(".session-row").count(), 1);
+  assert.equal(await group("Alpha").locator(".side-row").count(), 1);
   await group("Alpha").getByRole("button", { name: /^Alpha/ }).click();
   assert.deepEqual(await titles(), ["Integrals"]);
   await page.reload();
@@ -234,7 +234,7 @@ test("a new chat is stored with its first message and stays open", async () => {
   await page.locator(".harness-input").fill("First question");
   await page.locator(".harness-send-btn").click();
   await page.getByText("回答内容").waitFor();
-  await page.locator(".session-row.is-selected", { hasText: "First question" }).waitFor();
+  await page.locator(".side-row.is-selected", { hasText: "First question" }).waitFor();
   assert.equal((await listSessions(beta)).length, 1);
 });
 
@@ -275,9 +275,9 @@ test("a notice opens its chat on this page", async () => {
     })
   );
   await page.locator(".global-notice-view-btn").click();
-  await page.locator(".session-row.is-selected", { hasText: "Waiting" }).waitFor();
-  await page.locator(".session-row .status-waiting_approval").waitFor();
-  assert.equal(await page.locator(".sessions-sidebar").count(), 1);
+  await page.locator(".side-row.is-selected", { hasText: "Waiting" }).waitFor();
+  await page.locator(".side-row .status-waiting_approval").waitFor();
+  assert.equal(await page.locator(".dir-sidebar").count(), 1);
 });
 
 test("failures are shown instead of an empty list", async () => {

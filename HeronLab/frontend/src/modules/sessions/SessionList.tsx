@@ -151,7 +151,7 @@ export const SessionList: React.FC<SessionListProps> = ({
   const agentsMdButton = (key: string, exists: boolean, onClick: () => void) => (
     <button
       type="button"
-      className={`session-group-agents ${exists ? "has-file" : ""} ${
+      className={`side-group-agents ${exists ? "has-file" : ""} ${
         selectedAgentsMdKey === key ? "is-selected" : ""
       }`}
       onClick={onClick}
@@ -175,25 +175,25 @@ export const SessionList: React.FC<SessionListProps> = ({
       if (own.length === 0 && !showEmpty) return null;
       const open = !isClosed(key);
       return (
-        <section key={key} className="session-group">
-          <header className="session-group-header">
+        <section key={key} className="side-group">
+          <header className="side-group-header">
             <button
               type="button"
-              className="session-group-toggle"
+              className="side-group-toggle"
               aria-expanded={open}
               title={ws.title}
               onClick={() => toggleGroup(key)}
             >
               <CaretIcon direction={open ? "down" : "right"} />
-              <span className="session-group-title">{ws.title}</span>
-              {own.length > 0 && <span className="session-group-count">{own.length}</span>}
+              <span className="side-group-title">{ws.title}</span>
+              {own.length > 0 && <span className="side-group-count">{own.length}</span>}
             </button>
             {agentsMdButton(`workspace:${key}`, ws.has_agents_md, () =>
               onOpenWorkspaceAgentsMd(type, ws)
             )}
             <button
               type="button"
-              className="session-group-new"
+              className="side-group-new"
               title={t("agent.newSession")}
               aria-label={`${t("agent.newSession")}: ${ws.title}`}
               onClick={() => onNewSession(type, ws)}
@@ -216,7 +216,7 @@ export const SessionList: React.FC<SessionListProps> = ({
         if (!hasContent) return null;
         return (
           <div key={type} className="session-module">
-            <h3 className="session-module-title">{moduleLabel(type)}</h3>
+            <h3 className="side-list-heading">{moduleLabel(type)}</h3>
             {mod.folders.map((folder) => {
               const children = folder.workspaces.map((ws) => renderWorkspace(type, ws));
               if (!showEmpty && children.every((child) => child === null)) return null;
@@ -224,16 +224,16 @@ export const SessionList: React.FC<SessionListProps> = ({
               const open = !isClosed(key);
               return (
                 <div key={key} className="session-folder">
-                  <header className="session-group-header">
+                  <header className="side-group-header">
                     <button
                       type="button"
-                      className="session-group-toggle"
+                      className="side-group-toggle"
                       aria-expanded={open}
                       title={folder.name}
                       onClick={() => toggleGroup(key)}
                     >
                       <CaretIcon direction={open ? "down" : "right"} />
-                      <span className="session-group-title">{folder.name}</span>
+                      <span className="side-group-title">{folder.name}</span>
                     </button>
                     {agentsMdButton(key, folder.has_agents_md, () =>
                       onOpenFolderAgentsMd(type, folder)
@@ -257,6 +257,7 @@ export const SessionList: React.FC<SessionListProps> = ({
       <div className="session-filters">
         <input
           type="search"
+          className="side-list-search"
           value={query}
           placeholder={t("sessions.search")}
           aria-label={t("sessions.search")}
@@ -309,7 +310,7 @@ export const SessionList: React.FC<SessionListProps> = ({
         </div>
       </div>
 
-      <div className="session-list">
+      <div className="side-list">
         {groups ?? shown.map(renderRow)}
         {isEmpty && (
           <div className="session-list-empty muted">
