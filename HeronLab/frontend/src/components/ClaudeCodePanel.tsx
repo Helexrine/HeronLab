@@ -5,9 +5,9 @@ import { CustomSelect } from "./CustomSelect";
 import { effortLabel } from "./framework/EffortMenu";
 import { CLAUDE_CODE_ENGINE_ID, EngineSetupHint } from "./framework/EngineOptions";
 
-const modelLabel = (alias: string) => alias.charAt(0).toUpperCase() + alias.slice(1);
+export const modelLabel = (alias: string) => alias.charAt(0).toUpperCase() + alias.slice(1);
 
-/** Settings → Models → Claude Code. */
+/** Settings → Models → Language models → Claude Code. */
 export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabled }) => {
   const { t } = useI18n();
   const [engine, setEngine] = useState<ChatEngineStatus | null>(null);

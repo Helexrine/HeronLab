@@ -1,0 +1,126 @@
+.sessions-sidebar-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sessions-sidebar-body > .status-inline {
+  margin: 0;
+}
+
+/* Small buttons without the global shadow and shift */
+.sessions-refresh,
+.session-pick-toggle,
+.session-batch-bar button,
+.sessions-detail-actions > button {
+  margin: 0;
+  box-shadow: none;
+}
+
+.sessions-refresh:hover:not(:disabled),
+.sessions-refresh:active:not(:disabled),
+.session-pick-toggle:hover:not(:disabled),
+.session-pick-toggle:active:not(:disabled),
+.session-batch-bar button:hover:not(:disabled),
+.session-batch-bar button:active:not(:disabled),
+.sessions-detail-actions > button:hover:not(:disabled),
+.sessions-detail-actions > button:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.sessions-refresh,
+.session-pick-toggle,
+.session-batch-bar button,
+.sessions-detail-actions > button {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* List */
+.session-list-empty {
+  padding: 24px 8px;
+  text-align: center;
+  font-size: 12.5px;
+}
+
+/* Groups */
+.session-module {
+  margin-bottom: 10px;
+}
+
+.side-group-header .side-group-agents {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  font-family: var(--font-badge);
+  font-size: 10px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px dashed var(--color-border);
+}
+
+.side-group-header .side-group-agents.has-file {
+  color: var(--text-on-accent);
+  background: var(--color-accent);
+  border-style: solid;
+}
+
+.side-group-header .side-group-agents:hover,
+.side-group-header .side-group-agents.is-selected {
+  color: var(--text-primary);
+  background: var(--bg-select-selected);
+  border-style: solid;
+  border-color: var(--color-accent);
+}
+
+/* Actions on the picked rows */
+.session-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 10px;
+  border-top: 2px solid var(--color-border);
+}
+
+.session-batch-bar label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.session-batch-bar input {
+  margin: 0;
+}
+
+/* Right side */
+.sessions-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Narrow workspaces put the list above the chat, which then keeps the full width. */
+.workspace--narrow .sessions-page-split:not(.is-sidebar-collapsed) {
+  flex-direction: column;
+}
+
+.workspace--narrow .sessions-page-split:not(.is-sidebar-collapsed) .dir-sidebar {
+  /* The width is set inline. */
+  width: 100% !important;
+  max-width: none;
+  height: 44%;
+  border-right: none;
+  border-bottom: var(--border-width-strong) solid var(--color-border);
+  transition: none;
+}
+
+.workspace--narrow .dir-sidebar-resizer {
+  display: none;
+}

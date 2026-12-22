@@ -12,7 +12,7 @@
 | 框架（导航、设置、对话、任务、发布） | 可用；对话可选 API 模型或本机 Claude Code（只读） | 0 | — | `project_architecture.md` |
 | 教材解构 | 可用 | 0 | — | `modules/textbook/README.md` |
 | 考纲库 | 可用；教材映射与覆盖率在这里 | 0 | — | `modules/syllabus/README.md` |
-| 会话管理 | 可用；页面将改为以会话列表为中心 | 1 | — | `modules/sessions/README.md` |
+| 会话管理 | 可用；以会话列表查找、整理和继续会话 | 0 | 是 | `modules/sessions/README.md` |
 | Memory Quiz | 可用 | 0 | — | `modules/quiz/README.md` |
 | 视频笔记 | 转写、整理与核对页面已完成；尚无 Obsidian 发布与 Agent 工具 | 3 | 是 | `modules/video_notes/README.md` |
 | 知识图谱 | 导图、大纲与卡片管理已完成；尚未用教材整合内容 | 见 M4 | 是 | `decisions/ADR-011`、`roadmap/M4-*` |

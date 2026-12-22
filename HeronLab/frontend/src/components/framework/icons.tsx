@@ -28,3 +28,29 @@ export const PencilIcon: React.FC = () => (
     />
   </svg>
 );
+
+export const ArchiveIcon: React.FC = () => (
+  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <rect x="2" y="3" width="12" height="3" rx="0.6" />
+    <path d="M3 6v7h10V6" />
+    <path d="M6.5 9h3" strokeLinecap="round" />
+  </svg>
+);
+
+export const TrashIcon: React.FC = () => (
+  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.5 8.5h5l.5-8.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/** The solid triangle of collapsible areas. */
+export const CaretIcon: React.FC<{ direction: "down" | "left" | "right"; size?: number }> = ({
+  direction,
+  size = 14,
+}) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden="true">
+    <polygon
+      points={{ down: "4,7 20,7 12,18", left: "17,4 6,12 17,20", right: "7,4 18,12 7,20" }[direction]}
+    />
+  </svg>
+);

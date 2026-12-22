@@ -4,16 +4,19 @@ import { ConfirmModal } from "../../components/ConfirmModal";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
-import { type CardDialog, CardDialogs } from "./CardDialogs";
-import { type CardDrop, CardOutline } from "./CardOutline";
+import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
+import { CardOutline } from "./CardOutline";
 import { KnowledgeMap, type OpenCard } from "./KnowledgeMap";
 import { listedBy, type MapNode, type Pin } from "./mapLayout";
+import type { CardDrop } from "./useCardDrag";
 import "./knowledge.css";
 
 const LAST_CARD_KEY = "heron.knowledge.lastCard.v1";
 
-const OUTLINE_KEY = "heron.knowledge.outline.v1";
 const NO_PINS = {};
+
+/** Where a node is, as far as its menu and the bin need to know. */
+type NodePlace = Partial<Pick<MapNode, "branch" | "key" | "lowerId">>;
 
 interface Place {
   cardId: string;
@@ -44,7 +47,11 @@ function store(key: string, value: string) {
   }
 }
 
-export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
+export const KnowledgePage: React.FC<HeronModuleProps> = ({
+  reloadToken,
+  settings,
+  onUpdateSettings,
+}) => {
   const { t } = useI18n();
   const [cards, setCards] = useState<KnowledgeCard[] | null>(null);
   const [positions, setPositions] = useState<KnowledgeGraph["positions"]>({});
@@ -53,7 +60,6 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   const [openCards, setOpenCards] = useState<OpenCard[]>([]);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [dialog, setDialog] = useState<CardDialog | null>(null);
-  const [showOutline, setShowOutline] = useState(() => readStored(OUTLINE_KEY) !== "off");
   const [msg, setMsg] = useState("");
   const openRequestRef = useRef(0);
   const savingRef = useRef(new Map<string, Promise<void>>());
@@ -198,17 +204,29 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
 
   const trash = (node: MapNode) => {
     const owner = node.branch && byId.get(node.branch.ownerId);
-    if (node.card && node.branch) setDialog({ type: "trash", card: node.card, branchId: node.branch.id });
-    else if (node.card) setDialog({ type: "delete", card: node.card });
-    else if (node.branch && owner) {
+    if (node.card) {
+      const link = linkOf(node.card, node);
+      setDialog(link ? { type: "trash", card: node.card, link } : { type: "delete", card: node.card });
+    } else if (node.branch && owner) {
       setDialog({ type: "deleteBranch", card: owner, branchId: node.branch.id });
     }
   };
 
-  const takeOut = async (card: KnowledgeCard, branchId: string, branchTitle: string) => {
+  /** What taking a node out ends: its place in a branch, or for a card above, that of the card below it. */
+  const linkOf = (card: KnowledgeCard, node?: NodePlace): CardLink | undefined => {
+    const { lowerId, branch } = node || {};
+    const lower = lowerId ? byId.get(lowerId) : card;
+    const upper = lowerId ? card : branch && byId.get(branch.ownerId);
+    const branches = upper?.branches.filter((b) =>
+      lowerId ? b.kind === "child" && b.card_ids.includes(lowerId) : b.id === branch?.id
+    );
+    return lower && upper && branches?.length ? { lower, upper, branches } : undefined;
+  };
+
+  const takeOut = async (link: CardLink) => {
     try {
-      await change(() => api.removeFromKnowledgeBranch(branchId, card.id));
-      setMsg(t("knowledge.takenOut", { title: card.title, branch: branchTitle }));
+      await change(() => removeLink(link));
+      setMsg(t("knowledge.takenOut", { title: link.lower.title, upper: link.upper.title }));
     } catch (err) {
       showError(err instanceof Error ? err.message : String(err));
     }
@@ -238,11 +256,12 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
 
   const cardMenu = (
     card: KnowledgeCard,
-    node?: Pick<MapNode, "branch" | "key" | "isParent">
+    node?: NodePlace
   ): PageHeaderMenuItem[] => {
+    const link = linkOf(card, node);
     const branchId = node?.branch?.id;
     const branch = node?.branch && byId.get(node.branch.ownerId)?.branches.find((b) => b.id === branchId);
-    const nodeKey = node?.isParent ? undefined : node?.key;
+    const nodeKey = node?.lowerId ? undefined : node?.key;
     return [
       {
         id: "add",
@@ -257,10 +276,16 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
               label: t("knowledge.moveTo"),
               onSelect: () => setDialog({ type: "move", card, fromBranchId: branch.id }),
             },
+          ]
+        : []),
+      ...(link
+        ? [
             {
               id: "take-out",
-              label: t("knowledge.takeOut", { branch: branch.title }),
-              onSelect: () => void takeOut(card, branch.id, branch.title),
+              label: branch
+                ? t("knowledge.takeOut", { branch: branch.title })
+                : t("knowledge.takeLowerOut", { lower: link.lower.title }),
+              onSelect: () => void takeOut(link),
             },
           ]
         : []),
@@ -310,11 +335,6 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   const previousTitle = previous && byId.get(previous.cardId)?.title;
   const menuItems: PageHeaderMenuItem[] = [
     {
-      id: "new-card",
-      label: t("knowledge.newCard"),
-      onSelect: () => setDialog({ type: "create" }),
-    },
-    {
       id: "add-sample",
       label: t("knowledge.addSample"),
       onSelect: () => void changeSample(api.addKnowledgeSample),
@@ -332,116 +352,112 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   ];
 
   return (
-    <div className="kg-page">
-      <PageHeader
-        title={center?.title || t("knowledge.title")}
-        meta={center ? [t("knowledge.title")] : []}
-        back={
-          previousTitle
-            ? { label: t("knowledge.backTo", { title: previousTitle }), onClick: goBack }
-            : undefined
-        }
-        actions={
-          center && (
-            <button
-              type="button"
-              aria-pressed={showOutline}
-              onClick={() => {
-                store(OUTLINE_KEY, showOutline ? "off" : "on");
-                setShowOutline(!showOutline);
-              }}
-            >
-              {t(showOutline ? "knowledge.hideOutline" : "knowledge.showOutline")}
-            </button>
-          )
-        }
-        menuItems={center ? menuItems : []}
-        msg={msg}
-      />
-      {place && center ? (
-        <div className="panel kg-map-panel">
-          {showOutline && (
-            <CardOutline
-              cards={ordered}
-              centerId={center.id}
-              previousId={previous?.cardId}
-              cardMenu={(card, branch) => cardMenu(card, branch && { branch, key: "", isParent: true })}
-              branchMenu={branchMenu}
-              onEnter={enter}
-              onDrop={(dropped) => void drop(dropped)}
-            />
-          )}
-          <KnowledgeMap
-            cards={byId}
-            centerId={place.cardId}
-            expanded={place.expanded}
-            openCards={openCards}
-            menuFor={nodeMenu}
-            pins={positions[place.cardId] || NO_PINS}
-            onPin={(key, offset) => void pin(place.cardId, key, offset)}
-            onResetPins={() => void resetPins(place.cardId)}
-            onTrash={trash}
-            onToggle={toggle}
-            onEnter={enter}
-            onOpen={(key, cardId) => void openReader(key, cardId)}
-            onClose={(key) => setOpenCards((open) => open.filter((c) => c.key !== key))}
-            onCloseAll={closeAll}
-            onSaving={(cardId, done) => {
-              savingRef.current.set(cardId, done);
-            }}
-            onSaved={(cardId, body) => {
-              draftsRef.current.delete(cardId);
-              setCards(
-                (list) =>
-                  list &&
-                  list.map((c) =>
-                    c.id === cardId ? { ...c, has_body: Boolean(body.trim()), is_sample: false } : c
-                  )
-              );
-            }}
-            onSaveFailed={(cardId, body, message) => {
-              draftsRef.current.set(cardId, body);
-              showError(message);
-            }}
-          />
-        </div>
-      ) : (
-        <div className="panel kg-empty">
-          <p>{t("knowledge.empty")}</p>
-          <div className="action-bar-nowrap">
-            <button type="button" className="primary" onClick={() => setDialog({ type: "create" })}>
-              {t("knowledge.newCard")}
-            </button>
-            <button type="button" onClick={() => void changeSample(api.addKnowledgeSample)}>
-              {t("knowledge.addSample")}
-            </button>
-          </div>
-        </div>
-      )}
-      {dialog && (
-        <CardDialogs
-          dialog={dialog}
-          cards={byId}
-          onClose={() => setDialog(null)}
-          onChange={change}
-          onCreated={(cardId) => {
-            setHistory((h) => (place ? [...h, place] : h));
-            goTo({ cardId, expanded: new Set() });
-          }}
+    <>
+      {place && center && (
+        <CardOutline
+          cards={ordered}
+          centerId={center.id}
+          previousId={previous?.cardId}
+          cardMenu={(card, branch, lowerId) => cardMenu(card, { branch, lowerId })}
+          branchMenu={branchMenu}
+          onAdd={(card, branchId) => setDialog({ type: "add", card, branchId })}
+          onEnter={enter}
+          onDrop={(dropped) => void drop(dropped)}
+          onCreate={() => setDialog({ type: "create" })}
+          collapsed={settings.directorySidebarCollapsed}
+          width={settings.sidebarWidth}
+          onToggleCollapsed={() =>
+            onUpdateSettings({ directorySidebarCollapsed: !settings.directorySidebarCollapsed })
+          }
+          onWidthChange={(sidebarWidth) => onUpdateSettings({ sidebarWidth })}
         />
       )}
-      <ConfirmModal
-        open={confirmRemove}
-        danger
-        title={t("knowledge.removeSample")}
-        message={t("knowledge.removeSampleMessage")}
-        confirmLabel={t("common.remove")}
-        onCancel={() => setConfirmRemove(false)}
-        onConfirm={() => {
-          setConfirmRemove(false);
-          void changeSample(api.removeKnowledgeSample);
-        }}
-      />
-    </div>
+      <div className="kg-page">
+        <PageHeader
+          title={center?.title || t("knowledge.title")}
+          meta={center ? [t("knowledge.title")] : []}
+          back={
+            previousTitle
+              ? { label: t("knowledge.backTo", { title: previousTitle }), onClick: goBack }
+              : undefined
+          }
+          menuItems={center ? menuItems : []}
+          msg={msg}
+        />
+        {place && center ? (
+          <div className="panel kg-map-panel">
+            <KnowledgeMap
+              cards={byId}
+              centerId={place.cardId}
+              expanded={place.expanded}
+              openCards={openCards}
+              menuFor={nodeMenu}
+              pins={positions[place.cardId] || NO_PINS}
+              onPin={(key, offset) => void pin(place.cardId, key, offset)}
+              onResetPins={() => void resetPins(place.cardId)}
+              onTrash={trash}
+              onToggle={toggle}
+              onEnter={enter}
+              onOpen={(key, cardId) => void openReader(key, cardId)}
+              onClose={(key) => setOpenCards((open) => open.filter((c) => c.key !== key))}
+              onCloseAll={closeAll}
+              onSaving={(cardId, done) => {
+                savingRef.current.set(cardId, done);
+              }}
+              onSaved={(cardId, body) => {
+                draftsRef.current.delete(cardId);
+                setCards(
+                  (list) =>
+                    list &&
+                    list.map((c) =>
+                      c.id === cardId ? { ...c, has_body: Boolean(body.trim()), is_sample: false } : c
+                    )
+                );
+              }}
+              onSaveFailed={(cardId, body, message) => {
+                draftsRef.current.set(cardId, body);
+                showError(message);
+              }}
+            />
+          </div>
+        ) : (
+          <div className="panel kg-empty">
+            <p>{t("knowledge.empty")}</p>
+            <div className="action-bar-nowrap">
+              <button type="button" className="primary" onClick={() => setDialog({ type: "create" })}>
+                {t("knowledge.newCard")}
+              </button>
+              <button type="button" onClick={() => void changeSample(api.addKnowledgeSample)}>
+                {t("knowledge.addSample")}
+              </button>
+            </div>
+          </div>
+        )}
+        {dialog && (
+          <CardDialogs
+            dialog={dialog}
+            cards={byId}
+            onClose={() => setDialog(null)}
+            onChange={change}
+            onCreated={(cardId) => {
+              setHistory((h) => (place ? [...h, place] : h));
+              goTo({ cardId, expanded: new Set() });
+            }}
+          />
+        )}
+        <ConfirmModal
+          open={confirmRemove}
+          danger
+          title={t("knowledge.removeSample")}
+          message={t("knowledge.removeSampleMessage")}
+          confirmLabel={t("common.remove")}
+          onCancel={() => setConfirmRemove(false)}
+          onConfirm={() => {
+            setConfirmRemove(false);
+            void changeSample(api.removeKnowledgeSample);
+          }}
+        />
+      </div>
+    </>
   );
 };

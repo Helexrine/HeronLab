@@ -239,6 +239,28 @@ async def delete_session(session_id: str) -> dict[str, bool]:
     return {"deleted": True}
 
 
+class BatchSessionsPayload(BaseModel):
+    session_ids: list[str]
+    action: Literal["archive", "unarchive", "delete"]
+
+
+@router.post("/sessions/batch")
+async def change_sessions(payload: BatchSessionsPayload) -> dict[str, int]:
+    """Archive, restore or delete several sessions; ones that no longer exist are skipped."""
+    if payload.action == "delete":
+        for session_id in payload.session_ids:
+            await agent_run_manager.cancel_run(session_id)
+    db = get_db()
+    changed = 0
+    for session_id in payload.session_ids:
+        if payload.action == "delete":
+            done = db.delete_chat_session(session_id)
+        else:
+            done = db.update_chat_session(session_id, archived=payload.action == "archive")
+        changed += bool(done)
+    return {"changed": changed}
+
+
 @router.get("/sessions/{session_id}/messages")
 def list_session_messages(session_id: str) -> list[dict[str, Any]]:
     db = get_db()

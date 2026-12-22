@@ -1198,13 +1198,11 @@ button:active:not(:disabled) {
    only the glyph fill/color. */
 button.dir-collapse-btn:hover:not(:disabled),
 button.dir-folder-toggle:hover:not(:disabled),
-button.sessions-tree-caret:hover:not(:disabled),
 button.md-collapse-caret-btn:hover:not(:disabled),
 button.panel-collapse-heading:hover:not(:disabled),
 button.top-module-bar-toggle:hover:not(:disabled),
 button.left-rail-pin-btn:hover:not(:disabled),
 button.session-strip-expand-bar:hover:not(:disabled),
-button.sessions-tree-module-row:hover:not(:disabled),
 button.agent-dock-collapsed-handle:hover:not(:disabled),
 button.agent-dock-collapse-btn:hover:not(:disabled),
 button.chat-reasoning-toggle:hover:not(:disabled),
@@ -1218,13 +1216,11 @@ button.dir-shape-circle:hover:not(:disabled) {
 
 button.dir-collapse-btn:active:not(:disabled),
 button.dir-folder-toggle:active:not(:disabled),
-button.sessions-tree-caret:active:not(:disabled),
 button.md-collapse-caret-btn:active:not(:disabled),
 button.panel-collapse-heading:active:not(:disabled),
 button.top-module-bar-toggle:active:not(:disabled),
 button.left-rail-pin-btn:active:not(:disabled),
 button.session-strip-expand-bar:active:not(:disabled),
-button.sessions-tree-module-row:active:not(:disabled),
 button.agent-dock-collapsed-handle:active:not(:disabled),
 button.agent-dock-collapse-btn:active:not(:disabled),
 button.chat-reasoning-toggle:active:not(:disabled),
@@ -3787,11 +3783,6 @@ tbody tr:hover {
   flex-shrink: 0;
 }
 
-.session-card-strip--strip {
-  overflow-x: auto;
-  flex-wrap: nowrap;
-}
-
 .session-card-strip--grid {
   flex-wrap: wrap;
 }
@@ -3898,11 +3889,6 @@ tbody tr:hover {
   color: var(--text-on-accent);
   transform: none;
   box-shadow: none;
-}
-
-.session-card-action-btn--danger:hover {
-  background: var(--color-danger-bg);
-  color: var(--color-danger-text);
 }
 
 .session-card--new {
@@ -4411,6 +4397,93 @@ tbody tr:hover {
   cursor: default;
 }
 
+/* Language models: only the table of API models scrolls. A window too low for that
+   leaves it a few rows and scrolls the page as before. */
+.modal-body:has(> .models-page > .llm-pool) {
+  display: flex;
+  flex-direction: column;
+}
+
+.models-page:has(> .llm-pool),
+.llm-pool {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.llm-pool > * {
+  flex-shrink: 0;
+}
+
+.llm-pool h3,
+.llm-pool-header h3 {
+  margin: 0;
+}
+
+.llm-pool-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 0 8px;
+}
+
+.llm-pool-header > button:first-child + h3 {
+  margin-right: auto;
+}
+
+.llm-engine-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 46px;
+  margin-top: 8px;
+  border: 2px solid var(--color-border);
+}
+
+.llm-engine-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 9px;
+  font-size: 13px;
+}
+
+.llm-engine-row + .llm-engine-row {
+  border-top: 1.5px solid var(--color-row-divider);
+}
+
+.llm-engine-row button {
+  box-shadow: none;
+}
+
+.llm-add-form {
+  margin-bottom: 14px;
+}
+
+.llm-pool > .llm-table-scroll {
+  flex: 0 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  border: 2px solid var(--color-border);
+}
+
+.llm-table-scroll table {
+  border: none;
+}
+
+.llm-table-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-shadow: inset 0 -2px 0 var(--color-border);
+}
+
+.llm-pool-hint {
+  margin: 8px 0 0;
+}
+
 .claude-panel-toggle {
   display: flex;
   align-items: center;
@@ -4528,6 +4601,14 @@ tbody tr:hover {
   min-height: 40px;
 }
 
+.harness-readonly-note {
+  flex-shrink: 0;
+  padding: 12px 16px;
+  font-size: 12.5px;
+  background: var(--bg-surface-alt);
+  border-top: 2px solid var(--color-border);
+}
+
 /* SessionManagerPage */
 /* The shell adds container--sessions so the page can fill the workspace flush
    without the standard container padding or outer scrollbar. */
@@ -4550,264 +4631,6 @@ tbody tr:hover {
   overflow: hidden;
 }
 
-.sessions-page-split.is-resizing-sidebar {
-  user-select: none;
-}
-
-.sessions-tree-pane {
-  flex: 0 0 auto;
-  width: var(--sessions-sidebar-width, 300px);
-  max-width: calc(100% - 380px);
-  height: 100%;
-  min-width: 48px;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border-right: var(--border-width-strong) solid var(--color-border);
-  overflow: hidden;
-  transition: width 0.22s ease;
-}
-
-.sessions-tree-pane.is-collapsed {
-  padding: 0;
-  gap: 0;
-}
-
-.sessions-page-split.is-resizing-sidebar .sessions-tree-pane {
-  transition: none;
-}
-
-.sessions-tree-pane.is-collapsed .sessions-tree-header,
-.sessions-tree-pane.is-collapsed .sessions-archived-toggle,
-.sessions-tree-pane.is-collapsed .sessions-tree-list {
-  display: none;
-}
-
-.sessions-tree-pane.is-collapsed .sessions-sidebar-toggle {
-  width: 100%;
-  height: 44px;
-  border: none;
-  border-bottom: 2px solid var(--color-border);
-  border-radius: 0;
-  background: var(--bg-surface-alt);
-  color: var(--text-primary);
-}
-
-.sessions-tree-pane.is-collapsed .sessions-sidebar-toggle:hover:not(:disabled) {
-  background: var(--bg-surface-alt);
-  color: var(--color-accent);
-  transform: none;
-  box-shadow: none;
-}
-
-.sessions-sidebar-resizer {
-  position: relative;
-  display: flex;
-  height: 100%;
-  width: 8px;
-  align-self: stretch;
-  flex-shrink: 0;
-  z-index: 25;
-}
-
-.sessions-tree-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.sessions-tree-header-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.sessions-tree-title {
-  margin: 0;
-  font-size: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sessions-tree-actions {
-  flex-shrink: 0;
-}
-
-.sessions-tree-actions button {
-  height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
-}
-
-.sessions-tree-actions button:hover:not(:disabled),
-.sessions-tree-actions button:active:not(:disabled) {
-  background: var(--color-accent);
-  color: var(--text-on-accent);
-  transform: none;
-  box-shadow: none;
-}
-
-.sessions-archived-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  padding: 0 2px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.sessions-tree-list {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-right: 2px;
-  overflow-y: auto;
-}
-
-.sessions-tree-module-row,
-.sessions-tree-folder-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  background: var(--bg-surface-alt);
-  color: var(--text-primary);
-  border: 1.5px solid var(--color-border);
-  box-shadow: none;
-  font-weight: 700;
-  font-size: 12.5px;
-  text-align: left;
-}
-
-.sessions-tree-module-row:hover,
-.sessions-tree-folder-row:hover {
-  background: var(--bg-select-selected);
-  transform: none;
-  box-shadow: none;
-}
-
-.sessions-tree-folder-row[role="button"] {
-  cursor: pointer;
-}
-
-.sessions-tree-folder-row.is-selected {
-  background: var(--bg-select-selected);
-  border-color: var(--color-accent);
-}
-
-.sessions-tree-module-children,
-.sessions-tree-folder-children {
-  padding-left: 10px;
-  margin-top: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.sessions-tree-ws-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border: 1.5px solid var(--color-border);
-  background: var(--bg-surface);
-  cursor: pointer;
-}
-
-.sessions-tree-ws-row.is-selected {
-  background: var(--bg-select-selected);
-  border-color: var(--color-accent);
-}
-
-.sessions-tree-caret {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  padding: 0;
-  box-shadow: none;
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.sessions-tree-caret:hover {
-  background: transparent;
-  color: var(--color-accent);
-  transform: none;
-  box-shadow: none;
-}
-
-.sessions-tree-ws-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 700;
-  font-size: 12.5px;
-}
-
-.sessions-agents-badge {
-  font-family: var(--font-badge);
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 5px;
-  background: var(--color-accent);
-  color: var(--text-on-accent);
-  border: 1px solid var(--color-border);
-  flex-shrink: 0;
-}
-
-.sessions-tree-session-list {
-  padding-left: 14px;
-  margin-top: 3px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.sessions-tree-session-item {
-  width: 100%;
-  text-align: left;
-  padding: 4px 8px;
-  font-size: 12px;
-  background: transparent;
-  color: var(--text-secondary);
-  border: 1.5px solid transparent;
-  box-shadow: none;
-}
-
-.sessions-tree-session-item:hover {
-  background: var(--bg-surface-alt);
-  color: var(--text-primary);
-  transform: none;
-  box-shadow: none;
-}
-
-.sessions-tree-session-item.is-selected {
-  background: var(--bg-select-selected);
-  color: var(--text-primary);
-  border-color: var(--color-accent);
-}
-
 .sessions-detail-pane {
   flex: 1 1 0;
   min-width: 0;
@@ -4820,40 +4643,6 @@ tbody tr:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-/* Narrow workspaces stack the tree above the detail card so the detail pane
-   keeps the full width instead of being squeezed beside the sidebar. */
-.container--workspace.workspace--narrow .sessions-page-split {
-  flex-direction: column;
-}
-
-.container--workspace.workspace--narrow .sessions-page-split.is-sidebar-collapsed {
-  flex-direction: row;
-}
-
-.container--workspace.workspace--narrow .sessions-tree-pane {
-  width: 100%;
-  max-width: none;
-  height: 36vh;
-  min-height: 160px;
-  max-height: 300px;
-  border-right: none;
-  border-bottom: var(--border-width-strong) solid var(--color-border);
-  transition: none;
-}
-
-.container--workspace.workspace--narrow .sessions-tree-pane.is-collapsed {
-  width: var(--sessions-sidebar-width, 48px);
-  height: 100%;
-  min-height: 0;
-  max-height: none;
-  border-right: var(--border-width-strong) solid var(--color-border);
-  border-bottom: none;
-}
-
-.container--workspace.workspace--narrow .sessions-sidebar-resizer {
-  display: none;
 }
 
 .sessions-empty-detail {
@@ -7054,12 +6843,6 @@ button.tb-ref-link:hover:not(:disabled) {
   top: 6px;
   right: 6px;
   z-index: 2;
-}
-
-.sessions-tree-session-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 @keyframes heron-run-pulse {
