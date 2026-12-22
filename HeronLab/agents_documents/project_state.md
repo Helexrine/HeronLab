@@ -39,6 +39,7 @@
 ## 已冻结跨模块契约（修改前需先评估影响面）
 
 - 前后端内置模块契约：`ModuleManifest`（`backend/core/module_registry.py`）、`HeronModuleProps` / `HeronTabModule`（`frontend/src/moduleRegistry.ts`）
+- 归档附带文件契约：`.heron_archive.json` 与 `.heron_archive_state.json`（格式见 `DATA_SCHEMA.md` 第 1 节）
 - 壳层框架类型：`DirectorySidebarRegistration`、`ActiveWorkspaceRef`、`SnapBlockDef`、`SnapRow`（`frontend/src/components/framework/types.ts`）
 - Obsidian 发布契约：工作区 `output/manifest.json` 结构与 `heron_managed: true` 标记（`backend/core/vault_publisher.py`）
 - 全局 API 响应与设置结构：`frontend/src/api.ts` 与 `frontend/src/settings/appSettings.ts`

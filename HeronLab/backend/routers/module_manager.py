@@ -19,6 +19,8 @@ from backend.core.archive import (
     list_archives,
     move_to_archive,
     read_archive_metadata,
+    read_archive_state,
+    remove_archive_sidecars,
     safe_resolve_archive_dir,
 )
 from backend.core.db import HeronDB, get_db
@@ -209,10 +211,7 @@ def _rollback_restore(
                     if dst.exists():
                         shutil.rmtree(dst, ignore_errors=True)
                     shutil.move(str(src), str(dst))
-                    try:
-                        (dst / ARCHIVE_META_FILENAME).unlink(missing_ok=True)
-                    except OSError:
-                        pass
+                    remove_archive_sidecars(dst)
             row = rec.get("db_row")
             if not row or not rec.get("db_deleted"):
                 continue
@@ -374,6 +373,13 @@ def api_restore_archive(
     handler = _require_restore_handler(manifest)
     db = get_db()
     archive_dir, meta = _load_archive(manifest, db, archive_name)
+    if handler.persist_state_in_archive:
+        try:
+            meta["state"] = read_archive_state(archive_dir)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail=f"Cannot restore archive: {exc}"
+            ) from exc
     strategy = payload.strategy
     original_id = str(meta.get("original_id") or "")
     base_title = str(meta.get("title") or "").strip() or _strip_archive_suffix(
@@ -453,8 +459,16 @@ def api_restore_archive(
                     else None
                 )
                 metadata = handler.build_displaced_metadata(item, item_dir)
+                db_snapshot = handler.snapshot_item_state(db, item_id)
                 archived_path = (
-                    move_to_archive(item_dir, archive_root, metadata=metadata)
+                    move_to_archive(
+                        item_dir,
+                        archive_root,
+                        metadata=metadata,
+                        state=(
+                            db_snapshot if handler.persist_state_in_archive else None
+                        ),
+                    )
                     if item_dir is not None
                     else None
                 )
@@ -463,7 +477,7 @@ def api_restore_archive(
                     "original_dir": item_dir,
                     "archive_path": archived_path,
                     "db_deleted": False,
-                    "db_snapshot": handler.snapshot_item_state(db, item_id),
+                    "db_snapshot": db_snapshot,
                 }
                 displaced.append(displaced_entry)
                 handler.delete_active_item(db, item_id)
@@ -520,6 +534,8 @@ def api_restore_archive(
             file_snapshots,
         )
         created_id = final_id
+        # Kept until the rows are back so a failed restore leaves the archive intact.
+        remove_archive_sidecars(target_dir)
     except HTTPException:
         raise
     except Exception as exc:

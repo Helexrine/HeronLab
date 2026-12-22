@@ -5,7 +5,7 @@
 ## 1. 复用的框架能力
 
 - **模块契约与生命周期**：注册 `backend/core/module_registry.py`（`role="tool"`, `supports_workspaces=True`, `supports_directory_sidebar=False`, `supports_agent_dock=True`）与 `frontend/src/moduleRegistry.ts`；借助泛化后的 `module_manager.py` 自动获得活跃/归档管理、4 选 1 冲突恢复与关联会话清理。
-- **全局底座**：复用 `HeronDB`（SQLite）、`archive.py`（`.heron_archive.json`）、`ocr_providers.py`（单词书 PDF OCR）、`llm_client.py`（单词书结构化抽取）、`AgentDockPanel`（侧边栏 Agent 工具注入）与 Tauri `pick_file` + `import-local`。
+- **全局底座**：复用 `HeronDB`（SQLite）、`archive.py`（`.heron_archive.json` + `.heron_archive_state.json`，题目 / 作答 / 排程随归档保存与恢复，ID 被占用时重新生成）、`ocr_providers.py`（单词书 PDF OCR）、`llm_client.py`（单词书结构化抽取）、`AgentDockPanel`（侧边栏 Agent 工具注入）与 Tauri `pick_file` + `import-local`。
 
 ## 2. 目录与混合存储契约（`1 Deck = 1 Workspace`）
 

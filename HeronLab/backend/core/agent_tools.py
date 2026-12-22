@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .db import HeronDB
-from .module_registry import resolve_module_workspace_dir
+from .module_registry import get_module, resolve_module_workspace_dir
 
 MAX_READ_CHARS = 24_000
 MAX_TOOL_OUTPUT_CHARS = 12_000
@@ -104,12 +104,17 @@ def delete_folder_agents_md(data_root: Path, module_type: str, folder_id: str) -
 def read_folder_agents_md_for_workspace(
     db: HeronDB, module_type: str, workspace_id: str
 ) -> tuple[bool, str]:
-    """Read the folder Agents.md inherited by a workspace (or syllabus item)."""
+    """Read the folder Agents.md inherited by any registered module's workspace."""
     mod = (module_type or "").strip()
     wid = (workspace_id or "").strip()
     if not mod or not wid:
         return False, ""
-    item = db.get_syllabus(wid) if mod == "syllabus" else db.get_workspace(wid)
+    manifest = get_module(mod)
+    if manifest is None or manifest.list_workspaces is None:
+        return False, ""
+    item = next(
+        (w for w in manifest.list_workspaces(db) if str(w.get("id") or "") == wid), None
+    )
     if not item:
         return False, ""
     folder_id = str(item.get("folder_id") or "").strip()

@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 ARCHIVE_META_FILENAME = ".heron_archive.json"
+ARCHIVE_STATE_FILENAME = ".heron_archive_state.json"
+ARCHIVE_STATE_SCHEMA_VERSION = 1
 
 _STANDARD_META_KEYS = {
     "module_type",
@@ -48,6 +50,7 @@ def move_to_archive(
     src_dir: Path,
     archive_root: Path,
     metadata: dict[str, Any] | None = None,
+    state: dict[str, Any] | None = None,
 ) -> Path | None:
     """Move ``src_dir`` into ``archive_root`` as ``<name>_<YYYYMMDD-HHMMSS>``.
 
@@ -55,7 +58,9 @@ def move_to_archive(
     the archived path, or ``None`` when ``src_dir`` is missing or not a
     directory. If the timestamped name is already taken, ``-2``, ``-3``, ...
     is appended. When ``metadata`` is provided, a normalized sidecar
-    ``.heron_archive.json`` is written inside the archived directory.
+    ``.heron_archive.json`` is written inside the archived directory. When
+    ``state`` is provided, the module's database rows are kept next to it in
+    ``.heron_archive_state.json`` so a later restore can bring them back.
     ``OSError`` from the move propagates so callers can abort the surrounding
     delete without touching the database.
     """
@@ -72,31 +77,81 @@ def move_to_archive(
         target = archive / f"{base}-{suffix}"
         suffix += 1
     shutil.move(str(src), str(target))
-    if metadata is not None:
+    if metadata is not None or state is not None:
         try:
-            normalized: dict[str, Any] = {
-                "module_type": str(metadata.get("module_type") or ""),
-                "original_id": str(metadata.get("original_id") or ""),
-                "title": str(metadata.get("title") or ""),
-                "slug": str(metadata.get("slug") or ""),
-                "subject": str(metadata.get("subject") or ""),
-                "archived_at": str(metadata.get("archived_at") or _now_iso_utc()),
-            }
-            for key, value in metadata.items():
-                if key not in normalized:
-                    normalized[key] = value
-            (target / ARCHIVE_META_FILENAME).write_text(
-                json.dumps(normalized, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            _write_sidecars(target, metadata, state)
         except Exception:
-            # Roll the move back when the sidecar cannot be written so callers
+            # Roll the move back when a sidecar cannot be written so callers
             # can treat the whole archive step as failed.
             try:
+                remove_archive_sidecars(target)
                 shutil.move(str(target), str(src))
             except Exception:
                 pass
             raise
     return target
+
+
+def _write_sidecars(
+    archive_dir: Path,
+    metadata: dict[str, Any] | None,
+    state: dict[str, Any] | None,
+) -> None:
+    if metadata is not None:
+        normalized: dict[str, Any] = {
+            "module_type": str(metadata.get("module_type") or ""),
+            "original_id": str(metadata.get("original_id") or ""),
+            "title": str(metadata.get("title") or ""),
+            "slug": str(metadata.get("slug") or ""),
+            "subject": str(metadata.get("subject") or ""),
+            "archived_at": str(metadata.get("archived_at") or _now_iso_utc()),
+        }
+        for key, value in metadata.items():
+            if key not in normalized:
+                normalized[key] = value
+        (archive_dir / ARCHIVE_META_FILENAME).write_text(
+            json.dumps(normalized, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    if state is not None:
+        (archive_dir / ARCHIVE_STATE_FILENAME).write_text(
+            json.dumps(
+                {"schema_version": ARCHIVE_STATE_SCHEMA_VERSION, "state": state},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+
+def remove_archive_sidecars(directory: Path) -> None:
+    """Best-effort removal of archive sidecars from a directory that is active again."""
+    for name in (ARCHIVE_META_FILENAME, ARCHIVE_STATE_FILENAME):
+        try:
+            (Path(directory) / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def read_archive_state(archive_dir: Path) -> dict[str, Any] | None:
+    """Return the module state saved with an archive, or ``None`` for older archives.
+
+    Raises ``ValueError`` when the file exists but cannot be used, so a restore
+    stops instead of silently dropping the user's records.
+    """
+    path = Path(archive_dir) / ARCHIVE_STATE_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{ARCHIVE_STATE_FILENAME} is unreadable: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("state"), dict):
+        raise ValueError(f"{ARCHIVE_STATE_FILENAME} has an unexpected structure")
+    if data.get("schema_version") != ARCHIVE_STATE_SCHEMA_VERSION:
+        raise ValueError(
+            f"{ARCHIVE_STATE_FILENAME} has unsupported schema_version "
+            f"{data.get('schema_version')!r}"
+        )
+    return data["state"]
 
 
 def safe_resolve_archive_dir(archive_root: Path, archive_name: str) -> Path:

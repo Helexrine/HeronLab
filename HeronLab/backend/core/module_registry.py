@@ -70,6 +70,9 @@ class ModuleRestoreHandler:
         dict[str, Any],
     ]
     archive_active_item: Callable[["HeronDB", str], dict[str, Any]] | None = None
+    # When True, ``snapshot_item_state`` (a JSON-safe dict) is saved with the archive
+    # and handed back to ``finalize_restored_item`` as ``meta["state"]``.
+    persist_state_in_archive: bool = False
 
 
 @dataclass
@@ -649,7 +652,11 @@ def _quiz_finalize_restored(
     meta: dict[str, Any],
     file_snapshots: dict[Path, bytes | None],
 ) -> dict[str, Any]:
-    from backend.modules.quiz.repository import create_deck
+    from backend.modules.quiz.repository import (
+        create_deck,
+        delete_deck_row,
+        restore_deck_children,
+    )
     from backend.modules.quiz.storage import (
         DECK_META_FILENAME,
         read_deck_manifest,
@@ -722,7 +729,14 @@ def _quiz_finalize_restored(
         workspace_path=target_dir,
         create_dir=False,
     )
-    write_deck_manifest(target_dir, deck)
+    try:
+        state = meta.get("state")
+        if isinstance(state, dict):
+            restore_deck_children(db, final_id, state)
+        write_deck_manifest(target_dir, deck)
+    except Exception:
+        delete_deck_row(db, final_id)
+        raise
     return {
         "id": final_id,
         "title": target_title,
@@ -836,6 +850,7 @@ def _register_builtin_modules() -> None:
                 restore_displaced_item=_quiz_restore_displaced,
                 finalize_restored_item=_quiz_finalize_restored,
                 archive_active_item=_quiz_archive_active,
+                persist_state_in_archive=True,
             ),
         )
     )
