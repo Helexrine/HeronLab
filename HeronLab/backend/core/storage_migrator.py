@@ -140,10 +140,10 @@ def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
     write_pointer_data_root(target_resolved)
     db.rebind_data_root(target_resolved)
 
-    # 4b. Unify any legacy <target>/syllabi/ contents and paths into workspaces/syllabus/
-    from backend.modules.syllabus.library import migrate_legacy_syllabi_dir
-
-    migrate_legacy_syllabi_dir(db)
+    # 4b. Let modules set up their files and unify legacy layouts in the new location
+    for manifest in list_modules():
+        if manifest.prepare_data is not None:
+            manifest.prepare_data(db)
 
     # 5. Best-effort cleanup of old subdirs (leave old heron.db if locked)
     for sub in _MIGRATED_SUBDIRS:

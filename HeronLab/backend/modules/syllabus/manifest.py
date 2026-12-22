@@ -20,6 +20,8 @@ from backend.core.module_registry import (
 if TYPE_CHECKING:
     import sqlite3
 
+    from fastapi import APIRouter
+
     from backend.core.db import HeronDB
 
 
@@ -268,6 +270,18 @@ _PRESET_GOALS = [
 ]
 
 
+def _routers() -> list["APIRouter"]:
+    from backend.modules.syllabus.router import router
+
+    return [router]
+
+
+def _prepare_data(db: "HeronDB") -> None:
+    from backend.modules.syllabus.library import migrate_legacy_syllabi_dir
+
+    migrate_legacy_syllabi_dir(db)
+
+
 MANIFEST = ModuleManifest(
     id="syllabus",
     name="Syllabus Library",
@@ -303,4 +317,6 @@ MANIFEST = ModuleManifest(
         build_summary=_agent_summary,
         preset_goals=_PRESET_GOALS,
     ),
+    get_routers=_routers,
+    prepare_data=_prepare_data,
 )

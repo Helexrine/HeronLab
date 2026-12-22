@@ -15,13 +15,7 @@ from backend.core.agent_run_manager import agent_run_manager
 from backend.core.db import get_db
 from backend.core.local_access import ALLOWED_ORIGINS, LocalAccessMiddleware
 from backend.core.mineru_manager import mineru_manager
-from backend.core.module_registry import list_public_modules
-from backend.modules.quiz.mcp_router import router as quiz_mcp_router
-from backend.modules.quiz.router import router as quiz_router
-from backend.modules.syllabus.library import migrate_legacy_syllabi_dir
-from backend.modules.syllabus.router import router as syllabus_router
-from backend.modules.textbook.router import router as textbook_router
-from backend.modules.textbook.settings import ensure_builtin_presets
+from backend.core.module_registry import list_modules, list_public_modules
 from backend.routers.agent_chat import router as agent_chat_router
 from backend.routers.folders import router as folders_router
 from backend.routers.global_settings import router as global_router
@@ -52,20 +46,21 @@ def create_app() -> FastAPI:
     # Added last so it runs first, before CORS handling and routing.
     app.add_middleware(LocalAccessMiddleware)
 
-    # Ensure DB & default presets are initialized on startup
+    # Ensure DB & module files are initialized on startup
     db = get_db()
-    ensure_builtin_presets(db)
-    migrate_legacy_syllabi_dir(db)
+    for manifest in list_modules():
+        if manifest.prepare_data is not None:
+            manifest.prepare_data(db)
 
     app.include_router(global_router)
     app.include_router(jobs_router)
     app.include_router(folders_router)
     app.include_router(agent_chat_router)
     app.include_router(knowledge_router)
-    app.include_router(textbook_router)
-    app.include_router(syllabus_router)
-    app.include_router(quiz_router)
-    app.include_router(quiz_mcp_router)
+    for manifest in list_modules():
+        if manifest.get_routers is not None:
+            for module_router in manifest.get_routers():
+                app.include_router(module_router)
     app.include_router(module_manager_router)
 
     @app.get("/api/health")
