@@ -277,7 +277,7 @@ def test_whisper_runs_one_at_a_time(fake: FakeTools, tools: Toolchain, tmp_path:
 
 
 def test_missing_runtime_is_explained(tmp_path: Path) -> None:
-    tools = Toolchain(tmp_path / "nothing")
+    tools = Toolchain(tmp_path / "nothing", {"whisper_dir": str(tmp_path / "nothing")})
     assert not any(tools.parts().values())
     with pytest.raises(TranscribeError, match="yt-dlp"):
         asyncio.run(resolve_video(parse_source("https://youtu.be/jNQXAC9IVRw"), tools))

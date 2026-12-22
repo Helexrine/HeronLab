@@ -46,7 +46,8 @@ def root(tmp_path: Path) -> Path:
 
 
 def test_missing_runtime_is_reported(client: TestClient, tmp_path: Path) -> None:
-    status = client.put(API, json={"root": str(tmp_path / "none")}).json()
+    none = str(tmp_path / "none")  # both, since the default model folder may exist on this PC
+    status = client.put(API, json={"root": none, "model_dir": none}).json()
     assert status["ready"] is False and not any(status["parts"].values())
     assert (status["model"], status["device"]) == ("large-v3", "cuda")
     check = client.post(f"{API}/check").json()
