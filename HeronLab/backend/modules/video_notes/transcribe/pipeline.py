@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from backend.core.speech_api import SpeechApiError
+
 from ..files import read_json, write_atomic
 from . import segment
 from .errors import TranscribeError
@@ -30,6 +32,7 @@ class TranscribeOptions:
     language: str = ""  # empty = detect
     use_subtitles: bool = True
     force: bool = False
+    allow_upload: bool = False  # for the sound of local videos
 
 
 @dataclass
@@ -102,6 +105,19 @@ async def _run_whisper(
     return payload
 
 
+async def _run_api(
+    audio: Path, tools: Toolchain, options: TranscribeOptions, progress: Progress
+) -> dict[str, Any]:
+    tools.require("asr", "speech-api")
+    progress("asr", "Transcribing", None)
+    try:
+        return await tools.api.transcribe(
+            audio, options.language, lambda fraction: progress("asr", "Transcribing", fraction)
+        )
+    except SpeechApiError as exc:
+        raise TranscribeError("asr", f"Transcription failed: {exc}") from exc
+
+
 async def transcribe(
     info: VideoInfo,
     work_dir: Path,
@@ -144,17 +160,24 @@ async def transcribe(
 
         if not sentences:
             if info.local_path:
+                if tools.api and not tools.api.is_local and not options.allow_upload:
+                    raise TranscribeError(
+                        "asr", f"The sound of a local video is not sent to {tools.api.host} unasked."
+                    )
                 progress("audio", "Extracting audio", None)
                 audio = await extract_audio(Path(info.local_path), tools, tmp)
             else:
                 progress("audio", "Downloading audio", None)
                 audio = await download_audio(info, tools, tmp, progress)
-            payload = await _run_whisper(audio, tmp / "asr.json", tools, options, progress)
+            if tools.api:
+                payload = await _run_api(audio, tools, options, progress)
+            else:
+                payload = await _run_whisper(audio, tmp / "asr.json", tools, options, progress)
             warnings += payload.get("warnings") or []
             sentences = segment.transcript_sentences(payload)
             source, language = "asr", str(payload.get("language") or "")
             model, device = str(payload.get("model") or ""), str(payload.get("device") or "")
-            raw_name = "whisper.json"
+            raw_name = "asr.json" if tools.api else "whisper.json"
             raw_text = json.dumps(payload, ensure_ascii=False)
         if not sentences:
             raise TranscribeError("asr", "No speech was found in this video.")
@@ -197,7 +220,7 @@ async def transcribe(
                 indent=2,
             ),
         )
-        for stale in {"subtitle.srt", "whisper.json"} - {raw_name}:
+        for stale in {"subtitle.srt", "whisper.json", "asr.json"} - {raw_name}:
             with contextlib.suppress(OSError):
                 (raw_dir / stale).unlink(missing_ok=True)
         return result

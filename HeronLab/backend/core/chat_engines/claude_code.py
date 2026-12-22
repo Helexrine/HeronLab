@@ -35,6 +35,9 @@ MIN_VERSION = (2, 1, 355)
 READ_TOOLS = "Read,Glob,Grep"
 # Aliases, so that each keeps meaning the current version of that model.
 MODELS = ("opus", "sonnet", "haiku", "fable")
+# The current version of every model above has all of these; for one that lacks a level,
+# Claude Code uses the next lower one.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 STATUS_TTL_SECONDS = 60.0
 
 _NPM_EXE = Path("node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
@@ -86,7 +89,9 @@ def build_env() -> dict[str, str]:
     return env
 
 
-def build_command(executable: Path, rules_file: Path, resume_id: str, model: str = "") -> list[str | Path]:
+def build_command(
+    executable: Path, rules_file: Path, resume_id: str, model: str = "", effort: str = ""
+) -> list[str | Path]:
     cmd: list[str | Path] = [
         executable,
         "-p",
@@ -109,6 +114,8 @@ def build_command(executable: Path, rules_file: Path, resume_id: str, model: str
     ]
     if model:
         cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
     if resume_id:
         cmd += ["--resume", resume_id]
     return cmd
@@ -393,6 +400,7 @@ class ClaudeCodeEngine:
     id = "claude_code"
     name = "Claude Code"
     models = MODELS
+    efforts = EFFORTS
 
     def __init__(self) -> None:
         self._status: tuple[float, EngineStatus] | None = None
@@ -408,18 +416,25 @@ class ClaudeCodeEngine:
             self._versions[key] = version
         return self._versions[key]
 
-    def probe(self, refresh: bool = False) -> EngineStatus:
-        now = time.monotonic()
-        if not refresh and self._status and now - self._status[0] < STATUS_TTL_SECONDS:
+    def describe(self) -> EngineStatus:
+        if self._status:
             return self._status[1]
-        base = EngineStatus(
+        return EngineStatus(
             id=self.id,
             name=self.name,
+            state="checking",
             read_only=True,
             min_version=_dotted(MIN_VERSION),
             config_dir=str(config_dir()),
             models=MODELS,
+            efforts=EFFORTS,
         )
+
+    def probe(self, refresh: bool = False) -> EngineStatus:
+        now = time.monotonic()
+        if not refresh and self._status and now - self._status[0] < STATUS_TTL_SECONDS:
+            return self._status[1]
+        base = replace(self.describe(), state="ready", version="", account="")
         try:
             status = self._probe(base)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -442,7 +457,7 @@ class ClaudeCodeEngine:
             return replace(base, state="signed_out")
         return replace(base, account=str(auth.get("subscriptionType") or auth.get("authMethod") or ""))
 
-    def _require_executable(self) -> Path:
+    def require_executable(self) -> Path:
         executable = find_executable()
         if executable is None:
             raise ClaudeCodeError("没有找到 Claude Code。安装后请重启 HeronLab。")
@@ -482,7 +497,7 @@ class ClaudeCodeEngine:
         settings = EngineSettings.load(db, self.id)
         if not settings.enabled:
             raise ClaudeCodeError("Claude Code 已在“设置 → 模型”中停用。")
-        executable = await asyncio.to_thread(self._require_executable)
+        executable = await asyncio.to_thread(self.require_executable)
         module_type, workspace_id = session["module_type"], session["workspace_id"]
         try:
             ws_root = resolve_workspace_root(db, module_type, workspace_id)
@@ -510,6 +525,7 @@ class ClaudeCodeEngine:
                 Path(rules_name),
                 str(session.get("engine_session_id") or ""),
                 settings.model,
+                next((e for e in (session.get("reasoning_effort"), settings.effort) if e in EFFORTS), ""),
             )
             proc = process_tree.spawn(cmd, build_env(), cwd=ws_root, stdin=subprocess.PIPE)
             stderr_tail: deque[str] = deque(maxlen=20)

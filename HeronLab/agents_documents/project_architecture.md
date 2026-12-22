@@ -21,21 +21,25 @@
 | `mapping_store.py` | 跨模块共享映射仓储（`ADR-007`）：统一收口 `knowledge_mappings` 的 `upsert_mappings`、`get_mapping`、`list_by_target`、`list_by_source`、`update_status`、`mark_chapter_mappings_stale`、`delete_by_target`、`delete_by_source`、`migrate_target` 与 `summarize_source_references`。 |
 | `knowledge_store.py` | 知识图谱仓储（`ADR-011`）：卡片、分支、名称查重与短文读写；`knowledge_sample.py` 提供可移除的示例卡片。 |
 | `module_registry.py` | 模块契约 `ModuleManifest` 与注册表。各模块在 `backend/modules/<id>/manifest.py` 自我声明（`role`、`api_prefix`、能力标志、工作区列表、目录解析器、归档/恢复处理器、存储路径改写），内置清单只列在 `backend/modules/builtin.py`；`agent`（`ModuleAgentCapability`：工作区摘要、预设目标、工具定义与执行）和 `get_attention`（`ModuleAttention`：待办数量与是否提醒）同样由模块声明，框架代码不得出现业务模块名（详见 `decisions/ADR-005`、`ADR-008`）。 |
-| `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加所属模块声明的摘要、预设目标与工具（工作区级优先），含通用工具审批 Future 机制（`request_tool_approval`，覆盖 `run_command` 与 Quiz 写工具）、`workspace_mutated` 实时刷新透传与出站历史剥离 CoT；每步 usage 经 SSE `usage` 事件推送并持久化。 |
+| `text_models.py` | 用同一个接口向 API 模型或本机 Claude Code 要一段文字或 JSON；Claude Code 不带工具、不保存会话，取消时结束进程。 |
+| `speech.py` & `speech_api.py` | 各模块共用的语音识别设置：本机 Whisper（定位运行环境、列出模型、检测显卡），或任何 OpenAI 格式的 `/audio/transcriptions` 接口（模型不返回时间时按约 30 秒切段）；设置存于 `global_settings.speech`，优先于运行环境自带的 `config.json`，且不改写该文件。 |
+| `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加所属模块声明的摘要、预设目标与工具（工作区级优先），含通用工具审批 Future 机制（`request_tool_approval`，覆盖 `run_command` 与 Quiz 写工具）、`workspace_mutated` 实时刷新透传与出站历史剥离 CoT（DeepSeek 思考模式要求带回，除外）；每步 usage 经 SSE `usage` 事件推送并持久化。 |
 | `chat_engines/` | 对话引擎（`ChatEngine`：`probe` / `run_turn`）：`api` 为上述自有执行循环，`claude_code` 以只读方式运行用户本机的 Claude Code。会话的 `engine_id` 决定由谁回复，首条消息后不可更改（`ADR-010`）。 |
 | `process_tree.py` | 启动外部程序并能结束整个进程树（取消、应用退出时），Windows 下不弹窗口。 |
 | `page_anchors.py` & `workspace_state.py` | 教材与考纲共用：Markdown 页码锚点切分；教材工作区 `state.json` 的原子读写。 |
+| `reasoning_effort.py` | API 模型的思考强度：按服务商文档列出各模型支持的档位（未列出的不显示、不发送），会话设置优先于模型配置。新增服务商在此登记；Claude Code 的档位由其引擎声明。 |
 | `llm_client.py` | 统一 OpenAI-compatible 异步/同步调用与并发控制。 |
 | `ocr_providers.py` & `mineru_manager.py` | 多 OCR 引擎适配（含 MinerU 4.1.7 `middle_json` 解析与本地服务进程生命周期管理，在 `lifespan` 关闭时 `stop_all()`）。 |
 | `local_access.py` | 本机访问守卫（纯 ASGI 中间件，不缓冲 SSE）：拒绝非白名单 `Origin` 与非本机 `Host` 的请求；额外主机名经环境变量 `HERON_ALLOWED_HOSTS`（逗号分隔）放行。 |
 | `jobs.py` | 内存异步任务队列与实时 Reasoning Trace 缓冲；长耗时步骤用 `job_manager.reporter(job)` 汇报阶段与进度，取消也由它触发。 |
 | `archive.py` | 删除工作区/考纲时将目录移入对应 `ARCHIVED` 目录（追加 `YYYYMMDD-HHMMSS` 时间戳及冲突后缀）并写入 `.heron_archive.json` 侧车元数据，按模块声明附带 `.heron_archive_state.json` 数据库行；提供旧归档降级推断与防路径穿越的归档列举/解析。 |
+| `workspace_rows.py` | 使用 `workspaces` 表的模块共用：归档并删除行（失败回滚）、恢复原行、迁移母目录时只改写本模块的路径。 |
 | `storage_migrator.py` | 母数据目录与 Obsidian Vault 路径迁移（含 `workspaces` / `assets` 等子目录与 DB 内的工作区、卡组路径；原子切换指针并重绑 `HeronDB`）。 |
 | `vault_publisher.py` | Mother/Child 发布契约：仅读取工作区 `output/manifest.json`，向 Obsidian Vault 同步文档与图片；覆盖前强制校验目标文件头含 `heron_managed: true`（详见 `decisions/ADR-002`）。 |
 
 ### 全局路由（`backend/routers/`）
 - `/api/health`（`backend/main.py`）：健康检查与 `REGISTERED_MODULES` 列表。
-- `/api/global/*`（`global_settings.py`）：存储路径与迁移、原生选文件夹、LLM Profile CRUD/测试、OCR Profile CRUD/测试与本地服务启停。
+- `/api/global/*`（`global_settings.py`）：存储路径与迁移、原生选文件夹、LLM Profile CRUD/测试、OCR Profile CRUD/测试与本地服务启停、语音识别设置与检测（`/speech`、`/speech/check`）。
 - `/api/jobs/*`（`jobs.py`）：后台任务查询与 Reasoning Trace 列表/清空。
 - `/api/folders/*`（`folders.py`）：各模块左侧目录文件夹 CRUD 与拖拽重排（`/reorder`）。
 - `/api/agent/*`（`agent_chat.py`）：跨工作区树 `/tree`（经 `module_registry` 只读解析目录与 `has_agents_md`）、会话 CRUD、引擎状态 `/engines`、消息查询、流式 `/sessions/{id}/stream`、命令审批 `/approve-command`、预设目标 `/presets`、工作区与文件夹 `Agents.md` 读写（`/agents-md`、`/folder-agents-md`）。
@@ -47,7 +51,7 @@
 ### 壳层布局与组件（`components/framework/`）
 - **主壳层（`App.tsx`）**：管理 `activeTab`、日/夜主题与 4 角色本地字体（`settings/appSettings.ts`，含 `hiddenModules`）、中英双语（`i18n/index.ts`）、全局 Reasoning 轮询与 `reloadToken`（存储迁移后刷新）；基于 `moduleRegistry.ts` 的声明式契约（`navigationMode`、`attention`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）控制模块导航显隐与侧栏/停靠栏挂载，支持 `onNavigateTab(tabId, workspaceId?)` 与 `initialWorkspaceId` 跨页定向跳转，无模块 ID 硬编码。
 - **模块管理框架页（`modules/module_manager/ModuleManagerPage.tsx`）**：与 `sessions` 并列的框架级页面（`id: "modules"`），提供业务模块导航显隐开关、模块详情内的活跃/归档工作区管理、Windows 风格 4 选 1 恢复冲突弹窗（`RestoreConflictModal.tsx`）、彻底删除前关联会话预览与红色二次确认弹窗（`ArchivePurgeModal.tsx`），以及内嵌渲染各模块自注册的 `settingsComponent`。
-- **知识图谱框架页（`modules/knowledge/`）**：`KnowledgePage.tsx` 管理当前卡片、展开状态与返回历史；`KnowledgeMap.tsx` 负责画布交互；`mapLayout.ts`（树形布局）与 `viewport.ts`（缩放定位）是纯函数；`CardReader.tsx` 在画布内阅读和编辑短文，编辑自动保存。
+- **知识图谱框架页（`modules/knowledge/`）**：`KnowledgePage.tsx` 管理当前卡片、展开状态与返回历史；`KnowledgeMap.tsx` 负责画布交互；`mapLayout.ts`（上级在上、分支向四周延展的布局）与 `viewport.ts`（缩放定位）是纯函数；`CardOutline.tsx` 是左侧大纲（一行代表一处位置，共用卡片在每个上级下各有一行）；`CardDialogs.tsx` 与 `CardMenu.tsx` 是增删改的弹窗和菜单；`CardReader.tsx` 在画布内阅读和编辑短文，编辑自动保存。
 - **双模式导航**：`LeftModuleRail.tsx`（左侧竖栏）与 `TopModuleBar.tsx`（顶部横栏），由 `settings.navLayout` 切换；顶栏 `.topbar-inner` 全宽贴合窗口，顶部功能条悬停非当前标签时同时保留当前标签并展开悬停目标，并支持与左侧功能栏共享顺序持久化的长按拖拽排序。
 - **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏；折叠态支持鼠标悬停临时展开、移出恢复，点击按钮可锁定展开，收起/展开带宽度过渡。
 - **功能区导航模式**：模块用 `navigationMode` 声明 `directory`（左侧目录栏）、`grid`（页面内网格 `GridNavigator.tsx`）或 `none`；两种视图共用 `NavigationRegistration` 数据与 `useFolderBoard.ts` 的文件夹增删改、排序和拖拽逻辑。
@@ -57,7 +61,7 @@
 - **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。
 
 ### 共享通用组件（`frontend/src/components/`）
-`SettingsModal.tsx`（通用/主题字体/存储/LLM/Claude Code/OCR 分页设置）、`ClaudeCodePanel.tsx`、`OcrProfilesPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`（桌面端调用 `pick_file` 并回填本地路径，浏览器开发态回退 HTML 文件框）、`FontPicker.tsx`、`CustomSelect.tsx`、`ModalDialog.tsx`（弹窗外壳：标题、页签、底栏、Esc/点击空白关闭；`ConfirmModal.tsx` 与 `RenameModal.tsx` 基于它）、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条，目录级固定为黄色 `#fbbf24`）。
+`SettingsModal.tsx`（通用/主题字体/存储/LLM/Claude Code/OCR/语音识别分页设置；模块可用 `onOpenModelSettings(page)` 直接打开某一页）、`ClaudeCodePanel.tsx`、`OcrProfilesPanel.tsx`、`SpeechPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`（桌面端调用 `pick_file` 并回填本地路径，浏览器开发态回退 HTML 文件框）、`FontPicker.tsx`、`CustomSelect.tsx`、`ModalDialog.tsx`（弹窗外壳：标题、页签、底栏、Esc/点击空白关闭；`ConfirmModal.tsx` 与 `RenameModal.tsx` 基于它）、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条，目录级固定为黄色 `#fbbf24`）。
 
 ## 4. 可插拔模块注册契约
 

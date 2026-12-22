@@ -46,7 +46,8 @@ def _open(notes: dict[str, Any]) -> list[dict[str, Any]]:
 def render_lecture(meta: dict[str, Any], notes: dict[str, Any]) -> str:
     url, title = str(meta.get("url") or ""), str(meta.get("title") or "")
     pending, dropped = _open(notes), notes["dropped"]
-    changes = "、".join(f"{c['from']}→{c['to']}" for c in notes["corrections"][:12])
+    applied = [c for c in notes["corrections"] if c["status"] == "applied"]
+    changes = "、".join(f"{c['from']}→{c['to']}" for c in applied[:12])
     source = _SOURCE_NAMES.get(notes["transcript_source"], "")
     lines = _frontmatter([
         ("title", title),

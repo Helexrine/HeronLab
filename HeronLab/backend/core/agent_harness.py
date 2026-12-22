@@ -19,6 +19,7 @@ from .agent_tools import (
 from .db import HeronDB
 from .llm_client import ThinkTagStreamParser
 from .module_registry import get_module, list_modules
+from .reasoning_effort import effort_kwargs, needs_reasoning_history, resolve_effort
 
 MAX_AGENT_STEPS = 12
 MAX_HISTORY_TOOL_CHARS = 4000
@@ -254,8 +255,12 @@ def build_llm_messages(
     preset_goal_id: str | None = None,
     folder_agents_content: str = "",
     model: str = "",
+    include_reasoning: bool = False,
 ) -> list[dict[str, Any]]:
-    """Build outbound OpenAI messages strictly WITHOUT historical reasoning/CoT."""
+    """Build outbound OpenAI messages.
+
+    Historical reasoning is left out unless the provider requires it (``include_reasoning``).
+    """
     base_rules = [
         f"You are Heron Workspace Agent operating strictly inside the '{module_type}' workspace '{workspace_id}' (root: {ws_root}).",
         "Use the provided workspace tools to inspect, search, edit, or create files. Never attempt to access paths outside the workspace.",
@@ -280,11 +285,12 @@ def build_llm_messages(
         if role == "user":
             messages.append({"role": "user", "content": str(msg.get("content") or "")})
         elif role == "assistant":
-            # CRITICAL: NEVER include `reasoning` or `reasoning_content` in outbound messages!
             entry: dict[str, Any] = {
                 "role": "assistant",
                 "content": str(msg.get("content") or ""),
             }
+            if include_reasoning:
+                entry["reasoning_content"] = str(msg.get("reasoning") or "")
             raw_tcs = msg.get("tool_calls") or []
             if raw_tcs:
                 oai_tcs = []
@@ -544,6 +550,8 @@ async def run_agent_turn_stream(
         module_type=session["module_type"],
     )
 
+    effort = resolve_effort(profile, str(session.get("reasoning_effort") or ""))
+
     hit_step_limit = True
     last_finish_reason: str | None = None
     max_steps = get_configured_max_steps(db, profile=profile)
@@ -563,6 +571,7 @@ async def run_agent_turn_stream(
             preset_goal_id=preset_goal_id,
             folder_agents_content=folder_agents_content,
             model=profile["model"],
+            include_reasoning=needs_reasoning_history(profile, effort),
         )
 
         asst_msg = db.add_chat_message(session_id, role="assistant", status="streaming")
@@ -580,6 +589,7 @@ async def run_agent_turn_stream(
             "messages": outbound_messages,
             "tools": tools,
             "stream": True,
+            **effort_kwargs(effort),
         }
 
         try:

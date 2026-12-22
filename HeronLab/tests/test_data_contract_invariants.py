@@ -110,13 +110,19 @@ def test_read_only_probes_never_create_directories() -> None:
         create_dir=False,
     )
 
-    seeded_ids = {"textbook": ws["id"], "syllabus": syl["id"], "quiz": deck["id"]}
+    video_dir = data_root / "workspaces" / "video_notes" / "phantom-video"
+    video = db.create_workspace(
+        "video_notes", "phantom-video", "Phantom Video", "", video_dir, video_dir / "output"
+    )
+
+    seeded_ids = {"textbook": ws["id"], "video_notes": video["id"], "syllabus": syl["id"],
+                  "quiz": deck["id"]}
     for manifest in list_workspace_modules():
         item_id = seeded_ids[manifest.id]
         resolved = resolve_module_workspace_dir(db, manifest.id, item_id, create=False)
         assert resolved is None
 
-    assert not ws_dir.exists()
+    assert not ws_dir.exists() and not video_dir.exists()
     assert not quiz_dir.exists()
     assert not (data_root / "workspaces" / "syllabus" / "Phantom Syllabus").exists()
     assert _non_archive_dirs(data_root / "workspaces" / "syllabus") == []
@@ -147,11 +153,15 @@ def test_read_only_probes_never_create_directories() -> None:
             assert r_quiz.status_code == 200
             assert r_quiz.json()["workspace_exists"] is False
 
+            r_video = await c.get(f"/api/modules/video_notes/workspaces/{video['id']}")
+            assert r_video.status_code == 200
+            assert r_video.json()["transcript"] is None
+
             r_tree = await c.get("/api/agent/tree?include_archived=false")
             assert r_tree.status_code == 200
 
     asyncio.run(_run())
-    assert not ws_dir.exists()
+    assert not ws_dir.exists() and not video_dir.exists()
     assert not quiz_dir.exists()
     assert not (data_root / "workspaces" / "syllabus" / "Phantom Syllabus").exists()
     assert _non_archive_dirs(data_root / "workspaces" / "syllabus") == []
@@ -459,7 +469,13 @@ def test_all_workspace_modules_use_unified_workspaces_layout() -> None:
     )
     syl = db.create_syllabus("Layout Syllabus", "Math")
     deck = create_quiz_deck(db, title="Layout Deck", slug="layout-deck", create_dir=False)
-    seeded_ids = {"textbook": ws["id"], "syllabus": syl["id"], "quiz": deck["id"]}
+    video_dir = data_root / "workspaces" / "video_notes" / "phantom-video"
+    video = db.create_workspace(
+        "video_notes", "phantom-video", "Phantom Video", "", video_dir, video_dir / "output"
+    )
+
+    seeded_ids = {"textbook": ws["id"], "video_notes": video["id"], "syllabus": syl["id"],
+                  "quiz": deck["id"]}
     for manifest in modules:
         item_id = seeded_ids[manifest.id]
         created_dir = resolve_module_workspace_dir(db, manifest.id, item_id, create=True)

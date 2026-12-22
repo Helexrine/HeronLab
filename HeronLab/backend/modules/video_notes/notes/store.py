@@ -1,4 +1,4 @@
-"""Versions of the notes of one video, and the list of unclear words."""
+"""Versions of the notes of one video, with their unclear words and corrections."""
 from __future__ import annotations
 
 import re
@@ -12,6 +12,23 @@ from .contract import NotesError
 from .templates import TEMPLATES
 
 _lock = threading.RLock()  # requests may arrive on several threads
+
+
+def _block(notes: dict[str, Any], block_id: str) -> dict[str, Any]:
+    return next(b for s in notes["sections"] for b in s["blocks"] if b["id"] == block_id)
+
+
+def _replace(notes: dict[str, Any], block_id: str, at: int, old: str, new: str) -> None:
+    """Exchange words and keep the recorded places of all later corrections in the block right."""
+    block = _block(notes, block_id)
+    end = at + len(old)
+    if at < 0 or block["text"][at:end] != old:
+        raise NotesError("The original words are no longer in this paragraph.")
+    block["text"] = block["text"][:at] + new + block["text"][end:]
+    for correction in notes["corrections"]:
+        for place in correction["places"]:
+            if place["block"] == block_id and place["at"] >= end:
+                place["at"] += len(new) - len(old)
 
 
 class NotesStore:
@@ -87,13 +104,28 @@ class NotesStore:
                 replacement = replacement.strip()
                 if not replacement:
                     raise NotesError("The replacement is empty.")
-                block = next(b for s in notes["sections"] for b in s["blocks"] if b["id"] == item["block"])
-                if item["text"] not in block["text"]:
-                    raise NotesError("The original words are no longer in this paragraph.")
-                block["text"] = block["text"].replace(item["text"], replacement, 1)
+                at = _block(notes, item["block"])["text"].find(item["text"])
+                _replace(notes, item["block"], at, item["text"], replacement)
                 item["replacement"] = replacement
             item["status"] = "settled"
             self._write(notes)
+        return notes
+
+    def set_correction(
+        self, template_id: str, version: int, correction_id: str, applied: bool
+    ) -> dict[str, Any]:
+        """Put the words of the transcript back everywhere, or the corrected ones again."""
+        with _lock:
+            notes = self.load(template_id, version)
+            item = next((c for c in notes["corrections"] if c["id"] == correction_id), None)
+            if item is None:
+                raise NotesError("This item does not exist.")
+            if applied != (item["status"] == "applied"):
+                old, new = (item["from"], item["to"]) if applied else (item["to"], item["from"])
+                for place in item["places"]:
+                    _replace(notes, place["block"], place["at"], old, new)
+                item["status"] = "applied" if applied else "reverted"
+                self._write(notes)
         return notes
 
     def _write(self, notes: dict[str, Any]) -> None:

@@ -19,7 +19,7 @@
 | 修改**考纲库与考纲解析**（导入/OCR/切分/提取/覆盖率） | `modules/syllabus/README.md` → `architecture.md` + `state.md` | `modules/textbook`（除共享路由声明）, `modules/sessions` |
 | 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` → `architecture.md` + `state.md` | `modules/textbook`, `modules/syllabus` |
 | 开发/修改**Memory Quiz**（消费核心、私有小卡、FSRS-5、受控 MCP 与生产适配器） | `modules/quiz/README.md` → `architecture.md` + `state.md`（底层权衡见 `decisions/ADR-008`） | `modules/textbook`, `modules/syllabus`, `modules/sessions` |
-| 开发/修改**视频笔记**（转写引擎；尚未接入界面） | `modules/video_notes/README.md` → `architecture.md` + `state.md` | 其它 `modules/*` |
+| 开发/修改**视频笔记**（转写、AI 整理、页面） | `modules/video_notes/README.md` → `architecture.md` + `state.md` | 其它 `modules/*` |
 | 开发/修改**知识图谱**（框架级卡片与导图） | `decisions/ADR-011` → `roadmap/M4-*` → `project_architecture.md` | `modules/*` |
 | 了解项目当前状态、已知坑点、待办或近期变更 | `project_state.md` → `changelog/UNRELEASED.md`（历史版本：`changelog/CHANGELOG.md` 索引 → 按需读取 `releases/<version>.md`） | 业务代码 |
 | 修改数据库表、磁盘目录布局、工作区/考纲新建改名删除归档或新增业务模块 | `DATA_SCHEMA.md` → 对应模块 `architecture.md` + `project_architecture.md` | 无关前端样式 |
@@ -59,6 +59,6 @@
 
 - `modules/textbook/` — 教材解构工作台（`backend/modules/textbook` + `frontend/src/modules/textbook`）
 - `modules/syllabus/` — 全局考纲库与考纲解析（`backend/modules/syllabus` + `frontend/src/modules/syllabus`）
-- `modules/video_notes/` — 视频转写引擎与 AI 整理，开发中，尚未注册（`backend/modules/video_notes`）
+- `modules/video_notes/` — 视频转写与 AI 整理（`backend/modules/video_notes`、`frontend/src/modules/video_notes`）
 - `modules/sessions/` — 跨工作区会话管理与工作区/文件夹两级 `Agents.md` 编辑器（`frontend/src/modules/sessions` + `/api/agent/*`）
 - `modules/quiz/` — 独立 Memory Quiz 消费端模块（`backend/modules/quiz` + `frontend/src/modules/quiz`，已完成 `M3-1`~`M3-5` 全部实施）

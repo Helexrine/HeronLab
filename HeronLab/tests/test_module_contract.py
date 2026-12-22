@@ -159,6 +159,7 @@ print(json.dumps([m["id"] for m in client.get("/api/health").json()["modules"]])
 
 _LIST_URLS = {
     "textbook": "/api/modules/textbook/workspaces",
+    "video_notes": "/api/modules/video_notes/workspaces",
     "syllabus": "/api/modules/syllabus",
     "quiz": "/api/modules/quiz/decks",
 }

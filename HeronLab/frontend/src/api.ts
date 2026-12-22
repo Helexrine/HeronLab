@@ -6,6 +6,9 @@ export interface StorageSettings {
   obsidian_vault_exists: boolean;
 }
 
+/** How hard a model thinks before it answers. */
+export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface LLMProfile {
   id: string;
   name: string;
@@ -13,6 +16,10 @@ export interface LLMProfile {
   model: string;
   max_concurrency: number;
   agent_max_steps?: number | null;
+  /** Empty leaves the choice to the model. */
+  reasoning_effort: ReasoningEffort | "";
+  /** Levels the model accepts; empty when they are unknown. */
+  efforts: ReasoningEffort[];
   supports_vision: boolean;
   api_key_masked?: string;
 }
@@ -20,9 +27,190 @@ export interface LLMProfile {
 export interface KnowledgeCard {
   id: string;
   title: string;
+  aliases: string[];
   has_body: boolean;
   is_sample: boolean;
-  branches: { id: string; title: string; card_ids: string[] }[];
+  /** `child` lists cards one level below this one, `related` cards without a level. */
+  branches: { id: string; title: string; kind: "child" | "related"; card_ids: string[] }[];
+}
+
+/** Offset of a dragged node from the node it hangs on, and on which side of it. */
+export type KnowledgePin = readonly [dx: number, dy: number, side: "right" | "left" | "down" | "up"];
+
+export interface KnowledgeGraph {
+  cards: KnowledgeCard[];
+  /** Dragged nodes: centre card, then path of the node, then its offset. */
+  positions: Record<string, Record<string, KnowledgePin>>;
+}
+
+export interface KnowledgePlacement {
+  owner_id: string;
+  /** An existing card, or a title that names an existing or a new one. */
+  card_id?: string;
+  title?: string;
+  /** An existing branch, or a title for a new one. */
+  branch_id?: string;
+  branch_title?: string;
+  kind?: "child" | "related";
+  /** Moves the card out of this branch. */
+  from_branch_id?: string;
+}
+
+export interface VideoInfo {
+  key: string;
+  platform: "bilibili" | "youtube" | "local";
+  title: string;
+  url: string;
+  local_path: string;
+  author: string;
+  duration: number;
+  published: string;
+  subtitle_lang: string;
+}
+
+export interface VideoWorkspace {
+  id: string;
+  title: string;
+  /** created: nothing done yet; transcribed: no notes yet; done: has notes. */
+  status: "created" | "transcribed" | "done";
+  meta: { video: VideoInfo };
+  folder_id: string;
+  sort_order: number;
+  updated_at: string;
+}
+
+export interface VideoTranscript {
+  source: "manual" | "auto" | "asr";
+  language: string;
+  model: string;
+  device: string;
+  warnings: string[] | null;
+  paragraphs: { id: string; start: number; end: number; text: string }[];
+}
+
+export interface VideoNotesVersion {
+  version: number;
+  created_at: string;
+  model: string;
+  feedback: string;
+  /** Made from an earlier transcript. */
+  outdated: boolean;
+}
+
+export interface VideoWorkspaceDetail extends VideoWorkspace {
+  transcript: VideoTranscript | null;
+  notes: Record<string, { active: number; versions: VideoNotesVersion[] }>;
+  notes_error: string;
+}
+
+export interface VideoNotesBlock {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface VideoNotes {
+  template: string;
+  template_name: string;
+  version: number;
+  created_at: string;
+  model: string;
+  language: string;
+  warnings: string[];
+  summary?: {
+    thesis: string;
+    points: { section: string; title: string; text: string }[];
+    quotes: { section: string; text: string }[];
+  };
+  sections: {
+    id: string;
+    title: string;
+    digest?: string;
+    start: number;
+    end: number;
+    blocks: VideoNotesBlock[];
+  }[];
+  dropped: { start: number; kind: "sponsor" | "other"; reason: string; facts: string }[];
+  unclear: {
+    id: string;
+    block: string;
+    start: number;
+    text: string;
+    guess: string;
+    reason: string;
+    status: "open" | "settled";
+  }[];
+  corrections: {
+    id: string;
+    from: string;
+    to: string;
+    status: "applied" | "reverted";
+    /** `at` counts characters as Python does, that is by code point. */
+    places: { block: string; at: number; start: number }[];
+  }[];
+  markdown: string;
+  markdown_path: string;
+}
+
+/** Empty folders, model and device follow the speech runtime's config file, or else the default. */
+export interface SpeechSettings {
+  engine: "whisper" | "api";
+  api_base_url: string;
+  api_model: string;
+  root: string;
+  model_dir: string;
+  model: string;
+  device: string;
+  language: string;
+}
+
+/** The saved choices, and what is really used on this computer. */
+export interface SpeechStatus {
+  settings: SpeechSettings;
+  has_api_key: boolean;
+  /** The online service that gets the audio; empty when it stays on this computer. */
+  upload_host: string;
+  root: string;
+  model_dir: string;
+  model: string;
+  /** "cuda", "cpu" or the host name of the service. */
+  device: string;
+  models: string[];
+  parts: Record<string, boolean>;
+  ready: boolean;
+}
+
+export interface SpeechCheck {
+  ok: boolean;
+  /** Empty when there is no usable GPU. */
+  gpu: string;
+  error: string;
+}
+
+export interface VideoNotesSettings {
+  settings: {
+    online_profile_id: string;
+    local_profile_id: string;
+    instructions: Record<string, string>;
+  };
+  templates: { id: string; name: string; instructions: string; builtin_instructions: string }[];
+  speech: SpeechStatus;
+  /** Which of the external programs were found. */
+  tools: Record<string, boolean>;
+  default_profiles: { online: string; local: string };
+  local_profile_ids: string[];
+}
+
+export interface VideoRunRequest {
+  template: string;
+  profile_id: string;
+  feedback: string;
+  language: string;
+  use_subtitles: boolean;
+  force_transcribe: boolean;
+  /** Send the sound of a local video to an online speech service. */
+  allow_upload: boolean;
 }
 
 export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli";
@@ -557,6 +745,8 @@ export interface ChatSession {
   kind: "chat" | "pipeline_trace";
   engine_id: string;
   engine_model: string;
+  /** Empty follows the settings. */
+  reasoning_effort: ReasoningEffort | "";
   created_at: string;
   updated_at: string;
 }
@@ -564,13 +754,14 @@ export interface ChatSession {
 export interface ChatEngineStatus {
   id: string;
   name: string;
-  state: "ready" | "not_installed" | "outdated" | "signed_out" | "error";
+  state: "checking" | "ready" | "not_installed" | "outdated" | "signed_out" | "error";
   read_only: boolean;
   version: string;
   min_version: string;
   account: string;
   config_dir: string;
   models: string[];
+  efforts: ReasoningEffort[];
   settings: ChatEngineSettings;
 }
 
@@ -578,6 +769,7 @@ export interface ChatEngineSettings {
   enabled: boolean;
   /** Empty leaves the choice to the engine. */
   model: string;
+  effort: ReasoningEffort | "";
 }
 
 export interface ChatToolCall {
@@ -1074,6 +1266,16 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+const jsonBody = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+const VIDEO_API = "/api/modules/video_notes";
+const videoNotesUrl = (id: string, template: string, version: number) =>
+  `${VIDEO_API}/workspaces/${id}/notes/${template}/versions/${version}`;
+
 async function consumeAgentSseStream(
   res: Response,
   onEvent: (ev: AgentStreamEvent) => void
@@ -1141,6 +1343,10 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
+  getSpeech: () => req<SpeechStatus>("/api/global/speech"),
+  updateSpeech: (body: Partial<SpeechSettings & { api_key: string }>) =>
+    req<SpeechStatus>("/api/global/speech", jsonBody("PUT", body)),
+  checkSpeech: () => req<SpeechCheck>("/api/global/speech/check", { method: "POST" }),
   updateStorage: (body: { data_root: string; obsidian_vault_path: string }) =>
     req<StorageSettings>("/api/global/storage", {
       method: "PUT",
@@ -2006,12 +2212,57 @@ export const api = {
       method: "DELETE",
     }),
 
+  // Video notes
+  getVideoNotesSettings: () => req<VideoNotesSettings>(`${VIDEO_API}/settings`),
+  saveVideoNotesSettings: (body: Partial<VideoNotesSettings["settings"]>) =>
+    req<VideoNotesSettings>(`${VIDEO_API}/settings`, jsonBody("PUT", body)),
+  listVideos: () => req<VideoWorkspace[]>(`${VIDEO_API}/workspaces`),
+  openVideo: (source: string) =>
+    req<VideoWorkspace & { existed: boolean }>(
+      `${VIDEO_API}/workspaces`,
+      jsonBody("POST", { source })
+    ),
+  getVideo: (id: string) => req<VideoWorkspaceDetail>(`${VIDEO_API}/workspaces/${id}`),
+  renameVideo: (id: string, title: string) =>
+    req<VideoWorkspace>(`${VIDEO_API}/workspaces/${id}`, jsonBody("PUT", { title })),
+  archiveVideo: (id: string) =>
+    req<{ deleted: boolean }>(`${VIDEO_API}/workspaces/${id}`, { method: "DELETE" }),
+  runVideo: (id: string, body: VideoRunRequest) =>
+    req<JobRecord>(`${VIDEO_API}/workspaces/${id}/run`, jsonBody("POST", body)),
+  getVideoNotes: (id: string, template: string, version: number) =>
+    req<VideoNotes>(`${VIDEO_API}/workspaces/${id}/notes/${template}?version=${version}`),
+  activateVideoNotes: (id: string, template: string, version: number) =>
+    req<VideoNotes>(`${videoNotesUrl(id, template, version)}/activate`, { method: "POST" }),
+  /** Without a replacement the words are kept as they are. */
+  settleUnclearWords: (
+    id: string,
+    template: string,
+    version: number,
+    itemId: string,
+    replacement: string | null
+  ) =>
+    req<VideoNotes>(
+      `${videoNotesUrl(id, template, version)}/unclear/${itemId}`,
+      jsonBody("POST", { replacement })
+    ),
+  setVideoCorrection: (
+    id: string,
+    template: string,
+    version: number,
+    itemId: string,
+    applied: boolean
+  ) =>
+    req<VideoNotes>(
+      `${videoNotesUrl(id, template, version)}/corrections/${itemId}`,
+      jsonBody("POST", { applied })
+    ),
+
   // Reasoning Traces
   listReasoning: (limit = 30) => req<ReasoningTrace[]>(`/api/jobs/reasoning?limit=${limit}`),
   clearReasoning: () => req<{ cleared: boolean }>("/api/jobs/reasoning", { method: "DELETE" }),
 
   // Virtual Folders (Framework Directory Sidebar)
-  getKnowledgeGraph: () => req<{ cards: KnowledgeCard[] }>("/api/knowledge/graph"),
+  getKnowledgeGraph: () => req<KnowledgeGraph>("/api/knowledge/graph"),
   getKnowledgeCardBody: (cardId: string) =>
     req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`),
   saveKnowledgeCardBody: (cardId: string, body: string) =>
@@ -2019,6 +2270,48 @@ export const api = {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ body }),
+    }),
+  createKnowledgeCard: (title: string) =>
+    req<KnowledgeGraph & { card_id: string }>("/api/knowledge/cards", jsonBody("POST", { title })),
+  renameKnowledgeCard: (cardId: string, title: string, aliases: string[]) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}`,
+      jsonBody("PATCH", { title, aliases })
+    ),
+  deleteKnowledgeCard: (cardId: string) =>
+    req<KnowledgeGraph>(`/api/knowledge/cards/${encodeURIComponent(cardId)}`, { method: "DELETE" }),
+  mergeKnowledgeCard: (cardId: string, into: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/merge`,
+      jsonBody("POST", { into })
+    ),
+  placeKnowledgeCard: (placement: KnowledgePlacement) =>
+    req<KnowledgeGraph & { card_id: string }>(
+      "/api/knowledge/placements",
+      jsonBody("POST", placement)
+    ),
+  renameKnowledgeBranch: (branchId: string, title: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/branches/${encodeURIComponent(branchId)}`,
+      jsonBody("PATCH", { title })
+    ),
+  deleteKnowledgeBranch: (branchId: string) =>
+    req<KnowledgeGraph>(`/api/knowledge/branches/${encodeURIComponent(branchId)}`, {
+      method: "DELETE",
+    }),
+  removeFromKnowledgeBranch: (branchId: string, cardId: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/branches/${encodeURIComponent(branchId)}/cards/${encodeURIComponent(cardId)}`,
+      { method: "DELETE" }
+    ),
+  saveKnowledgePosition: (centerId: string, nodeKey: string, [dx, dy, side]: KnowledgePin) =>
+    req<{ saved: boolean }>(
+      `/api/knowledge/cards/${encodeURIComponent(centerId)}/positions`,
+      jsonBody("PUT", { node_key: nodeKey, dx, dy, side })
+    ),
+  resetKnowledgePositions: (centerId: string) =>
+    req<KnowledgeGraph>(`/api/knowledge/cards/${encodeURIComponent(centerId)}/positions`, {
+      method: "DELETE",
     }),
   addKnowledgeSample: () =>
     req<{ created: number }>("/api/knowledge/sample", { method: "POST" }),
@@ -2050,8 +2343,10 @@ export const api = {
   // Framework Agent Chat, Sessions & Agents.md
   getAgentTree: (includeArchived = false) =>
     req<SessionTreeModule[]>(`/api/agent/tree?include_archived=${includeArchived ? "true" : "false"}`),
-  listChatEngines: (refresh = false) =>
-    req<ChatEngineStatus[]>(`/api/agent/engines?refresh=${refresh ? "true" : "false"}`),
+  /** Checks installation and sign-in, which takes about a second. */
+  checkChatEngines: () => req<ChatEngineStatus[]>("/api/agent/engines?refresh=true"),
+  /** What is known already; the state may be "checking". */
+  listChatEngines: () => req<ChatEngineStatus[]>("/api/agent/engines?probe=false"),
   updateChatEngineSettings: (id: string, body: ChatEngineSettings) =>
     req<ChatEngineSettings>(`/api/agent/engines/${encodeURIComponent(id)}/settings`, {
       method: "PUT",
@@ -2070,6 +2365,7 @@ export const api = {
     title?: string;
     model_profile_id?: string;
     engine_id?: string;
+    reasoning_effort?: ReasoningEffort | "";
   }) =>
     req<ChatSession>("/api/agent/sessions", {
       method: "POST",
@@ -2078,7 +2374,13 @@ export const api = {
     }),
   updateAgentSession: (
     id: string,
-    body: { title?: string; archived?: boolean; model_profile_id?: string; engine_id?: string }
+    body: {
+      title?: string;
+      archived?: boolean;
+      model_profile_id?: string;
+      engine_id?: string;
+      reasoning_effort?: ReasoningEffort | "";
+    }
   ) =>
     req<ChatSession>(`/api/agent/sessions/${encodeURIComponent(id)}`, {
       method: "PATCH",

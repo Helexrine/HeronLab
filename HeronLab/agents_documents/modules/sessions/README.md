@@ -6,11 +6,13 @@
 
 | 层级 | 路径 | 职责 |
 | --- | --- | --- |
-| 前端页面 | `frontend/src/modules/sessions/SessionManagerPage.tsx` | 会话管理主页面（注册为 `HERON_TABS` 的 `sessions`；含工作区/文件夹 `Agents.md` 编辑器） |
+| 前端页面 | `frontend/src/modules/sessions/SessionManagerPage.tsx` | 会话管理主页面（注册为 `HERON_TABS` 的 `sessions`） |
+| `Agents.md` 编辑器 | `frontend/src/modules/sessions/AgentsMdEditor.tsx` | 工作区/文件夹共用，负责读取、未保存修改与保存 |
 | 复用的对话组件 | `frontend/src/components/framework/HarnessChatView.tsx`, `SessionCardStrip.tsx` | 流式对话视图与会话卡片条（与 `AgentDockPanel` 共享） |
 | 后端路由 | `backend/routers/agent_chat.py` | `/api/agent/*` 会话树、会话 CRUD、流式对话与工作区/文件夹 `Agents.md` 读写路由 |
 | 后端引擎 | `backend/core/agent_harness.py`, `backend/core/agent_tools.py` | 工作区沙箱多轮 SSE 执行、命令审批与工作区/文件夹 `Agents.md` 注入 |
 | 自动化测试 | `tests/test_folders_storage_agent.py` | 文件夹、会话树、Agent Harness 与工作区/文件夹 `Agents.md` 接口测试 |
+| 界面测试 | `frontend/ui-tests/sessions.test.mjs` | 会话管理页面 |
 
 ## 跨模块交互边界
 

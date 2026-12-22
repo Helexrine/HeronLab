@@ -13,7 +13,7 @@ import type {
   ActiveWorkspaceRef,
   DirectorySidebarRegistration,
 } from "./components/framework/types";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type ModelsSubTab } from "./components/SettingsModal";
 import { TopbarTaskPill } from "./components/TaskProgressCenter";
 import { I18nProvider, useI18n } from "./i18n";
 import { getVisibleTabs, HERON_TABS, HeronTabIcon } from "./moduleRegistry";
@@ -43,6 +43,15 @@ const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
         <rect x="4" y="4" width="16" height="16" />
         <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2" />
         <circle cx="11.5" cy="17" r="0.8" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (icon === "video") {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="12" />
+        <path d="M10 7.5v5l4.5-2.5z" fill="currentColor" stroke="none" />
+        <path d="M3 20h12" />
       </svg>
     );
   }
@@ -181,6 +190,11 @@ const AppContent: React.FC<{
     });
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [modelsPage, setModelsPage] = useState<ModelsSubTab | null>(null);
+  const openModelSettings = useCallback((page: ModelsSubTab) => {
+    setModelsPage(page);
+    setSettingsOpen(true);
+  }, []);
   const [reasoningTraces, setReasoningTraces] = useState<ReasoningTrace[]>([]);
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
   const [directoryReg, setDirectoryReg] = useState<DirectorySidebarRegistration | null>(null);
@@ -413,6 +427,7 @@ const AppContent: React.FC<{
             settings={settings}
             onUpdateSettings={onUpdateSettings}
             onNavigateTab={handleNavigateTab}
+            onOpenModelSettings={openModelSettings}
             registerDirectory={setDirectoryReg}
             onActiveWorkspaceChange={setActiveWorkspace}
             reloadToken={reloadToken}
@@ -465,6 +480,7 @@ const AppContent: React.FC<{
 
       <SettingsModal
         open={settingsOpen}
+        modelsPage={modelsPage}
         settings={settings}
         resolvedTheme={resolvedTheme}
         onUpdateSettings={onUpdateSettings}
@@ -474,6 +490,11 @@ const AppContent: React.FC<{
         }}
         onClose={() => {
           setSettingsOpen(false);
+          if (modelsPage) {
+            // The module that asked for this page shows the new choices.
+            setModelsPage(null);
+            setReloadToken((n) => n + 1);
+          }
           void refreshLlmProfiles();
         }}
       />

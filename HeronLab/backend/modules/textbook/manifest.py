@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 from backend.core.module_registry import (
     ModuleAgentCapability,
@@ -18,10 +18,9 @@ from backend.core.module_registry import (
     make_slug_target_dir_resolver,
     slug_find_overwrite_conflicts,
 )
+from backend.core.workspace_rows import archive_metadata, insert_workspace_row, make_path_rewriter
 
 if TYPE_CHECKING:
-    import sqlite3
-
     from fastapi import APIRouter
 
     from backend.core.db import HeronDB
@@ -56,20 +55,6 @@ def _archive_root(db: "HeronDB") -> Path:
     return db.get_data_root() / "workspaces" / "textbook" / "ARCHIVED"
 
 
-def _displaced_metadata(
-    item: dict[str, Any], _item_dir: Path | None
-) -> dict[str, Any]:
-    return {
-        "module_type": "textbook",
-        "original_id": item.get("id", ""),
-        "title": item.get("title", ""),
-        "slug": item.get("slug", ""),
-        "subject": item.get("subject", ""),
-        "meta": item.get("meta") or {},
-        "status": item.get("status", ""),
-    }
-
-
 def _snapshot_children(
     db: "HeronDB", workspace_id: str
 ) -> dict[str, list[dict[str, Any]]]:
@@ -91,29 +76,7 @@ def _restore_displaced(
     db: "HeronDB", row: dict[str, Any], children: Any
 ) -> None:
     with db.connect() as conn:
-        conn.execute(
-            """
-            INSERT INTO workspaces
-                (id, module_type, slug, title, subject, workspace_path, output_path,
-                 status, meta_json, folder_id, sort_order, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                str(row.get("id") or ""),
-                str(row.get("module_type") or "textbook"),
-                str(row.get("slug") or ""),
-                str(row.get("title") or ""),
-                str(row.get("subject") or ""),
-                str(row.get("workspace_path") or ""),
-                str(row.get("output_path") or ""),
-                str(row.get("status") or "created"),
-                json.dumps(row.get("meta") or {}, ensure_ascii=False),
-                str(row.get("folder_id") or ""),
-                int(row.get("sort_order") or 0),
-                str(row.get("created_at") or ""),
-                str(row.get("updated_at") or ""),
-            ),
-        )
+        insert_workspace_row(conn, row)
         if isinstance(children, dict):
             for table, rows in children.items():
                 if not rows or table not in _CHILD_TABLES:
@@ -189,20 +152,6 @@ def _archive_active(_db: "HeronDB", item_id: str) -> dict[str, Any]:
     return api_delete_workspace(item_id)
 
 
-def _rewrite_stored_paths(
-    conn: "sqlite3.Connection", rewrite: Callable[[str], str], now: str
-) -> None:
-    rows = conn.execute("SELECT id, workspace_path, output_path FROM workspaces").fetchall()
-    for r in rows:
-        new_ws = rewrite(r["workspace_path"])
-        new_out = rewrite(r["output_path"])
-        if new_ws != r["workspace_path"] or new_out != r["output_path"]:
-            conn.execute(
-                "UPDATE workspaces SET workspace_path=?, output_path=?, updated_at=? WHERE id=?",
-                (new_ws, new_out, now, r["id"]),
-            )
-
-
 def _agent_summary(db: "HeronDB", workspace_id: str) -> dict[str, Any]:
     ws = db.get_workspace(workspace_id) or {}
     return {
@@ -266,14 +215,14 @@ MANIFEST = ModuleManifest(
         resolve_target_dir=make_slug_target_dir_resolver("textbook"),
         check_conflicts=make_slug_conflict_checker("textbook"),
         find_overwrite_conflicts=slug_find_overwrite_conflicts,
-        build_displaced_metadata=_displaced_metadata,
+        build_displaced_metadata=archive_metadata,
         snapshot_item_state=_snapshot_children,
         delete_active_item=_delete_active,
         restore_displaced_item=_restore_displaced,
         finalize_restored_item=_finalize_restored,
         archive_active_item=_archive_active,
     ),
-    rewrite_stored_paths=_rewrite_stored_paths,
+    rewrite_stored_paths=make_path_rewriter("textbook"),
     agent=ModuleAgentCapability(
         build_summary=_agent_summary,
         preset_goals=_PRESET_GOALS,

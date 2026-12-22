@@ -23,6 +23,7 @@
    - **选中工作区**：双标签（`detailTab: "chat" | "agentsMd"`）。`chat` 标签由 `SessionCardStrip` 管理当前工作区会话，下方嵌入 `HarnessChatView` 进行 SSE 流式对话与工具命令审批；`agentsMd` 标签通过 `GET/PUT /api/agent/agents-md` 读写工作区根目录 `Agents.md`。
    - 详情卡片填满剩余高度并保留自身边框/阴影；对话区沿用 `HarnessChatView` 内部滚动，`Agents.md` 标签在自身区域滚动，避免整页滚动。
 4. **`Agents.md` 编辑器（工作区/文件夹共用）**：
+   - 组件为 `AgentsMdEditor.tsx`，每个目标一个实例（以目标为 `key`）。未保存的修改按目标留在内存中，切换目标或标签后仍在，直到保存、放弃或退出应用；读取失败时不显示编辑器，避免空内容覆盖原文件。
    - 读取对应目标的 `Agents.md`；若尚不存在，提供一键套用内置 `AGENTS_MD_TEMPLATE` 创建，并支持编辑/Markdown 预览；空态文案按工作区/文件夹区分。
    - 保存后刷新会话树，以更新 `has_agents_md` 徽标。
    - 文件夹级 `Agents.md` 存放于 `data_root/folders/<module_type>/<folder_id>/Agents.md`，注入顺序为基础约束 → 文件夹 `Agents.md` → 工作区 `Agents.md` → preset（工作区优先）。

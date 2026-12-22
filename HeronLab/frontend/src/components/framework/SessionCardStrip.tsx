@@ -3,7 +3,7 @@ import type { AgentRunStatus, ChatSession, ReasoningTrace } from "../../api";
 import { useI18n } from "../../i18n";
 import "./SessionCardStrip.css";
 
-const ROWS_STORAGE_KEY = "heron.sessionStrip.rows";
+const DEFAULT_ROWS_STORAGE_KEY = "heron.sessionStrip.rows";
 const DEFAULT_CARD_WIDTH = 118;
 const DEFAULT_CARD_HEIGHT = 88.5;
 const DEFAULT_GAP = 8;
@@ -52,9 +52,9 @@ const DEFAULT_METRICS: StripMetrics = {
   viewportHeight: typeof window !== "undefined" ? window.innerHeight : 900,
 };
 
-function loadStoredRows(): number {
+function loadStoredRows(key: string): number {
   try {
-    const raw = window.localStorage.getItem(ROWS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return 1;
     const parsed = Number.parseInt(raw, 10);
     return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
@@ -63,9 +63,9 @@ function loadStoredRows(): number {
   }
 }
 
-function saveStoredRows(rows: number): void {
+function saveStoredRows(key: string, rows: number): void {
   try {
-    window.localStorage.setItem(ROWS_STORAGE_KEY, String(Math.max(1, Math.round(rows))));
+    window.localStorage.setItem(key, String(Math.max(1, Math.round(rows))));
   } catch {
     // ignore storage errors
   }
@@ -108,6 +108,8 @@ interface SessionCardStripProps {
   sessionStatuses?: Record<string, AgentRunStatus>;
   layout?: "strip" | "grid";
   collapsible?: boolean;
+  /** Where the dragged number of rows is remembered, separately for each place the strip is used. */
+  rowsStorageKey?: string;
   onSelect: (id: string) => void;
   onCreateSession?: () => void;
   onRename?: (sessionId: string, newTitle: string) => void | Promise<void>;
@@ -122,6 +124,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   sessionStatuses = {},
   layout = "strip",
   collapsible = false,
+  rowsStorageKey = DEFAULT_ROWS_STORAGE_KEY,
   onSelect,
   onCreateSession,
   onRename,
@@ -131,7 +134,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   const { t, lang } = useI18n();
   const [editingId, setEditingId] = useState<string>("");
   const [draftTitle, setDraftTitle] = useState<string>("");
-  const [desiredRows, setDesiredRows] = useState<number>(loadStoredRows);
+  const [desiredRows, setDesiredRows] = useState<number>(() => loadStoredRows(rowsStorageKey));
   const [metrics, setMetrics] = useState<StripMetrics>(DEFAULT_METRICS);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -250,7 +253,7 @@ export const SessionCardStrip: React.FC<SessionCardStripProps> = ({
   const updateDesiredRows = (nextRows: number) => {
     const clamped = Math.max(1, Math.round(nextRows));
     setDesiredRows(clamped);
-    saveStoredRows(clamped);
+    saveStoredRows(rowsStorageKey, clamped);
   };
 
   const handleDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {

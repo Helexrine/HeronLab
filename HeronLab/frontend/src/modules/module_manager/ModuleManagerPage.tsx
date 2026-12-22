@@ -33,6 +33,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
   onNavigateTab,
+  onOpenModelSettings,
   reloadToken,
 }) => {
   const { t } = useI18n();
@@ -551,6 +552,8 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
             <SelectedSettingsComponent
               settings={settings}
               onUpdateSettings={onUpdateSettings}
+              onOpenModelSettings={onOpenModelSettings}
+              reloadToken={reloadToken}
             />
           </div>
         ) : effectiveTab === "active" ? (
