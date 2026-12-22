@@ -1,0 +1,337 @@
+"""AI notes for videos: checks, repair, versions and unclear words. No model or network needed."""
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from backend.modules.video_notes.notes import (
+    TEMPLATES, NotesError, NotesStore, Template, generate_notes,
+)
+from backend.modules.video_notes.notes.contract import chunk_paragraphs, validate
+from backend.modules.video_notes.notes.render import timed_url
+
+PARAGRAPHS = [
+    {"id": "p0001", "start": 0.0, "end": 10.0, "text": "今天讲弧度。"},
+    {"id": "p0002", "start": 10.0, "end": 70.0, "text": "弧长等于半径乘圆心叫。"},
+    {"id": "p0003", "start": 70.0, "end": 80.0, "text": "记得点赞关注。"},
+]
+LECTURE, MUSING = TEMPLATES["lecture"], TEMPLATES["musing"]
+TEMPLATE = MUSING  # one call per chunk, no summary
+SHORT_CHUNKS = replace(MUSING, chunk_size=8, whole_size=8)
+
+
+def good() -> dict:
+    return {
+        "sections": [{"title": "弧度", "blocks": [
+            {"refs": ["p0001"], "text": "今天讲弧度。"},
+            {"refs": ["p0002"], "text": "弧长等于半径乘圆心叫。"},
+        ]}],
+        "dropped": [{"refs": ["p0003"], "reason": "求关注"}],
+        "unclear": [{"ref": "p0002", "text": "圆心叫", "guess": "圆心角", "reason": "同音"}],
+    }
+
+
+def lecture_part() -> dict:
+    part = good()
+    part["sections"][0]["digest"] = "弧长公式：$l = r\\theta$。"
+    part["dropped"][0] |= {"kind": "sponsor", "facts": "赞助商是某课程"}
+    part["corrections"] = [{"from": "狐度", "to": "弧度"}, "junk"]
+    return part
+
+
+SUMMARY = {
+    "thesis": "弧度让弧长公式更简单。",
+    "points": [{"section": "s001", "title": "公式", "text": "先换成弧度再代入。"}],
+    "quotes": [],
+}
+
+
+class FakeClient:
+    def __init__(self, *answers) -> None:
+        self.answers = list(answers)
+        self.prompts: list[str] = []
+
+    async def chat_json(self, profile_id, system_prompt, user_prompt, **_):
+        self.prompts.append(user_prompt)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.fixture
+def work(tmp_path: Path) -> Path:
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "parsed").mkdir()
+    meta = {"title": "弧度制", "url": "https://www.bilibili.com/video/BV1xx?p=2",
+            "platform": "bilibili", "duration": 80.0, "published": "20261206"}
+    (tmp_path / "raw/meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    (tmp_path / "parsed/transcript.json").write_text(
+        json.dumps({"paragraphs": PARAGRAPHS, "language": "zh", "source": "asr"}), encoding="utf-8"
+    )
+    return tmp_path
+
+
+def run(work: Path, client: FakeClient, template: Template = TEMPLATE, **kwargs) -> dict:
+    return asyncio.run(generate_notes(work, template, profile_id="m", client=client, **kwargs))
+
+
+def _lost(p: dict) -> None:
+    p["dropped"] = []
+
+
+def _unknown(p: dict) -> None:
+    p["sections"][0]["blocks"][0]["refs"].append("p0099")
+
+
+def _both(p: dict) -> None:
+    p["dropped"][0]["refs"].append("p0001")
+
+
+def _swapped(p: dict) -> None:
+    p["sections"][0]["blocks"].reverse()
+
+
+def _invented_time(p: dict) -> None:
+    p["sections"][0]["blocks"][0]["text"] = "[00:10] 今天讲弧度。"
+
+
+def _misquoted(p: dict) -> None:
+    p["unclear"][0]["text"] = "半圆"
+
+
+def _own_mark(p: dict) -> None:
+    p["sections"][0]["blocks"][1]["text"] = "弧长等于半径乘==圆心叫==。"
+
+
+def _twice(p: dict) -> None:
+    p["unclear"].append({"ref": "p0002", "text": "圆心"})
+
+
+def _too_long(p: dict) -> None:
+    p["sections"][0]["blocks"][1]["text"] = "叫" * 21
+    p["unclear"][0]["text"] = "叫" * 21
+
+
+def _heading(p: dict) -> None:
+    p["sections"][0]["blocks"][0]["text"] = "## 弧度\n今天讲弧度。"
+
+
+def _no_reason(p: dict) -> None:
+    p["dropped"][0]["reason"] = ""
+
+
+@pytest.mark.parametrize(("spoil", "message"), [
+    (_lost, "Neither used nor dropped: p0003"),
+    (_unknown, "Unknown paragraph ids: p0099"),
+    (_both, "Both used and dropped: p0001"),
+    (_swapped, "out of order"),
+    (_invented_time, "timestamp"),
+    (_misquoted, "Unclear text"),
+    (_no_reason, "no reason"),
+    (_own_mark, "`==`"),
+    (_twice, "listed twice"),
+    (_too_long, "longer than 20"),
+    (_heading, "heading"),
+])
+def test_checks_reject_bad_output(spoil, message: str) -> None:
+    payload = good()
+    assert validate(PARAGRAPHS, payload, TEMPLATE) == []
+    spoil(payload)
+    assert any(message in e for e in validate(PARAGRAPHS, payload, TEMPLATE))
+
+
+@pytest.mark.parametrize("payload", [
+    None, [], "x", {"sections": "x"}, {"sections": [{"title": 1, "blocks": [{"refs": 5, "text": None}]}]},
+    {"sections": [], "unclear": [{"ref": ["p0001"], "text": 3}]}, {"dropped": [{"refs": [{}]}]},
+])
+def test_malformed_output_is_reported_not_raised(payload) -> None:
+    assert validate(PARAGRAPHS, payload, TEMPLATE)
+
+
+def test_chunks_keep_whole_paragraphs() -> None:
+    assert [[p["id"] for p in c] for c in chunk_paragraphs(PARAGRAPHS, SHORT_CHUNKS)] == [
+        ["p0001"], ["p0002"], ["p0003"]]
+    assert len(chunk_paragraphs(PARAGRAPHS, MUSING)) == 1
+    even = [{"id": f"p{i}", "text": "字" * 100} for i in range(31)]
+    sizes = [len(c) for c in chunk_paragraphs(even, replace(MUSING, chunk_size=1000, whole_size=1000))]
+    assert sum(sizes) == 31 and max(sizes) - min(sizes) <= 1
+
+
+def test_musing_follows_the_users_layout(work: Path) -> None:
+    notes = run(work, FakeClient(good()), model="local")
+    block = notes["sections"][0]["blocks"][1]
+    assert (block["start"], block["end"]) == (10.0, 70.0)
+    assert (work / "output/musing/v0001.md").read_text(encoding="utf-8") == """---
+title: "弧度制"
+date: "2026-12-06"
+duration: "1:20"
+platform: "bilibili"
+source: "https://www.bilibili.com/video/BV1xx?p=2"
+tags: ["随想"]
+uncertain: 1
+raw: "parsed/transcript.md"
+---
+
+# 弧度制
+
+## 弧度 [0:00]
+
+今天讲弧度。
+
+弧长等于半径乘==圆心叫==。
+"""
+
+
+def test_lecture_follows_the_users_layout(work: Path) -> None:
+    seen: list[float] = []
+    client = FakeClient(lecture_part(), SUMMARY)
+    run(work, client, LECTURE, progress=lambda _m, f: seen.append(f))
+    text = (work / "output/lecture/v0001.md").read_text(encoding="utf-8")
+    headings = [line for line in text.splitlines() if line.startswith("#")]
+    assert headings == ["# 弧度制", "# 一、中文摘要", "# 二、教学干货（按原片时间轴）",
+                        "## 弧度 [0:00–1:10]", "# 三、附注", "# 四、清洗后的全文"]
+    assert "[1:10](https://www.bilibili.com/video/BV1xx?p=2&t=70) 赞助商是某课程" in text
+    assert "“圆心叫”，可能是“圆心角”" in text and "狐度→弧度" in text and "==" not in text
+    full = text.split("# 四、")[1]
+    assert full.index("**[0:10–1:10]** 弧长") < full.index("*(sponsor segment — removed)*")
+    assert "[s001] 弧度" in client.prompts[1] and seen == [0.5, 1.0]
+
+
+def test_lecture_needs_a_digest_and_a_sound_summary(work: Path) -> None:
+    bad_summary = {**SUMMARY, "points": [{"section": "s009", "title": "x", "text": "y"}]}
+    client = FakeClient(good(), lecture_part(), bad_summary, SUMMARY)
+    notes = run(work, client, LECTURE)
+    assert "has no `digest`" in client.prompts[1] and "unknown section" in client.prompts[3]
+    assert notes["summary"] == SUMMARY
+
+
+@pytest.mark.parametrize("payload", [None, {}, {"thesis": 1, "points": "x", "quotes": [1]}])
+def test_malformed_summary_is_reported_not_raised(payload) -> None:
+    assert LECTURE.summary.check({"sections": []}, payload)
+
+
+def test_length_problem_asks_for_a_repair_then_becomes_a_warning(work: Path) -> None:
+    source = [{"id": "p0001", "start": 0.0, "end": 60.0, "text": "字" * 200}]
+    (work / "parsed/transcript.json").write_text(json.dumps({"paragraphs": source}), encoding="utf-8")
+
+    def answer(length: int) -> dict:
+        return {"sections": [{"title": "话", "blocks": [{"refs": ["p0001"], "text": "字" * length}]}]}
+
+    client = FakeClient(answer(80), answer(170))
+    assert run(work, client)["warnings"] == [] and "0.40" in client.prompts[1]
+    assert "0.45" in run(work, FakeClient(answer(80), answer(90)))["warnings"][0]
+    broken = {"sections": []}  # the repair made it worse: keep the usable first answer
+    assert "0.40" in run(work, FakeClient(answer(80), broken))["warnings"][0]
+
+
+def test_code_in_a_lecture_is_not_mistaken_for_markup() -> None:
+    part = lecture_part()
+    part["sections"][0]["digest"] = "```python\n# 判断\nif a == b: pass\n```"
+    assert validate(PARAGRAPHS, part, LECTURE) == []
+
+
+def test_two_sections_cannot_share_a_start(work: Path) -> None:
+    shared = good()
+    blocks = shared["sections"][0]["blocks"]
+    blocks[1]["refs"] = ["p0001", "p0002"]
+    shared["sections"] = [{"title": "一", "blocks": blocks[:1]}, {"title": "二", "blocks": blocks[1:]}]
+    client = FakeClient(shared, good())
+    run(work, client)
+    assert "same paragraph" in client.prompts[1]
+
+
+def test_one_repair_sees_the_problems_and_the_source(work: Path) -> None:
+    bad = good()
+    _lost(bad)
+    client = FakeClient(bad, good())
+    assert run(work, client, feedback="多留例子")["version"] == 1
+    assert "p0003" in client.prompts[1].split("PROBLEMS TO FIX")[1]
+    assert PARAGRAPHS[0]["text"] in client.prompts[1] and "多留例子" in client.prompts[1]
+
+
+def test_unreadable_answer_is_repaired_and_failure_saves_nothing(work: Path) -> None:
+    run(work, FakeClient(ValueError("no json"), good()))
+    before = {p: p.read_bytes() for p in (work / "output").rglob("*") if p.is_file()}
+    bad = good()
+    _lost(bad)
+    with pytest.raises(NotesError, match="0:00–1:20"):
+        run(work, FakeClient(bad, bad))
+    assert before == {p: p.read_bytes() for p in (work / "output").rglob("*") if p.is_file()}
+
+
+def test_long_transcript_is_joined_across_chunks(work: Path) -> None:
+    def part(ref: str) -> dict:
+        return {"sections": [{"title": "弧度", "blocks": [{"refs": [ref], "text": ref}]}]}
+
+    seen: list[float] = []
+    client = FakeClient(part("p0001"), part("p0002"), part("p0003"))
+    notes = run(work, client, SHORT_CHUNKS, progress=lambda _m, f: seen.append(f))
+    assert len(notes["sections"]) == 1
+    assert [b["id"] for b in notes["sections"][0]["blocks"]] == ["b0001", "b0002", "b0003"]
+    assert seen[-1] == 1.0 and "context only" in client.prompts[1]
+
+
+def test_failure_in_one_chunk_stops_the_others(work: Path) -> None:
+    cancelled: list[str] = []
+
+    class Client:
+        async def chat_json(self, profile_id, system_prompt, user_prompt, **_):
+            if "[p0001]" in user_prompt:
+                raise RuntimeError("quota")
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.append("x")
+                raise
+
+    with pytest.raises(RuntimeError, match="quota"):
+        run(work, Client(), SHORT_CHUNKS)
+    assert len(cancelled) == 2
+
+
+def test_versions_are_kept_and_can_be_switched(work: Path) -> None:
+    run(work, FakeClient(good()))
+    run(work, FakeClient(good()), feedback="更短")
+    store = NotesStore(work)
+    assert store.load("musing")["version"] == 2
+    store.activate("musing", 1)
+    assert store.load("musing")["version"] == 1
+    assert run(work, FakeClient(good()))["version"] == 3  # never reuses a number
+    with pytest.raises(NotesError):
+        store.activate("musing", 9)
+    with pytest.raises(NotesError):
+        store.load("../raw", 1)
+
+
+def test_unclear_words_can_be_corrected_once(work: Path) -> None:
+    run(work, FakeClient(good()))
+    store = NotesStore(work)
+    notes = store.resolve("musing", 1, "u001", "圆心角")
+    assert notes["sections"][0]["blocks"][1]["text"] == "弧长等于半径乘圆心角。"
+    text = (work / "output/musing/v0001.md").read_text(encoding="utf-8")
+    assert "圆心角。" in text and "==" not in text and "uncertain: 0" in text
+    with pytest.raises(NotesError, match="already"):
+        store.resolve("musing", 1, "u001")
+    transcript = json.loads((work / "parsed/transcript.json").read_text(encoding="utf-8"))
+    assert transcript["paragraphs"] == PARAGRAPHS
+
+
+def test_damaged_index_is_not_overwritten(work: Path) -> None:
+    run(work, FakeClient(good()))
+    index = work / "output/notes.json"
+    index.write_text("{", encoding="utf-8")
+    with pytest.raises(NotesError, match="damaged"):
+        run(work, FakeClient(good()))
+    assert index.read_text(encoding="utf-8") == "{"
+
+
+def test_timed_url_replaces_an_old_time() -> None:
+    assert timed_url("https://www.youtube.com/watch?v=a&t=3s", 65.9) == (
+        "https://www.youtube.com/watch?v=a&t=65"
+    )
+    assert timed_url("https://www.bilibili.com/video/BV1?p=2", 5).endswith("?p=2&t=5")
