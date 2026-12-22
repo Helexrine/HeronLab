@@ -62,7 +62,7 @@
 | 知识图谱 | `kg_branches` / `kg_branch_items` | `kg_branches(card_id, title)` / `kg_branch_items(branch_id, card_id)` | 卡片的分支及其有序卡片清单，同一卡片可被多个分支引用；`kind` 为 `child`（下级卡片）或 `related`（关联，不分上下级） |
 | 知识图谱 | `kg_positions` | `(center_id, node_key)` | 以某张卡片为中心的导图里，用户拖动过的格子相对其上一格的偏移与方向 |
 | 通用壳层 | `folders` | `id`（`module_type`, `parent_id`, `sort_order`） | 左侧目录栏虚拟文件夹 |
-| Agent 会话 | `chat_sessions` / `chat_messages` | `chat_sessions(module_type, workspace_id)` | 跨工作区会话与消息（含 `usage_json`）；会话的 `engine_id`（默认 `api`）为对话引擎，`engine_session_id` / `engine_model` 为外部引擎的会话 ID 与实际模型；`reasoning_effort` 为本会话的思考强度，空为跟随设置 |
+| Agent 会话 | `chat_sessions` / `chat_messages` | `chat_sessions(module_type, workspace_id)` | 跨工作区会话与消息（含 `usage_json`）；会话的 `engine_id`（默认 `api`）为对话引擎，`engine_session_id` / `engine_model` 为外部引擎的会话 ID 与实际模型；`reasoning_effort` 为本会话的思考强度，空为跟随设置；`updated_at` 只随消息变化，用于排序 |
 | Memory Quiz | `quiz_decks` / `quiz_items` | `quiz_decks(slug UNIQUE)` / `quiz_items(deck_id, section_order, item_order)` | 卡组元数据与题目条目（`1 Deck = 1 Workspace`） |
 | Memory Quiz | `quiz_cards` / `quiz_card_aliases` | `quiz_cards(id UUID)` / `quiz_card_aliases(alias_norm, card_id)` | 私有知识拓展小卡与别名消歧索引（与 M4 彻底解耦） |
 | Memory Quiz | `quiz_attempts` / `review_cards` | `quiz_attempts(deck_id, created_at)` / `review_cards(item_id UNIQUE)` | 普通 Quiz 作答记录与按题独立的 FSRS-5 排程 |

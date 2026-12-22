@@ -1896,6 +1896,7 @@ class HeronDB:
         engine_model: str | None = None,
         reasoning_effort: str | None = None,
     ) -> dict[str, Any] | None:
+        """Change a session's properties. Only messages move `updated_at`, which orders the lists."""
         existing = self.get_chat_session(session_id)
         if not existing:
             return None
@@ -1923,7 +1924,7 @@ class HeronDB:
                     engine_id=?, engine_session_id=?, engine_model=?, reasoning_effort=?, updated_at=?
                 WHERE id=?
                 """,
-                (new_title, new_archived, new_profile, *new_engine, utc_now(), session_id),
+                (new_title, new_archived, new_profile, *new_engine, existing["updated_at"], session_id),
             )
         return self.get_chat_session(session_id)
 

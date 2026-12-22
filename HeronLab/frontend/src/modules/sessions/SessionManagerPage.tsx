@@ -3,31 +3,19 @@ import {
   api,
   type AgentCommandPolicy,
   type AgentRunStatus,
-  type AgentsMdPayload,
   type ChatSession,
-  type FolderAgentsMdPayload,
   type LLMProfile,
   type SessionTreeFolder,
   type SessionTreeModule,
   type SessionTreeWorkspace,
 } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { MarkdownReader } from "../../components/MarkdownReader";
 import { HarnessChatView } from "../../components/framework/HarnessChatView";
 import { SessionCardStrip } from "../../components/framework/SessionCardStrip";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { clampSidebarWidth } from "../../settings/appSettings";
-
-const AGENTS_MD_TEMPLATE = `# Workspace Agent Instructions
-
-## Context
-- Describe the textbook, syllabus, or study goals in this workspace.
-
-## Rules & Preferences
-- Prefer concise, structured explanations with step-by-step derivations.
-- Cite chapter or syllabus point codes when referencing workspace files.
-`;
+import { AgentsMdEditor } from "./AgentsMdEditor";
 
 const SESSIONS_SIDEBAR_STORAGE_KEY = "heron.sessionsSidebar.v1";
 const SESSIONS_TREE_EXPANDED_STORAGE_KEY = "heron.sessionsTreeExpanded.v1";
@@ -126,8 +114,6 @@ interface SelectedFolderTarget {
 
 type SelectedTarget = SelectedWorkspaceTarget | SelectedFolderTarget;
 
-type AgentsMdState = AgentsMdPayload | FolderAgentsMdPayload;
-
 export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
@@ -135,7 +121,10 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   const { t } = useI18n();
   const [tree, setTree] = useState<SessionTreeModule[]>([]);
   const [showArchived, setShowArchived] = useState<boolean>(false);
+  const [showTraces, setShowTraces] = useState<boolean>(false);
   const [loadingTree, setLoadingTree] = useState<boolean>(false);
+  const [treeFailed, setTreeFailed] = useState<boolean>(false);
+  const [actionFailed, setActionFailed] = useState<boolean>(false);
 
   const [treeExpanded, setTreeExpanded] = useState<SessionsTreeExpandedPrefs>(
     loadSessionsTreeExpandedPrefs
@@ -153,12 +142,6 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
 
-  const [agentsMd, setAgentsMd] = useState<AgentsMdState | null>(null);
-  const [agentsMdDraft, setAgentsMdDraft] = useState<string>("");
-  const [creatingAgentsMd, setCreatingAgentsMd] = useState<boolean>(false);
-  const [savingAgentsMd, setSavingAgentsMd] = useState<boolean>(false);
-  const [agentsMdSavedNotice, setAgentsMdSavedNotice] = useState<boolean>(false);
-
   const [sidebarPrefs, setSidebarPrefs] = useState<SessionsSidebarPrefs>(
     loadSessionsSidebarPrefs
   );
@@ -171,8 +154,9 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     try {
       const data = await api.getAgentTree(showArchived);
       setTree(data);
+      setTreeFailed(false);
     } catch {
-      setTree([]);
+      setTreeFailed(true);
     } finally {
       setLoadingTree(false);
     }
@@ -240,56 +224,52 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     };
   }, []);
 
+  const selectedWorkspace = selectedTarget?.kind === "workspace" ? selectedTarget : null;
+  const selectedWorkspaceKey = selectedWorkspace
+    ? `${selectedWorkspace.moduleType}:${selectedWorkspace.workspace.id}`
+    : "";
+  // Lets a late response see that another workspace, or a newer request, has taken over.
+  const workspaceKeyRef = useRef("");
+  workspaceKeyRef.current = selectedWorkspaceKey;
+  const sessionsRequestRef = useRef(0);
+
   const loadWorkspaceSessions = useCallback(
     async (moduleType: string, workspaceId: string) => {
+      if (workspaceKeyRef.current !== `${moduleType}:${workspaceId}`) return;
+      const request = ++sessionsRequestRef.current;
       try {
-        const list = await api.listAgentSessions(moduleType, workspaceId, showArchived);
+        const all = await api.listAgentSessions(moduleType, workspaceId, showArchived);
+        if (sessionsRequestRef.current !== request) return;
+        const list = showTraces ? all : all.filter((s) => s.kind !== "pipeline_trace");
         setSessions(list);
         setSelectedSessionId((prev) => {
           if (prev && list.some((s) => s.id === prev)) return prev;
           return list[0]?.id || "";
         });
       } catch {
-        setSessions([]);
+        if (sessionsRequestRef.current === request) setActionFailed(true);
       }
     },
-    [showArchived]
+    [showArchived, showTraces]
   );
 
-  const loadAgentsMd = useCallback(async (target: SelectedTarget) => {
-    setCreatingAgentsMd(false);
-    setAgentsMdSavedNotice(false);
-    try {
-      const payload =
-        target.kind === "workspace"
-          ? await api.getAgentsMd(target.moduleType, target.workspace.id)
-          : await api.getFolderAgentsMd(target.moduleType, target.folder.id);
-      setAgentsMd(payload);
-      setAgentsMdDraft(payload.content || "");
-    } catch {
-      setAgentsMd(null);
-      setAgentsMdDraft("");
-    }
-  }, []);
+  useEffect(() => {
+    sessionsRequestRef.current += 1;
+    setSessions([]);
+    setActionFailed(false);
+    if (!selectedWorkspaceKey) setSelectedSessionId("");
+  }, [selectedWorkspaceKey]);
 
   useEffect(() => {
-    if (!selectedTarget) return;
-    if (selectedTarget.kind === "folder") {
-      setSessions([]);
-      setSelectedSessionId("");
-      void loadAgentsMd(selectedTarget);
-      return;
-    }
+    if (selectedTarget?.kind !== "workspace") return;
     void loadWorkspaceSessions(selectedTarget.moduleType, selectedTarget.workspace.id);
-    void loadAgentsMd(selectedTarget);
-  }, [selectedTarget, loadWorkspaceSessions, loadAgentsMd]);
+  }, [selectedTarget, loadWorkspaceSessions]);
 
   const selectedSession = useMemo(
     () => sessions.find((s) => s.id === selectedSessionId) || null,
     [sessions, selectedSessionId]
   );
 
-  const selectedWorkspace = selectedTarget?.kind === "workspace" ? selectedTarget : null;
   const sidebarCollapsed = sidebarPrefs.collapsed;
 
   const getModuleLabel = (moduleType: string) =>
@@ -307,68 +287,55 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     setSelectedTarget({ kind: "folder", moduleType, folder });
   };
 
-  const handleCreateSession = async () => {
-    if (!selectedWorkspace) return;
-    const created = await api.createAgentSession({
-      module_type: selectedWorkspace.moduleType,
-      workspace_id: selectedWorkspace.workspace.id,
-      model_profile_id: settings.agentDefaultModelId || llmProfiles[0]?.id || "",
-      engine_id: settings.agentDefaultEngineId,
-    });
-    setSessions((prev) => [created, ...prev]);
-    setSelectedSessionId(created.id);
-    void loadTree();
-  };
-
-  const handleRenameSession = async (sessionId: string, newTitle: string) => {
-    const updated = await api.updateAgentSession(sessionId, { title: newTitle });
-    setSessions((prev) => prev.map((s) => (s.id === sessionId ? updated : s)));
-    void loadTree();
-  };
-
-  const handleArchiveToggle = async (session: ChatSession) => {
-    await api.updateAgentSession(session.id, { archived: !session.archived });
-    if (selectedWorkspace) {
-      await loadWorkspaceSessions(selectedWorkspace.moduleType, selectedWorkspace.workspace.id);
+  const addSession = (created: ChatSession) => {
+    if (workspaceKeyRef.current === `${created.module_type}:${created.workspace_id}`) {
+      setSessions((prev) => [created, ...prev]);
+      setSelectedSessionId(created.id);
     }
     void loadTree();
   };
+
+  /** Runs a change on the selected workspace's sessions, then reloads them and the tree. */
+  const changeSessions = async (change: () => Promise<unknown>) => {
+    if (!selectedWorkspace) return;
+    setActionFailed(false);
+    try {
+      await change();
+    } catch {
+      setActionFailed(true);
+    }
+    void loadWorkspaceSessions(selectedWorkspace.moduleType, selectedWorkspace.workspace.id);
+    void loadTree();
+  };
+
+  const handleCreateSession = async () => {
+    if (!selectedWorkspace) return;
+    setActionFailed(false);
+    try {
+      addSession(
+        await api.createAgentSession({
+          module_type: selectedWorkspace.moduleType,
+          workspace_id: selectedWorkspace.workspace.id,
+          model_profile_id: settings.agentDefaultModelId || llmProfiles[0]?.id || "",
+          engine_id: settings.agentDefaultEngineId,
+        })
+      );
+    } catch {
+      setActionFailed(true);
+    }
+  };
+
+  const handleRenameSession = (sessionId: string, newTitle: string) =>
+    changeSessions(() => api.updateAgentSession(sessionId, { title: newTitle }));
+
+  const handleArchiveToggle = (session: ChatSession) =>
+    changeSessions(() => api.updateAgentSession(session.id, { archived: !session.archived }));
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     const targetId = deleteTarget.id;
     setDeleteTarget(null);
-    await api.deleteAgentSession(targetId);
-    if (selectedWorkspace) {
-      await loadWorkspaceSessions(selectedWorkspace.moduleType, selectedWorkspace.workspace.id);
-    }
-    void loadTree();
-  };
-
-  const handleSaveAgentsMd = async () => {
-    if (!selectedTarget) return;
-    setSavingAgentsMd(true);
-    setAgentsMdSavedNotice(false);
-    try {
-      const saved =
-        selectedTarget.kind === "workspace"
-          ? await api.saveAgentsMd({
-              module_type: selectedTarget.moduleType,
-              workspace_id: selectedTarget.workspace.id,
-              content: agentsMdDraft,
-            })
-          : await api.saveFolderAgentsMd({
-              module_type: selectedTarget.moduleType,
-              folder_id: selectedTarget.folder.id,
-              content: agentsMdDraft,
-            });
-      setAgentsMd(saved);
-      setCreatingAgentsMd(false);
-      setAgentsMdSavedNotice(true);
-      void loadTree();
-    } finally {
-      setSavingAgentsMd(false);
-    }
+    await changeSessions(() => api.deleteAgentSession(targetId));
   };
 
   const toggleSidebarCollapsed = () => {
@@ -409,65 +376,18 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     sidebarResizeCleanupRef.current = removeListeners;
   };
 
-  const renderAgentsMdEditor = (emptyKey: TranslationKey) => (
-    <div className="sessions-agents-tab">
-      {agentsMd && !agentsMd.exists && !creatingAgentsMd ? (
-        <div className="sessions-agents-empty">
-          <p className="muted">{t(emptyKey)}</p>
-          <button
-            type="button"
-            className="primary"
-            onClick={() => {
-              setCreatingAgentsMd(true);
-              if (!agentsMdDraft.trim()) {
-                setAgentsMdDraft(AGENTS_MD_TEMPLATE);
-              }
-            }}
-          >
-            {t("sessions.agentsMd.create")}
-          </button>
-        </div>
-      ) : (
-        <>
-          <div className="sessions-agents-toolbar">
-            <span className="path-ellipsis muted" title={agentsMd?.path || "Agents.md"}>
-              {agentsMd?.path || "Agents.md"}
-            </span>
-            <div className="sessions-agents-toolbar-actions">
-              {agentsMdSavedNotice && (
-                <span className="sessions-agents-saved">{t("sessions.agentsMd.saved")}</span>
-              )}
-              <button type="button" onClick={() => setAgentsMdDraft(AGENTS_MD_TEMPLATE)}>
-                {t("sessions.agentsMd.template")}
-              </button>
-              <button
-                type="button"
-                className="primary"
-                disabled={savingAgentsMd}
-                onClick={() => void handleSaveAgentsMd()}
-              >
-                {t("common.save")}
-              </button>
-            </div>
-          </div>
-
-          <div className="sessions-agents-editor-split">
-            <textarea
-              className="sessions-agents-textarea"
-              value={agentsMdDraft}
-              onChange={(e) => {
-                setAgentsMdDraft(e.target.value);
-                setAgentsMdSavedNotice(false);
-              }}
-            />
-            <div className="sessions-agents-preview">
-              <MarkdownReader markdown={agentsMdDraft} title="Agents.md" maxHeight={640} />
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
+  const renderAgentsMdEditor = (target: SelectedTarget) => {
+    const targetId = target.kind === "workspace" ? target.workspace.id : target.folder.id;
+    return (
+      <AgentsMdEditor
+        key={`${target.kind}:${target.moduleType}:${targetId}`}
+        kind={target.kind}
+        moduleType={target.moduleType}
+        targetId={targetId}
+        onSaved={() => void loadTree()}
+      />
+    );
+  };
 
   const renderWorkspaceChat = (target: SelectedWorkspaceTarget) => (
     <div className="sessions-chat-tab">
@@ -497,11 +417,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
         onChangeCommandPolicy={(p: AgentCommandPolicy) =>
           onUpdateSettings({ agentCommandPolicy: p })
         }
-        onSessionCreated={(created) => {
-          setSessions((prev) => [created, ...prev]);
-          setSelectedSessionId(created.id);
-          void loadTree();
-        }}
+        onSessionCreated={addSession}
         onSessionUpdated={() => {
           void loadWorkspaceSessions(target.moduleType, target.workspace.id);
           void loadTree();
@@ -512,6 +428,9 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
 
   const renderWorkspaceNode = (moduleType: string, ws: SessionTreeWorkspace) => {
     const wsKey = `${moduleType}:${ws.id}`;
+    const wsSessions = showTraces
+      ? ws.sessions
+      : ws.sessions.filter((s) => s.kind !== "pipeline_trace");
     const isWsExpanded = expandedWorkspaces[wsKey] ?? true;
     const isSelectedWs =
       selectedTarget?.kind === "workspace" &&
@@ -550,9 +469,9 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
           {ws.has_agents_md && <span className="sessions-agents-badge">Agents.md</span>}
         </div>
 
-        {isWsExpanded && ws.sessions.length > 0 && (
+        {isWsExpanded && wsSessions.length > 0 && (
           <div className="sessions-tree-session-list">
-            {ws.sessions.map((s) => {
+            {wsSessions.map((s) => {
               const isSessionActive = isSelectedWs && selectedSessionId === s.id;
               const runStatus = sessionStatusMap[s.id];
               const showRunDot = runStatus === "running" || runStatus === "waiting_approval";
@@ -648,10 +567,26 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
           />
           <span>{t("sessions.showArchived")}</span>
         </label>
+        <label className="sessions-archived-toggle">
+          <input
+            type="checkbox"
+            checked={showTraces}
+            onChange={(e) => setShowTraces(e.target.checked)}
+          />
+          <span>{t("sessions.showTraces")}</span>
+        </label>
 
         <div className="sessions-tree-list">
+          {treeFailed && (
+            <div className="status-inline status-inline--error" role="alert">
+              {t("sessions.loadFailed")}
+            </div>
+          )}
           {tree.length === 0 ? (
-            <div className="sessions-tree-empty muted">{t("sessions.emptyTree")}</div>
+            !treeFailed &&
+            !loadingTree && (
+              <div className="sessions-tree-empty muted">{t("sessions.emptyTree")}</div>
+            )
           ) : (
             tree.map((mod) => {
               const isModExpanded = expandedModules[mod.module_type] ?? true;
@@ -825,13 +760,18 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
                 </div>
               )}
             </header>
+            {actionFailed && (
+              <div className="status-inline status-inline--error" role="alert">
+                {t("sessions.actionFailed")}
+              </div>
+            )}
 
             {selectedTarget.kind === "folder" ? (
-              renderAgentsMdEditor("sessions.agentsMd.folderEmpty")
+              renderAgentsMdEditor(selectedTarget)
             ) : detailTab === "chat" ? (
               renderWorkspaceChat(selectedTarget)
             ) : (
-              renderAgentsMdEditor("sessions.agentsMd.empty")
+              renderAgentsMdEditor(selectedTarget)
             )}
           </>
         )}
