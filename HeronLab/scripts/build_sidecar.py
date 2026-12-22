@@ -1,6 +1,7 @@
 """Build the FastAPI backend as a standalone Windows PyInstaller sidecar for Tauri."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -8,6 +9,9 @@ from pathlib import Path
 
 HERON_LAB_ROOT = Path(__file__).resolve().parents[1]
 ENTRY_SCRIPT = HERON_LAB_ROOT / "backend" / "sidecar_entry.py"
+ASR_WORKER = (
+    HERON_LAB_ROOT / "backend" / "modules" / "video_notes" / "transcribe" / "asr_worker.py"
+)
 BINARIES_DIR = HERON_LAB_ROOT / "src-tauri" / "binaries"
 TARGET_TRIPLE = "x86_64-pc-windows-msvc"
 OUTPUT_NAME = f"heron-backend-{TARGET_TRIPLE}"
@@ -62,6 +66,9 @@ def main() -> None:
         "python_multipart",
         "--collect-submodules",
         "backend",
+        # Run by the external Whisper Python, so it has to exist as a real file.
+        "--add-data",
+        f"{ASR_WORKER}{os.pathsep}backend/modules/video_notes/transcribe",
         str(ENTRY_SCRIPT),
     ]
 
