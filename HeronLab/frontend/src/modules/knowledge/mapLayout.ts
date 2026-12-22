@@ -1,14 +1,19 @@
 import type { KnowledgeCard } from "../../api";
 
-export const NODE_WIDTH = 176;
+export const NODE_WIDTH = 200;
 export const NODE_HEIGHT = 44;
 export const READER_WIDTH = 560;
-const COLUMN_GAP = 56;
-const ROW_GAP = 14;
+/** Space between a node and the next level, and between neighbours on one level. */
+const LEVEL_GAP = { across: 56, down: 44 };
+const SIBLING_GAP = { across: 14, down: 20 };
 
-/** Branch listing the cards that link to the map's centre card. */
-export const APPEARS_IN = "appears-in";
+/** Branch listing the cards that link to the centre card without being above it. */
+const LINKED_FROM = "linked-from";
+const PARENTS = "parents";
 export const ROOT_KEY = "root";
+
+/** The direction in which a part of the map grows away from the centre. */
+export type Side = "right" | "left" | "down" | "up";
 
 export interface Rect {
   x: number;
@@ -21,8 +26,11 @@ export interface MapNode extends Rect {
   /** Path from the centre, because one card can be shown in several places. */
   key: string;
   title: string;
+  side: Side;
   /** Missing on branch nodes. */
   card?: KnowledgeCard;
+  /** A card above the centre; expanding it shows the cards above it in turn. */
+  isParent: boolean;
   expandable: boolean;
   expanded: boolean;
   children: MapNode[];
@@ -38,91 +46,187 @@ export interface OpenReader {
   height: number;
 }
 
-/** Turns the centre card and the expanded paths into a left-to-right tree. */
+/** For every card, the cards whose branches of one kind list it. */
+export function listedBy(
+  cards: Iterable<KnowledgeCard>,
+  kind: "child" | "related"
+): Map<string, KnowledgeCard[]> {
+  const result = new Map<string, KnowledgeCard[]>();
+  for (const card of cards) {
+    const targets = card.branches.filter((b) => b.kind === kind).flatMap((b) => b.card_ids);
+    for (const id of new Set(targets)) {
+      const owners = result.get(id);
+      if (owners) owners.push(card);
+      else result.set(id, [card]);
+    }
+  }
+  return result;
+}
+
+const isAcross = (side: Side) => side === "right" || side === "left";
+
+/** Places the centre card, its parents above it and its branches around it. */
 export function layoutMap(
   cards: Map<string, KnowledgeCard>,
   centerId: string,
   expanded: Set<string>,
   reader: OpenReader | null,
-  appearsInTitle: string
+  linkedFromTitle: string
 ): MapLayout | null {
   const center = cards.get(centerId);
   if (!center) return null;
   const nodes = new Map<string, MapNode>();
+  const parentsOf = listedBy(cards.values(), "child");
 
-  const makeNode = (key: string, title: string, card?: KnowledgeCard): MapNode => {
+  const makeNode = (
+    key: string,
+    title: string,
+    side: Side,
+    expandable: boolean,
+    card?: KnowledgeCard,
+    isParent = false
+  ): MapNode => {
+    const isOpen = reader?.key === key;
     const node: MapNode = {
       key,
       title,
+      side,
       card,
-      expandable: card ? card.branches.length > 0 : true,
-      expanded: key === ROOT_KEY || expanded.has(key),
+      isParent,
+      expandable,
+      expanded: expanded.has(key),
       children: [],
       x: 0,
       y: 0,
-      width: reader?.key === key ? READER_WIDTH : NODE_WIDTH,
-      height: reader?.key === key ? reader.height : NODE_HEIGHT,
+      width: isOpen ? READER_WIDTH : NODE_WIDTH,
+      height: isOpen ? reader.height : NODE_HEIGHT,
     };
     nodes.set(key, node);
     return node;
   };
 
-  const makeBranch = (parentKey: string, id: string, title: string, cardIds: string[]) => {
-    const node = makeNode(`${parentKey}/${id}`, title);
+  const makeBranch = (parentKey: string, id: string, title: string, cardIds: string[], side: Side) => {
+    const node = makeNode(`${parentKey}/${id}`, title, side, true);
     if (node.expanded) {
       for (const cardId of cardIds) {
         const card = cards.get(cardId);
-        if (card) node.children.push(makeCard(`${node.key}/${cardId}`, card));
+        if (card) node.children.push(makeCard(`${node.key}/${cardId}`, card, side));
       }
     }
     return node;
   };
 
-  const makeCard = (key: string, card: KnowledgeCard): MapNode => {
-    const node = makeNode(key, card.title, card);
+  const makeCard = (key: string, card: KnowledgeCard, side: Side): MapNode => {
+    const node = makeNode(key, card.title, side, card.branches.length > 0, card);
     if (node.expanded) {
-      node.children = card.branches.map((b) => makeBranch(key, b.id, b.title, b.card_ids));
+      node.children = card.branches.map((b) => makeBranch(key, b.id, b.title, b.card_ids, side));
     }
     return node;
   };
 
-  const root = makeCard(ROOT_KEY, center);
-  const parents = [...cards.values()].filter((card) =>
-    card.branches.some((b) => b.card_ids.includes(centerId))
-  );
-  if (parents.length > 0) {
-    root.children.push(
-      makeBranch(ROOT_KEY, APPEARS_IN, appearsInTitle, parents.map((c) => c.id))
-    );
-  }
-
-  const measure = (node: MapNode): number =>
-    Math.max(node.height, childrenHeight(node));
-  const childrenHeight = (node: MapNode): number =>
-    node.children.reduce(
-      (sum, child, i) => sum + measure(child) + (i > 0 ? ROW_GAP : 0),
-      0
-    );
-  const place = (node: MapNode, x: number, top: number) => {
-    const height = measure(node);
-    node.x = x;
-    node.y = top + (height - node.height) / 2;
-    let childTop = top + (height - childrenHeight(node)) / 2;
-    for (const child of node.children) {
-      place(child, x + node.width + COLUMN_GAP, childTop);
-      childTop += measure(child) + ROW_GAP;
-    }
+  const makeParent = (key: string, card: KnowledgeCard): MapNode => {
+    const above = parentsOf.get(card.id) || [];
+    const node = makeNode(key, card.title, "up", above.length > 0, card, true);
+    if (node.expanded) node.children = above.map((c) => makeParent(`${key}/${c.id}`, c));
+    return node;
   };
-  place(root, 0, 0);
+
+  const root = makeNode(ROOT_KEY, center.title, "right", false, center);
+  root.expanded = true;
+  const parents = (parentsOf.get(centerId) || []).filter((c) => c.id !== centerId);
+  root.children = parents.map((c) => makeParent(`${ROOT_KEY}/${PARENTS}/${c.id}`, c));
+  const branches: { id: string; title: string; card_ids: string[] }[] = [...center.branches];
+  const linkedFrom = listedBy(cards.values(), "related").get(centerId);
+  if (linkedFrom) {
+    branches.push({ id: LINKED_FROM, title: linkedFromTitle, card_ids: linkedFrom.map((c) => c.id) });
+  }
+  // The side depends only on the order, so expanding never moves a branch to another side.
+  const sides: Side[] = parents.length > 0 ? ["right", "left", "down"] : ["right", "left", "down", "up"];
+  branches.forEach((b, i) => {
+    root.children.push(makeBranch(ROOT_KEY, b.id, b.title, b.card_ids, sides[i % sides.length]));
+  });
+
+  placeAround(root);
   return { nodes, root };
 }
 
+function placeAround(root: MapNode) {
+  // Siblings line up across the direction of growth: in a column beside, in a row above or below.
+  const lineUp = (list: MapNode[], side: Side) => {
+    const gap = isAcross(side) ? SIBLING_GAP.across : SIBLING_GAP.down;
+    return list.reduce((sum, n, i) => sum + breadth(n) + (i > 0 ? gap : 0), 0);
+  };
+  const breadth = (node: MapNode): number =>
+    Math.max(isAcross(node.side) ? node.height : node.width, lineUp(node.children, node.side));
+
+  /** `edge` is the side facing the centre, `middle` the centre of the line of siblings. */
+  const place = (list: MapNode[], side: Side, edge: number, middle: number) => {
+    let start = middle - lineUp(list, side) / 2;
+    for (const node of list) {
+      const own = breadth(node);
+      const center = start + own / 2;
+      if (isAcross(side)) {
+        node.x = side === "right" ? edge : edge - node.width;
+        node.y = center - node.height / 2;
+      } else {
+        node.x = center - node.width / 2;
+        node.y = side === "down" ? edge : edge - node.height;
+      }
+      place(node.children, side, outerEdge(node, side), center);
+      start += own + (isAcross(side) ? SIBLING_GAP.across : SIBLING_GAP.down);
+    }
+  };
+  const outerEdge = (node: MapNode, side: Side) => {
+    if (side === "right") return node.x + node.width + LEVEL_GAP.across;
+    if (side === "left") return node.x - LEVEL_GAP.across;
+    return side === "down" ? node.y + node.height + LEVEL_GAP.down : node.y - LEVEL_GAP.down;
+  };
+
+  root.x = -root.width / 2;
+  root.y = -root.height / 2;
+  const on = (side: Side) => root.children.filter((n) => n.side === side);
+  for (const side of ["right", "left", "down", "up"] as const) {
+    place(on(side), side, outerEdge(root, side), 0);
+  }
+
+  // Tall columns at the sides push the rows above and below them further out.
+  const beside = [...on("right"), ...on("left")].flatMap(subtreeOf);
+  for (const side of ["down", "up"] as const) {
+    const block = on(side).flatMap(subtreeOf);
+    if (block.length === 0) continue;
+    const box = boundsOf(block);
+    const near = beside.filter(
+      (n) =>
+        n.x < box.x + box.width + SIBLING_GAP.down && n.x + n.width > box.x - SIBLING_GAP.down
+    );
+    if (near.length === 0) continue;
+    const limit = boundsOf(near);
+    const push =
+      side === "down"
+        ? Math.max(0, limit.y + limit.height + LEVEL_GAP.down - box.y)
+        : Math.min(0, limit.y - LEVEL_GAP.down - (box.y + box.height));
+    for (const node of block) node.y += push;
+  }
+}
+
+/** A line that turns just before the child, so long lines stay clear of other nodes. */
 export function linkPath(parent: MapNode, child: MapNode): string {
-  const x1 = parent.x + parent.width;
-  const y1 = parent.y + parent.height / 2;
-  const y2 = child.y + child.height / 2;
-  const middle = x1 + COLUMN_GAP / 2;
-  return `M ${x1} ${y1} L ${middle} ${y1} L ${middle} ${y2} L ${child.x} ${y2}`;
+  if (isAcross(child.side)) {
+    const toRight = child.side === "right";
+    const x1 = toRight ? parent.x + parent.width : parent.x;
+    const x2 = toRight ? child.x : child.x + child.width;
+    const y1 = parent.y + parent.height / 2;
+    const y2 = child.y + child.height / 2;
+    const turn = x2 + (toRight ? -1 : 1) * (LEVEL_GAP.across / 2);
+    return `M ${x1} ${y1} L ${turn} ${y1} L ${turn} ${y2} L ${x2} ${y2}`;
+  }
+  const down = child.side === "down";
+  const y1 = down ? parent.y + parent.height : parent.y;
+  const y2 = down ? child.y : child.y + child.height;
+  const x1 = parent.x + parent.width / 2;
+  const x2 = child.x + child.width / 2;
+  const turn = y2 + (down ? -1 : 1) * (LEVEL_GAP.down / 2);
+  return `M ${x1} ${y1} L ${x1} ${turn} L ${x2} ${turn} L ${x2} ${y2}`;
 }
 
 export function boundsOf(nodes: Iterable<Rect>): Rect {

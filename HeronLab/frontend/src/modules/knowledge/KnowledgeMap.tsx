@@ -13,19 +13,28 @@ import {
   boundsOf,
   layoutMap,
   linkPath,
+  type MapLayout,
   type MapNode,
   NODE_HEIGHT,
   type OpenReader,
-  type Rect,
   ROOT_KEY,
+  type Side,
   subtreeOf,
 } from "./mapLayout";
-import { fitRect, keepInPlace, reveal, type Viewport, zoomAt } from "./viewport";
+import { centerRect, fitRect, keepInPlace, reveal, type Viewport, zoomAt } from "./viewport";
 
 const DRAG_THRESHOLD = 5;
 const OVERVIEW_SCALE = 1.1;
 const READING_SCALE = 1.3;
 const BUTTON_ZOOM = 1.25;
+
+const CARETS: Record<Side, string> = {
+  right: "8,4 19,12 8,20",
+  left: "16,4 5,12 16,20",
+  down: "4,8 20,8 12,19",
+  up: "4,16 20,16 12,5",
+};
+const OPPOSITE: Record<Side, Side> = { right: "left", left: "right", down: "up", up: "down" };
 
 export interface OpenCard {
   key: string;
@@ -49,7 +58,17 @@ interface KnowledgeMapProps {
 }
 
 /** What the view should do once the next layout is known. */
-type NextMove = { kind: "fit" } | { kind: "reveal"; key: string; before: Rect };
+type NextMove = { kind: "start" } | { kind: "fit" } | { kind: "back"; view: Viewport } | { kind: "keep"; key: string };
+
+const AUTO_ZOOM_KEY = "heron.knowledge.autoZoom.v1";
+
+function readAutoZoom(): boolean {
+  try {
+    return window.localStorage.getItem(AUTO_ZOOM_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
 
 export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   cards,
@@ -69,7 +88,11 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   const [view, setView] = useState<Viewport>({ x: 0, y: 0, scale: 1 });
   const [dragging, setDragging] = useState(false);
   const [readerHeight, setReaderHeight] = useState(NODE_HEIGHT);
-  const nextMoveRef = useRef<NextMove | null>({ kind: "fit" });
+  const [autoZoom, setAutoZoom] = useState(readAutoZoom);
+  const autoZoomRef = useRef(autoZoom);
+  const nextMoveRef = useRef<NextMove | null>({ kind: "start" });
+  const shownRef = useRef<{ layout: MapLayout; openKey?: string } | null>(null);
+  const beforeOpenRef = useRef<Viewport | null>(null);
 
   const openKey = openCard?.key;
   const reader = useMemo<OpenReader | null>(
@@ -77,7 +100,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     [openKey, readerHeight]
   );
   const layout = useMemo(
-    () => layoutMap(cards, centerId, expanded, reader, t("knowledge.appearsIn")),
+    () => layoutMap(cards, centerId, expanded, reader, t("knowledge.linkedFrom")),
     [cards, centerId, expanded, reader, t]
   );
 
@@ -87,38 +110,73 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   });
 
   useLayoutEffect(() => {
-    nextMoveRef.current = { kind: "fit" };
+    nextMoveRef.current = { kind: "start" };
+    beforeOpenRef.current = null;
   }, [centerId]);
 
   useLayoutEffect(() => {
     if (!layout) return;
-    const openNode = openKey ? layout.nodes.get(openKey) : undefined;
-    if (openNode) {
-      nextMoveRef.current = null;
-      setView(fitRect(openNode, canvasSize(), READING_SCALE));
-      return;
-    }
+    const shown = shownRef.current;
+    shownRef.current = { layout, openKey };
     const move = nextMoveRef.current;
     nextMoveRef.current = null;
-    if (move?.kind === "fit") {
-      setView(fitRect(boundsOf(layout.nodes.values()), canvasSize(), OVERVIEW_SCALE));
-    } else if (move?.kind === "reveal") {
-      const node = layout.nodes.get(move.key);
-      if (!node) return;
-      const area = boundsOf(subtreeOf(node));
-      setView((v) => reveal(keepInPlace(v, move.before, node), area, canvasSize()));
+    const autoZoom = autoZoomRef.current;
+    const size = canvasSize();
+
+    if (move?.kind === "fit" || (move?.kind === "start" && autoZoom)) {
+      setView(fitRect(boundsOf(layout.nodes.values()), size, OVERVIEW_SCALE));
+      return;
     }
+    if (move?.kind === "start") {
+      setView((v) => centerRect(layout.root, size, v.scale));
+      return;
+    }
+    if (move?.kind === "back") {
+      setView(move.view);
+      return;
+    }
+    const openNode = openKey ? layout.nodes.get(openKey) : undefined;
+    const openBefore = openKey ? shown?.layout.nodes.get(openKey) : undefined;
+    if (openNode && (openKey !== shown?.openKey || openNode.height !== openBefore?.height)) {
+      setView((v) =>
+        autoZoom
+          ? fitRect(openNode, size, READING_SCALE)
+          : reveal(openBefore ? keepInPlace(v, openBefore, openNode) : v, openNode, size, false)
+      );
+      return;
+    }
+    const node = move && layout.nodes.get(move.key);
+    const before = move && shown?.layout.nodes.get(move.key);
+    if (!node || !before) return;
+    setView((v) => {
+      const kept = keepInPlace(v, before, node);
+      return autoZoom ? reveal(kept, boundsOf(subtreeOf(node)), size, true) : kept;
+    });
   }, [layout, openKey]);
 
-  const planReveal = (key: string) => {
-    const node = layout?.nodes.get(key);
-    if (node) nextMoveRef.current = { kind: "reveal", key, before: { ...node } };
+  const toggle = (key: string) => {
+    nextMoveRef.current = { kind: "keep", key };
+    beforeOpenRef.current = null;
+    onToggle(key);
+  };
+
+  const open = (key: string, cardId: string) => {
+    if (!openKey) beforeOpenRef.current = view;
+    onOpen(key, cardId);
   };
 
   const close = () => {
-    if (openKey === ROOT_KEY) nextMoveRef.current = { kind: "fit" };
-    else if (openKey) planReveal(openKey);
+    // Without a move of the user's own in between, closing brings back the earlier view.
+    if (beforeOpenRef.current) nextMoveRef.current = { kind: "back", view: beforeOpenRef.current };
+    else if (openKey) nextMoveRef.current = { kind: "keep", key: openKey };
+    beforeOpenRef.current = null;
     onClose();
+  };
+
+  /** A move made by the user, which closing a card must not undo. */
+  const moveView = (change: (view: Viewport) => Viewport) => {
+    beforeOpenRef.current = null;
+    setView(change);
   };
 
   const fitAll = () => {
@@ -131,9 +189,20 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     }
   };
 
+  const changeAutoZoom = () => {
+    const next = !autoZoom;
+    autoZoomRef.current = next;
+    setAutoZoom(next);
+    try {
+      window.localStorage.setItem(AUTO_ZOOM_KEY, next ? "on" : "off");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const zoomFromCenter = (factor: number) => {
     const { width, height } = canvasSize();
-    setView((v) => zoomAt(v, factor, width / 2, height / 2));
+    moveView((v) => zoomAt(v, factor, width / 2, height / 2));
   };
 
   // React attaches wheel listeners as passive, which cannot stop the page from scrolling.
@@ -147,7 +216,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
       const box = el.getBoundingClientRect();
       const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY;
       const factor = Math.exp(-Math.max(-120, Math.min(120, pixels)) * 0.0015);
-      setView((v) => zoomAt(v, factor, e.clientX - box.left, e.clientY - box.top));
+      moveView((v) => zoomAt(v, factor, e.clientX - box.left, e.clientY - box.top));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -171,7 +240,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
       const dx = ev.clientX - last.x;
       const dy = ev.clientY - last.y;
       last = { x: ev.clientX, y: ev.clientY };
-      setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+      moveView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
     };
     const stop = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
@@ -191,14 +260,10 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   const nodes = [...layout.nodes.values()];
 
   const activate = (node: MapNode) => {
-    if (!node.card) {
-      planReveal(node.key);
-      onToggle(node.key);
-    } else if (node.key !== ROOT_KEY && node.card.branches.length > 0) {
-      onEnter(node.card.id);
-    } else {
-      onOpen(node.key, node.card.id);
-    }
+    // A card without text opens what it does have; the centre can always be written in.
+    const hasText = node.card?.has_body || node.key === ROOT_KEY || !node.expandable;
+    if (node.card && hasText) open(node.key, node.card.id);
+    else toggle(node.key);
   };
 
   const renderNode = (node: MapNode) => {
@@ -228,7 +293,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     }
     const caret = (
       <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-        <polygon points={node.expanded ? "4,7 20,7 12,18" : "8,4 19,12 8,20"} />
+        <polygon points={CARETS[node.expanded ? OPPOSITE[node.side] : node.side]} />
       </svg>
     );
     return (
@@ -236,7 +301,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
         key={node.key}
         className={`kg-node ${node.card ? "kg-node--card" : "kg-node--branch"} ${
           isRoot ? "kg-node--root" : ""
-        }`}
+        } ${node.isParent ? "kg-node--parent" : ""}`}
         style={{ ...style, height: node.height }}
         data-kg-node={node.title}
         data-kg-key={node.key}
@@ -246,13 +311,17 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
             type="button"
             className="kg-node-caret"
             aria-expanded={node.expanded}
-            aria-label={t(node.expanded ? "knowledge.collapse" : "knowledge.expand", {
-              title: node.title,
-            })}
-            onClick={() => {
-              planReveal(node.key);
-              onToggle(node.key);
-            }}
+            aria-label={t(
+              node.isParent
+                ? node.expanded
+                  ? "knowledge.collapseParents"
+                  : "knowledge.expandParents"
+                : node.expanded
+                  ? "knowledge.collapse"
+                  : "knowledge.expand",
+              { title: node.title }
+            )}
+            onClick={() => toggle(node.key)}
           >
             {caret}
           </button>
@@ -280,6 +349,19 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
             </svg>
           )}
         </button>
+        {node.card && !isRoot && (
+          <button
+            type="button"
+            className="kg-node-enter"
+            aria-label={t("knowledge.enterCard", { title: node.title })}
+            title={t("knowledge.enterCard", { title: node.title })}
+            onClick={() => node.card && onEnter(node.card.id)}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" fill="none" strokeWidth="1.8" aria-hidden="true">
+              <path d="M6 3h7v7M13 3 4 12" />
+            </svg>
+          </button>
+        )}
       </div>
     );
   };
@@ -298,7 +380,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
         const key = (e.target as Element).closest<HTMLElement>("[data-kg-key]")?.dataset.kgKey;
         const node = key ? layout.nodes.get(key) : undefined;
         if (node && e.target.matches(":focus-visible")) {
-          setView((v) => reveal(v, node, canvasSize()));
+          setView((v) => reveal(v, node, canvasSize(), autoZoomRef.current));
         }
       }}
     >
@@ -320,6 +402,15 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
         {nodes.map(renderNode)}
       </div>
       <div className="kg-zoom">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autoZoom}
+          title={t("knowledge.autoZoomHint")}
+          onClick={changeAutoZoom}
+        >
+          {t(autoZoom ? "knowledge.autoZoomOn" : "knowledge.autoZoomOff")}
+        </button>
         <button type="button" aria-label={t("knowledge.zoomOut")} onClick={() => zoomFromCenter(1 / BUTTON_ZOOM)}>
           −
         </button>

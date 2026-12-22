@@ -6,6 +6,7 @@ import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { KnowledgeMap, type OpenCard } from "./KnowledgeMap";
+import { listedBy } from "./mapLayout";
 import "./knowledge.css";
 
 const LAST_CARD_KEY = "heron.knowledge.lastCard.v1";
@@ -15,9 +16,9 @@ interface Place {
   expanded: Set<string>;
 }
 
-/** Cards that no branch lists come first: they are the entrances to the graph. */
+/** Cards without a card above them come first: they are the entrances to the graph. */
 function entrancesFirst(cards: KnowledgeCard[]): KnowledgeCard[] {
-  const listed = new Set(cards.flatMap((c) => c.branches.flatMap((b) => b.card_ids)));
+  const listed = listedBy(cards, "child");
   return [...cards.filter((c) => !listed.has(c.id)), ...cards.filter((c) => listed.has(c.id))];
 }
 

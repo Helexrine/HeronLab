@@ -22,7 +22,8 @@ export interface KnowledgeCard {
   title: string;
   has_body: boolean;
   is_sample: boolean;
-  branches: { id: string; title: string; card_ids: string[] }[];
+  /** `child` lists cards one level below this one, `related` cards without a level. */
+  branches: { id: string; title: string; kind: "child" | "related"; card_ids: string[] }[];
 }
 
 export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli";

@@ -118,12 +118,17 @@
   background: var(--bg-surface);
 }
 
+.kg-node--parent {
+  border-color: var(--color-accent);
+}
+
 .kg-node--open {
   z-index: 1;
 }
 
 .kg-node button.kg-node-name,
-.kg-node button.kg-node-caret {
+.kg-node button.kg-node-caret,
+.kg-node button.kg-node-enter {
   border: none;
   background: transparent;
   color: inherit;
@@ -169,7 +174,8 @@
   font-weight: 400;
 }
 
-.kg-node button.kg-node-caret {
+.kg-node button.kg-node-caret,
+.kg-node button.kg-node-enter {
   flex: none;
   width: 32px;
   padding: 0;
@@ -181,7 +187,8 @@
   padding-left: 2px;
 }
 
-.kg-node button.kg-node-caret:hover:not(:disabled) {
+.kg-node button.kg-node-caret:hover:not(:disabled),
+.kg-node button.kg-node-enter:hover:not(:disabled) {
   color: var(--color-secondary);
 }
 
