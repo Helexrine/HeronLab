@@ -47,7 +47,7 @@
 ### 壳层布局与组件（`components/framework/`）
 - **主壳层（`App.tsx`）**：管理 `activeTab`、日/夜主题与 4 角色本地字体（`settings/appSettings.ts`，含 `hiddenModules`）、中英双语（`i18n/index.ts`）、全局 Reasoning 轮询与 `reloadToken`（存储迁移后刷新）；基于 `moduleRegistry.ts` 的声明式契约（`navigationMode`、`attention`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）控制模块导航显隐与侧栏/停靠栏挂载，支持 `onNavigateTab(tabId, workspaceId?)` 与 `initialWorkspaceId` 跨页定向跳转，无模块 ID 硬编码。
 - **模块管理框架页（`modules/module_manager/ModuleManagerPage.tsx`）**：与 `sessions` 并列的框架级页面（`id: "modules"`），提供业务模块导航显隐开关、模块详情内的活跃/归档工作区管理、Windows 风格 4 选 1 恢复冲突弹窗（`RestoreConflictModal.tsx`）、彻底删除前关联会话预览与红色二次确认弹窗（`ArchivePurgeModal.tsx`），以及内嵌渲染各模块自注册的 `settingsComponent`。
-- **知识图谱框架页（`modules/knowledge/`）**：`KnowledgePage.tsx` 管理当前卡片、展开状态与返回历史；`KnowledgeMap.tsx` 负责画布交互；`mapLayout.ts`（上级在上、分支向四周延展的布局）与 `viewport.ts`（缩放定位）是纯函数；`CardReader.tsx` 在画布内阅读和编辑短文，编辑自动保存。
+- **知识图谱框架页（`modules/knowledge/`）**：`KnowledgePage.tsx` 管理当前卡片、展开状态与返回历史；`KnowledgeMap.tsx` 负责画布交互；`mapLayout.ts`（上级在上、分支向四周延展的布局）与 `viewport.ts`（缩放定位）是纯函数；`CardOutline.tsx` 是左侧大纲（一行代表一处位置，共用卡片在每个上级下各有一行）；`CardDialogs.tsx` 与 `CardMenu.tsx` 是增删改的弹窗和菜单；`CardReader.tsx` 在画布内阅读和编辑短文，编辑自动保存。
 - **双模式导航**：`LeftModuleRail.tsx`（左侧竖栏）与 `TopModuleBar.tsx`（顶部横栏），由 `settings.navLayout` 切换；顶栏 `.topbar-inner` 全宽贴合窗口，顶部功能条悬停非当前标签时同时保留当前标签并展开悬停目标，并支持与左侧功能栏共享顺序持久化的长按拖拽排序。
 - **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏；折叠态支持鼠标悬停临时展开、移出恢复，点击按钮可锁定展开，收起/展开带宽度过渡。
 - **功能区导航模式**：模块用 `navigationMode` 声明 `directory`（左侧目录栏）、`grid`（页面内网格 `GridNavigator.tsx`）或 `none`；两种视图共用 `NavigationRegistration` 数据与 `useFolderBoard.ts` 的文件夹增删改、排序和拖拽逻辑。
