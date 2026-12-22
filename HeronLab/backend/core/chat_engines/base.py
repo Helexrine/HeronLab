@@ -25,7 +25,7 @@ class EngineStatus:
 
     id: str
     name: str
-    state: str = "ready"  # ready | not_installed | outdated | signed_out | error
+    state: str = "ready"  # checking | ready | not_installed | outdated | signed_out | error
     read_only: bool = False
     version: str = ""
     min_version: str = ""
@@ -33,6 +33,8 @@ class EngineStatus:
     config_dir: str = ""
     # Models the user can choose as default; empty when the engine has no settings.
     models: tuple[str, ...] = ()
+    # Thinking levels the engine accepts, from weakest to strongest.
+    efforts: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -44,6 +46,7 @@ class EngineSettings:
 
     enabled: bool = True
     model: str = ""  # empty leaves the choice to the engine
+    effort: str = ""  # same
 
     @classmethod
     def load(cls, db: HeronDB, engine_id: str) -> EngineSettings:
@@ -51,16 +54,22 @@ class EngineSettings:
         return cls(
             enabled=stored.get(f"engine.{engine_id}.enabled", "1") == "1",
             model=stored.get(f"engine.{engine_id}.model", ""),
+            effort=stored.get(f"engine.{engine_id}.effort", ""),
         )
 
     def save(self, db: HeronDB, engine_id: str) -> None:
         db.set_global_setting(f"engine.{engine_id}.enabled", "1" if self.enabled else "0")
         db.set_global_setting(f"engine.{engine_id}.model", self.model)
+        db.set_global_setting(f"engine.{engine_id}.effort", self.effort)
 
 
 class ChatEngine(Protocol):
     id: str
     models: tuple[str, ...]
+    efforts: tuple[str, ...]
+
+    def describe(self) -> EngineStatus:
+        """What is known right away: the last status, or state "checking"."""
 
     def probe(self, refresh: bool = False) -> EngineStatus:
         """Check the engine without sending a model request. May block."""

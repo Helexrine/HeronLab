@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api, type ChatEngineSettings, type ChatEngineStatus } from "../api";
 import { useI18n } from "../i18n";
 import { CustomSelect } from "./CustomSelect";
+import { effortLabel } from "./framework/EffortMenu";
 import { CLAUDE_CODE_ENGINE_ID, EngineSetupHint } from "./framework/EngineOptions";
 
 const modelLabel = (alias: string) => alias.charAt(0).toUpperCase() + alias.slice(1);
@@ -10,17 +11,21 @@ const modelLabel = (alias: string) => alias.charAt(0).toUpperCase() + alias.slic
 export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabled }) => {
   const { t } = useI18n();
   const [engine, setEngine] = useState<ChatEngineStatus | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [checking, setChecking] = useState(true);
   const [error, setError] = useState("");
 
   const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-  const check = async (refresh: boolean) => {
+  const findEngine = (engines: ChatEngineStatus[]) =>
+    engines.find((e) => e.id === CLAUDE_CODE_ENGINE_ID) ?? null;
+
+  const check = async () => {
     setChecking(true);
     setError("");
     try {
-      const engines = await api.listChatEngines(refresh);
-      setEngine(engines.find((e) => e.id === CLAUDE_CODE_ENGINE_ID) ?? null);
+      const checked = findEngine(await api.checkChatEngines());
+      // Settings changed during the check are newer than the ones it read.
+      setEngine((prev) => checked && { ...checked, settings: prev?.settings ?? checked.settings });
     } catch (e: unknown) {
       setError(errorText(e));
     } finally {
@@ -29,7 +34,14 @@ export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabl
   };
 
   useEffect(() => {
-    void check(true);
+    // Show the page at once; the check fills in the sign-in state.
+    api
+      .listChatEngines()
+      .then((engines) => setEngine((prev) => prev ?? findEngine(engines)))
+      .catch(() => {
+        // The check reports the same problem.
+      });
+    void check();
   }, []);
 
   const save = async (patch: Partial<ChatEngineSettings>) => {
@@ -50,7 +62,7 @@ export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabl
   };
 
   if (!engine) {
-    return <div className="muted">{error || t("agent.engine.checking")}</div>;
+    return <div className="muted">{error || t("agent.engine.state.checking")}</div>;
   }
 
   const status =
@@ -79,8 +91,8 @@ export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabl
             <th>{t("settings.claude.status")}</th>
             <td>
               <div className="claude-panel-status">
-                <span>{checking ? t("agent.engine.checking") : status}</span>
-                <button type="button" disabled={checking} onClick={() => void check(true)}>
+                <span>{checking ? t("agent.engine.state.checking") : status}</span>
+                <button type="button" disabled={checking} onClick={() => void check()}>
                   {t("common.refresh")}
                 </button>
               </div>
@@ -115,6 +127,21 @@ export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabl
           onChange={(model) => void save({ model })}
         />
         <span className="muted">{t("settings.claude.modelHint")}</span>
+      </div>
+
+      <div className="field claude-panel-model">
+        {t("effort.title")}
+        <CustomSelect
+          value={engine.settings.effort}
+          ariaLabel={t("effort.title")}
+          disabled={!engine.settings.enabled}
+          options={[
+            { value: "", label: t("settings.claude.modelDefault") },
+            ...engine.efforts.map((effort) => ({ value: effort, label: t(effortLabel(effort)) })),
+          ]}
+          onChange={(effort) => void save({ effort: effort as ChatEngineSettings["effort"] })}
+        />
+        <span className="muted">{t("effort.hint")}</span>
       </div>
     </div>
   );

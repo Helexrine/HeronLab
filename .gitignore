@@ -21,6 +21,7 @@ HeronLab/src-tauri/binaries/*.exe
 heron_data/
 HeronLab/heron_data/
 HeronLab/tests/.test_tmp/
+HeronLab/tests/.test_tmp_*/
 .tmp/
 
 # TypeScript incremental build info

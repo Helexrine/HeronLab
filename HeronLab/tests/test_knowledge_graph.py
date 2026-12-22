@@ -32,7 +32,7 @@ def _branch(card: dict, title: str) -> list[str]:
 
 def test_sample_loads_once_and_shares_one_card(env) -> None:
     client, db = env
-    assert client.get("/api/knowledge/graph").json() == {"cards": []}
+    assert client.get("/api/knowledge/graph").json() == {"cards": [], "positions": {}}
     assert client.post("/api/knowledge/sample").json() == {"created": len(SAMPLE_CARDS)}
     assert client.post("/api/knowledge/sample").json() == {"created": 0}
 
@@ -40,8 +40,25 @@ def test_sample_loads_once_and_shares_one_card(env) -> None:
     shared = cards["PCl₃"]["id"]
     assert shared in _branch(cards["磷"], "经典化合物")
     assert shared in _branch(cards["氯"], "经典化合物")
-    assert [b["title"] for b in cards["氮族"]["branches"]] == ["特性", "元素"]
+    assert [b["title"] for b in cards["氮族"]["branches"]] == ["特性", "元素", "氢化物", "适用规律"]
+    kinds = {b["title"]: b["kind"] for t in ("氨", "导数", "氮族") for b in cards[t]["branches"]}
+    assert kinds == {
+        **dict.fromkeys(("相关", "依赖", "联系", "适用规律"), "related"),
+        **dict.fromkeys(("特性", "元素", "氢化物"), "child"),
+    }
     assert not cards["氮族"]["has_body"] and cards["PCl₃"]["has_body"]
+
+
+def test_branches_from_before_levels_existed_get_a_kind(env) -> None:
+    client, db = env
+    client.post("/api/knowledge/sample")
+    with db.connect() as conn:
+        # This branch was not part of the sample back then.
+        conn.execute("UPDATE kg_branches SET title = '联系' WHERE title = '适用规律'")
+    before = store.get_graph(db)
+    with db.connect() as conn:
+        conn.execute("ALTER TABLE kg_branches DROP COLUMN kind")
+    assert store.get_graph(HeronDB(db_path=db.db_path)) == before
 
 
 def test_every_name_belongs_to_one_card(env) -> None:
@@ -100,3 +117,130 @@ def test_body_edits_are_kept_when_the_sample_is_removed(env) -> None:
     assert _branch(_cards(db)["氨"], "相关") == []
     left = mapping_store.list_by_target(db, target_type="kg_entry")
     assert [m["target_id"] for m in left] == [edited]
+
+
+def _place(client: TestClient, **body: str) -> dict:
+    return client.post("/api/knowledge/placements", json=body)
+
+
+def test_cards_are_created_shared_moved_and_taken_out(env) -> None:
+    client, db = env
+    client.post("/api/knowledge/sample")
+    cards = _cards(db)
+    chlorine, phosphorus, shared = (cards[t]["id"] for t in ("氯", "磷", "PCl₃"))
+    compounds = next(b["id"] for b in cards["氯"]["branches"] if b["title"] == "经典化合物")
+
+    made = _place(client, owner_id=chlorine, title="HCl", branch_id=compounds).json()
+    assert _branch(_cards(db)["氯"], "经典化合物")[-1] == made["card_id"]
+    # An existing name, here an alias, is reused instead of making a second card.
+    reused = _place(client, owner_id=made["card_id"], title="三氯化磷", branch_title="对比", kind="related")
+    assert reused.json()["card_id"] == shared
+
+    _place(client, owner_id=phosphorus, card_id=made["card_id"], branch_title="新分支", from_branch_id=compounds)
+    cards = _cards(db)
+    assert made["card_id"] not in _branch(cards["氯"], "经典化合物")
+    new_branch = cards["磷"]["branches"][-1]
+    assert (new_branch["title"], new_branch["kind"]) == ("新分支", "child")
+    assert new_branch["card_ids"] == [made["card_id"]]
+
+    client.delete(f"/api/knowledge/branches/{new_branch['id']}/cards/{made['card_id']}")
+    assert client.patch(f"/api/knowledge/branches/{new_branch['id']}", json={"title": "特性"}).status_code == 409
+    client.patch(f"/api/knowledge/branches/{new_branch['id']}", json={"title": "用途"})
+    assert _branch(_cards(db)["磷"], "用途") == []
+    client.delete(f"/api/knowledge/branches/{new_branch['id']}")
+    cards = _cards(db)
+    assert "HCl" in cards and len(cards["磷"]["branches"]) == 2
+    # Cards whose branches were changed now belong to the user.
+    client.delete("/api/knowledge/sample")
+    assert set(_cards(db)) == {"HCl", "氯", "磷"}
+
+
+def test_a_card_cannot_be_above_itself(env) -> None:
+    client, db = env
+    client.post("/api/knowledge/sample")
+    before = store.get_graph(db)
+    cards = _cards(db)
+    group, element, shared = (cards[t]["id"] for t in ("氮族", "磷", "PCl₃"))
+    assert _place(client, owner_id=shared, card_id=group, branch_title="x").status_code == 400
+    assert _place(client, owner_id=shared, card_id=shared, branch_title="x", kind="related").status_code == 400
+    assert client.post(f"/api/knowledge/cards/{shared}/merge", json={"into": group}).status_code == 400
+    assert _place(client, owner_id="nope", title="y", branch_title="x").status_code == 404
+    assert store.get_graph(db) == before
+    assert _place(client, owner_id=shared, card_id=element, branch_title="x", kind="related").status_code == 200
+
+
+def test_names_can_change_but_stay_unique(env) -> None:
+    client, db = env
+    client.post("/api/knowledge/sample")
+    card_id = _cards(db)["PCl₃"]["id"]
+    url = f"/api/knowledge/cards/{card_id}"
+    assert client.patch(url, json={"title": "PCl5"}).status_code == 409
+    assert client.patch(url, json={"title": "  "}).status_code == 400
+    client.patch(url, json={"title": "三氯化磷", "aliases": ["PCl₃", "pcl3"]})
+    card = _cards(db)["三氯化磷"]
+    assert (card["id"], card["aliases"]) == (card_id, ["PCl₃"])
+    assert client.post("/api/knowledge/cards", json={"title": "Phosphorus trichloride"}).status_code == 200
+
+
+def test_merging_keeps_everything_and_deleting_keeps_the_others(env) -> None:
+    client, db = env
+    store.add_missing_cards(
+        db,
+        [
+            {"title": "A", "body": "a", "branches": {"b": ["X"]}},
+            {"title": "B", "aliases": ["B2"], "body": "b", "branches": {"b": ["X", "Y"], "c": ["Y"]}},
+            {"title": "X", "related": {"r": ["B"]}},
+            {"title": "Y"},
+            {"title": "P", "branches": {"b": ["B", "A"]}},
+        ],
+    )
+    ids = {t: c["id"] for t, c in _cards(db).items()}
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "w",
+                "source_id": "kp",
+                "target_type": "kg_entry",
+                "target_id": ids["B"],
+                "match_level": "refined",
+            }
+        ],
+    )
+    client.post(f"/api/knowledge/cards/{ids['B']}/merge", json={"into": ids["A"]})
+    cards = _cards(db)
+    assert set(cards) == {"A", "X", "Y", "P"}
+    assert cards["A"]["aliases"] == ["B", "B2"]
+    assert _branch(cards["A"], "b") == [ids["X"], ids["Y"]] and _branch(cards["A"], "c") == [ids["Y"]]
+    assert _branch(cards["P"], "b") == [ids["A"]] and _branch(cards["X"], "r") == [ids["A"]]
+    assert store.get_card_body(db, ids["A"]) == "a\n\n---\n\nb"
+    assert [m["target_id"] for m in mapping_store.list_by_target(db, target_type="kg_entry")] == [ids["A"]]
+
+    client.delete(f"/api/knowledge/cards/{ids['A']}")
+    cards = _cards(db)
+    assert set(cards) == {"X", "Y", "P"} and _branch(cards["P"], "b") == []
+    assert mapping_store.list_by_target(db, target_type="kg_entry") == []
+    assert client.delete(f"/api/knowledge/cards/{ids['A']}").status_code == 404
+
+
+def test_dragged_positions_last_until_their_node_is_gone(env) -> None:
+    client, db = env
+    client.post("/api/knowledge/sample")
+    cards = _cards(db)
+    group, element = cards["氮族"]["id"], cards["磷"]["id"]
+    branch = next(b["id"] for b in cards["氮族"]["branches"] if b["title"] == "元素")
+    url = f"/api/knowledge/cards/{group}/positions"
+    keys = [f"root/{branch}", f"root/{branch}/{element}", f"root/{branch}/{element}/x"]
+    for key in keys:
+        assert client.put(url, json={"node_key": key, "dx": 1, "dy": 1, "side": "down"}).status_code == 200
+    client.put(url, json={"node_key": keys[0], "dx": -300.5, "dy": 40, "side": "left"})
+    assert store.get_graph(db)["positions"][group][keys[0]] == [-300.5, 40, "left"]
+    assert client.put(url.replace(group, "nope"), json={"node_key": "root", "dx": 0, "dy": 0, "side": "up"}).status_code == 404
+
+    client.delete(f"/api/knowledge/branches/{branch}/cards/{element}")
+    assert list(store.get_graph(db)["positions"][group]) == [keys[0]]
+    assert client.delete(url).json()["positions"] == {}
+    client.put(url, json={"node_key": keys[0], "dx": 1, "dy": 1, "side": "down"})
+    client.delete(f"/api/knowledge/cards/{group}")
+    assert store.get_graph(db)["positions"] == {}

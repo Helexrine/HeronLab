@@ -16,6 +16,8 @@ from backend.core.db import get_db
 from backend.core.llm_client import LLMClient
 from backend.core.mineru_manager import mineru_manager
 from backend.core.ocr_providers import test_ocr_profile
+from backend.core.reasoning_effort import supported_efforts
+from backend.core.speech import check_speech, save_speech_settings, speech_status
 from backend.core.storage_migrator import migrate_data_root, migrate_obsidian_vault
 
 router = APIRouter(prefix="/api/global", tags=["global"])
@@ -46,6 +48,18 @@ class AgentSettingsPayload(BaseModel):
     agent_max_steps: int = Field(default=12, ge=0, le=1000)
 
 
+class SpeechSettingsUpdate(BaseModel):
+    root: str | None = None
+    model_dir: str | None = None
+    model: str | None = None
+    device: str | None = None
+    language: str | None = None
+    engine: str | None = None
+    api_base_url: str | None = None
+    api_model: str | None = None
+    api_key: str | None = None
+
+
 class StorageMigratePayload(BaseModel):
     target_path: str = Field(..., min_length=1)
 
@@ -61,6 +75,7 @@ class LLMProfileCreate(BaseModel):
     model: str = Field(..., min_length=1)
     max_concurrency: int = Field(default=4, ge=1, le=32)
     agent_max_steps: int | None = Field(default=None, ge=0, le=1000)
+    reasoning_effort: str | None = None
     supports_vision: bool = False
 
 
@@ -71,6 +86,7 @@ class LLMProfileUpdate(BaseModel):
     model: str | None = None
     max_concurrency: int | None = Field(default=None, ge=1, le=32)
     agent_max_steps: int | None = Field(default=None, ge=0, le=1000)
+    reasoning_effort: str | None = None
     supports_vision: bool | None = None
 
 
@@ -170,18 +186,48 @@ async def pick_folder_fallback(payload: PickFolderPayload) -> dict[str, str | No
     return {"path": picked}
 
 
+@router.get("/speech")
+def get_speech() -> dict[str, Any]:
+    return speech_status(get_db())
+
+
+@router.put("/speech")
+def update_speech(payload: SpeechSettingsUpdate) -> dict[str, Any]:
+    db = get_db()
+    try:
+        save_speech_settings(db, payload.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return speech_status(db)
+
+
+@router.post("/speech/check")
+async def test_speech() -> dict[str, Any]:
+    return await check_speech(get_db())
+
+
 @router.get("/llm-profiles")
 def list_llm_profiles() -> list[dict[str, Any]]:
     db = get_db()
     items = db.list_llm_profiles(mask_keys=True)
     for it in items:
         it.pop("api_key", None)
+        it["efforts"] = supported_efforts(it)
     return items
+
+
+def _check_effort(profile: dict[str, Any]) -> None:
+    effort = profile.get("reasoning_effort")
+    if effort and effort not in supported_efforts(profile):
+        raise HTTPException(
+            status_code=400, detail=f"'{profile['model']}' has no thinking level '{effort}'"
+        )
 
 
 @router.post("/llm-profiles")
 def create_llm_profile(payload: LLMProfileCreate) -> dict[str, Any]:
     db = get_db()
+    _check_effort(payload.model_dump())
     created = db.create_llm_profile(payload.model_dump())
     created["api_key_masked"] = (
         created["api_key"][:4] + "…" + created["api_key"][-4:]
@@ -189,13 +235,17 @@ def create_llm_profile(payload: LLMProfileCreate) -> dict[str, Any]:
         else "****"
     )
     created.pop("api_key", None)
+    created["efforts"] = supported_efforts(created)
     return created
 
 
 @router.put("/llm-profiles/{profile_id}")
 def update_llm_profile(profile_id: str, payload: LLMProfileUpdate) -> dict[str, Any]:
     db = get_db()
-    updated = db.update_llm_profile(profile_id, payload.model_dump(exclude_unset=True))
+    changes = payload.model_dump(exclude_unset=True)
+    if changes.get("reasoning_effort"):
+        _check_effort({**(db.get_llm_profile(profile_id) or {}), **changes})
+    updated = db.update_llm_profile(profile_id, changes)
     if not updated:
         raise HTTPException(status_code=404, detail="LLM profile not found")
     updated["api_key_masked"] = (
@@ -204,6 +254,7 @@ def update_llm_profile(profile_id: str, payload: LLMProfileUpdate) -> dict[str, 
         else "****"
     )
     updated.pop("api_key", None)
+    updated["efforts"] = supported_efforts(updated)
     return updated
 
 

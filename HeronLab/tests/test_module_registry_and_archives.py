@@ -65,13 +65,16 @@ def test_registry_metadata_health_modules_and_items() -> None:
     # Registry order and metadata
     assert [m.id for m in list_modules()] == [
         "textbook",
+        "video_notes",
         "syllabus",
         "quiz",
         "knowledge",
         "sessions",
         "modules",
     ]
-    assert [m.id for m in list_workspace_modules()] == ["textbook", "syllabus", "quiz"]
+    assert [m.id for m in list_workspace_modules()] == [
+        "textbook", "video_notes", "syllabus", "quiz"
+    ]
     tb = get_module("textbook")
     assert tb is not None
     assert tb.name == "Textbook Deconstruction"
@@ -113,6 +116,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
             assert body["ok"] is True
             assert [m["id"] for m in body["modules"]] == [
                 "textbook",
+                "video_notes",
                 "syllabus",
                 "quiz",
                 "knowledge",
@@ -125,6 +129,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
             mods = r_mods.json()
             assert [m["id"] for m in mods] == [
                 "textbook",
+                "video_notes",
                 "syllabus",
                 "quiz",
                 "knowledge",

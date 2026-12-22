@@ -15,16 +15,28 @@ import {
 } from "../settings/appSettings";
 import { ClaudeCodePanel } from "./ClaudeCodePanel";
 import { ConfirmModal } from "./ConfirmModal";
+import { CustomSelect } from "./CustomSelect";
 import { FontPicker } from "./FontPicker";
+import { effortLabel } from "./framework/EffortMenu";
 import { API_ENGINE_ID, CLAUDE_CODE_ENGINE_ID } from "./framework/EngineOptions";
 import { OcrProfilesPanel } from "./OcrProfilesPanel";
+import { SpeechPanel } from "./SpeechPanel";
 
 type SettingsTab = "general" | "theme" | "models";
-type ModelsSubTab = "llm" | "claude_code" | "ocr";
+export type ModelsSubTab = "llm" | "claude_code" | "ocr" | "speech";
+
+interface ProfileDraft {
+  max_concurrency: string;
+  agent_max_steps: string;
+  reasoning_effort: LLMProfile["reasoning_effort"];
+}
+
 type StorageTarget = "data_root" | "obsidian_vault";
 
 interface SettingsModalProps {
   open: boolean;
+  /** Opens at this model page instead of the last one shown. */
+  modelsPage?: ModelsSubTab | null;
   settings: AppSettings;
   resolvedTheme: ResolvedTheme;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
@@ -45,6 +57,7 @@ function isDiskRootPath(p: string): boolean {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  modelsPage,
   settings,
   resolvedTheme,
   onUpdateSettings,
@@ -54,6 +67,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const [modelsSubTab, setModelsSubTab] = useState<ModelsSubTab>("llm");
+
+  useEffect(() => {
+    if (!open || !modelsPage) return;
+    setActiveTab("models");
+    setModelsSubTab(modelsPage);
+  }, [open, modelsPage]);
 
   // Storage & LLM state
   const [storage, setStorage] = useState<StorageSettings>({
@@ -80,14 +99,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("https://api.deepseek.com/v1");
   const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState("deepseek-chat");
+  const [model, setModel] = useState("deepseek-flash");
   const [maxConc, setMaxConc] = useState(4);
   const [newAgentMaxSteps, setNewAgentMaxSteps] = useState("");
   const [supportsVision, setSupportsVision] = useState(false);
 
   // Per-row inline edits for existing LLM profiles
   const [profileDrafts, setProfileDrafts] = useState<
-    Record<string, { max_concurrency: string; agent_max_steps: string }>
+    Record<string, ProfileDraft>
   >({});
   const [savingProfileId, setSavingProfileId] = useState<string | null>(null);
 
@@ -104,7 +123,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ]);
       setStorage(st);
       setProfiles(profs);
-      const drafts: Record<string, { max_concurrency: string; agent_max_steps: string }> = {};
+      const drafts: Record<string, ProfileDraft> = {};
       for (const p of profs) {
         drafts[p.id] = {
           max_concurrency: String(p.max_concurrency ?? 4),
@@ -112,6 +131,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             p.agent_max_steps === null || p.agent_max_steps === undefined
               ? ""
               : String(p.agent_max_steps),
+          reasoning_effort: p.reasoning_effort,
         };
       }
       setProfileDrafts(drafts);
@@ -256,7 +276,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         : String(p.agent_max_steps);
     return (
       draft.max_concurrency.trim() !== origConc ||
-      draft.agent_max_steps.trim() !== origSteps
+      draft.agent_max_steps.trim() !== origSteps ||
+      draft.reasoning_effort !== p.reasoning_effort
     );
   };
 
@@ -280,6 +301,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await api.updateLLMProfile(p.id, {
         max_concurrency: parsedConc,
         agent_max_steps: parsedSteps,
+        reasoning_effort: draft.reasoning_effort,
       });
       setStatusMsg(t("settings.llm.updated"));
       await loadBackendSettings();
@@ -565,7 +587,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {activeTab === "models" && (
             <div>
               <div className="theme-switcher" role="tablist" style={{ marginBottom: 14 }}>
-                {(["llm", "claude_code", "ocr"] as ModelsSubTab[]).map((sub) => (
+                {(["llm", "claude_code", "ocr", "speech"] as ModelsSubTab[]).map((sub) => (
                   <button
                     key={sub}
                     type="button"
@@ -715,13 +737,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <th>{t("settings.llm.col.vision")}</th>
                     <th>{t("settings.llm.col.concurrency")}</th>
                     <th>{t("settings.llm.col.maxSteps")}</th>
+                    <th>{t("effort.title")}</th>
                     <th>{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {profiles.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="muted">
+                      <td colSpan={9} className="muted">
                         {t("settings.llm.empty")}
                       </td>
                     </tr>
@@ -733,6 +756,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           p.agent_max_steps === null || p.agent_max_steps === undefined
                             ? ""
                             : String(p.agent_max_steps),
+                        reasoning_effort: p.reasoning_effort,
                       };
                       const dirty = isProfileDirty(p);
                       return (
@@ -797,6 +821,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             />
                           </td>
                           <td>
+                            {p.efforts.length > 0 ? (
+                              <CustomSelect
+                                compact
+                                value={draft.reasoning_effort}
+                                ariaLabel={`${p.name} ${t("effort.title")}`}
+                                options={[
+                                  { value: "", label: t("effort.modelDefault") },
+                                  ...p.efforts.map((effort) => ({
+                                    value: effort,
+                                    label: t(effortLabel(effort)),
+                                  })),
+                                ]}
+                                onChange={(value) =>
+                                  setProfileDrafts((prev) => ({
+                                    ...prev,
+                                    [p.id]: {
+                                      ...draft,
+                                      reasoning_effort: value as ProfileDraft["reasoning_effort"],
+                                    },
+                                  }))
+                                }
+                              />
+                            ) : (
+                              <span className="muted">--</span>
+                            )}
+                          </td>
+                          <td>
                             <div className="action-bar-nowrap">
                               {dirty && (
                                 <button
@@ -833,6 +884,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </tbody>
               </table>
+              <p className="muted">{t("settings.llm.effortHint")}</p>
                 </div>
               )}
 
@@ -847,6 +899,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
 
               {modelsSubTab === "ocr" && <OcrProfilesPanel onStatus={setStatusMsg} />}
+              {modelsSubTab === "speech" && <SpeechPanel />}
             </div>
           )}
         </div>

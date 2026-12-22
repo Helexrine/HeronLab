@@ -15,6 +15,7 @@ import uuid
 from openai import AsyncOpenAI
 
 from .db import HeronDB, get_db
+from .reasoning_effort import effort_kwargs, resolve_effort
 
 _semaphores: dict[str, asyncio.Semaphore] = {}
 
@@ -333,6 +334,7 @@ class LLMClient:
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": temperature,
+            **effort_kwargs(resolve_effort(profile)),
         }
         if max_tokens:
             kwargs["max_tokens"] = max_tokens
@@ -497,6 +499,7 @@ class LLMClient:
                     }
                 ],
                 temperature=0.0,
+                **effort_kwargs(resolve_effort(profile)),
             )
         return resp.choices[0].message.content or ""
 

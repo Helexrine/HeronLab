@@ -121,6 +121,7 @@ export async function startApp() {
     stop,
     get: (url) => call("GET", url),
     post: (url, body) => call("POST", url, body),
+    put: (url, body) => call("PUT", url, body),
     async openTab(tabId, { settings = {}, viewport = { width: 1440, height: 900 } } = {}) {
       const context = await browser.newContext({ viewport });
       await context.addInitScript(

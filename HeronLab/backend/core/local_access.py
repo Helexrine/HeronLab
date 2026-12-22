@@ -7,6 +7,7 @@ they reach a route when their ``Origin`` is untrusted or their ``Host`` is not l
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 from urllib.parse import urlsplit
 
@@ -31,6 +32,16 @@ def get_allowed_hosts() -> frozenset[str]:
     """Loopback names plus optional comma-separated ``HERON_ALLOWED_HOSTS`` entries."""
     extra = os.environ.get("HERON_ALLOWED_HOSTS", "")
     return _LOOPBACK_HOSTS | {h.strip().lower() for h in extra.split(",") if h.strip()}
+
+
+def is_local_url(url: str) -> bool:
+    """Whether the server at ``url`` is this computer or in the private network."""
+    host = (urlsplit(url).hostname or "").lower()
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost"
+    return address.is_loopback or address.is_private
 
 
 def _hostname(host_header: str) -> str:

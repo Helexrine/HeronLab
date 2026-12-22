@@ -17,9 +17,9 @@
 | 修改 Tauri 桌面壳、PyInstaller Sidecar 或打包脚本 | `project_architecture.md`（桌面与构建节）→ `decisions/ADR-001-*` | `modules/*` |
 | 修改**教材解构**（导入/切分/按章精炼/发布） | `modules/textbook/README.md` | `modules/syllabus`, `modules/sessions` |
 | 修改**考纲库与考纲解析**（导入/OCR/切分/提取/教材映射/覆盖率） | `modules/syllabus/README.md` | `modules/textbook`（除共享路由声明）, `modules/sessions` |
-| 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` → `architecture.md` + `state.md` | `modules/textbook`, `modules/syllabus` |
+| 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` | `modules/textbook`, `modules/syllabus` |
 | 开发/修改**Memory Quiz**（消费核心、私有小卡、FSRS-5、受控 MCP 与生产适配器） | `modules/quiz/README.md`（底层权衡见 `decisions/ADR-008`） | `modules/textbook`, `modules/syllabus`, `modules/sessions` |
-| 开发/修改**视频笔记**（转写引擎；尚未接入界面） | `modules/video_notes/README.md` → `architecture.md` + `state.md` | 其它 `modules/*` |
+| 开发/修改**视频笔记**（转写、AI 整理、页面） | `modules/video_notes/README.md` | 其它 `modules/*` |
 | 开发/修改**知识图谱**（框架级卡片与导图） | `decisions/ADR-011` → `roadmap/M4-*` → `project_architecture.md` | `modules/*` |
 | 了解项目当前状态、已知坑点、待办或近期变更 | `project_state.md` → `changelog/UNRELEASED.md`（历史版本：`changelog/CHANGELOG.md` 索引 → 按需读取 `releases/<version>.md`） | 业务代码 |
 | 修改数据库表、磁盘目录布局、工作区/考纲新建改名删除归档或新增业务模块 | `DATA_SCHEMA.md` → 对应模块文档 + `project_architecture.md` | 无关前端样式 |
@@ -35,7 +35,7 @@
 | --- | --- | --- |
 | `README.md` | 总地图与任务路由表（本文件） | ≤ 120 行 |
 | `project_architecture.md` | 框架层静态架构、跨模块契约与构建命令 | ≤ 220 行 |
-| `project_state.md` | 版本基线、模块客观现状、主线任务与跨模块坑点 | ≤ 120 行 |
+| `project_state.md` | 版本基线、每个模块的现状与待办、跨模块坑点 | ≤ 120 行 |
 | `MAINTENANCE.md` | 文档更新规则与任务收尾步骤 | ≤ 100 行 |
 | `SWARM.md` | 多 Agent 并行开发协议（仅在用户要求时读取） | ≤ 80 行 |
 | `RELEASE.md` | 发版、Changelog 归档、桌面打包与 GitHub Release | ≤ 120 行 |
@@ -46,13 +46,13 @@
 | `changelog/CHANGELOG.md` | 版本索引（只存版本、日期与归档链接，按需读取） | ≤ 80 行 |
 | `changelog/UNRELEASED.md` | 唯一活跃变更日志（每次开发读写，发版后重置） | 发版前按需增长 |
 | `changelog/releases/<version>.md` | 单版本完整变更记录（按需读取） | 无上限 |
-| `modules/<name>/README.md` | 模块用途、代码入口、边界、坑点与待办（`sessions` 与 `video_notes` 暂时另有 `architecture.md`、`state.md`） | ≤ 100 行 |
+| `modules/<name>/README.md` | 模块用途、代码入口、边界、坑点与待办 | ≤ 100 行 |
 | `ARCHIVED/` | 已完成的阶段性目标规划与跨对话交接文档（工作即时文档，日常冷启动不读） | 按需归档 |
 
 ## 当前已注册模块
 
 - `modules/textbook/` — 教材解构工作台（`backend/modules/textbook` + `frontend/src/modules/textbook`）
 - `modules/syllabus/` — 全局考纲库与考纲解析（`backend/modules/syllabus` + `frontend/src/modules/syllabus`）
-- `modules/video_notes/` — 视频转写引擎与 AI 整理，开发中，尚未注册（`backend/modules/video_notes`）
+- `modules/video_notes/` — 视频转写与 AI 整理（`backend/modules/video_notes`、`frontend/src/modules/video_notes`）
 - `modules/sessions/` — 跨工作区会话管理与工作区/文件夹两级 `Agents.md` 编辑器（`frontend/src/modules/sessions` + `/api/agent/*`）
 - `modules/quiz/` — 独立 Memory Quiz 消费端模块（`backend/modules/quiz` + `frontend/src/modules/quiz`）

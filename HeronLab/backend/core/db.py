@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS llm_profiles (
     model TEXT NOT NULL,
     max_concurrency INTEGER NOT NULL DEFAULT 4,
     agent_max_steps INTEGER DEFAULT NULL,
+    reasoning_effort TEXT NOT NULL DEFAULT '',
     supports_vision INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -400,6 +401,7 @@ CREATE TABLE IF NOT EXISTS kg_branches (
     card_id TEXT NOT NULL,
     title TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'child', -- child: cards one level below; related: no level
     UNIQUE(card_id, title)
 );
 
@@ -411,6 +413,16 @@ CREATE TABLE IF NOT EXISTS kg_branch_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_kbi_card ON kg_branch_items(card_id);
+
+-- Nodes the user dragged, on the map of one card; an offset from the node they hang on
+CREATE TABLE IF NOT EXISTS kg_positions (
+    center_id TEXT NOT NULL,
+    node_key TEXT NOT NULL,
+    dx REAL NOT NULL,
+    dy REAL NOT NULL,
+    side TEXT NOT NULL, -- right, left, down or up of that node
+    PRIMARY KEY (center_id, node_key)
+);
 """
 
 
@@ -458,6 +470,7 @@ class HeronDB:
                 ("engine_id", "api"),
                 ("engine_session_id", ""),
                 ("engine_model", ""),
+                ("reasoning_effort", ""),
             ):
                 if col_name not in ses_cols:
                     conn.execute(
@@ -469,6 +482,21 @@ class HeronDB:
             if "agent_max_steps" not in llm_cols:
                 conn.execute(
                     "ALTER TABLE llm_profiles ADD COLUMN agent_max_steps INTEGER DEFAULT NULL"
+                )
+            if "reasoning_effort" not in llm_cols:
+                conn.execute(
+                    "ALTER TABLE llm_profiles ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT ''"
+                )
+            branch_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(kg_branches)").fetchall()
+            }
+            if "kind" not in branch_cols:
+                conn.execute(
+                    "ALTER TABLE kg_branches ADD COLUMN kind TEXT NOT NULL DEFAULT 'child'"
+                )
+                # Only the sample data could create branches before this column existed.
+                conn.execute(
+                    "UPDATE kg_branches SET kind = 'related' WHERE title IN ('依赖', '联系', '相关')"
                 )
             now = utc_now()
             defaults = {
@@ -595,8 +623,8 @@ class HeronDB:
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT INTO llm_profiles (id, name, base_url, api_key, model, max_concurrency, agent_max_steps, supports_vision, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO llm_profiles (id, name, base_url, api_key, model, max_concurrency, agent_max_steps, reasoning_effort, supports_vision, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pid,
@@ -606,6 +634,7 @@ class HeronDB:
                     data["model"].strip(),
                     int(data.get("max_concurrency", 4)),
                     agent_max_steps,
+                    data.get("reasoning_effort") or "",
                     1 if data.get("supports_vision") else 0,
                     now,
                     now,
@@ -634,7 +663,7 @@ class HeronDB:
             conn.execute(
                 """
                 UPDATE llm_profiles
-                SET name=?, base_url=?, api_key=?, model=?, max_concurrency=?, agent_max_steps=?, supports_vision=?, updated_at=?
+                SET name=?, base_url=?, api_key=?, model=?, max_concurrency=?, agent_max_steps=?, reasoning_effort=?, supports_vision=?, updated_at=?
                 WHERE id=?
                 """,
                 (
@@ -648,6 +677,9 @@ class HeronDB:
                         else existing["max_concurrency"]
                     ),
                     agent_max_steps,
+                    data["reasoning_effort"]
+                    if data.get("reasoning_effort") is not None
+                    else existing["reasoning_effort"],
                     1
                     if (
                         data["supports_vision"]
@@ -1828,14 +1860,15 @@ class HeronDB:
         model_profile_id: str = "",
         kind: str = "chat",
         engine_id: str = "api",
+        reasoning_effort: str = "",
     ) -> dict[str, Any]:
         sid = f"ses-{uuid.uuid4().hex[:8]}"
         now = utc_now()
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT INTO chat_sessions (id, module_type, workspace_id, title, model_profile_id, archived, kind, engine_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                INSERT INTO chat_sessions (id, module_type, workspace_id, title, model_profile_id, archived, kind, engine_id, reasoning_effort, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid,
@@ -1845,6 +1878,7 @@ class HeronDB:
                     model_profile_id or "",
                     kind or "chat",
                     engine_id or "api",
+                    reasoning_effort or "",
                     now,
                     now,
                 ),
@@ -1860,7 +1894,9 @@ class HeronDB:
         engine_id: str | None = None,
         engine_session_id: str | None = None,
         engine_model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> dict[str, Any] | None:
+        """Change a session's properties. Only messages move `updated_at`, which orders the lists."""
         existing = self.get_chat_session(session_id)
         if not existing:
             return None
@@ -1877,6 +1913,7 @@ class HeronDB:
             "engine_id": engine_id,
             "engine_session_id": engine_session_id,
             "engine_model": engine_model,
+            "reasoning_effort": reasoning_effort,
         }
         new_engine = [existing[k] if v is None else v for k, v in engine.items()]
         with self.connect() as conn:
@@ -1884,10 +1921,10 @@ class HeronDB:
                 """
                 UPDATE chat_sessions
                 SET title=?, archived=?, model_profile_id=?,
-                    engine_id=?, engine_session_id=?, engine_model=?, updated_at=?
+                    engine_id=?, engine_session_id=?, engine_model=?, reasoning_effort=?, updated_at=?
                 WHERE id=?
                 """,
-                (new_title, new_archived, new_profile, *new_engine, utc_now(), session_id),
+                (new_title, new_archived, new_profile, *new_engine, existing["updated_at"], session_id),
             )
         return self.get_chat_session(session_id)
 

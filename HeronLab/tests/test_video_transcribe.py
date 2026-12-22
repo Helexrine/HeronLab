@@ -262,6 +262,32 @@ def test_failed_rerun_keeps_previous_transcript(
     assert not (work / ".transcribe_tmp").exists()
 
 
+class FakeApi:
+    model, host, is_local = "asr-1", "asr.example.com", False
+
+    async def transcribe(self, path: Path, language: str, progress) -> dict:
+        assert path.is_file()
+        progress(1.0)
+        return {"segments": [{"start": 0, "end": 3, "text": "在线结果。"}], "language": language,
+                "model": self.model, "device": self.host, "warnings": []}
+
+
+def test_a_local_video_is_uploaded_only_when_allowed(
+    fake: FakeTools, tools: Toolchain, tmp_path: Path
+) -> None:
+    online = Toolchain(tools.root, api=FakeApi())
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"x")
+    info = asyncio.run(resolve_video(parse_source(str(clip)), online))
+    with pytest.raises(TranscribeError, match="asr.example.com unasked"):
+        asyncio.run(transcribe(info, tmp_path / "ws", online))
+    options = TranscribeOptions(language="zh", allow_upload=True)
+    result = asyncio.run(transcribe(info, tmp_path / "ws", online, options))
+    assert (result.model, result.device) == ("asr-1", "asr.example.com")
+    assert result.paragraphs[0]["text"] == "在线结果。"
+    assert (tmp_path / "ws/raw/asr.json").is_file() and "python" not in fake.names()
+
+
 def test_whisper_runs_one_at_a_time(fake: FakeTools, tools: Toolchain, tmp_path: Path) -> None:
     async def go():
         jobs = []
@@ -277,8 +303,8 @@ def test_whisper_runs_one_at_a_time(fake: FakeTools, tools: Toolchain, tmp_path:
 
 
 def test_missing_runtime_is_explained(tmp_path: Path) -> None:
-    tools = Toolchain(tmp_path / "nothing")
-    assert tools.status()["ready"] is False
+    tools = Toolchain(tmp_path / "nothing", {"whisper_dir": str(tmp_path / "nothing")})
+    assert not any(tools.parts().values())
     with pytest.raises(TranscribeError, match="yt-dlp"):
         asyncio.run(resolve_video(parse_source("https://youtu.be/jNQXAC9IVRw"), tools))
 
@@ -291,7 +317,7 @@ def test_probe_retries_with_cookies_and_gives_hint(fake: FakeTools, tools: Toolc
         asyncio.run(resolve_video(parse_source("https://b23.tv/abc"), tools))
     assert ["--cookies" in c for c in fake.calls] == [False, True]
     assert "cookies.txt" in err.value.hint
-    assert "secret-value" not in str(err.value) + json.dumps(tools.status())
+    assert "secret-value" not in str(err.value) + repr(tools.parts())
 
 
 # ---- process handling ----
@@ -371,13 +397,15 @@ def test_worker_falls_back_to_cpu_and_filters_noise(
                 {"start": 2, "end": 4, "text": " 真正的内容 "},
             ]}
 
-    def load_model(_name, device, download_root):
+    def load_model(name, device, download_root):
+        assert Path(name) == Path("d/m.pt")  # not one of Whisper's own models
         devices.append(device)
         return Model(device)
 
     cuda = types.SimpleNamespace(is_available=lambda: True, empty_cache=lambda: None)
     monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
-    monkeypatch.setitem(sys.modules, "whisper", types.SimpleNamespace(load_model=load_model))
+    monkeypatch.setitem(sys.modules, "whisper", types.SimpleNamespace(
+        load_model=load_model, available_models=lambda: ["large-v3"]))
     out = tmp_path / "o.json"
     monkeypatch.setattr(sys, "argv", ["w", "a.wav", str(out), "--model", "m", "--model-dir", "d"])
     assert asr_worker.main() == 0

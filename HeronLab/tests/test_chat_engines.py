@@ -332,6 +332,16 @@ def test_status_reports_why_claude_code_is_unavailable(env: Env) -> None:
     from backend.core.chat_engines import get_engine
 
     claude_code_engine = get_engine("claude_code")
+    env.monkeypatch.setattr(claude_code_engine, "_status", None)
+
+    def known() -> dict:
+        return env.client.get("/api/agent/engines?probe=false").json()[1]
+
+    assert (known()["state"], known()["models"], known()["settings"]["enabled"]) == (
+        "checking",
+        list(claude_code.MODELS),
+        True,
+    )
     ready = status()
     assert (ready["state"], ready["version"], ready["account"]) == ("ready", "9.0.0", "pro")
     assert "me@example.com" not in json.dumps(ready)
@@ -342,6 +352,7 @@ def test_status_reports_why_claude_code_is_unavailable(env: Env) -> None:
     assert status()["state"] == "outdated"
     env.monkeypatch.setattr(claude_code, "find_executable", lambda: None)
     assert status()["state"] == "not_installed"
+    assert known()["state"] == "not_installed"
 
 
 def test_settings_choose_the_model_or_turn_the_engine_off(env: Env) -> None:
@@ -353,13 +364,20 @@ def test_settings_choose_the_model_or_turn_the_engine_off(env: Env) -> None:
     ses = env.session()
     env.script(INIT, *reply("m1", text("好")), SUCCESS)
     env.send(ses, "hi")
-    assert "--model" not in env.record["args"]
-    chosen = {"enabled": True, "model": "opus"}
+    assert not {"--model", "--effort"} & set(env.record["args"])
+    assert env.client.put(url, json={"enabled": True, "effort": "none"}).status_code == 400
+    chosen = {"enabled": True, "model": "opus", "effort": "low"}
     assert env.client.put(url, json=chosen).json() == chosen
     assert env.client.get("/api/agent/engines").json()[1]["settings"] == chosen
     env.send(ses, "hi")
     args = env.record["args"]
     assert args[args.index("--model") + 1] == "opus"
+    assert args[args.index("--effort") + 1] == "low"
+
+    env.client.patch(f"/api/agent/sessions/{ses['id']}", json={"reasoning_effort": "max"})
+    env.send(ses, "hi")
+    args = env.record["args"]
+    assert args[args.index("--effort") + 1] == "max"
 
     env.client.put(url, json={"enabled": False, "model": "opus"})
     (env.dir / "record.json").unlink()

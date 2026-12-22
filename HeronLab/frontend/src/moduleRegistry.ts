@@ -3,6 +3,7 @@ import type {
   ActiveWorkspaceRef,
   DirectorySidebarRegistration,
 } from "./components/framework/types";
+import type { ModelsSubTab } from "./components/SettingsModal";
 import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
 import { KnowledgePage } from "./modules/knowledge/KnowledgePage";
@@ -13,6 +14,8 @@ import { SyllabusSettingsPanel } from "./modules/syllabus/SyllabusSettingsPanel"
 import { SyllabusToolPage } from "./modules/syllabus/SyllabusToolPage";
 import { TextbookSettingsPanel } from "./modules/textbook/TextbookSettingsPanel";
 import { TextbookToolPage } from "./modules/textbook/TextbookToolPage";
+import { VideoNotesPage } from "./modules/video_notes/VideoNotesPage";
+import { VideoNotesSettingsPanel } from "./modules/video_notes/VideoNotesSettings";
 import type { AppSettings } from "./settings/appSettings";
 
 export type HeronModuleRole = "framework" | "source" | "target" | "tool";
@@ -29,6 +32,7 @@ export type HeronNavigationMode = "directory" | "grid" | "none";
 export type HeronTabIcon =
   | "syllabus"
   | "textbook"
+  | "video"
   | "quiz"
   | "knowledge"
   | "sessions"
@@ -38,6 +42,8 @@ export interface HeronModuleProps {
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onNavigateTab?: (tabId: string, workspaceId?: string) => void;
+  /** Opens the global settings at one of the model pages. */
+  onOpenModelSettings?: (page: ModelsSubTab) => void;
   registerDirectory?: (reg: DirectorySidebarRegistration | null) => void;
   onActiveWorkspaceChange?: (ref: ActiveWorkspaceRef | null) => void;
   reloadToken?: number;
@@ -48,6 +54,8 @@ export interface HeronModuleProps {
 export interface HeronModuleSettingsProps {
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onOpenModelSettings?: (page: ModelsSubTab) => void;
+  reloadToken?: number;
 }
 
 export interface HeronTabModule {
@@ -92,6 +100,17 @@ export const HERON_TABS: HeronTabModule[] = [
     togglable: true,
     component: TextbookToolPage,
     settingsComponent: TextbookSettingsPanel,
+  },
+  {
+    id: "video_notes",
+    labelKey: "tab.video_notes",
+    icon: "video",
+    role: "source",
+    navigationMode: "directory",
+    usesAgentDock: true,
+    togglable: true,
+    component: VideoNotesPage,
+    settingsComponent: VideoNotesSettingsPanel,
   },
   {
     id: "quiz",

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 ZH_PROMPT = "以下是普通话的句子，请使用简体中文转写。"
@@ -60,8 +61,13 @@ def main() -> int:
     import torch
     import whisper
 
+    # Whisper only knows its own models by name; others, such as fine-tuned ones, by their file.
+    name = args.model
+    if name not in whisper.available_models():
+        name = os.path.join(args.model_dir, f"{name}.pt")
+
     def run(device: str) -> dict:
-        model = whisper.load_model(args.model, device=device, download_root=args.model_dir)
+        model = whisper.load_model(name, device=device, download_root=args.model_dir)
         options = {"language": args.language} if args.language else {}
         if args.language in ("", "zh"):
             options["initial_prompt"] = ZH_PROMPT

@@ -1,6 +1,6 @@
 # 文档维护与任务收尾手册（MAINTENANCE）
 
-> 每个模块只有一份文档：`modules/<name>/README.md`，写用途、代码入口、不能违反的边界、已知坑点与待办。`sessions` 与 `video_notes` 暂时仍是三份，合并前照旧更新。多 Agent 并行开发另见 `SWARM.md`。
+> 每个模块只有一份文档：`modules/<name>/README.md`，写用途、代码入口、不能违反的边界、已知坑点与待办。多 Agent 并行开发另见 `SWARM.md`。
 
 ## 1. 变更 → 文档更新触发矩阵
 
@@ -27,9 +27,9 @@
 ### 2.1 Pending 条目管理流程
 
 - **登记位置**：模块专属 pending 写入对应模块文档的 `## Pending` 节；跨模块/全局框架与公共 UI pending 写入 `project_state.md` 的 `## Pending（框架与公共 UI）` 节。
-- **数量透出**：在 `project_state.md` 的「各模块当前状态」表中，为存在 pending 的域/模块标注 `pending条目：(数字)`，每次增删 pending 同步更新数字。
+- **状态总览**：`project_state.md` 的模块表每行只写一句现状、待办数和是否等用户验收；增删待办或用户验收后同步更新。
 - **新对话读取**：当用户在新对话中要求“完成 pending 条目”时，Agent 必须先读取 `project_state.md`（及对应模块文档），向用户**完整列举相关 pending 任务**后再推进执行。
-- **完成收尾**：任务完成收尾时**自动从模块文档与 `project_state.md` 删除已完成的 pending 条目并刷新 `pending条目：(数字)`**。
+- **完成收尾**：任务完成收尾时**自动从模块文档与 `project_state.md` 删除已完成的 pending 条目，并更新状态总览**。
 
 ### 2.2 发版流程
 
