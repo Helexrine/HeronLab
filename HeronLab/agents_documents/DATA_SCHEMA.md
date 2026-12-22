@@ -35,7 +35,7 @@
     └── <folder_id>/Agents.md    # 虚拟文件夹级 Agent 提示词
 ```
 
-> **历史迁移兼容**：旧版 `<HERON_DATA_ROOT>/syllabi/` 会在启动（`main.py::create_app`）与存储目录迁移（`storage_migrator.py`）时通过 `migrate_legacy_syllabi_dir()` 自动幂等迁入 `workspaces/syllabus/`，并同步重写 `syllabi.source_file` 与已绑定教材的 `state.json`。
+> **历史迁移兼容**：旧版 `<HERON_DATA_ROOT>/syllabi/` 会在启动（`main.py::create_app`）与存储目录迁移（`storage_migrator.py`）时由考纲模块的 `prepare_data` 调用 `migrate_legacy_syllabi_dir()` 自动幂等迁入 `workspaces/syllabus/`，并同步重写 `syllabi.source_file` 与已绑定教材的 `state.json`。
 
 > **归档侧车文件 `.heron_archive.json` 标准字段**：`module_type`、`original_id`、`title`、`slug`、`subject`、`archived_at`（以及模块附加字段如 `source_file`、`status`、`point_count`）。旧归档无此文件时由 `archive.py::read_archive_metadata` 降级推断。
 

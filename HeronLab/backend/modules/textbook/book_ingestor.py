@@ -8,8 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.core.llm_client import LLMClient
-
-PAGE_ANCHOR_RE = re.compile(r'<a\s+id=["\']p(\d+)["\']\s*>\s*</a>', flags=re.IGNORECASE)
+from backend.core.page_anchors import PAGE_ANCHOR_RE, split_markdown_by_page
 
 TOC_SYSTEM_PROMPT = """You are a textbook structure analyzer.
 Given the opening pages / headings of a textbook Markdown (with page anchors like <a id="p0012"></a>),
@@ -133,21 +132,6 @@ async def extract_toc_with_llm(
             }
         )
     return normalized
-
-
-def split_markdown_by_page(book_md: str) -> list[tuple[int, str]]:
-    """Split page-anchored Markdown into ordered (page_num, page_markdown) segments."""
-    matches = list(PAGE_ANCHOR_RE.finditer(book_md))
-    if not matches:
-        return [(1, book_md)]
-
-    segments: list[tuple[int, str]] = []
-    for idx, match in enumerate(matches):
-        page_num = int(match.group(1))
-        start = match.start()
-        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(book_md)
-        segments.append((page_num, book_md[start:end].strip()))
-    return segments
 
 
 def slice_book_by_toc(
