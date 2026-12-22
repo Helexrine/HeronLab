@@ -1,28 +1,46 @@
-# Memory Quiz 模块小地图（`modules/quiz`）
+# Memory Quiz（`modules/quiz`）
 
-> **模块定位**：完全独立的记忆测试与间隔复习消费端模块（`role: "tool"`），覆盖普通 Quiz、Anki FSRS-5 间隔复习、私有知识拓展小卡与受控领域 MCP 入库。**与 M4 知识图谱彻底解耦、零跨模块业务依赖**（架构权衡见 `decisions/ADR-008`）。
+> 独立的记忆测试与间隔复习模块：普通 Quiz、Anki（FSRS-5）、私有小卡，以及供 Agent 使用的受控入库工具。设计原因见 `decisions/ADR-008`。
 
-## 阅读顺序
+**现状**：功能已全部落地，界面使用框架共享的页头、弹窗、网格导航与任务进度。
 
-1. 先读本文件确认入口路径与生产/消费隔离边界。
-2. 查数据表、入库闸门、题型插件、FSRS-5 与 MCP 协议细节读 [architecture.md](architecture.md)。
-3. 查当前进展、已知坑点与 `M3-1`~`M3-5` 待办读 [state.md](state.md)。
-4. 涉及 DB 表、目录归属或归档/恢复契约时，同步必读 `../../DATA_SCHEMA.md`。
+## 从哪里看代码
 
-## 入口文件表（`M3-1`~`M3-5` 已全部落地）
+| 要改什么 | 从这里开始 |
+| --- | --- |
+| 模块声明（工作区、归档、Agent 工具、到期提醒） | `backend/modules/quiz/manifest.py` |
+| 导入与入库 | `ingestion.py`（唯一写入口）、`drafts.py`、`schema.py`（`QuizImportPayload` v1） |
+| 各种来源的导入器 | `importers/`；JetPunk 联网只走 `importers/polite_fetch.py` |
+| 题型 | 后端 `plugins/`，前端 `frontend/src/modules/quiz/plugins/` |
+| 作答与复习排程 | `runtime.py`、`scheduler.py` |
+| 数据库读写与归档恢复 | `repository.py`、`storage.py` |
+| Agent 编辑卡组、备份与恢复 | `mcp_service.py`、`deck_editor.py`、`deck_backup.py` |
+| 首页与数据 | `QuizToolPage.tsx`、`useQuizLibrary.ts`、`QuizHomePanels.tsx` |
+| 作答页、导入弹窗、小卡抽屉 | `QuizPlayerView.tsx`、`QuizImportModal.tsx`、`SideCardDrawer.tsx` |
+| 测试 | `tests/test_quiz_*.py`、`frontend/ui-tests/quiz-*.test.mjs` |
 
-| 层级 | 路径 | 职责 |
-| --- | --- | --- |
-| 后端消费核心 | `backend/modules/quiz/{router,storage,schema,repository,runtime,deck_editor}.py` | Deck 工作区、`QuizImportPayload` v1、8 张表仓库、作答/FSRS 运行时、本地编辑与只读素材服务 |
-| 统一入库与小卡 | `backend/modules/quiz/{ingestion,drafts,cards}.py` | 唯一入库闸门、通用草案暂存与私有小卡/别名消歧 |
-| 题型与排程引擎 | `backend/modules/quiz/plugins/{base,text_recall,svg_map_click}.py`, `scheduler.py` | `QuestionTypePlugin` 抽象与纯 Python FSRS-5 排程 |
-| 受控领域 MCP | `backend/modules/quiz/{mcp_service,mcp_router}.py`, `scripts/heron_quiz_mcp_stdio.py` | 3 个白名单数据工具（侧边栏 Agent + stdio/HTTP 双通道） |
-| 生产端适配器 | `backend/modules/quiz/importers/{base,json_package,jetpunk,polite_fetch,wordbook_ocr}.py` | 单向依赖 `QuizImportPayload` 的可插拔来源转换器 |
-| 前端页面与插件 | `frontend/src/modules/quiz/{QuizToolPage,QuizImportModal,QuizPlayerView,SideCardDrawer}.tsx` | 网格卡片入口、通用草案校对、双模式作答与防剧透小卡 |
-| 前端题型与导入 | `frontend/src/modules/quiz/plugins/{TextRecallPlayer,SvgMapPlayer}.tsx`, `frontend/src/modules/quiz/importers/{JetPunkImportPanel,WordbookImportPanel}.tsx` | 文本/地图作答器与 JetPunk / 单词书 OCR 导入面板 |
+表结构见 `DATA_SCHEMA.md`。
 
-## 严格隔离边界
+## 不能违反的边界
 
-- **禁止耦合其他业务模块**：严禁 import `backend/modules/{textbook,syllabus}` 或复用未来 M4 知识图谱底稿；仅可复用 `backend/core/*` 全局基础设施（DB、OCR 池、LLM 池、Archive、AgentDock）。
-- **生产/消费单向依赖**：消费核心（`ingestion`/`plugins`/`scheduler`/`cards`）**严禁 import** `importers/jetpunk.py` 或 `importers/wordbook_ocr.py`；所有来源必须产出标准 `QuizImportPayload` 经 `ingestion.py` 统一入库。
-- **数据与安全红线**：JetPunk 仅生成本地副本、绝不写回第三方网站；MCP 工具零代码执行与文件逃逸权限，禁止静默覆盖。
+1. **不依赖其它业务模块**，也不与知识图谱共用卡片；只使用 `backend/core/*`。
+2. **所有来源都产出 `QuizImportPayload`，经 `ingestion.py` 入库**。入库、作答、排程和小卡代码不得导入 `importers/` 下的具体来源。
+3. **不静默覆盖**：入库必须指定 `create_new | new_version | reject`，失败时整体回滚。
+4. **一个卡组对应一个工作区**，创建时立即写入 `deck.json`。卡组素材放自己的 `assets/`；共享素材放 `<数据目录>/assets/quiz/`，不能放进 `workspaces/quiz/`，否则数据契约测试会失败。
+5. **小卡主键用 UUID，不用名称**；同名异义靠 `quiz_card_aliases` 区分。不同卡组的同一个词共用小卡，但复习排程各自独立。
+6. **移出复习（`retired`）保留历史，可恢复**，不等于删除。
+7. **外部 MCP 只开放 3 个工具**：`quiz_validate_payload`、`quiz_upsert_deck`、`quiz_card_upsert`。侧边栏 Agent 另有 4 个只作用于当前卡组的工具，其中修改与恢复必须经用户批准，并先自动备份。
+8. **JetPunk 只保存本地副本**，不写回网站。
+
+## 已知坑点
+
+- 新增按 `deck_id` 关联的表时，必须加入 `repository.py` 的 `_QUIZ_DECK_CHILD_TABLES` 与 `restore_deck_children` 的 `id_prefixes`，否则归档恢复会丢失该表数据。
+- 桌面端选文件必须走 Tauri `pick_file` + 后端 `import-local`，不能只用 HTML `<input type=file>`。
+- JetPunk 由 Cloudflare 保护：2026-12-22 在用户电脑上实测，如实标识的请求连 `robots.txt` 都被要求人机验证。URL 导入不保证可用，本地「网页，全部」HTML 才可靠。禁止用浏览器 UA、Cookie 或重试绕过；测试必须模拟请求。
+- 卡组变更后调用 `quizEvents.notifyQuizMutated`，否则首页与角标不会刷新。
+- 首页布局的 `BOARD_ID` 是 `quiz-home`；改名会丢掉用户保存的布局。
+- 单词书导入是可取消的后台任务，完成后从 `result.draft_id` 取得待校对草案。
+
+## Pending
+
+（暂无）
