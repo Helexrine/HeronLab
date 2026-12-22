@@ -1,7 +1,8 @@
 """Knowledge graph API: cards, their branches and Markdown bodies."""
 from __future__ import annotations
 
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -15,6 +16,47 @@ router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 
 class CardBody(BaseModel):
     body: str
+
+
+class CardNames(BaseModel):
+    title: str
+    aliases: list[str] = []
+
+
+class Placement(BaseModel):
+    """An existing card, or a title for one; an existing branch, or a title for one."""
+
+    owner_id: str
+    card_id: str = ""
+    title: str = ""
+    branch_id: str = ""
+    branch_title: str = ""
+    kind: Literal["child", "related"] = "child"
+    from_branch_id: str = ""
+
+
+class NewCard(BaseModel):
+    title: str
+
+
+class BranchTitle(BaseModel):
+    title: str
+
+
+class MergeTarget(BaseModel):
+    into: str
+
+
+@contextmanager
+def _http_errors() -> Iterator[None]:
+    try:
+        yield
+    except knowledge_store.NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except knowledge_store.NameTakenError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/graph")
@@ -35,6 +77,65 @@ def save_card_body(card_id: str, payload: CardBody) -> dict[str, str]:
     if not knowledge_store.save_card_body(get_db(), card_id, payload.body):
         raise HTTPException(status_code=404, detail="Card not found")
     return {"body": payload.body}
+
+
+# Every change answers with the new graph, so that the page never shows a stale one.
+
+
+@router.post("/cards")
+def create_card(payload: NewCard) -> dict[str, Any]:
+    with _http_errors():
+        card_id = knowledge_store.create_card(get_db(), payload.title)
+    return {"card_id": card_id, **get_graph()}
+
+
+@router.patch("/cards/{card_id}")
+def rename_card(card_id: str, payload: CardNames) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.rename_card(get_db(), card_id, payload.title, payload.aliases)
+    return get_graph()
+
+
+@router.delete("/cards/{card_id}")
+def delete_card(card_id: str) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.delete_card(get_db(), card_id)
+    return get_graph()
+
+
+@router.post("/cards/{card_id}/merge")
+def merge_card(card_id: str, payload: MergeTarget) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.merge_cards(get_db(), card_id, payload.into)
+    return get_graph()
+
+
+@router.post("/placements")
+def place_card(payload: Placement) -> dict[str, Any]:
+    with _http_errors():
+        card_id = knowledge_store.place_card(get_db(), **payload.model_dump())
+    return {"card_id": card_id, **get_graph()}
+
+
+@router.patch("/branches/{branch_id}")
+def rename_branch(branch_id: str, payload: BranchTitle) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.rename_branch(get_db(), branch_id, payload.title)
+    return get_graph()
+
+
+@router.delete("/branches/{branch_id}")
+def delete_branch(branch_id: str) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.delete_branch(get_db(), branch_id)
+    return get_graph()
+
+
+@router.delete("/branches/{branch_id}/cards/{card_id}")
+def remove_from_branch(branch_id: str, card_id: str) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.remove_from_branch(get_db(), branch_id, card_id)
+    return get_graph()
 
 
 @router.post("/sample")
