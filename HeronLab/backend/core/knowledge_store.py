@@ -2,7 +2,8 @@
 
 The graph has one kind of node, the card. A card may have a Markdown body and
 named branches; a branch only lists other cards, so one card can be shared by
-any number of branches. All access to the ``kg_*`` tables goes through here.
+any number of branches. A ``child`` branch lists cards one level below its card,
+a ``related`` branch lists cards without a level. All access to the ``kg_*`` tables goes through here.
 """
 from __future__ import annotations
 
@@ -65,6 +66,7 @@ def add_missing_cards(db: HeronDB, cards: list[dict[str, Any]], *, origin: str =
     """Add a set of cards that refer to each other by name; returns how many were created.
 
     A card whose title or alias is already known is reused and left exactly as it is.
+    ``branches`` lists cards one level below, ``related`` lists cards without a level.
     """
     with db.connect() as conn:
         created: list[tuple[str, dict[str, Any]]] = []
@@ -77,11 +79,17 @@ def add_missing_cards(db: HeronDB, cards: list[dict[str, Any]], *, origin: str =
             )
             created.append((card_id, card))
         for card_id, card in created:
-            for order, (title, items) in enumerate(card.get("branches", {}).items()):
+            branches = [
+                (kind, title, items)
+                for kind, key in (("child", "branches"), ("related", "related"))
+                for title, items in card.get(key, {}).items()
+            ]
+            for order, (kind, title, items) in enumerate(branches):
                 branch_id = _new_id("kgb")
                 conn.execute(
-                    "INSERT INTO kg_branches (id, card_id, title, sort_order) VALUES (?, ?, ?, ?)",
-                    (branch_id, card_id, title, order),
+                    "INSERT INTO kg_branches (id, card_id, title, sort_order, kind)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (branch_id, card_id, title, order, kind),
                 )
                 for item_order, name in enumerate(items):
                     item_id = _find_id(conn, name)
@@ -106,7 +114,12 @@ def get_graph(db: HeronDB) -> dict[str, Any]:
         branches: dict[str, list[dict[str, Any]]] = {}
         for row in conn.execute("SELECT * FROM kg_branches ORDER BY card_id, sort_order"):
             branches.setdefault(row["card_id"], []).append(
-                {"id": row["id"], "title": row["title"], "card_ids": items.get(row["id"], [])}
+                {
+                    "id": row["id"],
+                    "title": row["title"],
+                    "kind": row["kind"],
+                    "card_ids": items.get(row["id"], []),
+                }
             )
         cards = [
             {

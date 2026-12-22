@@ -400,6 +400,7 @@ CREATE TABLE IF NOT EXISTS kg_branches (
     card_id TEXT NOT NULL,
     title TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'child', -- child: cards one level below; related: no level
     UNIQUE(card_id, title)
 );
 
@@ -469,6 +470,17 @@ class HeronDB:
             if "agent_max_steps" not in llm_cols:
                 conn.execute(
                     "ALTER TABLE llm_profiles ADD COLUMN agent_max_steps INTEGER DEFAULT NULL"
+                )
+            branch_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(kg_branches)").fetchall()
+            }
+            if "kind" not in branch_cols:
+                conn.execute(
+                    "ALTER TABLE kg_branches ADD COLUMN kind TEXT NOT NULL DEFAULT 'child'"
+                )
+                # Only the sample data could create branches before this column existed.
+                conn.execute(
+                    "UPDATE kg_branches SET kind = 'related' WHERE title IN ('依赖', '联系', '相关')"
                 )
             now = utc_now()
             defaults = {

@@ -41,7 +41,18 @@ def test_sample_loads_once_and_shares_one_card(env) -> None:
     assert shared in _branch(cards["磷"], "经典化合物")
     assert shared in _branch(cards["氯"], "经典化合物")
     assert [b["title"] for b in cards["氮族"]["branches"]] == ["特性", "元素"]
+    kinds = {b["title"]: b["kind"] for t in ("氨", "导数", "氮族") for b in cards[t]["branches"]}
+    assert kinds == {"相关": "related", "依赖": "related", "联系": "related", "特性": "child", "元素": "child"}
     assert not cards["氮族"]["has_body"] and cards["PCl₃"]["has_body"]
+
+
+def test_branches_from_before_levels_existed_get_a_kind(env) -> None:
+    client, db = env
+    client.post("/api/knowledge/sample")
+    before = store.get_graph(db)
+    with db.connect() as conn:
+        conn.execute("ALTER TABLE kg_branches DROP COLUMN kind")
+    assert store.get_graph(HeronDB(db_path=db.db_path)) == before
 
 
 def test_every_name_belongs_to_one_card(env) -> None:

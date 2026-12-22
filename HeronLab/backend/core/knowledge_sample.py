@@ -4,8 +4,20 @@ from __future__ import annotations
 from typing import Any
 
 
-def _card(title: str, body: str = "", aliases: tuple[str, ...] = (), **branches: list[str]) -> dict[str, Any]:
-    return {"title": title, "body": body, "aliases": list(aliases), "branches": branches}
+def _card(
+    title: str,
+    body: str = "",
+    aliases: tuple[str, ...] = (),
+    related: dict[str, list[str]] | None = None,
+    **branches: list[str],
+) -> dict[str, Any]:
+    return {
+        "title": title,
+        "body": body,
+        "aliases": list(aliases),
+        "branches": branches,
+        "related": related or {},
+    }
 
 
 SAMPLE_CARDS: list[dict[str, Any]] = [
@@ -29,14 +41,14 @@ SAMPLE_CARDS: list[dict[str, Any]] = [
         r"$$\mathrm{N_2 + 3H_2 \rightleftharpoons 2NH_3}\qquad \Delta H < 0$$"
         "\n\n正反应放热且气体分子数减少，所以加压有利于提高平衡产率；温度则要兼顾产率与速率。",
         aliases=("NH3", "Ammonia"),
-        相关=["氮族氢化物的碱性"],
+        related={"相关": ["氮族氢化物的碱性"]},
     ),
     _card(
         "硝酸",
         "工业上用奥斯特瓦尔德法：\n\n1. 氨催化氧化成 $\\mathrm{NO}$\n"
         "2. $\\mathrm{NO}$ 与氧气生成 $\\mathrm{NO_2}$\n3. $\\mathrm{NO_2}$ 与水、氧气作用得到硝酸",
         aliases=("HNO3", "Nitric acid"),
-        相关=["氨"],
+        related={"相关": ["氨"]},
     ),
     _card("磷", aliases=("P", "Phosphorus"), 特性=["磷的同素异形体"], 经典化合物=["PCl₃", "PCl₅"]),
     _card("磷的同素异形体", "常见的有白磷、红磷和黑磷。\n\n白磷由 $\\mathrm{P_4}$ 四面体分子构成，最活泼，在空气中可自燃，通常保存在水中。"),
@@ -68,15 +80,13 @@ SAMPLE_CARDS: list[dict[str, Any]] = [
         "导数",
         r"$$f'(x)=\lim_{h\to 0}\frac{f(x+h)-f(x)}{h}$$" "\n\n几何意义是曲线在该点切线的斜率。",
         ("Derivative",),
-        依赖=["极限"],
-        联系=["微积分基本定理"],
+        related={"依赖": ["极限"], "联系": ["微积分基本定理"]},
     ),
     _card(
         "定积分",
         r"$$\int_a^b f(x)\,dx=\lim_{n\to\infty}\sum_{i=1}^{n}f(x_i^*)\,\Delta x$$" "\n\n可以理解为曲线下的有向面积。",
         ("Definite integral",),
-        依赖=["极限"],
-        联系=["微积分基本定理"],
+        related={"依赖": ["极限"], "联系": ["微积分基本定理"]},
     ),
     _card(
         "微积分基本定理",
