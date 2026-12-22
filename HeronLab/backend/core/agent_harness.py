@@ -10,7 +10,6 @@ from typing import Any, AsyncIterator
 from openai import AsyncOpenAI
 
 from .agent_tools import (
-    MAX_TOOL_OUTPUT_CHARS,
     execute_tool,
     get_openai_tools,
     read_agents_md,
@@ -237,42 +236,6 @@ def _truncate_tool_content(text: str, limit: int = MAX_HISTORY_TOOL_CHARS) -> st
     if len(text) <= limit:
         return text
     return text[:limit] + f"\n... [truncated {len(text) - limit} chars]"
-
-
-def _execute_agent_tool(
-    name: str,
-    args: dict[str, Any],
-    *,
-    db: HeronDB,
-    module_type: str,
-    workspace_id: str,
-    ws_root: Path,
-) -> str:
-    """Execute a workspace tool, forwarding workspace_dir for quiz MCP tools in AgentDock."""
-    if module_type == "quiz":
-        from backend.modules.quiz.mcp_service import execute_quiz_mcp_tool
-        from backend.modules.quiz.schema import MCP_WHITELIST_TOOLS
-
-        if name in MCP_WHITELIST_TOOLS:
-            result = execute_quiz_mcp_tool(
-                db,
-                name,
-                args,
-                channel="agent_dock",
-                workspace_dir=ws_root,
-            )
-            return _truncate_tool_content(
-                json.dumps(result, ensure_ascii=False, indent=2),
-                limit=MAX_TOOL_OUTPUT_CHARS,
-            )
-    return execute_tool(
-        name,
-        args,
-        db=db,
-        module_type=module_type,
-        workspace_id=workspace_id,
-        ws_root=ws_root,
-    )
 
 
 def build_llm_messages(
@@ -797,13 +760,14 @@ async def run_agent_turn_stream(
                     if approved:
                         try:
                             output = await asyncio.to_thread(
-                                _execute_agent_tool,
+                                execute_tool,
                                 tc["name"],
                                 tc["arguments"],
                                 db=db,
                                 module_type=session["module_type"],
                                 workspace_id=session["workspace_id"],
                                 ws_root=ws_root,
+                                session_id=session_id,
                             )
                         except Exception as exc:
                             output = f"Tool error ({type(exc).__name__}): {exc}"
@@ -815,13 +779,14 @@ async def run_agent_turn_stream(
                     # command_policy == "auto"
                     try:
                         output = await asyncio.to_thread(
-                            _execute_agent_tool,
+                            execute_tool,
                             tc["name"],
                             tc["arguments"],
                             db=db,
                             module_type=session["module_type"],
                             workspace_id=session["workspace_id"],
                             ws_root=ws_root,
+                            session_id=session_id,
                         )
                     except Exception as exc:
                         output = f"Tool error ({type(exc).__name__}): {exc}"
@@ -829,13 +794,14 @@ async def run_agent_turn_stream(
             else:
                 try:
                     output = await asyncio.to_thread(
-                        _execute_agent_tool,
+                        execute_tool,
                         tc["name"],
                         tc["arguments"],
                         db=db,
                         module_type=session["module_type"],
                         workspace_id=session["workspace_id"],
                         ws_root=ws_root,
+                        session_id=session_id,
                     )
                 except Exception as exc:
                     output = f"Tool error ({type(exc).__name__}): {exc}"

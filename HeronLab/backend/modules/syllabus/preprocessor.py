@@ -94,7 +94,6 @@ _PUA_MAP: dict[str, str] = {
     "\uf0b7": "•",
     "\uf0a7": "•",
     "\uf076": "•",
-    "\uf0d8": "▸",
     "\uf0fc": "✓",
     "\uf0a0": " ",
     "\uf020": " ",
@@ -136,7 +135,7 @@ _PUA_MAP: dict[str, str] = {
     "\uf0cf": "∉",
     "\uf0d9": "∧",
     "\uf0da": "∨",
-    "\uf0d8": "¬",
+    "\uf0d8": "¬",  # Symbol font; the Wingdings bullet is handled by _PUA_ARROW_BULLET_RE
     # Arrows
     "\uf0ae": "→",
     "\uf0ac": "←",
@@ -178,6 +177,15 @@ _PUA_MAP: dict[str, str] = {
 }
 
 _PUA_RE = re.compile(r"[\uE000-\uF8FF]")
+
+# U+F0D8 is ambiguous: an arrow bullet in Wingdings, but logical NOT in the Symbol font.
+# Treat it as a bullet only where a list marker can stand (start of a line, list item, quote
+# or table cell) and when prose follows, so formulas such as "¬p" or "¬ A ∧ B" are kept.
+_PUA_ARROW_BULLET_RE = re.compile(
+    r"(?m)(^[ \t>]*(?:[-*+][ \t]+)?|\|[ \t]*|<br\s*/?>[ \t]*)\uf0d8"
+    r"(?=[ \t]*(?:$|\||[^\W\d_]{3,}|[\u4e00-\u9fff])"
+    r"|[ \t]+(?:\d|[^\W\d_]{2,}|[Aa][ \t]+[^\W\d_]{2,}))"
+)
 
 # Protected spans that must NOT be touched by bare LaTeX wrapping
 _PROTECTED_RE = re.compile(
@@ -242,7 +250,9 @@ def sanitize_text_and_latex(text: str) -> tuple[str, list[str]]:
         removed_cps.append(f"U+{ord(ch):04X}")
         return ""
 
-    out = _PUA_RE.sub(_replace_pua, text)
+    out, bullet_count = _PUA_ARROW_BULLET_RE.subn(r"\1▸", text)
+    mapped_count += bullet_count
+    out = _PUA_RE.sub(_replace_pua, out)
     if mapped_count:
         warnings.append(f"Repaired {mapped_count} PUA symbol(s) to Unicode glyphs.")
     if removed_cps:

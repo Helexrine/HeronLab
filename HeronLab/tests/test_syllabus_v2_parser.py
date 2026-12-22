@@ -223,6 +223,32 @@ def test_sanitize_pua_and_bare_latex_without_double_wrapping() -> None:
     assert any("bare LaTeX" in w for w in warns)
 
 
+@pytest.mark.parametrize(
+    ("src", "expected"),
+    [
+        # Wingdings arrow bullets
+        ("\uf0d8 Understand proof", "▸ Understand proof"),
+        ("Intro\n  \uf0d8\tUse vectors", "Intro\n  ▸\tUse vectors"),
+        ("- \uf0d8 Use vectors", "- ▸ Use vectors"),
+        ("\uf0d8Understand proof", "▸Understand proof"),
+        ("\uf0d8 A vector has direction", "▸ A vector has direction"),
+        ("\uf0d8 理解证明", "▸ 理解证明"),
+        ("\uf0d8\nUnderstand proof", "▸\nUnderstand proof"),
+        ("| 1.1 | \uf0d8 Use vectors |", "| 1.1 | ▸ Use vectors |"),
+        # Symbol-font logical NOT
+        ("p \uf0d9 \uf0d8q", "p ∧ ¬q"),
+        ("\uf0d8p", "¬p"),
+        ("\uf0d8 A \uf0d9 B", "¬ A ∧ B"),
+        ("\uf0d8(p \uf0da q)", "¬(p ∨ q)"),
+        ("Write \uf0d8 for not", "Write ¬ for not"),
+    ],
+)
+def test_sanitize_distinguishes_arrow_bullet_from_logical_not(src: str, expected: str) -> None:
+    cleaned, warns = sanitize_text_and_latex(src)
+    assert cleaned == expected
+    assert any("PUA" in w for w in warns)
+
+
 def test_preprocess_table_repairs_md_and_html_rowspan() -> None:
     md_tbl = """<a id="p0010"></a>
 | Topic | Code | What students need to learn | Guidance |

@@ -75,11 +75,14 @@ def build_chapter_output_schema_guide(preset: dict[str, Any] | None = None) -> s
     req_derivation = bool(preset.get("require_derivation", False))
     req_examples = bool(preset.get("require_formula_examples", True))
 
+    # Kept outside the f-strings: backslashes inside replacement fields need Python 3.12+.
+    omit_string = 'OMIT — return an empty string `""`.'
+    omit_both_strings = 'OMIT — return empty strings `""` for both fields.'
     directives = [
         "=== PRESET OUTPUT REQUIREMENTS (STRICTLY FOLLOW) ===",
         f"- `glossary` (Terminology & Notation Glossary): {'REQUIRED — include a comprehensive centralized glossary.' if req_glossary else 'OMIT — return an empty array `[]`.'}",
-        f"- `derivation_or_proof` (Step-by-step derivation / proof): {'REQUIRED — include rigorous derivations/proofs for theorems and rules.' if req_derivation else 'OMIT — return an empty string `\"\"`.'}",
-        f"- `worked_example_problem` / `worked_example_solution` (Formula worked examples): {'REQUIRED — pair every core formula with a concise worked example.' if req_examples else 'OMIT — return empty strings `\"\"` for both fields.'}",
+        f"- `derivation_or_proof` (Step-by-step derivation / proof): {'REQUIRED — include rigorous derivations/proofs for theorems and rules.' if req_derivation else omit_string}",
+        f"- `worked_example_problem` / `worked_example_solution` (Formula worked examples): {'REQUIRED — pair every core formula with a concise worked example.' if req_examples else omit_both_strings}",
         "- Inside JSON string fields, wrap inline math in `$...$` without surrounding backticks or quotes.",
     ]
     return "\n".join(directives) + "\n\n" + CHAPTER_OUTPUT_SCHEMA_GUIDE

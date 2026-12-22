@@ -477,7 +477,13 @@ def execute_tool(
         from backend.modules.quiz.schema import MCP_WHITELIST_TOOLS
 
         if name in MCP_WHITELIST_TOOLS:
-            result = execute_quiz_mcp_tool(db, name, args, channel="agent_dock")
+            result = execute_quiz_mcp_tool(
+                db,
+                name,
+                args,
+                channel="agent_dock",
+                workspace_dir=ws_root,
+            )
             return _truncate(json.dumps(result, ensure_ascii=False, indent=2), MAX_TOOL_OUTPUT_CHARS)
         if name in AGENT_DOCK_QUIZ_TOOLS:
             result = execute_quiz_agent_dock_tool(

@@ -23,6 +23,7 @@
 | `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加 `PRESET_GOALS`（工作区级优先），含通用工具审批 Future 机制（`request_tool_approval`，覆盖 `run_command` 与 Quiz 写工具）、`workspace_mutated` 实时刷新透传与出站历史剥离 CoT；每步 usage 经 SSE `usage` 事件推送并持久化。 |
 | `llm_client.py` | 统一 OpenAI-compatible 异步/同步调用与并发控制。 |
 | `ocr_providers.py` & `mineru_manager.py` | 多 OCR 引擎适配（含 MinerU 4.1.7 `middle_json` 解析与本地服务进程生命周期管理，在 `lifespan` 关闭时 `stop_all()`）。 |
+| `local_access.py` | 本机访问守卫（纯 ASGI 中间件，不缓冲 SSE）：拒绝非白名单 `Origin` 与非本机 `Host` 的请求；额外主机名经环境变量 `HERON_ALLOWED_HOSTS`（逗号分隔）放行。 |
 | `jobs.py` | 内存异步任务队列与实时 Reasoning Trace 缓冲。 |
 | `archive.py` | 删除工作区/考纲时将目录移入对应 `ARCHIVED` 目录（追加 `YYYYMMDD-HHMMSS` 时间戳及冲突后缀）并写入 `.heron_archive.json` 侧车元数据；提供旧归档降级推断与防路径穿越的归档列举/解析。 |
 | `storage_migrator.py` | 母数据目录与 Obsidian Vault 路径迁移（原子切换指针并重绑 `HeronDB`）。 |
