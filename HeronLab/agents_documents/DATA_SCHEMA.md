@@ -34,7 +34,7 @@
 ├── presets/
 │   └── textbook/                # 模块级预设文件
 └── folders/
-    └── <folder_id>/Agents.md    # 虚拟文件夹级 Agent 提示词
+    └── <module_type>/<folder_id>/Agents.md    # 虚拟文件夹级 Agent 提示词
 ```
 
 > **历史迁移兼容**：旧版 `<HERON_DATA_ROOT>/syllabi/` 会在启动（`main.py::create_app`）与存储目录迁移（`storage_migrator.py`）时由考纲模块的 `prepare_data` 调用 `migrate_legacy_syllabi_dir()` 自动幂等迁入 `workspaces/syllabus/`，并同步重写 `syllabi.source_file` 与已绑定教材的 `state.json`。
@@ -74,5 +74,5 @@
 1. **目录归属即时落盘**：凡创建业务工作区/考纲目录（如 `syllabus_dir()`、`workspaces` 创建），**必须立即写入含唯一 ID 的归属文件**（`state.json` / `syllabus.json`），禁止等后续流水线步骤再补写，否则半成品在删除或改名时无法识别归属。
 2. **只读接口绝不建目录**：`GET` 查询、树遍历（`agent_chat.py::get_agent_tree`）及 `resolve_workspace_dir(..., create=False)` **严禁**调用会 `makedirs` 的写路径解析器。
 3. **删除即归档 + 失败回滚**：活跃工作区/考纲删除必须调用 `archive.py::move_to_archive(..., metadata=...)` 移入 `ARCHIVED/` 并写 `.heron_archive.json`；业务数据只存在于 DB 的模块必须同时写 `.heron_archive_state.json`，保证可完整恢复；目录不存在时仅删 DB 行、不建空归档目录；后续 DB/解绑失败必须完整回滚目录与数据；默认保留 `chat_sessions`。
-4. **必须接入模块契约注册表**：新业务模块只要 `supports_workspaces=True`，必须在 `backend/core/module_registry.py` 注册 `list_workspaces`、`resolve_workspace_dir`、`get_archive_root`，并确保通过自动化契约测试 `HeronLab/tests/test_data_contract_invariants.py`。
+4. **必须接入模块契约注册表**：新业务模块只要 `supports_workspaces=True`，必须在自己的 `backend/modules/<id>/manifest.py` 声明 `list_workspaces`、`resolve_workspace_dir`、`get_archive_root`，并加入 `backend/modules/builtin.py`，并确保通过自动化契约测试 `HeronLab/tests/test_data_contract_invariants.py`。
 5. **表结构变更必须幂等迁移**：新增列/表统一在 `backend/core/db.py` 初始化时做幂等检查（`CREATE TABLE IF NOT EXISTS` / `PRAGMA table_info` 检查后 `ALTER TABLE`），禁止破坏老库启动。

@@ -17,7 +17,8 @@
 
 ## 任务收尾门禁（Doc-Sync Closeout Gate）
 
-凡涉及代码行为、架构或接口改动，提交 git 前必须按 [HeronLab/agents_documents/MAINTENANCE.md](HeronLab/agents_documents/MAINTENANCE.md) 同步受影响的文档：
-- **单 Agent 任务**：同步受影响的模块/全局 `state.md`（及必要时的 `architecture.md` / ADR），并在 `changelog/UNRELEASED.md` 追加条目。
-- **Swarm Worker**：仅在 Coordinator 分配的独立分支/worktree 中更新自己负责模块的 `modules/<name>/*`，**禁止修改顶层文档**；完工后提交 git，并回报 commit hash 与标准 `Doc-Sync Summary`。
-- **Swarm Coordinator**：逐个审核并合并 Worker 提交（可单独回退某个 Worker 的合并提交），然后统一更新顶层 `project_state.md`、`changelog/UNRELEASED.md`（及跨模块契约变动时的 `project_architecture.md`）。
+凡涉及代码行为、架构或接口改动，提交 git 前按 [HeronLab/agents_documents/MAINTENANCE.md](HeronLab/agents_documents/MAINTENANCE.md) 同步受影响的文档，并在 `changelog/UNRELEASED.md` 追加条目。
+
+## 单 Agent、subagent 与 Swarm
+
+默认由当前 Agent 直接完成。只有过程很长、只需要结论的旁支，或互不依赖、文件不重叠的几块工作，才调用 subagent 或 Swarm；由 Agent 自行判断，调用前先读 [HeronLab/agents_documents/SWARM.md](HeronLab/agents_documents/SWARM.md)。

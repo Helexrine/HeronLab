@@ -11,6 +11,8 @@
 
 ## 2. 发版前准备
 
+发版前先确认本地 `master` 已包含所有要发布的改动，且没有未提交的修改。
+
 1. 确定版本号 `x.y.z`，同步以下位置（均在 `HeronLab/` 下）：
    - `pyproject.toml`
    - `backend/main.py`
