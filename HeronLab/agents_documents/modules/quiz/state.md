@@ -35,6 +35,8 @@
   - 单词书导入改为后台任务，显示进度、可停止；界面文字全部进入 i18n，统一称「卡组」「移出」。
   - 界面测试在 `frontend/ui-tests/quiz-*.test.mjs`（`npm run test:ui`）。
 
+- 首页默认布局为左侧「待复习」「概览」上下叠放、右侧题库；`BOARD_ID` 由 `quiz-hub` 改为 `quiz-home`，使旧的本地布局不再覆盖新默认值。
+
 ## Pending
 
 （暂无待办）

@@ -14,6 +14,8 @@
 2. 通过 `normalizeRows()` 在加载时自动对账持久化布局与当前 `blocks` 定义，保证新增或删除面板时不会出现孤儿 ID 或白屏。
 3. 按 `boardId` 持久化至 `localStorage`（前缀 `heron.snapBoard.v1.`），并提供 `resetSnapBoardLayout(boardId)` 一键重置。
 
+4. （2026-12-22 补充）`split` 行的左右两侧改为「列」，每列可叠放多个面板，并保存列宽 `leftShare` 与面板高度 `size`；旧布局中 `left` / `right` 为单个 ID 的写法仍可读取。只支持两列，不做任意嵌套。
+
 ## 放弃的备选方案（Rejected Alternatives）
 
 - **引入 FlexLayout / GoldenLayout / React-Grid-Layout**：依赖重、样式覆写成本高，在 WebView2 下拖拽行为与自定义双色主题/滚动条难以完全贴合，且自由网格容易产生碎片空白。

@@ -514,6 +514,8 @@ const zh = {
   // SnapBoard Layout
   "layout.reset": "重置布局",
   "layout.dragHandle": "按住拖动调整位置",
+  "layout.resizeColumns": "拖动调整左右宽度",
+  "layout.resizeRows": "拖动调整上下高度",
 
   // Agent Dock & Harness Chat
   "agent.openPanel": "展开大模型对话",
@@ -1599,6 +1601,8 @@ const en: Record<TranslationKey, string> = {
   // SnapBoard Layout
   "layout.reset": "Reset Layout",
   "layout.dragHandle": "Drag corner to reposition",
+  "layout.resizeColumns": "Drag to resize columns",
+  "layout.resizeRows": "Drag to resize rows",
 
   // Agent Dock & Harness Chat
   "agent.openPanel": "Open LLM Dialog",
