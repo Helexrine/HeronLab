@@ -127,6 +127,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
                 "textbook",
                 "syllabus",
                 "quiz",
+                "knowledge",
                 "sessions",
                 "modules",
             ]
