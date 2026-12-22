@@ -46,6 +46,16 @@ const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
       </svg>
     );
   }
+  if (icon === "knowledge") {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+        <rect x="3" y="9" width="6" height="6" />
+        <rect x="15" y="3" width="6" height="6" />
+        <rect x="15" y="15" width="6" height="6" />
+        <path d="M9 12h3M15 6h-3v12h3" />
+      </svg>
+    );
+  }
   if (icon === "sessions") {
     return (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">

@@ -1,0 +1,274 @@
+.container--workspace.container--knowledge {
+  overflow: hidden;
+  padding-bottom: 18px;
+}
+
+.kg-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.kg-page > .panel {
+  flex: none;
+}
+
+.kg-page > .kg-map-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-bottom: 0;
+  padding: 0;
+}
+
+.kg-page .page-header-actions {
+  flex-wrap: nowrap;
+}
+
+.kg-page .kg-picker {
+  flex: none;
+  width: 200px;
+}
+
+.kg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.kg-empty p {
+  margin: 0;
+}
+
+.kg-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.kg-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.kg-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.kg-links {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.kg-links path {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 2;
+}
+
+.kg-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  color: var(--text-primary);
+}
+
+/* Nodes, lines and the view move on one curve, so the clicked card stays put. */
+.kg-world,
+.kg-node,
+.kg-links path {
+  transition-duration: 0.28s;
+  transition-timing-function: ease;
+}
+
+.kg-world,
+.kg-node {
+  transition-property: transform;
+}
+
+.kg-links path {
+  transition-property: d;
+}
+
+.kg-canvas.is-dragging .kg-world {
+  transition: none;
+}
+
+.kg-node--card {
+  background: var(--bg-surface-alt);
+  border: 2px solid var(--color-border);
+}
+
+.kg-node--root {
+  background: var(--color-accent);
+  color: var(--text-on-accent);
+}
+
+.kg-node--branch {
+  border: 2px dashed var(--text-muted);
+  background: var(--bg-surface);
+}
+
+.kg-node--open {
+  z-index: 1;
+}
+
+.kg-node button.kg-node-name,
+.kg-node button.kg-node-caret {
+  border: none;
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  transform: none;
+}
+
+.kg-canvas button:hover:not(:disabled),
+.kg-canvas button:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.kg-node button.kg-node-name {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 14px;
+  line-height: 1.25;
+  text-align: left;
+  white-space: normal;
+}
+
+.kg-node-name span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.kg-node-name svg {
+  flex: none;
+}
+
+.kg-node-text-mark {
+  margin-left: auto;
+}
+
+.kg-node--branch button.kg-node-name {
+  font-weight: 400;
+}
+
+.kg-node button.kg-node-caret {
+  flex: none;
+  width: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.kg-node button.kg-node-caret + button.kg-node-name {
+  padding-left: 2px;
+}
+
+.kg-node button.kg-node-caret:hover:not(:disabled) {
+  color: var(--color-secondary);
+}
+
+.kg-node button.kg-node-name:hover:not(:disabled) span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.kg-canvas button:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.kg-reader {
+  width: 100%;
+  box-sizing: border-box;
+  cursor: auto;
+  user-select: text;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: var(--border-width-strong) solid var(--color-accent);
+}
+
+.kg-reader-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 16px;
+  background: var(--bg-surface-alt);
+  border-bottom: 2px solid var(--color-border);
+}
+
+.kg-reader-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-heading);
+  font-size: 17px;
+}
+
+.kg-reader button.kg-reader-btn,
+.kg-zoom button {
+  box-shadow: none;
+  transform: none;
+  padding: 4px 10px;
+}
+
+.kg-reader-body {
+  max-height: 420px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 18px;
+  border: none;
+}
+
+.kg-reader-editor {
+  display: block;
+  width: 100%;
+  height: 340px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 14px 18px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.kg-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 6px;
+  cursor: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kg-world,
+  .kg-node,
+  .kg-links path {
+    transition: none;
+  }
+}

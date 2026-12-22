@@ -90,6 +90,15 @@ function renderMarkdownWithKatex(raw: string): string {
   return html;
 }
 
+/** Rendered Markdown without the reader's toolbar. */
+export const MarkdownBody: React.FC<{ markdown: string; className?: string }> = ({
+  markdown,
+  className = "",
+}) => {
+  const html = useMemo(() => renderMarkdownWithKatex(markdown), [markdown]);
+  return <div className={`md-prose ${className}`} dangerouslySetInnerHTML={{ __html: html }} />;
+};
+
 export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
   markdown,
   title,

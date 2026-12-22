@@ -375,6 +375,42 @@ CREATE TABLE IF NOT EXISTS quiz_import_audits (
     summary_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
+
+-- Knowledge graph (ADR-011): standalone cards; a branch is an ordered list of cards
+CREATE TABLE IF NOT EXISTS kg_cards (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    body_md TEXT NOT NULL DEFAULT '',
+    origin TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- Every name a card answers to, its title included, in normalized form
+CREATE TABLE IF NOT EXISTS kg_card_names (
+    name_norm TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL,
+    name TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kcn_card ON kg_card_names(card_id);
+
+CREATE TABLE IF NOT EXISTS kg_branches (
+    id TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(card_id, title)
+);
+
+CREATE TABLE IF NOT EXISTS kg_branch_items (
+    branch_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (branch_id, card_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_kbi_card ON kg_branch_items(card_id);
 """
 
 
