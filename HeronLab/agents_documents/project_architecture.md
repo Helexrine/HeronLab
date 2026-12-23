@@ -6,6 +6,7 @@
 
 - **桌面壳（Tauri v2 / Rust）**：`src-tauri/src/lib.rs`、`src-tauri/src/main.rs`、`src-tauri/tauri.conf.json`
   - 启动时绑定随机空闲端口（`find_free_port`），拉起 PyInstaller 打包的 FastAPI 侧车 `heron-backend.exe`（开发态连本地 `127.0.0.1:8787`），通过 Tauri Command `get_backend_url` 暴露给前端。
+  - 图标：形状定义在 `scripts/generate_icons.py`，运行后生成 `src-tauri/icons/` 与 `frontend/src/assets/brand/heron-mark.svg`，不要手改产物。`lib.rs` 启动时按屏幕缩放从 `icon.ico` 取标题栏与任务栏图标，因为 Tauri 默认只用最大的一张。
   - 提供 Windows 原生系统能力：`list_system_fonts`、`pick_folder`（PowerShell STA 文件夹选择框）、`pick_file`（PowerShell STA 原生文件选择框；应用常以管理员权限运行，WebView2 的 HTML 文件框不可用，桌面端文件选择统一走 `pick_file` + 后端 `import-local`）。
   - 读取与 `heronlab.exe` 同级的 `data_root_pointer.json` 定位母数据目录（详见 `decisions/ADR-001`）。
 - **后端（Python 3.11+ / FastAPI / SQLite）**：入口 `backend/main.py`（`create_app`）、侧车入口 `backend/sidecar_entry.py`。

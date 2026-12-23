@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { version as appVersion } from "../package.json";
 import { api, type AgentActiveRun, LLMProfile, ReasoningTrace } from "./api";
+import heronMark from "./assets/brand/heron-mark.svg";
+import heronWordmark from "./assets/brand/heron-wordmark.svg";
 import { AgentDockPanel } from "./components/framework/AgentDockPanel";
 import { DirectorySidebar } from "./components/framework/DirectorySidebar";
 import { GlobalNoticeBar } from "./components/framework/GlobalNoticeBar";
@@ -343,12 +346,10 @@ const AppContent: React.FC<{
         <div className="topbar-inner">
           <div className="topbar-left">
             <div className="brand">
-              <span className="brand-mark" aria-hidden="true">
-                <span className="brand-mark-inner" />
-              </span>
-              <div>
-                <div className="brand-title">HeronLab</div>
-                <div className="brand-sub">{t("brand.subtitle")}</div>
+              <img className="brand-mark" src={heronMark} alt="" />
+              <div className="brand-text">
+                <img className="brand-wordmark" src={heronWordmark} alt="HeronLab" />
+                <div className="brand-version">v{appVersion}</div>
               </div>
             </div>
           </div>

@@ -3,7 +3,6 @@ import type { AppLanguage } from "../settings/appSettings";
 
 const zh = {
   // Brand & Topbar
-  "brand.subtitle": "学习工作台",
   "nav.settings": "设置",
   "nav.expandRail": "锁定展开",
   "nav.collapseRail": "收起侧栏",
@@ -1431,7 +1430,6 @@ export type TranslationKey = keyof typeof zh;
 
 const en: Record<TranslationKey, string> = {
   // Brand & Topbar
-  "brand.subtitle": "Learning Toolbox",
   "nav.settings": "Settings",
   "nav.expandRail": "Pin Expanded",
   "nav.collapseRail": "Collapse Rail",

@@ -239,40 +239,32 @@ code {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-shrink: 0;
 }
 
+/* 图标与「字标 + 版本号」这一组上下居中对齐 */
 .brand-mark {
-  width: 32px;
-  height: 32px;
-  background: var(--color-accent);
-  border: var(--border-width) solid var(--color-border);
-  box-shadow: var(--shadow-sm);
+  display: block;
+  height: 44px;
+  margin-block: -4px; /* 借用顶栏上下留白，放大标志但不撑高顶栏 */
+}
+
+.brand-text {
   display: grid;
-  place-items: center;
+  gap: 6px;
 }
 
-.brand-mark-inner {
-  width: 12px;
-  height: 12px;
-  background: var(--bg-canvas);
-  border: var(--border-width) solid var(--color-border);
+.brand-wordmark {
+  display: block;
+  height: 20px;
 }
 
-.brand-title {
-  font-family: var(--font-heading);
-  font-size: 1.12rem;
-  font-weight: var(--heading-weight);
-  line-height: 1.1;
-  color: var(--text-on-canvas);
-}
-
-.brand-sub {
-  font-family: var(--font-badge);
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+/* 行高收到数字的高度，避免行内空白让这一组看起来偏上 */
+.brand-version {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 8px;
   color: var(--text-on-canvas-muted);
 }
 
