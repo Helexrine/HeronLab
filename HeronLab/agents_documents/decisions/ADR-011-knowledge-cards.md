@@ -53,5 +53,5 @@
 ## 后果与约束（Consequences）
 
 - `knowledge_mappings` 无需改表，`target_type = kg_entry` 的 `target_id` 即 `kg_cards.id`；删除卡片时必须同时清理其映射。
-- **必须遵守**：读写 `kg_*` 表一律经由 `knowledge_store.py`；引用可以成环，遍历时须按需展开，不得无限递归。
+- **必须遵守**：读写 `kg_*` 表一律经由 `knowledge_store.py`（现为 `backend/modules/knowledge/store.py`）；引用可以成环，遍历时须按需展开，不得无限递归。
 - `Memory Quiz` 私有小卡继续分开存储（`ADR-008` 不变）。
