@@ -200,7 +200,9 @@ test("a large book shows its contents first, and the mapping tree folds and sear
   state.book.unlocated = { 15: { pdf_start: row.pdf_start, pages: [row.start_page, row.end_page] } };
   await writeFile(stateFile, JSON.stringify(state), "utf-8");
   await button("刷新").click();
-  await page.getByRole("img", { name: "PDF 1" }).first().waitFor();
+  // The ticked chapter is being previewed; the contents pages are one press away.
+  await button("回到目录页").click();
+  await page.getByRole("img", { name: "PDF 1", exact: true }).first().waitFor();
   await page.getByText("没能按印刷页码对上").waitFor();
   assert.equal(await page.getByLabel("首页（PDF）").inputValue(), String(row.pdf_start));
   await shot("9-on-demand");

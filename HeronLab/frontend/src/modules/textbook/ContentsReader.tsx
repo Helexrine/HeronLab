@@ -90,13 +90,25 @@ export const ContentsReader: React.FC<Props> = ({
   );
 };
 
-/** The contents pages of the PDF, to check the chapter table against. */
-export const ContentsImage: React.FC<{ workspaceId: string; pages: number[] }> = ({ workspaceId, pages }) => {
+/** A page of the source PDF, opened at ``pages[0]`` and turned by the arrows or a typed number. */
+export const ContentsImage: React.FC<{ workspaceId: string; pages: number[]; pageCount?: number }> = ({
+  workspaceId,
+  pages,
+  pageCount,
+}) => {
   const { t } = useI18n();
   const [page, setPage] = useState(pages[0]);
+  const [typed, setTyped] = useState(String(pages[0]));
   const [image, setImage] = useState("");
 
   useEffect(() => setPage(pages[0]), [workspaceId, pages[0]]);
+  useEffect(() => setTyped(String(page)), [page]);
+  const last = pageCount || Number.MAX_SAFE_INTEGER;
+  const goToTyped = () => {
+    const wanted = Math.min(Math.round(Number(typed)), last);
+    if (wanted >= 1) setPage(wanted);
+    setTyped(String(wanted >= 1 ? wanted : page));
+  };
   useEffect(() => {
     let current = true;
     setImage("");
@@ -115,8 +127,25 @@ export const ContentsImage: React.FC<{ workspaceId: string; pages: number[] }> =
         <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
           ‹
         </button>
-        <span>{t("textbook.contents.pdfPage").replace("{page}", String(page))}</span>
-        <button type="button" onClick={() => setPage(page + 1)}>
+        <label className="page-image-number">
+          <span>{t("textbook.contents.pdfBefore")}</span>
+          <input
+            type="number"
+            min={1}
+            max={pageCount}
+            aria-label={t("textbook.contents.pdfNumber")}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            onBlur={goToTyped}
+            onKeyDown={(e) => e.key === "Enter" && goToTyped()}
+          />
+          <span>
+            {pageCount
+              ? t("textbook.contents.pdfAfterOf").replace("{count}", String(pageCount))
+              : t("textbook.contents.pdfAfter")}
+          </span>
+        </label>
+        <button type="button" disabled={page >= last} onClick={() => setPage(page + 1)}>
           ›
         </button>
       </div>

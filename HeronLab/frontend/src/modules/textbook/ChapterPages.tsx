@@ -28,9 +28,10 @@ export const pdfRange = (row: PdfRange, found: PdfRange): PdfRange => ({
 /** First and last PDF page of a chapter whose page numbers could not be matched. */
 export const ChapterPages: React.FC<{
   workspaceId: string;
+  pageCount: number;
   range: PdfRange;
   onChange: (range: PdfRange) => void;
-}> = ({ workspaceId, range, onChange }) => {
+}> = ({ workspaceId, pageCount, range, onChange }) => {
   const { t } = useI18n();
   const field = (key: keyof PdfRange, label: string) => (
     <div>
@@ -44,7 +45,7 @@ export const ChapterPages: React.FC<{
           onChange={(e) => onChange({ ...range, [key]: Number(e.target.value) || 0 })}
         />
       </label>
-      {!!range[key] && <ContentsImage workspaceId={workspaceId} pages={[range[key] as number]} />}
+      {!!range[key] && <ContentsImage workspaceId={workspaceId} pages={[range[key] as number]} pageCount={pageCount} />}
     </div>
   );
   return (

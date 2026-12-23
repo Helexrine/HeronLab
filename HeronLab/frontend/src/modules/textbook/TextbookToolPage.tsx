@@ -7,7 +7,8 @@ import {
   WorkspaceReferencesSummary,
 } from "../../api";
 import { ChapterPages, pdfRange, unmatched, type Unlocated } from "./ChapterPages";
-import { ContentsImage, ContentsReader } from "./ContentsReader";
+import { ChapterPreview, type Picked } from "./ChapterPreview";
+import { ContentsReader } from "./ContentsReader";
 import { TitleCreateForm } from "../../components/TitleCreateForm";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
@@ -94,12 +95,14 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [hasTocModel, setHasTocModel] = useState(false);
   // Chapters ticked for recognition in a book read chapter by chapter
   const [toRecognize, setToRecognize] = useState<Record<string, boolean>>({});
+  const [picked, setPicked] = useState<Picked | null>(null);
 
   // Isolate status banner per workspace and auto-dismiss non-error messages
   useEffect(() => {
     setMsg("");
     setReviewKey("");
     setToRecognize({});
+    setPicked(null);
   }, [activeId]);
 
   useEffect(() => {
@@ -477,6 +480,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     );
     const reading = jobs.some((j) => j.kind === "book_ingest" && !j.finished_at);
     const contentsPages: number[] = (onDemand && detail.state?.book?.contents_pages) || [];
+    const pageCount = Number(detail.state?.book?.page_count) || 0;
+    // Only a book read page by page has its PDF to look at.
+    const pickedRow = onDemand && picked ? tocDraft[picked.index] : undefined;
+    const pickRow = (index: number) => setPicked((now) => ({ index, turn: (now?.turn || 0) + 1 }));
     const unlocated: Record<string, Unlocated> = (onDemand && detail.state?.book?.unlocated) || {};
     const isPdf = (bookFile?.name || bookLocalPath).trim().replace(/"$/, "").toLowerCase().endsWith(".pdf");
     return [
@@ -634,7 +641,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               </>
             )}
             {!tocListCollapsed && (
-              <div className={contentsPages.length && tocDraft.length ? "map-split map-split--contents" : ""}>
+              <div className={onDemand && tocDraft.length ? "map-split map-split--contents" : ""}>
               <table>
                 <thead>
                   <tr>
@@ -657,7 +664,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   ) : (
                     tocDraft.map((ch, idx) => (
                       <React.Fragment key={idx}>
-                      <tr>
+                      <tr
+                        className={pickedRow && picked?.index === idx ? "toc-row--picked" : undefined}
+                        onClick={onDemand ? () => pickRow(idx) : undefined}
+                      >
                         {onDemand && (
                           <td>
                             <input
@@ -759,6 +769,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                           <td colSpan={7}>
                             <ChapterPages
                               workspaceId={activeId}
+                              pageCount={pageCount}
                               range={pdfRange(ch, unmatched(ch, unlocated)!)}
                               onChange={(range) => {
                                 const copy = [...tocDraft];
@@ -774,8 +785,17 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   )}
                 </tbody>
               </table>
-                {contentsPages.length > 0 && tocDraft.length > 0 && (
-                  <ContentsImage workspaceId={activeId} pages={contentsPages} />
+                {onDemand && tocDraft.length > 0 && (
+                  <ChapterPreview
+                    workspaceId={activeId}
+                    // Without contents pages the first chapter holds the place, so choosing moves nothing.
+                    chapter={pickedRow || (contentsPages.length ? undefined : tocDraft[0])}
+                    turn={picked?.turn || 0}
+                    offset={pageOffset}
+                    pageCount={pageCount}
+                    contentsPages={contentsPages}
+                    onShowContents={() => setPicked(null)}
+                  />
                 )}
               </div>
             )}
@@ -957,6 +977,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     tocListCollapsed,
     refineListCollapsed,
     toRecognize,
+    picked,
     hasTocModel,
     activeId,
     t,
@@ -1148,6 +1169,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         onConfirm={() => {
           if (pendingRemoveTocIdx !== null) {
             setTocDraft(tocDraft.filter((_, i) => i !== pendingRemoveTocIdx));
+            setPicked(null);
           }
           setPendingRemoveTocIdx(null);
         }}
