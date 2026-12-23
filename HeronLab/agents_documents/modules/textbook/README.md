@@ -12,6 +12,7 @@
 | 接口、导入、改名、归档 | `router.py` |
 | 目录识别与切章 | `book_ingestor.py` |
 | 按章精炼与版本切换 | `chapter_harness.py` |
+| 按小节提取条目与识别存疑 | `items.py`（格式与读写在 `backend/core/material_items.py`） |
 | 精炼格式（Preset） | `settings.py` |
 | 发布到 Obsidian | `mapper.py`（只生成 `output/manifest.json` 并发布，不做考纲映射） |
 | 工作区状态 | `state.py`（实现在 `backend/core/workspace_state.py`） |
@@ -20,9 +21,9 @@
 
 ## 数据流
 
-导入 PDF → OCR → 目录草案，用户确认后切章 → 按章精炼，每次产生新版本 → 发布。
+导入 PDF → OCR → 目录草案，用户确认后切章 → 按章精炼，每次产生新版本 → 发布。另一条线：选小节提取带页码的条目 → 对照原书页图核对识别存疑 → 在知识图谱页映射。
 
-工作区内：`raw/` 原件、`ocr/` 识别结果、`parsed/` 章节与知识点、`output/` 成品，`state.json` 是步骤与章节状态的唯一来源。
+工作区内：`raw/` 原件、`ocr/` 识别结果、`parsed/` 章节、知识点与小节条目（`parsed/items/`）、`output/` 成品，`state.json` 是步骤与章节状态的唯一来源。
 
 ## 不能违反的边界
 
@@ -33,6 +34,9 @@
 5. **旧版本归档而不是覆盖**：Markdown 与知识点 JSON 成对归档，切换版本时一起换回。
 
 ## 已知坑点
+
+- 小节条目按小节版本编号（`tbitem-…`），重新提取会把旧映射标为过期。
+- PaddleOCR-VL 依赖用户本机环境，测试里没有真实运行它；HeronLab 只读那个目录，输出写在工作区内。
 
 - `SnapBoard` 面板 ID（`stepB`、`stepB2`、`stepC`）存在用户的 `localStorage` 里，不要改名。
 - 删除是归档：只移动目录，聊天记录、考纲库和 Obsidian 文件都保留。
