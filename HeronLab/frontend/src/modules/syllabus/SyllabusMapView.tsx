@@ -4,7 +4,14 @@ import { ItemMap } from "../../components/framework/map/ItemMap";
 import { type MapNode, ROOT_KEY } from "../../components/framework/map/mapLayout";
 import type { MapLabels } from "../../components/framework/map/types";
 import { useI18n } from "../../i18n";
-import { coverageOf, SYLLABUS_ROOT, summarize, type SyllabusMapData } from "./syllabusMap";
+import {
+  coverageOf,
+  evidenceOf,
+  pointState,
+  SYLLABUS_ROOT,
+  summarize,
+  type SyllabusMapData,
+} from "./syllabusMap";
 import { SyllabusPointPanel } from "./SyllabusPointPanel";
 import type { useSyllabusMapPlace } from "./useSyllabusMapPlace";
 
@@ -35,6 +42,7 @@ interface SyllabusMapViewProps {
   onPreviewPage: (page: number) => void;
   onUpdateMappingStatus: (mappingId: string, status: MappingStatus) => void;
   onRecomputeChapter: (workspaceId: string, chapterNo: string) => void;
+  onReview: (pointId: string) => void;
 }
 
 /** What the item in the centre is, for the line above the map. */
@@ -54,6 +62,7 @@ export const SyllabusMapView: React.FC<SyllabusMapViewProps> = ({
   onPreviewPage,
   onUpdateMappingStatus,
   onRecomputeChapter,
+  onReview,
 }) => {
   const { t } = useI18n();
   const labels = useSyllabusMapLabels();
@@ -72,14 +81,16 @@ export const SyllabusMapView: React.FC<SyllabusMapViewProps> = ({
     const id = node.item?.id;
     const point = id ? data.points.get(id) : undefined;
     if (!id || !point) return null;
+    const coverage = coverageOf(data, id);
     return (
       <SyllabusPointPanel
         key={node.key + id}
         point={point}
-        coverage={coverageOf(data, id)}
+        coverage={coverage}
         title={node.title}
         busyMappingId={busyMappingId}
         onEnter={node.key === ROOT_KEY ? undefined : () => map.enter(id)}
+        onReview={pointState(coverage ? evidenceOf(coverage) : []).pending > 0 ? () => onReview(id) : undefined}
         onClose={actions.onClose}
         onHeightChange={actions.onHeight}
         onPreviewPage={onPreviewPage}

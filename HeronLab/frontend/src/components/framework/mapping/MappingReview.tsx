@@ -13,6 +13,8 @@ export interface ReviewTarget {
   title: string;
   /** The target above it; empty for none. */
   parent: string;
+  /** A heading in the list to move to. */
+  group?: string;
 }
 
 export interface HomeChange {
@@ -78,6 +80,8 @@ export const MappingReview: React.FC<Props> = ({
   const [checking, setChecking] = useState(0);
   const [skipped, setSkipped] = useState(0);
   const [source, setSource] = useState<PageRef | null>(null);
+  const [query, setQuery] = useState("");
+  const [showRejected, setShowRejected] = useState(false);
 
   const titles = Object.fromEntries(targets.map((t) => [t.id, t.title]));
   const byNumber = new Map(items.map((i) => [i.n, i]));
@@ -86,13 +90,20 @@ export const MappingReview: React.FC<Props> = ({
   const dups = groups.filter((d) => d.ns.some((n) => home(n)?.cids.includes(cid)));
   const loose = items.filter((i) => home(i.n) && !home(i.n).cids.length);
 
-  const ready = (i: RunItem) => home(i.n).confident && !home(i.n).approved && !i.blocked;
+  // Where every target has its own state, these are about the one shown.
+  const perTarget = (n: number) => Boolean(home(n)?.approved_cids);
+  const approvedHere = (n: number) => home(n).approved_cids?.includes(cid) ?? home(n).approved;
+  const sureHere = (n: number) => home(n).confident_cids?.includes(cid) ?? home(n).confident;
+  const rejected = items.filter((i) => home(i.n)?.rejected_cids?.includes(cid));
+
+  const ready = (i: RunItem) => sureHere(i.n) && !approvedHere(i.n) && !i.blocked && !i.gone;
   // What the model was sure about starts out selected, unless its text is unchecked.
   useEffect(() => {
     setPicked(new Set(mine.filter(ready).map((i) => i.n)));
     setPickedDups(new Set(dups.filter((d) => d.confident && !d.status).map((d) => d.id)));
     setChecking(0);
     setSkipped(0);
+    setShowRejected(false);
   }, [cid, reviewId]);
   // Checking a text can settle other items too: they are selected, or no longer, at once.
   const blocked = items.filter((i) => i.blocked).map((i) => i.n);
@@ -138,7 +149,9 @@ export const MappingReview: React.FC<Props> = ({
     );
   const selected = mine.filter((i) => picked.has(i.n)).map((i) => i.n);
   const selectedDups = dups.filter((d) => pickedDups.has(d.id)).map((d) => d.id);
-  const approvable = mine.filter((i) => picked.has(i.n) && !i.blocked).length;
+  const approvable = mine.filter(
+    (i) => picked.has(i.n) && !i.blocked && !i.gone && !(perTarget(i.n) && approvedHere(i.n))
+  );
   const homes = async (change: HomeChange) => setSkipped(await onHomes(change));
   const duplicates = (ids: string[], action: "approve" | "reject" | "same" | "differs") =>
     void onDuplicates?.(ids, action);
@@ -225,10 +238,16 @@ export const MappingReview: React.FC<Props> = ({
                 <button
                   type="button"
                   className="primary"
-                  disabled={!approvable}
-                  onClick={() => void homes({ action: "approve", numbers: selected }).then(() => setPicked(new Set()))}
+                  disabled={!approvable.length}
+                  onClick={() =>
+                    void homes({
+                      action: "approve",
+                      numbers: mine.filter((i) => picked.has(i.n) && !i.gone).map((i) => i.n),
+                      cid,
+                    }).then(() => setPicked(new Set()))
+                  }
                 >
-                  {mt("approve", { count: approvable })}
+                  {mt("approve", { count: approvable.length })}
                 </button>
               </div>
             </div>
@@ -261,8 +280,13 @@ export const MappingReview: React.FC<Props> = ({
                       </td>
                       <td>
                         <MarkdownBody className="md-inline" markdown={item.text} />
+                        {home(item.n).notes?.[cid] && <div className="muted">{home(item.n).notes?.[cid]}</div>}
                         <div className="map-row">
-                          {home(item.n).approved && <span className="badge done">{mt("approved")}</span>}
+                          {approvedHere(item.n) && <span className="badge done">{mt("approved")}</span>}
+                          {home(item.n).stale_cids?.includes(cid) && (
+                            <span className="badge running">{mt("outdated")}</span>
+                          )}
+                          {item.gone && <span className="badge running">{mt("gone")}</span>}
                           {textCheck(item)}
                         </div>
                       </td>
@@ -274,12 +298,14 @@ export const MappingReview: React.FC<Props> = ({
                           .join(", ")}
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          onClick={() => setDialog({ type: "move", numbers: [item.n], cids: home(item.n).cids })}
-                        >
-                          {mt("changeHome")}
-                        </button>
+                        {!item.gone && (
+                          <button
+                            type="button"
+                            onClick={() => setDialog({ type: "move", numbers: [item.n], cids: home(item.n).cids })}
+                          >
+                            {mt("changeHome")}
+                          </button>
+                        )}
                       </td>
                     </tr>
                     {checkRow(item, 6)}
@@ -287,6 +313,22 @@ export const MappingReview: React.FC<Props> = ({
                 ))}
               </tbody>
             </table>
+            {rejected.length > 0 && (
+              <>
+                <button type="button" aria-expanded={showRejected} onClick={() => setShowRejected((v) => !v)}>
+                  {showRejected ? "▾" : "▸"} {mt("rejectedCount", { count: rejected.length })}
+                </button>
+                {showRejected &&
+                  rejected.map((item) => (
+                    <div key={item.n} className="map-spread map-box">
+                      <MarkdownBody className="md-inline" markdown={item.text} />
+                      <button type="button" onClick={() => void homes({ action: "restore", numbers: [item.n], cid })}>
+                        {mt("restore")}
+                      </button>
+                    </div>
+                  ))}
+              </>
+            )}
           </>
         ) : (
           <>
@@ -329,6 +371,7 @@ export const MappingReview: React.FC<Props> = ({
                   <tr className={checking === item.n ? "is-selected" : ""}>
                     <td>
                       <MarkdownBody className="md-inline" markdown={item.text} />
+                      {item.gone && <span className="badge running">{mt("gone")}</span>}
                       {textCheck(item)}
                     </td>
                     <td style={{ width: 80 }}>{openPages(item)}</td>
@@ -341,9 +384,11 @@ export const MappingReview: React.FC<Props> = ({
                           </button>
                         ) : (
                           <>
-                            <button type="button" onClick={() => setDialog({ type: "move", numbers: [item.n], cids: [] })}>
-                              {mt("moveTo")}
-                            </button>
+                            {!item.gone && (
+                              <button type="button" onClick={() => setDialog({ type: "move", numbers: [item.n], cids: [] })}>
+                                {mt("moveTo")}
+                              </button>
+                            )}
                             {onNewTarget && (
                               <button
                                 type="button"
@@ -378,7 +423,10 @@ export const MappingReview: React.FC<Props> = ({
           open
           className="modal-dialog--narrow"
           title={dialog.type === "move" ? mt("changeHome") : mt("newTarget", { target: targetWord })}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setDialog(null);
+            setQuery("");
+          }}
           footer={
             <button
               type="button"
@@ -386,6 +434,7 @@ export const MappingReview: React.FC<Props> = ({
               disabled={dialog.type === "move" ? !dialog.cids.length : !title.trim()}
               onClick={() => {
                 setDialog(null);
+                setQuery("");
                 if (dialog.type === "move") {
                   void homes({ action: "set", numbers: dialog.numbers, cids: dialog.cids });
                 } else {
@@ -398,23 +447,43 @@ export const MappingReview: React.FC<Props> = ({
           }
         >
           {dialog.type === "move" ? (
-            targets.map((t) => (
-              <label key={t.id} className="map-row">
+            <>
+              {targets.length > 12 && (
                 <input
-                  type="checkbox"
-                  checked={dialog.cids.includes(t.id)}
-                  onChange={() =>
-                    setDialog({
-                      ...dialog,
-                      cids: dialog.cids.includes(t.id)
-                        ? dialog.cids.filter((x) => x !== t.id)
-                        : [...dialog.cids, t.id],
-                    })
-                  }
+                  type="text"
+                  className="map-tree-search"
+                  autoFocus
+                  placeholder={mt("findTarget")}
+                  aria-label={mt("findTarget")}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
                 />
-                {t.title}
-              </label>
-            ))
+              )}
+              <div className="map-targets">
+                {targets
+                  .filter((t) => t.title.toLowerCase().includes(query.trim().toLowerCase()))
+                  .map((t, i, shown) => (
+                    <React.Fragment key={t.id}>
+                      {t.group && t.group !== shown[i - 1]?.group && <div className="map-side-group muted">{t.group}</div>}
+                      <label className="map-row">
+                        <input
+                          type="checkbox"
+                          checked={dialog.cids.includes(t.id)}
+                          onChange={() =>
+                            setDialog({
+                              ...dialog,
+                              cids: dialog.cids.includes(t.id)
+                                ? dialog.cids.filter((x) => x !== t.id)
+                                : [...dialog.cids, t.id],
+                            })
+                          }
+                        />
+                        {t.title}
+                      </label>
+                    </React.Fragment>
+                  ))}
+              </div>
+            </>
           ) : (
             <input
               type="text"

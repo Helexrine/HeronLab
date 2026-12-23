@@ -152,8 +152,8 @@ export async function startApp() {
     get: (url) => call("GET", url),
     post: (url, body) => call("POST", url, body),
     put: (url, body) => call("PUT", url, body),
-    async openTab(tabId, { settings = {}, viewport = { width: 1440, height: 900 } } = {}) {
-      const context = await browser.newContext({ viewport });
+    async openTab(tabId, { settings = {}, viewport = { width: 1440, height: 900 }, deviceScaleFactor = 1 } = {}) {
+      const context = await browser.newContext({ viewport, deviceScaleFactor });
       await context.addInitScript(
         ([key, value]) => {
           if (!window.localStorage.getItem(key)) window.localStorage.setItem(key, value);

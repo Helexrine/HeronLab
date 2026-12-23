@@ -16,6 +16,8 @@ export interface SyllabusHeaderBarProps {
   onResetLayout: () => void;
   onDeleteClick: () => void;
   onEnterMaintain: () => void;
+  /** Buttons before the one that switches the mode. */
+  extraActions?: React.ReactNode;
 }
 
 export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
@@ -30,6 +32,7 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
   onResetLayout,
   onDeleteClick,
   onEnterMaintain,
+  extraActions,
 }) => {
   const { t } = useI18n();
   const isMaintain = mode === "maintain";
@@ -58,9 +61,12 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
       onRename={onRenameClick}
       onRefresh={onRefresh}
       actions={
-        <button type="button" className={isMaintain ? "primary" : ""} onClick={onToggleMode}>
-          {isMaintain ? t("syllabus.mode.backToBrowse") : t("syllabus.mode.maintain")}
-        </button>
+        <>
+          {extraActions}
+          <button type="button" className={isMaintain ? "primary" : ""} onClick={onToggleMode}>
+            {isMaintain ? t("syllabus.mode.backToBrowse") : t("syllabus.mode.maintain")}
+          </button>
+        </>
       }
       menuItems={[
         { id: "rename", label: t("syllabus.menu.rename"), onSelect: onRenameClick },

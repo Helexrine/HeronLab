@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef } from "react";
 import type { MappingStatus, SyllabusCoveragePoint, SyllabusPoint } from "../../api";
 import { useI18n } from "../../i18n";
 import { PointEvidence } from "./PointEvidence";
+import { useReviewText } from "./reviewText";
 
 interface SyllabusPointPanelProps {
   point: SyllabusPoint;
@@ -10,6 +11,8 @@ interface SyllabusPointPanelProps {
   title: string;
   busyMappingId: string;
   onEnter?: () => void;
+  /** Given while the point has mappings waiting for review. */
+  onReview?: () => void;
   onClose: () => void;
   onHeightChange: (height: number) => void;
   onPreviewPage: (page: number) => void;
@@ -24,6 +27,7 @@ export const SyllabusPointPanel: React.FC<SyllabusPointPanelProps> = ({
   title,
   busyMappingId,
   onEnter,
+  onReview,
   onClose,
   onHeightChange,
   onPreviewPage,
@@ -31,6 +35,7 @@ export const SyllabusPointPanel: React.FC<SyllabusPointPanelProps> = ({
   onRecomputeChapter,
 }) => {
   const { t } = useI18n();
+  const rt = useReviewText();
   const frameRef = useRef<HTMLDivElement | null>(null);
   const heightRef = useRef(onHeightChange);
   heightRef.current = onHeightChange;
@@ -59,6 +64,11 @@ export const SyllabusPointPanel: React.FC<SyllabusPointPanelProps> = ({
         <strong className="kg-reader-title" title={title}>
           {title}
         </strong>
+        {onReview && (
+          <button type="button" className="kg-reader-btn" onClick={onReview}>
+            {rt("goReview")}
+          </button>
+        )}
         {onEnter && (
           <button type="button" className="kg-reader-btn" onClick={onEnter}>
             {t("syllabus.map.enter")}
