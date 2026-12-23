@@ -6,12 +6,12 @@ import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
-import { CardOutline } from "./CardOutline";
-import { KnowledgeMap, type OpenCard } from "./KnowledgeMap";
+import { CardOutline } from "../../components/framework/map/ItemOutline";
+import { KnowledgeMap, type OpenCard } from "../../components/framework/map/ItemMap";
 import { MappingStart } from "./mapping/MappingStart";
 import { MappingView } from "./mapping/MappingView";
-import { listedBy, type MapNode, type Pin } from "./mapLayout";
-import type { CardDrop } from "./useCardDrag";
+import { listedBy, type MapNode, type Pin } from "../../components/framework/map/mapLayout";
+import type { CardDrop } from "../../components/framework/map/useItemDrag";
 import "./knowledge.css";
 
 const LAST_CARD_KEY = "heron.knowledge.lastCard.v1";

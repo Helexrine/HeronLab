@@ -6,7 +6,7 @@ import { ModalDialog } from "../../components/ModalDialog";
 import { RenameModal } from "../../components/RenameModal";
 import { useI18n } from "../../i18n";
 import { findByName, searchCards } from "./cardNames";
-import { isAbove, listedBy } from "./mapLayout";
+import { isAbove, listedBy } from "../../components/framework/map/mapLayout";
 
 /** That one card is listed below another, in one or more of its branches. */
 export interface CardLink {

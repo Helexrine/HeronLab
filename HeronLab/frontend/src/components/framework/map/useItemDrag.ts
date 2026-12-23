@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import type { KnowledgeCard } from "../../api";
+import type { KnowledgeCard } from "../../../api";
 import { isAbove } from "./mapLayout";
 import type { PlaceRef } from "./outlineData";
 

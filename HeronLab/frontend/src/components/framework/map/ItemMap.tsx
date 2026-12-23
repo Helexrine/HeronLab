@@ -6,11 +6,11 @@ import React, {
   useRef,
   useState,
 } from "react";
-import type { KnowledgeCard } from "../../api";
-import { useI18n } from "../../i18n";
-import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
-import { CardMenu } from "./CardMenu";
-import { CardReader } from "./CardReader";
+import type { KnowledgeCard } from "../../../api";
+import { useI18n } from "../../../i18n";
+import type { PageHeaderMenuItem } from "../PageHeader";
+import { CardMenu } from "./ItemMenu";
+import { CardReader } from "../../../modules/knowledge/CardReader";
 import {
   boundsOf,
   layoutMap,

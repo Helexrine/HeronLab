@@ -1,16 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { KnowledgeCard } from "../../api";
-import { CustomSelect } from "../../components/CustomSelect";
-import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
-import { SidebarFrame } from "../../components/framework/SidebarFrame";
-import { SidebarGroup } from "../../components/framework/SidebarGroup";
-import { SidebarRow } from "../../components/framework/SidebarRow";
-import { SidebarViewSwitch } from "../../components/framework/SidebarViewSwitch";
-import { useListPrefs } from "../../components/framework/useListPrefs";
-import { useI18n } from "../../i18n";
-import { CardMenu, PopupMenu } from "./CardMenu";
-import { searchCards, similarCards } from "./cardNames";
+import type { KnowledgeCard } from "../../../api";
+import { CustomSelect } from "../../CustomSelect";
+import type { PageHeaderMenuItem } from "../PageHeader";
+import { SidebarFrame } from "../SidebarFrame";
+import { SidebarGroup } from "../SidebarGroup";
+import { SidebarRow } from "../SidebarRow";
+import { SidebarViewSwitch } from "../SidebarViewSwitch";
+import { useListPrefs } from "../useListPrefs";
+import { useI18n } from "../../../i18n";
+import { CardMenu, PopupMenu } from "./ItemMenu";
+import { searchCards, similarCards } from "../../../modules/knowledge/cardNames";
 import { listedBy } from "./mapLayout";
 import {
   belowOf,
@@ -23,7 +23,7 @@ import {
   type OutlineGroup,
   type PlaceRef,
 } from "./outlineData";
-import { type CardDrop, useCardDrag } from "./useCardDrag";
+import { type CardDrop, useCardDrag } from "./useItemDrag";
 
 const STORAGE_KEY = "heron.knowledge.outline.v2";
 const VIEWS = ["current", "all"] as const;

@@ -1,4 +1,4 @@
-import type { KnowledgeCard } from "../../api";
+import type { KnowledgeCard } from "../../../api";
 import { listedBy } from "./mapLayout";
 
 /** That a card is listed in a branch of another card. */

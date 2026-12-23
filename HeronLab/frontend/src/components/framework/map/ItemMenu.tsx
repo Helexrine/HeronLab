@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
+import type { PageHeaderMenuItem } from "../PageHeader";
 
 interface CardMenuProps {
   label: string;
