@@ -27,7 +27,8 @@ type ViewMode = "browse" | "maintain";
 
 function hasBrowseContent(d: any): boolean {
   if (!d) return false;
-  if (Array.isArray(d.toc) && d.toc.length > 0) return true;
+  // A book read chapter by chapter is worked on in maintenance until something is refined.
+  if (!d.state?.book?.on_demand && Array.isArray(d.toc) && d.toc.length > 0) return true;
   const chapters = d.state?.chapters || {};
   return Object.values(chapters).some(
     (c: any) => c?.status === "done" || Number(c?.version || 0) > 0
@@ -88,11 +89,14 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [tocListCollapsed, setTocListCollapsed] = useState(false);
+  // Chapters ticked for recognition in a book read chapter by chapter
+  const [toRecognize, setToRecognize] = useState<Record<string, boolean>>({});
 
   // Isolate status banner per workspace and auto-dismiss non-error messages
   useEffect(() => {
     setMsg("");
     setReviewKey("");
+    setToRecognize({});
   }, [activeId]);
 
   useEffect(() => {
@@ -200,19 +204,31 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     }
   };
 
-  const handleStartBook = async () => {
+  const handleStartBook = async (onDemand = false) => {
     if (!activeId) return;
     if (!bookFile && !bookLocalPath.trim()) return;
     try {
       if (bookFile) {
-        await api.uploadBook(activeId, bookFile, pageOffset, ocrProfileId);
+        await api.uploadBook(activeId, bookFile, pageOffset, ocrProfileId, onDemand);
       } else {
-        await api.importLocalBook(activeId, bookLocalPath.trim(), pageOffset, ocrProfileId);
+        await api.importLocalBook(activeId, bookLocalPath.trim(), pageOffset, ocrProfileId, onDemand);
       }
-      setMsg("Textbook digitization started.");
+      setMsg(onDemand ? "Reading contents." : "Textbook digitization started.");
       setBookFile(null);
       setBookLocalPath("");
       setFileKey((k) => k + 1);
+      await reloadJobs();
+    } catch (err: unknown) {
+      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleRecognize = async () => {
+    const chosen = Object.keys(toRecognize).filter((k) => toRecognize[k]);
+    if (!activeId || chosen.length === 0) return;
+    try {
+      await api.recognizeChapters(activeId, tocDraft, chosen, ocrProfileId);
+      setToRecognize({});
       await reloadJobs();
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -223,7 +239,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     if (!activeId) return;
     try {
       await api.sliceToc(activeId, tocDraft, false);
-      setMsg("Chapters sliced.");
+      setMsg(detail?.state?.book?.on_demand ? "Contents saved." : "Chapters sliced.");
       await loadDetail(activeId);
       await reloadJobs();
     } catch (err: unknown) {
@@ -439,6 +455,16 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
   const snapBlocks: SnapBlockDef[] = useMemo(() => {
     if (!detail) return [];
+    const onDemand = Boolean(detail.state?.book?.on_demand);
+    // Pages of the ticked chapters that still have to be read.
+    const pagesToRead = tocDraft.reduce(
+      (sum, ch) =>
+        toRecognize[String(ch.chapter_no)] && !ch.recognized
+          ? sum + Math.max(0, Number(ch.end_page) - Number(ch.start_page) + 1)
+          : sum,
+      0
+    );
+    const isPdf = (bookFile?.name || bookLocalPath).trim().replace(/"$/, "").toLowerCase().endsWith(".pdf");
     return [
       {
         id: "stepB",
@@ -490,9 +516,17 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               />
               <button
                 type="button"
+                className="form-row-btn"
+                disabled={!isPdf}
+                onClick={() => void handleStartBook(true)}
+              >
+                {t("textbook.stepB.indexBtn")}
+              </button>
+              <button
+                type="button"
                 className="primary form-row-btn"
                 disabled={(!bookFile && !bookLocalPath.trim()) || !ocrProfileId}
-                onClick={handleStartBook}
+                onClick={() => void handleStartBook()}
               >
                 {t("textbook.stepB.startBtn")}
               </button>
@@ -540,33 +574,59 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                 >
                   {t("textbook.stepB2.addRow")}
                 </button>
-                <button type="button" className="primary" onClick={handleSliceToc}>
-                  {t("textbook.stepB2.confirmSlice")}
+                <button type="button" className={onDemand ? "" : "primary"} onClick={handleSliceToc}>
+                  {t(onDemand ? "textbook.stepB2.saveToc" : "textbook.stepB2.confirmSlice")}
                 </button>
+                {onDemand && (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!pagesToRead || !ocrProfileId || jobs.some((j) => j.kind === "book_ingest" && !j.finished_at)}
+                    onClick={() => void handleRecognize()}
+                  >
+                    {t("textbook.stepB2.recognize").replace("{count}", String(pagesToRead))}
+                  </button>
+                )}
               </div>
             </div>
 
+            {onDemand && <InlineJobProgress jobs={jobs.filter((j) => !j.finished_at)} kinds={["book_ingest"]} />}
             {!tocListCollapsed && (
               <table>
                 <thead>
                   <tr>
+                    {onDemand && <th style={{ width: 46 }}>{t("textbook.stepC.col.pick")}</th>}
                     <th style={{ width: 70 }}>{t("textbook.stepB2.col.ch")}</th>
                     <th>{t("textbook.stepB2.col.title")}</th>
                     <th style={{ width: 95 }}>{t("textbook.stepB2.col.start")}</th>
                     <th style={{ width: 95 }}>{t("textbook.stepB2.col.end")}</th>
+                    {onDemand && <th style={{ width: 90 }}>{t("textbook.stepB2.col.state")}</th>}
                     <th style={{ width: 90 }}>{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {tocDraft.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="muted">
-                        {t("textbook.stepB2.empty")}
+                      <td colSpan={onDemand ? 7 : 5} className="muted">
+                        {t(onDemand ? "textbook.stepB2.noBookmarks" : "textbook.stepB2.empty")}
                       </td>
                     </tr>
                   ) : (
                     tocDraft.map((ch, idx) => (
                       <tr key={idx}>
+                        {onDemand && (
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={`${ch.chapter_no} ${ch.title}`}
+                              checked={!!toRecognize[String(ch.chapter_no)] && !ch.recognized}
+                              disabled={!!ch.recognized}
+                              onChange={(e) =>
+                                setToRecognize({ ...toRecognize, [String(ch.chapter_no)]: e.target.checked })
+                              }
+                            />
+                          </td>
+                        )}
                         <td>
                           <input
                             type="text"
@@ -595,7 +655,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                             value={ch.start_page}
                             onChange={(e) => {
                               const copy = [...tocDraft];
-                              copy[idx] = { ...ch, start_page: Number(e.target.value) };
+                              copy[idx] = { ...ch, start_page: Number(e.target.value), recognized: false };
                               setTocDraft(copy);
                             }}
                           />
@@ -606,11 +666,18 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                             value={ch.end_page}
                             onChange={(e) => {
                               const copy = [...tocDraft];
-                              copy[idx] = { ...ch, end_page: Number(e.target.value) };
+                              copy[idx] = { ...ch, end_page: Number(e.target.value), recognized: false };
                               setTocDraft(copy);
                             }}
                           />
                         </td>
+                        {onDemand && (
+                          <td>
+                            <span className={`badge ${ch.recognized ? "done" : ""}`}>
+                              {t(ch.recognized ? "textbook.stepB2.recognized" : "textbook.stepB2.notRecognized")}
+                            </span>
+                          </td>
+                        )}
                         <td>
                           <button
                             type="button"
@@ -803,6 +870,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     previewFilePath,
     tocListCollapsed,
     refineListCollapsed,
+    toRecognize,
     activeId,
     t,
     lang,

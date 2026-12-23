@@ -1,10 +1,11 @@
 // From a digitized book to card text, against a scripted model: no GPU, network or real model.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { startApp } from "./harness.mjs";
+import { findPython, startApp } from "./harness.mjs";
 
 const BOOK = `<a id="p0513"></a>
 
@@ -163,4 +164,44 @@ test("sections become items, then cards, approvals and card text", async () => {
   assert.ok(ammonia.aliases.includes("氨"));
   const { body } = await app.get(`/api/knowledge/cards/${ammonia.id}/body`);
   assert.match(body, /H p\. 514/);
+});
+
+const MAKE_PDF = `
+import sys, pymupdf
+doc = pymupdf.open()
+for _ in range(6):
+    doc.new_page()
+doc.set_toc([[1, "1 Hydrogen", 1], [1, "15 Group 15", 3]])
+doc.save(sys.argv[1])
+`;
+
+test("a large book shows its contents first, and the mapping tree folds and searches", async () => {
+  const pdf = path.join(app.dataRoot, "big.pdf");
+  execFileSync(findPython(), ["-c", MAKE_PDF, pdf]);
+  const book = await app.post("/api/modules/textbook/workspaces", { title: "Greenwood", subject: "Chemistry" });
+  await app.post(`/api/modules/textbook/workspaces/${book.id}/book/import-local`, { file_path: pdf, on_demand: true });
+
+  await page.context().close();
+  page = await app.openTab("textbook");
+  await page.getByText("Greenwood", { exact: true }).first().click();
+  await button("维护").first().click().catch(() => undefined);
+  await page.getByRole("checkbox", { name: "15 Group 15" }).check();
+  await button("识别所选章节（4 页）").waitFor();
+  await shot("9-on-demand");
+
+  // With a chapter table, a book folds to its chapters.
+  const housecroft = (await app.get("/api/modules/textbook/workspaces")).find((w) => w.title === "Housecroft");
+  await app.post(`/api/modules/textbook/workspaces/${housecroft.id}/book/slice-toc`, {
+    chapters: [{ chapter_no: "15", title: "Group 15", start_page: 513, end_page: 514 }],
+  });
+  await button("去知识图谱映射").click();
+  await page.getByText("未识别").first().waitFor();
+  assert.equal(await page.getByLabel("Housecroft 15.6 Nitrides").count(), 0);
+  await button("15 Group 15").click();
+  assert.equal(await page.getByLabel("Housecroft 15.6 Nitrides").count(), 1);
+  await button("15 Group 15").click();
+  await page.getByLabel("按标题或编号查找，如 ammonia、15.5").fill("nitr");
+  assert.equal(await page.getByLabel("Housecroft 15.5 Hydrides").count(), 0);
+  await page.getByLabel("Housecroft 15.6 Nitrides").check();
+  await shot("10-tree");
 });

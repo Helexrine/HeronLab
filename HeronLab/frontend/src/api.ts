@@ -2326,22 +2326,33 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getWorkspace: (id: string) => req<any>(`/api/modules/textbook/workspaces/${id}`),
-  uploadBook: (id: string, file: File, pageOffset: number, ocrProfileId: string) => {
+  uploadBook: (id: string, file: File, pageOffset: number, ocrProfileId: string, onDemand = false) => {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("page_offset", String(pageOffset));
     fd.append("ocr_profile_id", ocrProfileId);
+    fd.append("on_demand", String(onDemand));
     return req<JobRecord>(`/api/modules/textbook/workspaces/${id}/book/upload`, {
       method: "POST",
       body: fd,
     });
   },
-  importLocalBook: (id: string, filePath: string, pageOffset: number, ocrProfileId: string) =>
+  importLocalBook: (id: string, filePath: string, pageOffset: number, ocrProfileId: string, onDemand = false) =>
     req<JobRecord>(`/api/modules/textbook/workspaces/${id}/book/import-local`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file_path: filePath, page_offset: pageOffset, ocr_profile_id: ocrProfileId }),
+      body: JSON.stringify({
+        file_path: filePath,
+        page_offset: pageOffset,
+        ocr_profile_id: ocrProfileId,
+        on_demand: onDemand,
+      }),
     }),
+  recognizeChapters: (id: string, chapters: any[], chapterNos: string[], ocrProfileId: string) =>
+    req<JobRecord>(
+      `/api/modules/textbook/workspaces/${id}/book/recognize`,
+      jsonBody("POST", { chapters, chapter_nos: chapterNos, ocr_profile_id: ocrProfileId })
+    ),
   sliceToc: (id: string, chapters: any[], triggerCoarseMapping: boolean) =>
     req<{ chapters: any[]; mapping_job?: JobRecord }>(
       `/api/modules/textbook/workspaces/${id}/book/slice-toc`,

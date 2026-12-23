@@ -1,13 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { api, type BookSection, type MappingRunSummary } from "../../../api";
+import { api, type MappingRunSummary } from "../../../api";
 import { useMappingText } from "../../../components/mappingText";
 import { ModalDialog } from "../../../components/ModalDialog";
-
-interface Book {
-  id: string;
-  title: string;
-  sections: BookSection[];
-}
+import { BookTree, sectionId, type Book } from "./BookTree";
 
 interface Props {
   onClose: () => void;
@@ -32,10 +27,11 @@ export const MappingStart: React.FC<Props> = ({ onClose, onOpen }) => {
       workspaces.map(async (w: { id: string; title: string }) => ({
         id: w.id,
         title: w.title,
-        sections: (await api.listSections(w.id)).filter((s) => s.has_text),
+        chapters: (await api.getWorkspace(w.id)).toc || [],
+        sections: await api.listSections(w.id),
       }))
     );
-    setBooks(loaded.filter((b) => b.sections.length));
+    setBooks(loaded.filter((b) => b.sections.some((x) => x.has_text) || b.chapters.some((c: { recognized?: boolean }) => c.recognized === false)));
     setRuns(await api.listMappingRuns());
   };
 
@@ -47,9 +43,8 @@ export const MappingStart: React.FC<Props> = ({ onClose, onOpen }) => {
     };
   }, []);
 
-  const id = (book: Book, s: BookSection) => `${book.id}/${s.key}`;
   const chosen = books.flatMap((book) =>
-    book.sections.filter((s) => picked.has(id(book, s))).map((s) => ({ book, section: s }))
+    book.sections.filter((s) => picked.has(sectionId(book, s))).map((s) => ({ book, section: s }))
   );
   const items = chosen.reduce((sum, c) => sum + c.section.item_count, 0);
 
@@ -133,49 +128,17 @@ export const MappingStart: React.FC<Props> = ({ onClose, onOpen }) => {
       )}
       <p className="muted">{mt("startHint")}</p>
       {error && <div className="status-inline status-inline--error">{error}</div>}
-      <div style={{ maxHeight: "50vh", overflow: "auto" }}>
-        <table>
-          {books.map((book) => (
-            <tbody key={book.id}>
-              <tr>
-                <th />
-                <th colSpan={2}>{book.title}</th>
-              </tr>
-              {book.sections.map((s) => (
-                <tr key={s.key}>
-                  <td style={{ width: 36 }}>
-                    <input
-                      type="checkbox"
-                      aria-label={`${book.title} ${s.code} ${s.title}`}
-                      checked={picked.has(id(book, s))}
-                      onChange={() =>
-                        setPicked((old) => {
-                          const next = new Set(old);
-                          if (!next.delete(id(book, s))) next.add(id(book, s));
-                          return next;
-                        })
-                      }
-                    />
-                  </td>
-                  <td>
-                    {s.code} {s.title} <span className="muted">p. {s.page_start}</span>
-                  </td>
-                  <td>
-                    {s.item_count ? (
-                      <span className="map-row">
-                        <span className="badge done">{mt("extracted", { count: s.item_count })}</span>
-                        {s.pending > 0 && <span className="badge running">{mt("toCheck", { count: s.pending })}</span>}
-                      </span>
-                    ) : (
-                      <span className="badge">{mt("notExtracted")}</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          ))}
-        </table>
-      </div>
+      <BookTree
+        books={books}
+        picked={picked}
+        onPick={(ids, on) =>
+          setPicked((old) => {
+            const next = new Set(old);
+            ids.forEach((one) => (on ? next.add(one) : next.delete(one)));
+            return next;
+          })
+        }
+      />
     </ModalDialog>
   );
 };

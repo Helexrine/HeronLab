@@ -49,6 +49,8 @@ const TEXT = {
   selected: ["已选 {count} 节，{items} 条", "{count} sections, {items} items"],
   listCards: ["让 AI 列卡片清单", "Ask AI for a card list"],
   extracting: ["正在提取条目…", "Extracting items…"],
+  findSection: ["按标题或编号查找，如 ammonia、15.5", "Find by title or number, e.g. ammonia, 15.5"],
+  unread: ["未识别", "Not recognized"],
   resume: ["继续之前的映射", "Continue an earlier mapping"],
   openRun: ["继续", "Open"],
   forget: ["删除记录", "Forget"],

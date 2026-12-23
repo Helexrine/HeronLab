@@ -37,6 +37,8 @@
     └── <module_type>/<folder_id>/Agents.md    # 虚拟文件夹级 Agent 提示词
 ```
 
+> **按需识别的教材**（`state.json` 的 `book.on_demand`）：`parsed/pages.json` 按印刷页码存已识别页的 Markdown，`ocr/parts/` 存每段识别的中间产物。
+
 > **教材工作区内的小节数据**：`parsed/items/<小节 key>.json` 存带页码的条目与识别存疑（格式与读写见 `backend/core/material_items.py`）；`ocr/paddle_layout.json` 是 PaddleOCR 的版面框，只用于在原书页图上高亮。
 
 > **历史迁移兼容**：旧版 `<HERON_DATA_ROOT>/syllabi/` 会在启动（`main.py::create_app`）与存储目录迁移（`storage_migrator.py`）时由考纲模块的 `prepare_data` 调用 `migrate_legacy_syllabi_dir()` 自动幂等迁入 `workspaces/syllabus/`，并同步重写 `syllabi.source_file` 与已绑定教材的 `state.json`。

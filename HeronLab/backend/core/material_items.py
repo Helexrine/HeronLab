@@ -30,6 +30,9 @@ _CHAPTER = re.compile(r"^(?:chapter\s+)?\d+[.:]?\s+\D", re.IGNORECASE)
 _PDF_PAGE = re.compile(r"<!--\s*pdf_page\s+(\d+)\s+printed_page\s+(-?\d+)\s*-->")
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
+SECTION_BREAK = "<!-- section break -->"
+"""Ends the section before it: written where a chapter starts or pages are missing."""
+
 lock = threading.RLock()
 """Guards every read-change-write of an items file."""
 
@@ -47,6 +50,9 @@ def split_sections(book_md: str) -> list[dict[str, Any]]:
     numbered_level = 0
 
     for line in book_md.splitlines():
+        if line.strip() == SECTION_BREAK:
+            current, numbered_level = None, 0
+            continue
         anchor = PAGE_ANCHOR_RE.search(line)
         if anchor:
             page = int(anchor.group(1))
