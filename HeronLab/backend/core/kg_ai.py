@@ -1,0 +1,205 @@
+"""The model calls of a mapping run, their editable prompts and their settings.
+
+The prompts say what to do; the answer format is appended here, so that editing
+a prompt cannot break the program's reading or checking of the answer.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Callable, Protocol
+
+from . import kg_runs
+from .db import HeronDB
+from .text_models import text_model_name
+
+MODULE_ID = "knowledge"
+STEPS = ("card", "assign", "draft")
+
+DEFAULT_PROMPTS = {
+    "card": """You plan knowledge cards for the items below, which come from one or more textbooks.
+- A card is one subject a learner would look up, such as a substance, a process or a general rule.
+- Give a subject its own card when it has its own logic or other cards will refer to it; otherwise keep it inside the card it belongs to.
+- Card titles are in English. Arrange cards in levels with `parent`.
+- Reuse an existing card instead of making a second one for the same subject, also when it is named in another language.
+- A comparison across a group belongs to the group card, not to each member.""",
+    "assign": """Assign every item to one or more cards from the approved list.
+- A comparison across the group belongs to the group card, not to each substance.
+- Do not drop an item. If no card fits, list it as unassigned and say why.
+
+Then point out items that state the same thing.
+- "same": equal meaning, also when the units differ.
+- "differs": same quantity, different value.
+- Only return item numbers. Never rewrite an item.""",
+    "draft": """Write the text of one knowledge card in English from its items.
+- Organise by theme with short paragraphs, lists and tables; lead each paragraph with a bold keyword.
+- Use only what the items say. Do not add facts, numbers or formulas of your own.
+- State things that are the same once. Where books give different values, show them side by side and do not choose.
+- Use every item.""",
+}
+
+_FORMATS = {
+    "card": """
+Answer with JSON only:
+{"cards": [{"title": "Ammonia", "aliases": ["NH3"], "parent": "Group 15 hydrides", "existing": "氨",
+            "covers": "structure, basicity", "items": [1, 2]}],
+ "reply": "..."}
+`existing` is the title of the existing card this one is, or null. `parent` is the title of a card in
+this list or of an existing card, or null. `items` are the numbers of the items the card would hold.
+`reply` explains the choice of granularity in two sentences, in Chinese.""",
+    "assign": """
+Answer with JSON only:
+{"assignments": [{"item": 1, "cards": ["k2"], "confident": true}],
+ "unassigned": [{"item": 9, "reason": "..."}],
+ "duplicates": [{"items": [3, 17], "type": "same|differs", "confident": true, "note": "..."}]}
+`cards` are card ids from the list, the main one first. `confident` is true only if there is no doubt.
+Write `reason` and `note` in Chinese.""",
+    "draft": """
+Answer with JSON only: {"markdown": "..."}
+After every sentence, list entry or table cell, cite the items it comes from as [#3] or [#3,17], with the
+item numbers given. Do not write page numbers or book names as citations; the program adds them.
+Write formulas in LaTeX between $ signs. Do not repeat the card title as a heading.""",
+}
+
+
+class ChatClient(Protocol):
+    async def chat_json(self, profile_id: str, system_prompt: str, user_prompt: str, **kwargs: Any) -> Any: ...
+
+
+def get_settings(db: HeronDB) -> dict[str, str]:
+    defaults = {f"{step}_{key}": "" for step in STEPS for key in ("profile_id", "prompt")}
+    return db.get_tool_settings(MODULE_ID, defaults)
+
+
+def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, str]:
+    current = get_settings(db)
+    for key, value in patch.items():
+        if key in current and isinstance(value, str):
+            step, _, field = key.partition("_")
+            value = value.strip()
+            # The built-in text is not stored, so that later improvements to it still arrive.
+            current[key] = "" if field == "prompt" and value == DEFAULT_PROMPTS[step] else value
+    return db.save_tool_settings(MODULE_ID, current)
+
+
+def model_for(db: HeronDB, step: str) -> tuple[str, str]:
+    """The model of a step: the chosen one, else the first of the pool."""
+    profiles = db.list_llm_profiles()
+    model_id = get_settings(db)[f"{step}_profile_id"] or (profiles[0]["id"] if profiles else "")
+    name = text_model_name(db, model_id)
+    if not name:
+        raise ValueError("请先在映射设置里选择模型。")
+    return model_id, name
+
+
+async def _ask(
+    db: HeronDB, client: ChatClient, step: str, user_prompt: str, label: str,
+    check: Callable[[Any], str],
+) -> tuple[dict[str, Any], str]:
+    """One call plus at most one repair."""
+    model_id, name = model_for(db, step)
+    system = f"{get_settings(db)[f'{step}_prompt'] or DEFAULT_PROMPTS[step]}\n{_FORMATS[step]}"
+    request = user_prompt
+    for attempt in range(2):
+        answer = await client.chat_json(model_id, system, request, label=label, module_type=MODULE_ID)
+        problem = check(answer) if isinstance(answer, dict) else "The answer must be a JSON object."
+        if not problem:
+            return answer, name
+        request = f"{user_prompt}\n\nYour previous answer was rejected: {problem}"
+    raise ValueError(f"模型的回答两次都不合要求：{problem}")
+
+
+def _item_lines(items: list[dict[str, Any]]) -> str:
+    return "\n".join(f"[{i['n']}] ({i['book']} p.{i['page']}, {i['kind']}) {i['text']}" for i in items)
+
+
+def _has_list(key: str) -> Callable[[Any], str]:
+    return lambda answer: "" if isinstance(answer.get(key), list) and answer[key] else f"`{key}` is missing."
+
+
+async def propose_cards(db: HeronDB, client: ChatClient, run_id: str) -> None:
+    run = kg_runs.get_run(db, run_id)
+    items = kg_runs.resolve_items(db, run)
+    existing = json.dumps(kg_runs.existing_cards(db), ensure_ascii=False)
+    user = f"=== EXISTING CARDS ===\n{existing}\n\n=== ITEMS ===\n{_item_lines(list(items.values()))}"
+    answer, _ = await _ask(db, client, "card", user, "Card list", _has_list("cards"))
+    cards = kg_runs.build_cards(db, answer["cards"], set(items))
+
+    def change(state: dict[str, Any]) -> None:
+        if not state["confirmed"]:
+            state["cards"] = cards
+            state["chat"] = [{"role": "ai", "text": str(answer.get("reply") or "").strip()}]
+
+    kg_runs.update_run(db, run_id, change)
+
+
+async def discuss_cards(db: HeronDB, client: ChatClient, run_id: str, message: str) -> None:
+    """Answer a wish about granularity with a changed list, which the user may apply."""
+    run = kg_runs.get_run(db, run_id)
+    items = kg_runs.resolve_items(db, run)
+    by_id = {c["cid"]: c for c in run["cards"]}
+    current = [
+        {
+            "title": c["title"], "aliases": c["aliases"],
+            "parent": by_id[c["parent"]]["title"] if c["parent"] in by_id else None,
+            "existing": c["existing_title"] or None, "covers": c["covers"], "items": c["ns"],
+        }
+        for c in run["cards"]
+    ]
+    talk = "\n".join(f"{m['role']}: {m['text']}" for m in run["chat"])
+    user = (
+        f"=== ITEMS ===\n{_item_lines(list(items.values()))}\n\n"
+        f"=== CURRENT CARD LIST ===\n{json.dumps(current, ensure_ascii=False)}\n\n"
+        f"=== CONVERSATION ===\n{talk}\n\n=== REQUEST ===\n{message}\n\n"
+        "Return the whole changed list, and in `reply` say briefly what changes."
+    )
+    answer, _ = await _ask(db, client, "card", user, "Card list: discussion", _has_list("cards"))
+    proposal = kg_runs.build_cards(db, answer["cards"], set(items))
+
+    def change(state: dict[str, Any]) -> None:
+        if not state["confirmed"]:
+            state["chat"] += [
+                {"role": "user", "text": message},
+                {"role": "ai", "text": str(answer.get("reply") or "").strip(), "cards": proposal, "applied": None},
+            ]
+
+    kg_runs.update_run(db, run_id, change)
+
+
+async def assign_items(db: HeronDB, client: ChatClient, run_id: str) -> None:
+    run = kg_runs.get_run(db, run_id)
+    items = kg_runs.resolve_items(db, run)
+    cards = [c for c in run["cards"] if c["include"] and c["card_id"]]
+    by_id = {c["cid"]: c for c in cards}
+    listing = "\n".join(
+        f"{c['cid']}: {c['title']}"
+        + (f" (below {by_id[c['parent']]['title']})" if c["parent"] in by_id else "")
+        + (f" - {c['covers']}" if c["covers"] else "")
+        for c in cards
+    )
+    user = f"=== CARDS ===\n{listing}\n\n=== ITEMS ===\n{_item_lines(list(items.values()))}"
+    answer, _ = await _ask(db, client, "assign", user, "Homes and duplicates", _has_list("assignments"))
+    kg_runs.store_proposal(db, run_id, answer)
+
+
+async def write_card(db: HeronDB, client: ChatClient, run_id: str, cid: str, feedback: str = "") -> None:
+    run = kg_runs.get_run(db, run_id)
+    card = next((c for c in run["cards"] if c["cid"] == cid and c["card_id"]), None)
+    mine, groups = kg_runs.card_material(db, run, cid)
+    if card is None or not mine:
+        raise ValueError("这张卡片还没有批准过的条目。")
+    parts = [f"Card title: {card['title']}"]
+    if feedback.strip():
+        parts.append(f"=== REQUESTS FROM THE USER ===\n{feedback.strip()}")
+    if groups:
+        lines = [
+            f"- {'Same, state once' if g['type'] == 'same' else 'Differ, show side by side'}: "
+            + ", ".join(map(str, g["ns"]))
+            for g in groups
+        ]
+        parts.append("=== REPEATED ITEMS ===\n" + "\n".join(lines))
+    parts.append(f"=== ITEMS ===\n{_item_lines(mine)}")
+    answer, model = await _ask(
+        db, client, "draft", "\n\n".join(parts), f"Draft: {card['title']}"[:80],
+        lambda a: "" if isinstance(a.get("markdown"), str) and a["markdown"].strip() else "`markdown` is missing.",
+    )
+    kg_runs.save_draft(db, run_id, cid, answer["markdown"].strip(), model)

@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -18,6 +19,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable
 
+from . import process_tree
 from .llm_client import LLMClient
 from .mineru_manager import check_mineru_health, mineru_manager
 
@@ -801,6 +803,99 @@ async def run_local_cli_ocr(
     return load_ocr_output_dir(out_dir, page_offset)
 
 
+PADDLE_VL_ROOT = "D:/Tools/paddleocr-vl"
+PADDLE_WORKER = Path(__file__).with_name("paddle_vl_worker.py")
+
+
+def paddle_python(root: str) -> Path:
+    venv = Path(root) / "venv"
+    return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _clean_paddle_markdown(text: str) -> str:
+    """Tables become Markdown tables; references to cut-out pictures are dropped."""
+    text = re.sub(
+        r"<table[\s\S]*?</table>",
+        lambda m: "\n" + (html_table_to_gfm(m.group(0)) or m.group(0)) + "\n",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"<img[^>]*>|!\[[^\]]*\]\([^)]*\)", "", text)
+    return re.sub(r"</?div[^>]*>", "", text).strip()
+
+
+def assemble_paddle_pages(out_dir: Path, page_offset: int) -> tuple[str, dict[str, Any]]:
+    """Page-anchored Markdown from the worker's output; keeps where each block stands."""
+    pages = json.loads((out_dir / "paddle_pages.json").read_text(encoding="utf-8"))
+    if not pages:
+        raise RuntimeError("PaddleOCR-VL returned no pages.")
+    layout = {
+        str(number): {"width": p["width"], "height": p["height"], "blocks": p["blocks"]}
+        for number, p in enumerate(pages, start=1)
+    }
+    (out_dir / "paddle_layout.json").write_text(
+        json.dumps(layout, ensure_ascii=False), encoding="utf-8"
+    )
+    texts = [_clean_paddle_markdown(str(p.get("markdown") or "")) for p in pages]
+    return _assemble_pages(texts, out_dir / "paddle_vl.md", page_offset, "paddle_vl")
+
+
+async def run_paddle_vl_ocr(
+    src_path: Path,
+    out_dir: Path,
+    config: dict[str, Any],
+    page_offset: int = 0,
+    report: Report = _noop_report,
+) -> tuple[str, dict[str, Any]]:
+    """PaddleOCR-VL installed on this computer, run by its own Python."""
+    root = str(config.get("root") or PADDLE_VL_ROOT)
+    python = paddle_python(root)
+    if not python.is_file():
+        raise ValueError(f"PaddleOCR-VL was not found: {python}")
+    os.makedirs(out_dir, exist_ok=True)
+    (out_dir / "paddle_pages.json").unlink(missing_ok=True)
+    _emit_report(report, "[PaddleOCR-VL] Loading the model...", None, "starting_service", indeterminate=True)
+
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    cmd = [python, PADDLE_WORKER, "--root", root, "--input", src_path, "--output", out_dir]
+    proc = process_tree.spawn(cmd, env)
+
+    def _run() -> None:
+        tail: list[str] = []
+        errors: list[bytes] = []
+        drain = threading.Thread(target=lambda: errors.append(proc.stderr.read()), daemon=True)
+        drain.start()
+        for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("HERON "):
+                tail[:] = (tail + [line])[-5:]
+                continue
+            data = json.loads(line[6:])
+            if data.get("stage") == "page":
+                _emit_report(
+                    report,
+                    f"[PaddleOCR-VL] Page {data['current']}/{data['total']}",
+                    None,
+                    "recognizing",
+                    indeterminate=False,
+                    current=data["current"],
+                    total=data["total"],
+                    unit="pages",
+                )
+        proc.wait()
+        drain.join(5)
+        if proc.returncode != 0:
+            detail = b"".join(errors).decode("utf-8", "replace").strip() or "\n".join(tail)
+            raise RuntimeError(f"PaddleOCR-VL failed ({proc.returncode}): {detail[-600:]}")
+
+    try:
+        await asyncio.to_thread(_run)
+    finally:
+        process_tree.kill_tree(proc)
+        process_tree.release(proc)
+    return assemble_paddle_pages(out_dir, page_offset)
+
+
 async def run_ocr_with_profile(
     profile: dict[str, Any],
     src_path: Path,
@@ -846,6 +941,8 @@ async def run_ocr_with_profile(
             page_offset=page_offset,
             report=report,
         )
+    if ptype == "paddle_vl":
+        return await run_paddle_vl_ocr(src_path, out_dir, cfg, page_offset, report)
     if ptype == "custom_http":
         return await run_custom_http_ocr(src_path, out_dir, cfg, page_offset, report)
     if ptype == "local_cli":
@@ -880,6 +977,10 @@ async def test_ocr_profile(profile: dict[str, Any]) -> dict[str, Any]:
                 return {"ok": False, "detail": "No vision LLM profile bound."}
             res = await LLMClient().test_profile(pid)
             return {"ok": bool(res.get("ok")), "detail": res.get("reply") or res.get("error") or ""}
+        if ptype == "paddle_vl":
+            python = paddle_python(str(cfg.get("root") or PADDLE_VL_ROOT))
+            found = python.is_file()
+            return {"ok": found, "detail": f"{python} {'found' if found else 'not found'}."}
         if ptype == "custom_http":
             endpoint = str(cfg.get("endpoint_url") or "").strip()
             if not endpoint.startswith(("http://", "https://")):

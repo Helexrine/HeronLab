@@ -213,7 +213,7 @@ export interface VideoRunRequest {
   allow_upload: boolean;
 }
 
-export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli";
+export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli" | "paddle_vl";
 
 export interface OCRProfile {
   id: string;

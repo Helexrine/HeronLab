@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -13,10 +14,11 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from backend.core import mapping_store
+from backend.core import mapping_store, material_items
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.ocr_providers import run_ocr_with_profile
+from backend.core.text_models import TextClient, text_model_name
 from backend.core.vault_publisher import build_obsidian_uri
 from backend.core.workspace_rows import archive_workspace
 from backend.modules.textbook.book_ingestor import (
@@ -29,6 +31,7 @@ from backend.modules.textbook.chapter_harness import (
     activate_chapter_version,
     run_chapter_refinement,
 )
+from backend.modules.textbook.items import DEFAULT_ITEM_PROMPT, extract_sections
 from backend.modules.textbook.mapper import rebuild_manifest_and_publish
 from backend.modules.textbook.settings import (
     get_textbook_settings,
@@ -594,3 +597,154 @@ def api_get_workspace_references(workspace_id: str) -> dict[str, Any]:
 def api_publish_to_obsidian(workspace_id: str) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
     return rebuild_manifest_and_publish(ws)
+
+
+# ---- Sections and their items, the material the knowledge graph maps ----
+def _workspace_dir(workspace_id: str) -> Path:
+    return Path(_require_workspace(workspace_id)["workspace_path"])
+
+
+@router.get("/item-prompt")
+def api_default_item_prompt() -> dict[str, str]:
+    return {"default": DEFAULT_ITEM_PROMPT}
+
+
+@router.get("/workspaces/{workspace_id}/sections")
+def api_list_sections(workspace_id: str) -> list[dict[str, Any]]:
+    ws_dir = _workspace_dir(workspace_id)
+    result = []
+    for section in material_items.read_sections(ws_dir):
+        data = material_items.load(ws_dir, section["key"])
+        result.append(
+            {
+                **{k: section[k] for k in ("key", "code", "title", "level", "page_start", "page_end")},
+                "has_text": bool(section["text"]),
+                "item_count": len(data["items"]) if data else 0,
+                "pending": material_items.pending_count(data) if data else 0,
+            }
+        )
+    return result
+
+
+class ExtractSectionsPayload(BaseModel):
+    keys: list[str] = Field(..., min_length=1)
+
+
+@router.post("/workspaces/{workspace_id}/sections/extract")
+async def api_extract_sections(workspace_id: str, payload: ExtractSectionsPayload) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    db = get_db()
+    cfg = get_textbook_settings()
+    profiles = db.list_llm_profiles()
+    profile_id = str(cfg.get("item_profile_id") or "") or (profiles[0]["id"] if profiles else "")
+    model = text_model_name(db, profile_id)
+    if not model:
+        raise HTTPException(status_code=400, detail="请先在映射设置里为“提取条目”选择模型。")
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        def progress(done: int, total: int, title: str) -> None:
+            job_manager.log(
+                job, f"提取条目 {done}/{total} {title}".strip(), stage="extracting_items",
+                indeterminate=False, current=done, total=total, unit="sections",
+            )
+
+        return await extract_sections(
+            db, ws, payload.keys, client=TextClient(db), profile_id=profile_id, model=model,
+            prompt=str(cfg.get("item_prompt") or ""), progress=progress,
+        )
+
+    job = job_manager.submit("item_extract", ws["id"], f"Extract items ({len(payload.keys)})", _run)
+    return job.to_dict()
+
+
+@router.get("/workspaces/{workspace_id}/sections/{key}/items")
+def api_get_items(workspace_id: str, key: str) -> dict[str, Any]:
+    ws_dir = _workspace_dir(workspace_id)
+    try:
+        data = material_items.load(ws_dir, key)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if data is None:
+        raise HTTPException(status_code=404, detail="This section has not been extracted")
+    return {**data, "items": material_items.view(data)}
+
+
+class CorrectionDecision(BaseModel):
+    decision: str
+    custom: str = ""
+
+
+def _change_items(change: Any) -> dict[str, Any]:
+    try:
+        data = change()
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**data, "items": material_items.view(data)}
+
+
+@router.post("/workspaces/{workspace_id}/sections/{key}/corrections/{correction_id}")
+def api_decide_correction(
+    workspace_id: str, key: str, correction_id: str, payload: CorrectionDecision
+) -> dict[str, Any]:
+    ws_dir = _workspace_dir(workspace_id)
+    return _change_items(
+        lambda: material_items.decide(ws_dir, key, correction_id, payload.decision, payload.custom)
+    )
+
+
+@router.post("/workspaces/{workspace_id}/sections/{key}/accept-confident")
+def api_accept_confident(workspace_id: str, key: str) -> dict[str, Any]:
+    ws_dir = _workspace_dir(workspace_id)
+    return _change_items(lambda: material_items.accept_confident(ws_dir, key))
+
+
+# ---- Original page images ----
+@router.get("/workspaces/{workspace_id}/pages/{printed_page}/image")
+def api_page_image(workspace_id: str, printed_page: int, find: str = "") -> dict[str, Any]:
+    """The page of the source PDF, with the places of ``find`` as fractions of its size."""
+    ws = _require_workspace(workspace_id)
+    ws_dir = Path(ws["workspace_path"])
+    state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+    source = Path(str((state.get("book") or {}).get("source_file") or ""))
+    if source.suffix.lower() != ".pdf" or not source.is_file():
+        raise HTTPException(status_code=404, detail="没有可显示的原书 PDF。")
+    pdf_page = material_items.pdf_page_of(ws_dir, printed_page, int(state.get("page_offset") or 0))
+
+    import pymupdf
+
+    with pymupdf.open(str(source)) as doc:
+        if not 1 <= pdf_page <= len(doc):
+            raise HTTPException(status_code=404, detail="原书里没有这一页。")
+        page = doc[pdf_page - 1]
+        png = page.get_pixmap(dpi=130).tobytes("png")
+        boxes = _find_on_page(ws_dir, pdf_page, page, material_items.plain_text(find)) if find else []
+    return {
+        "page": printed_page,
+        "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii"),
+        "boxes": boxes,
+    }
+
+
+def _find_on_page(ws_dir: Path, pdf_page: int, page: Any, wanted: str) -> list[list[float]]:
+    def squeeze(text: str) -> str:
+        return "".join(material_items.plain_text(text).split()).casefold()
+
+    layout = ws_dir / "ocr" / "paddle_layout.json"
+    if layout.is_file() and squeeze(wanted):
+        info = json.loads(layout.read_text(encoding="utf-8")).get(str(pdf_page)) or {}
+        width, height = info.get("width") or 0, info.get("height") or 0
+        found = [
+            [b["bbox"][0] / width, b["bbox"][1] / height, b["bbox"][2] / width, b["bbox"][3] / height]
+            for b in info.get("blocks", [])
+            if width and height and squeeze(wanted) in squeeze(b.get("content") or "")
+        ]
+        if found:
+            return found[:4]
+    # A PDF with its own text layer can be searched directly.
+    rect = page.rect
+    return [
+        [r.x0 / rect.width, r.y0 / rect.height, r.x1 / rect.width, r.y1 / rect.height]
+        for r in page.search_for(wanted)[:4]
+    ]

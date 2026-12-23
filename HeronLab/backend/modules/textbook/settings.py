@@ -26,6 +26,8 @@ DEFAULT_TEXTBOOK_SETTINGS: dict[str, Any] = {
     "chapter_profile_id": "",
     "chapter_concurrency": 3,
     "mapping_profile_id": "",
+    "item_profile_id": "",
+    "item_prompt": "",  # empty: the built-in text, so that later improvements still arrive
     "default_preset_id": "pure_math_derivation",
 }
 
