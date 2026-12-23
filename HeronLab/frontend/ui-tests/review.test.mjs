@@ -146,7 +146,12 @@ test("a word list is worked through, switching to one at a time and back", async
 
   const answers = { 汽车: "car", 苹果: "apple", 香蕉: "banana" };
   const first = page.locator(".rv-row").first();
-  const prompt = await first.locator(".quiz-review-row-prompt strong").innerText();
+  // A row shows "…" until its item has loaded.
+  let prompt = "";
+  await until(async () => {
+    prompt = await first.locator(".quiz-review-row-prompt strong").innerText();
+    return prompt in answers;
+  }, "the first row has loaded");
   await first.locator("input").fill(answers[prompt]);
   await first.locator("input").press("Enter");
   await first.locator(".rv-rate--3.is-suggested").waitFor();
