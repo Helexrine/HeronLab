@@ -226,3 +226,12 @@ img.pp-page {
 .pp-actions {
   justify-content: flex-end;
 }
+
+.pp-doubts {
+  margin-top: 16px;
+}
+
+/* A marked display formula keeps its own line. */
+.pp-text mark.doubt-mark:has(.md-math-block) {
+  display: block;
+}

@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, type QuestionDetail, type QuestionPart } from "../../api";
+import { api, type QuestionDetail, type QuestionPart, type QuestionSide } from "../../api";
 import { PageHeader } from "../../components/framework/PageHeader";
+import { TextDoubtList } from "../../components/framework/TextDoubtList";
+import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
+import type { CheckTarget } from "./CheckDialog";
 import { PaperImage } from "./PaperImage";
-import { Transcript } from "./Transcript";
+import { Transcript, type TranscriptMarks } from "./Transcript";
 import { paperShortName, seriesName } from "./names";
 import { usePref } from "./usePref";
 
@@ -21,7 +24,8 @@ const Side: React.FC<{
   mode: ViewMode;
   cannotTranscribe: boolean;
   onTranscribe: () => void;
-}> = ({ paperId, markdown, images, alt, mode, cannotTranscribe, onTranscribe }) => {
+  check?: TranscriptMarks;
+}> = ({ paperId, markdown, images, alt, mode, cannotTranscribe, onTranscribe, check }) => {
   const { t } = useI18n();
   const pages = (
     <div>
@@ -44,7 +48,7 @@ const Side: React.FC<{
     );
   }
   if (mode === "page") return pages;
-  const text = <Transcript paperId={paperId} markdown={markdown} />;
+  const text = <Transcript paperId={paperId} markdown={markdown} check={check} />;
   if (mode === "text") return text;
   return (
     <div className="pp-both">
@@ -68,7 +72,10 @@ export const QuestionView: React.FC<{
   /** An empty id goes back to the list. */
   onOpen: (id: string) => void;
   onChanged: () => void;
-  onTranscribe: (paperId: string, questionId: string) => Promise<void>;
+  onTranscribe: (paperId: string, questionId: string, discard?: boolean) => Promise<void>;
+  /** A job is running. */
+  busy: boolean;
+  onCheck: (target: CheckTarget) => void;
 }> = ({
   questionId,
   previousId,
@@ -81,11 +88,19 @@ export const QuestionView: React.FC<{
   onOpen,
   onChanged,
   onTranscribe,
+  busy,
+  onCheck,
 }) => {
   const { t } = useI18n();
   const [question, setQuestion] = useState<QuestionDetail | null>(null);
   const [draft, setDraft] = useState<QuestionDetail | null>(null);
+  /** The question as it was when proofreading started. */
+  const [opened, setOpened] = useState<QuestionDetail | null>(null);
   const [mode, setMode] = usePref<ViewMode>("mode", "text");
+  const [pickedMode, setPickedMode] = useState<ViewMode | null>(null);
+  const [focused, setFocused] = useState({ side: "markdown" as QuestionSide, id: "" });
+  const [deciding, setDeciding] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [showScheme, setShowScheme] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
@@ -100,12 +115,23 @@ export const QuestionView: React.FC<{
   }, [questionId, revision, fail]);
 
   const save = async () => {
-    if (!draft) return;
+    if (!draft || !opened) return;
     setSaving(true);
+    // A text the user did not touch is not sent, so a check that finished meanwhile is kept.
+    const edited = (side: QuestionSide) => (draft[side] === opened[side] ? "" : draft[side]);
     try {
-      setQuestion(await api.saveQuestion(draft.id, draft));
+      const saved = await api.saveQuestion(draft.id, {
+        ...draft,
+        markdown: edited("markdown"),
+        ms_markdown: edited("ms_markdown"),
+      });
+      setQuestion(saved);
       setDraft(null);
-      setMsg(t("papers.saved"));
+      setMsg(
+        saved.dropped_doubts
+          ? t("papers.savedDropped", { count: saved.dropped_doubts })
+          : t("papers.saved")
+      );
       onChanged();
     } catch (err) {
       fail(err);
@@ -115,8 +141,84 @@ export const QuestionView: React.FC<{
   };
 
   const transcribe = () => {
-    if (question) void onTranscribe(question.paper_id, question.id);
+    if (!question) return;
+    if (question.has_user_work) setConfirmDiscard(true);
+    else void onTranscribe(question.paper_id, question.id);
   };
+
+  const decide = async (action: () => Promise<QuestionDetail>) => {
+    setDeciding(true);
+    try {
+      setQuestion(await action());
+      setMsg("");
+      onChanged();
+    } catch (err) {
+      fail(err);
+    } finally {
+      setDeciding(false);
+    }
+  };
+
+  // Where there are doubts the printed page stands beside the text, unless the user picks otherwise.
+  const modeOf = (side: QuestionSide): ViewMode =>
+    pickedMode ?? (question?.text_check[side]?.doubts.length ? "both" : mode);
+
+  const marksOf = (side: QuestionSide): TranscriptMarks | undefined => {
+    const check = question?.text_check[side];
+    return (
+      check && {
+        marks: check.marks,
+        doubts: check.doubts,
+        focused: focused.side === side ? focused.id : "",
+        onPick: (id) => {
+          setFocused({ side, id });
+          document
+            .querySelector(`[data-doubts="${side}"] [data-doubt="${id}"]`)
+            ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        },
+      }
+    );
+  };
+
+  const doubtsOf = (side: QuestionSide) => {
+    const check = question?.text_check[side];
+    if (!question || !check) return null;
+    return (
+      <div className="pp-doubts" data-doubts={side}>
+        <h3>{t(side === "markdown" ? "papers.questionDoubts" : "papers.schemeDoubtsTitle")}</h3>
+        {check.doubts.length === 0 ? (
+          <p className="muted">{t("papers.noDoubts")}</p>
+        ) : (
+          <TextDoubtList
+            doubts={check.doubts}
+            busy={deciding}
+            confidentIsDone
+            focused={focused.side === side ? focused.id : ""}
+            onFocus={(doubt) => {
+              setFocused({ side, id: doubt.id });
+              document
+                .querySelector(`.pp-text [data-marks~="${doubt.id}"]`)
+                ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            }}
+            onDecide={(doubt, decision, custom) =>
+              void decide(() => api.decidePaperDoubt(question.id, side, doubt.id, decision, custom))
+            }
+            onAcceptConfident={() => void decide(() => api.acceptPaperDoubts(question.id, side))}
+            renderSource={() => null}
+          />
+        )}
+        {check.discarded > 0 && (
+          <p className="muted">{t("papers.discarded", { count: check.discarded })}</p>
+        )}
+      </div>
+    );
+  };
+
+  const unchecked = (["markdown", "ms_markdown"] as const).filter(
+    (side) => question?.[side] && !question.text_check[side]
+  );
+  const hiddenDoubts =
+    question?.text_check.ms_markdown?.doubts.filter((d) => !d.confident && !d.decision).length ?? 0;
 
   const editPart = (id: string, patch: Partial<QuestionPart>) =>
     setDraft(
@@ -140,6 +242,23 @@ export const QuestionView: React.FC<{
         actions={
           <>
             {engineSelect}
+            {question && unchecked.length > 0 && (
+              <button
+                type="button"
+                disabled={busy || draft !== null}
+                onClick={() =>
+                  onCheck({
+                    paperId: question.paper_id,
+                    questionId: question.id,
+                    title,
+                    questions: 1,
+                    calls: unchecked.length,
+                  })
+                }
+              >
+                {t("papers.aiCheck")}
+              </button>
+            )}
             <button type="button" disabled={!previousId} onClick={() => onOpen(previousId)}>
               {t("papers.prev")}
             </button>
@@ -149,7 +268,10 @@ export const QuestionView: React.FC<{
             <button
               type="button"
               disabled={!question || draft !== null}
-              onClick={() => setDraft(question)}
+              onClick={() => {
+                setDraft(question);
+                setOpened(question);
+              }}
             >
               {t("papers.check")}
             </button>
@@ -181,8 +303,11 @@ export const QuestionView: React.FC<{
                   <button
                     key={value}
                     type="button"
-                    aria-pressed={mode === value}
-                    onClick={() => setMode(value)}
+                    aria-pressed={modeOf("markdown") === value}
+                    onClick={() => {
+                      setMode(value);
+                      setPickedMode(value);
+                    }}
                   >
                     {t(
                       value === "text"
@@ -203,18 +328,20 @@ export const QuestionView: React.FC<{
                 markdown={question.markdown}
                 images={[question.image]}
                 alt={question.stem}
-                mode={mode}
+                mode={modeOf("markdown")}
                 cannotTranscribe={cannotTranscribe}
                 onTranscribe={transcribe}
+                check={marksOf("markdown")}
               />
             )}
-            {!draft && question.markdown && mode !== "page" && (
+            {!draft && question.markdown && modeOf("markdown") !== "page" && (
               <p className="muted">
                 {question.parts
                   .map((part) => `${part.label} ${t("papers.marks", { marks: part.marks })}`.trim())
                   .join(" · ")}
               </p>
             )}
+            {!draft && doubtsOf("markdown")}
           </div>
 
           {draft ? (
@@ -303,21 +430,52 @@ export const QuestionView: React.FC<{
                   {t(showScheme ? "papers.hideScheme" : "papers.showScheme")}
                 </button>
               )}
+              {!showScheme && hiddenDoubts > 0 && (
+                <p className="muted">{t("papers.schemeDoubts", { count: hiddenDoubts })}</p>
+              )}
               {showScheme && question.ms_images.length > 0 && (
                 <Side
                   paperId={question.paper_id}
                   markdown={question.ms_markdown}
                   images={question.ms_images}
                   alt={t("papers.scheme")}
-                  mode={mode}
+                  mode={modeOf("ms_markdown")}
                   cannotTranscribe={cannotTranscribe}
                   onTranscribe={transcribe}
+                  check={marksOf("ms_markdown")}
                 />
               )}
+              {showScheme && doubtsOf("ms_markdown")}
             </div>
           )}
         </div>
       )}
+      <ModalDialog
+        open={confirmDiscard}
+        title={t("papers.discardTitle")}
+        className="modal-dialog--narrow"
+        onClose={() => setConfirmDiscard(false)}
+        footer={
+          <>
+            <button type="button" onClick={() => setConfirmDiscard(false)}>
+              {t("common.cancel")}
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={cannotTranscribe}
+              onClick={() => {
+                setConfirmDiscard(false);
+                if (question) void onTranscribe(question.paper_id, question.id, true);
+              }}
+            >
+              {t("papers.discardConfirm")}
+            </button>
+          </>
+        }
+      >
+        <p>{t("papers.discardText")}</p>
+      </ModalDialog>
     </>
   );
 };

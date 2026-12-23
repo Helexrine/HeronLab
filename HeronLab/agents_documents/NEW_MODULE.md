@@ -37,6 +37,7 @@
 | 把扫描件或 PDF 变成文字 | `ocr` | `run_ocr_with_profile(...)`，识别方案由用户在设置里选 | `backend/modules/syllabus/router.py` |
 | 把成稿同步到 Obsidian | `publish` | 写好工作区的 `output/manifest.json`，再调用 `publish_workspace_output(...)`（`ADR-002`） | `backend/modules/textbook/mapper.py` |
 | 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |
+| 识别或 AI 整理出的文字里拿不准的地方，让用户逐处决定 | `text_check` | `core/text_check.py` 记存疑和决定；页面用 `TextDoubtList`、`MarkedText` | `backend/modules/past_papers/check.py` |
 
 ### 不用声明、直接可用的
 
@@ -52,7 +53,7 @@
 | 首页用网格而不是目录栏 | `navigationMode: "grid"` 与 `GridNavigator` |
 | 可拖动的分栏面板 | `SnapBoard`（`ADR-003`） |
 
-**还没有抽成框架**：材料接口、文字核对、映射审核、导图、复习排期。它们目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
+**还没有抽成框架**：材料接口、映射审核、导图、复习排期。它们目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
 
 ## 3. 不能做的事
 

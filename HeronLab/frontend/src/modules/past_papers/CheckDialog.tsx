@@ -1,0 +1,87 @@
+import React, { useEffect, useState } from "react";
+import { api, type LLMProfile } from "../../api";
+import { CustomSelect } from "../../components/CustomSelect";
+import { ModalDialog } from "../../components/ModalDialog";
+import { useNoteModels } from "../../components/textModels";
+import { useI18n } from "../../i18n";
+import { usePref } from "./usePref";
+
+export interface CheckTarget {
+  paperId: string;
+  /** Empty for the whole paper. */
+  questionId: string;
+  title: string;
+  questions: number;
+  calls: number;
+}
+
+/** Says what checking will cost and with which model, before any model is asked. */
+export const CheckDialog: React.FC<{
+  target: CheckTarget | null;
+  onClose: () => void;
+  onStart: (target: CheckTarget, profileId: string) => void;
+}> = ({ target, onClose, onStart }) => {
+  const { t } = useI18n();
+  const open = target !== null;
+  const [profiles, setProfiles] = useState<LLMProfile[] | null>(null);
+  const [error, setError] = useState("");
+  const [remembered, setRemembered] = usePref("checkModel", "");
+  const models = useNoteModels(profiles ?? [], open);
+
+  useEffect(() => {
+    if (!open) return;
+    setError("");
+    api
+      .listLLMProfiles()
+      .then(setProfiles)
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  }, [open]);
+
+  if (!target) return null;
+  const usable = models.filter((m) => !m.disabled);
+  // A remembered model that has since been removed falls back to the first one.
+  const model = usable.some((m) => m.value === remembered) ? remembered : (usable[0]?.value ?? "");
+
+  return (
+    <ModalDialog
+      open
+      title={t(target.questionId ? "papers.aiCheck" : "papers.aiCheckPaper")}
+      className="modal-dialog--narrow"
+      onClose={onClose}
+      onSubmit={() => {
+        if (!model) return;
+        setRemembered(model);
+        onStart(target, model);
+      }}
+      footer={
+        <>
+          <button type="button" onClick={onClose}>
+            {t("common.cancel")}
+          </button>
+          <button type="submit" className="primary" disabled={!model}>
+            {t("papers.aiCheckStart")}
+          </button>
+        </>
+      }
+    >
+      <p>
+        <strong>{target.title}</strong>
+      </p>
+      <p>{t("papers.aiCheckPlan", { questions: target.questions, calls: target.calls })}</p>
+      <div className="field">
+        <span className="field-label">{t("papers.aiCheckModel")}</span>
+        <CustomSelect
+          ariaLabel={t("papers.aiCheckModel")}
+          value={model}
+          options={models}
+          onChange={setRemembered}
+        />
+      </div>
+      {profiles !== null && usable.length === 0 && (
+        <div className="status-inline status-inline--error">{t("papers.aiCheckNoModel")}</div>
+      )}
+      {error && <div className="status-inline status-inline--error">{error}</div>}
+      <p className="muted">{t("papers.aiCheckNote")}</p>
+    </ModalDialog>
+  );
+};

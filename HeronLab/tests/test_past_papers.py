@@ -5,6 +5,7 @@ and no request leaves the machine.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import time
@@ -17,8 +18,10 @@ from fastapi.testclient import TestClient
 
 from backend.core import ocr_providers
 from backend.core.db import HeronDB, reset_db_singleton
+from backend.core.llm_client import LLMClient
+from backend.core.text_models import TextClient
 from backend.main import create_app
-from backend.modules.past_papers import service, source, split, store
+from backend.modules.past_papers import check, router, service, source, split, store
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 B = "https://qualifications.pearson.com/content/dam/pdf/A-Level/Mathematics/2017/Exam-materials/"
@@ -199,7 +202,7 @@ def test_client_reads_the_search_settings_and_stops_when_refused(monkeypatch: py
 def _finish(client: TestClient, job_id: str) -> dict:
     for _ in range(200):
         job = next(j for j in client.get("/api/jobs").json() if j["id"] == job_id)
-        if job["status"] in ("done", "failed"):
+        if job["status"] in ("done", "failed", "cancelled"):
             return job
         time.sleep(0.05)
     raise AssertionError("job did not finish")
@@ -435,3 +438,250 @@ def test_paddle_figures_are_kept_and_lost_pages_are_named(env, folder: Path, mon
     assert first["ms_markdown"] == "text 2\n\n（这一页没有识别出来，请看原页）"
     paper = service.paper_dir(db, store.get_paper(db, "9ma0-2023-06-p01"))
     assert (paper / "fig-q01-1.png").is_file() and not (paper / "ocr").exists()
+
+
+# ---- checking the transcription for errors ----
+API = "/api/modules/past_papers"
+PAPER = "9ma0-2023-06-p01"
+Q1, Q2 = f"{PAPER}-q1", f"{PAPER}-q2"
+QUESTION_TEXT = "Find the first gadgct where $x2$ is positive. A trapezium has 109 sidcs."
+SCHEME_TEXT = "| 1(a) | accept sprockct | M1 |"
+
+
+def _suspect(old: str, new: str, confident: bool = False) -> dict:
+    return {"from": old, "to": new, "confident": confident, "reason": "认错"}
+
+
+class FakeModel:
+    """Answers by the text it is asked about, and remembers what it was asked."""
+
+    def __init__(self, answers: dict[str, object]) -> None:
+        self.answers, self.asked = answers, []
+
+    async def chat_json(self, _profile: str, _system: str, user: str, **_options):
+        self.asked.append(user)
+        for needle, answer in self.answers.items():
+            if needle in user.split("=== PDF text layer")[0]:
+                if isinstance(answer, BaseException):
+                    raise answer
+                if callable(answer):
+                    return await answer()
+                return {"doubts": answer}
+        return {"doubts": []}
+
+
+@pytest.fixture
+def checked(env, monkeypatch: pytest.MonkeyPatch):
+    """A downloaded paper with transcriptions, and a model that doubts them."""
+    client, db, _downloads = env
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: None)
+    _import_one(client)
+    for qid, question, scheme in ((Q1, QUESTION_TEXT, SCHEME_TEXT), (Q2, "Sketch a trapezium.", "B1 correct")):
+        store.set_transcript(db, qid, "markdown", question)
+        store.set_transcript(db, qid, "ms_markdown", scheme)
+    model = FakeModel({
+        "gadgct": [
+            _suspect("gadgct", "gadget", True),
+            _suspect("$x2$", "$x^{2}$"),
+            _suspect("sidcs", "sides"),
+        ],
+        "sprockct": [_suspect("sprockct", "sprocket")],
+    })
+    monkeypatch.setattr(router, "text_model_name", lambda _db, _id: "fake-model")
+    monkeypatch.setattr(TextClient, "chat_json", lambda _self, *a, **k: model.chat_json(*a, **k))
+    return client, db, model
+
+
+def _check(client: TestClient, question_id: str = "") -> dict:
+    started = client.post(f"{API}/papers/{PAPER}/check", json={"profile_id": "m", "question_id": question_id})
+    assert started.status_code == 200, started.text
+    return _finish(client, started.json()["job"]["id"])
+
+
+def _found(client: TestClient, words: str) -> list[int]:
+    return [q["number"] for q in client.get(f"{API}/questions", params={"q": words}).json()["questions"]]
+
+
+def test_unchecked_questions_are_as_before(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _downloads = env
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: None)
+    _import_one(client)
+    store.set_transcript(db, Q1, "markdown", QUESTION_TEXT)
+    question = client.get(f"{API}/questions/{Q1}").json()
+    assert (question["markdown"], question["text_check"], question["has_user_work"]) == (QUESTION_TEXT, {}, False)
+    assert _found(client, "gadgct") == [1]
+    listed = client.get(f"{API}/questions").json()["questions"]
+    assert [q["open_doubts"] for q in listed] == [0, 0]
+    assert client.get(f"{API}/questions", params={"doubtful": True}).json()["questions"] == []
+
+    # A database from before the column existed gets it when opened; its data stays.
+    with db.connect() as conn:
+        conn.execute("ALTER TABLE question_groups DROP COLUMN text_check_json")
+    reopened = HeronDB(db_path=db.db_path)
+    again = store.get_question(reopened, Q1)
+    assert (again["markdown"], again["checks"]) == (QUESTION_TEXT, {})
+
+
+def test_decisions_change_text_and_search_but_not_the_transcript(checked) -> None:
+    client, db, model = checked
+    assert _check(client, Q1)["result"]["checked"] == 1
+    assert len(model.asked) == 2  # the question and its mark scheme
+    question = client.get(f"{API}/questions/{Q1}").json()
+    state = question["text_check"]["markdown"]
+    word, power, sides = state["doubts"]
+    # The certain one stands in the text already, the others wait.
+    assert question["markdown"] == QUESTION_TEXT.replace("gadgct", "gadget")
+    assert [d["confident"] for d in state["doubts"]] == [True, False, False]
+    assert question["markdown"][state["marks"][0]["from"]:state["marks"][0]["to"]] == "gadget"
+    assert question["has_user_work"] is False
+    listed = client.get(f"{API}/questions", params={"doubtful": True}).json()["questions"]
+    assert [(q["number"], q["open_doubts"]) for q in listed] == [(1, 3)]  # two here, one in the scheme
+    assert client.get(f"{API}/papers").json()["papers"][0]["doubtful_count"] == 1
+    assert _found(client, "gadget") == [1] and _found(client, "sides") == []
+
+    url = f"{API}/questions/{Q1}/doubts/markdown"
+
+    def decide(doubt: dict, decision: str, custom: str = "") -> str:
+        response = client.post(f"{url}/{doubt['id']}", json={"decision": decision, "custom": custom})
+        assert response.status_code == 200, response.text
+        return response.json()["markdown"]
+
+    assert "sides" in decide(sides, "accept") and _found(client, "sides") == [1]
+    assert "faces" in decide(sides, "custom", "faces") and _found(client, "faces") == [1]
+    assert "gadgct" in decide(word, "keep") and _found(client, "gadget") == []
+    assert "gadget" in decide(word, "")
+    assert "sidcs" in decide(sides, "") and _found(client, "faces") == []
+    response = client.post(f"{API}/questions/{Q1}/accept-confident/markdown").json()
+    assert [d["decision"] for d in response["text_check"]["markdown"]["doubts"]] == ["accept", "", ""]
+    assert response["has_user_work"] is True
+    stored = store.get_question(db, Q1)
+    assert (stored["ocr_markdown"], stored["ocr_ms_markdown"]) == (QUESTION_TEXT, SCHEME_TEXT)
+    assert client.post(f"{url}/nothing", json={"decision": "keep"}).status_code == 404
+    assert client.post(f"{url}/{power['id']}", json={"decision": "custom"}).status_code == 400
+
+
+def _save(client: TestClient, qid: str, **changes: str) -> dict:
+    question = client.get(f"{API}/questions/{qid}").json()
+    body = {key: question[key] for key in ("stem", "markdown", "ms_markdown", "reviewed", "parts")}
+    response = client.patch(f"{API}/questions/{qid}", json={**body, **changes})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_editing_the_whole_text_keeps_the_doubts_it_still_has(checked) -> None:
+    client, db, _model = checked
+    _check(client, Q1)
+    saved = _save(client, Q1, markdown="Now: the first gadget where $x2$ is positive, with six faces.")
+    assert saved["dropped_doubts"] == 1  # "sidcs" is gone
+    state = saved["text_check"]["markdown"]
+    # The certain change is part of the text now; the open doubt moved with its words.
+    assert [d["from"] for d in state["doubts"]] == ["$x2$"]
+    assert saved["markdown"][state["marks"][0]["from"]:state["marks"][0]["to"]] == "$x2$"
+    assert saved["ms_markdown"] == SCHEME_TEXT and len(saved["text_check"]["ms_markdown"]["doubts"]) == 1
+    assert saved["has_user_work"] is True and _found(client, "faces") == [1]
+
+    profile = {"id": "paid", "name": "Fake OCR", "provider_type": "vlm_api", "config": {}}
+    db.get_ocr_profile = lambda _id: profile
+    url = f"{API}/papers/{PAPER}/recognise"
+    body = {"profile_id": "paid", "question_id": Q1}
+    refused = client.post(url, json=body)
+    assert refused.status_code == 409 and "丢掉" in refused.json()["detail"]
+    assert store.get_question(db, Q1)["markdown"].startswith("Now")
+
+    async def ocr(_profile, _src, _out, _offset, _report):
+        return _anchored("fresh question", "fresh scheme", "more"), {}
+
+    service_ocr = service.run_ocr_with_profile
+    service.run_ocr_with_profile = ocr
+    try:
+        job = client.post(url, json={**body, "discard": True}).json()["job"]
+        assert _finish(client, job["id"])["status"] == "done"
+    finally:
+        service.run_ocr_with_profile = service_ocr
+    again = client.get(f"{API}/questions/{Q1}").json()
+    assert (again["markdown"], again["text_check"], again["has_user_work"]) == ("fresh question", {}, False)
+
+
+def test_program_does_not_take_the_model_on_trust() -> None:
+    text = 'See ![a](fig-q01-1.png) and <td>109</td> where $x3$ and gadgct, l0 ms. $y2$ and $y2$'
+    layer = "Find 10 9 and x 3 for the gadget"
+    doubts, discarded = check.build_doubts(text, layer, [
+        _suspect("not there", "x", True),
+        _suspect("gadgct", "gadgct", True),
+        _suspect("fig-q01-1.png", "fig-q01-2.png", True),
+        _suspect("<td>109</td>", "<th>109</th>", True),
+        _suspect("td>109", "td>110", True),
+        _suspect("<td>109</td>", "<td>$10^{9}$</td>", True),  # the text layer has these digits
+        _suspect("$x3$", "$x^{7}$", True),  # and not these
+        _suspect("gadgct", "gadget", True),
+        _suspect("$y2$", "$y^2$", True),  # in two places
+    ])
+    assert discarded == 5
+    assert {d["from"]: d["confident"] for d in doubts} == {
+        "<td>109</td>": True, "$x3$": False, "gadgct": True, "$y2$": False,
+    }
+    # One backslash in the JSON would have turned \f and \t into control characters.
+    fixed, _ = check.build_doubts("a 1/2 b", "", [_suspect("1/2", "$\x0crac{1}{2}\times1$")])
+    assert fixed[0]["to"] == "$\\frac{1}{2}\\times1$"
+    # A lost minus sign is certain only when the text layer shows it.
+    for layer, certain in (("y = x \u2212 3", True), ("y = x 3", False)):
+        assert check.build_doubts("$x 3$", layer, [_suspect("$x 3$", "$x-3$", True)])[0][0]["confident"] is certain
+
+
+def test_nothing_asks_a_model_unless_the_user_does(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _downloads = env
+    profile = {"id": "paddle", "name": "PaddleOCR-VL", "provider_type": "paddle_vl", "config": {}}
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: profile)
+
+    async def refuse(*_args, **_kwargs):
+        raise AssertionError("a model was asked")
+
+    monkeypatch.setattr(TextClient, "chat_json", refuse)
+    monkeypatch.setattr(LLMClient, "chat_json", refuse)
+    monkeypatch.setattr(LLMClient, "chat_text", refuse)
+
+    async def ocr(_profile, _src, _out, _offset, _report):
+        return "transcribed", {}
+
+    monkeypatch.setattr(service, "run_ocr_with_profile", ocr)
+    _import_one(client)  # downloads and, with a local engine, transcribes
+    assert client.get(f"{API}/papers").json()["papers"][0]["check_calls"] == 4
+    assert client.get(f"{API}/questions").status_code == 200
+    assert client.get(f"{API}/questions/{Q1}").json()["text_check"] == {}
+
+
+def test_checking_a_paper_keeps_what_is_done_and_resumes(checked) -> None:
+    client, db, model = checked
+    answers = dict(model.answers)
+
+    async def slow():
+        await asyncio.sleep(60)
+
+    # Stopped while the second question is being checked: the first is kept.
+    model.answers = {**answers, "Sketch": slow}
+    job = client.post(f"{API}/papers/{PAPER}/check", json={"profile_id": "m"}).json()["job"]
+    for _ in range(200):
+        if len(model.asked) >= 3:
+            break
+        time.sleep(0.02)
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    assert _finish(client, job["id"])["status"] == "cancelled"
+    assert list(store.get_question(db, Q1)["checks"]) == ["markdown", "ms_markdown"]
+    assert store.get_question(db, Q2)["checks"] == {}
+
+    # A question that fails is named, and only it stays unchecked.
+    paper = client.get(f"{API}/papers").json()["papers"][0]
+    assert (paper["unchecked_count"], paper["check_calls"]) == (1, 2)
+    model.answers, model.asked = {**answers, "Sketch": RuntimeError("model is busy")}, []
+    result = _check(client)["result"]
+    assert result["failed"] == [2] and "第 2 题" in result["note"] and len(model.asked) == 1
+
+    model.answers, model.asked = {"Sketch": "not a list"}, []
+    assert _check(client)["result"]["failed"] == [2]
+    assert len(model.asked) == 2 and "rejected" in model.asked[1]  # asked once more
+
+    model.answers, model.asked = answers, []
+    assert _check(client)["result"] == {"paper_id": PAPER, "checked": 1, "failed": [], "note": ""}
+    assert len(model.asked) == 2 and not any("widg" in user for user in model.asked)
+    assert client.get(f"{API}/papers").json()["papers"][0]["check_calls"] == 0
+    assert _check(client)["result"]["checked"] == 0

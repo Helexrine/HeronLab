@@ -1,0 +1,121 @@
+// Checking the transcription of a made-up question, against a scripted model: no network or real model.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { findPython, startApp } from "./harness.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const doubt = (from, to, confident, reason) => ({ from, to, confident, reason });
+
+// Found by the text the model is asked about.
+const ANSWERS = [
+  ["A curve has equation", [
+    doubt("$y = x2 - 4x + 7$", "$y = x^2 - 4x + 7$", false, "丢了上标"),
+    doubt("decreasinq", "decreasing", true, "g 认成了 q"),
+  ]],
+  ["$\\frac{dy}{dx}", [
+    doubt("set notaton", "set notation", false, "少了一个字母"),
+    doubt("$x \\lt 2$", "$x < 2$", true, "小于号的写法"),
+  ]],
+];
+
+let app;
+let model;
+let page;
+let asked = 0;
+
+before(async () => {
+  model = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      asked += 1;
+      const user = JSON.parse(body).messages.at(-1).content.split("=== PDF text layer")[0];
+      const found = ANSWERS.find(([needle]) => user.includes(needle));
+      const content = JSON.stringify({ doubts: found?.[1] ?? [] });
+      const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "fake" };
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      for (const [delta, finish] of [[{ role: "assistant", content }, null], [{}, "stop"]]) {
+        res.write(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+      }
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
+  app = await startApp();
+  await app.post("/api/global/llm-profiles", {
+    name: "本地模型",
+    base_url: `http://127.0.0.1:${model.address().port}/v1`,
+    model: "fake",
+    api_key: "none",
+  });
+  execFileSync(findPython(), [path.join(HERE, "past-papers-seed.py")], {
+    cwd: path.resolve(HERE, "../.."),
+    env: {
+      ...process.env,
+      PYTHONPATH: path.resolve(HERE, "../.."),
+      HERON_DATA_ROOT: path.join(app.dataRoot, "data"),
+      HERON_POINTER_DIR: path.join(app.dataRoot, "pointer"),
+      PYTHONDONTWRITEBYTECODE: "1",
+    },
+  });
+});
+
+after(async () => {
+  await page?.context().close();
+  await app?.stop();
+  model?.close();
+});
+
+const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
+
+async function shot(label) {
+  if (process.env.HERON_UI_SHOTS) {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.HERON_UI_SHOTS}/${label}.png`, fullPage: true });
+  }
+}
+
+test("checking is asked for, marks formulas and cells, and hides the scheme until opened", async () => {
+  page = await app.openTab("past_papers");
+  await button("检查整卷").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("检查 2 道题，大约调用 4 次模型。").waitFor();
+  await shot("4-confirm");
+  assert.equal(asked, 0); // opening pages and the dialog asks no model
+  await button("开始检查", dialog).click();
+  await page.getByText("待核对 2", { exact: true }).waitFor();
+  assert.equal(asked, 4);
+  await page.getByLabel("文字待核对（1）").waitFor();
+  await shot("3-list");
+
+  await page.locator("button.pp-row").first().click();
+  const text = page.locator(".pp-text").first();
+  // The whole formula is marked and still typeset.
+  await text.locator("mark.doubt-mark--open .katex").waitFor();
+  await text.locator("mark.doubt-mark--changed", { hasText: "decreasing" }).waitFor();
+  assert.equal((await text.innerText()).includes("$"), false);
+  assert.equal(await page.locator(".pp-both img.pp-page").count(), 1); // the page stands beside it
+  await page.getByText("评分标准还有 1 处待核对").waitFor();
+  const hidden = await page.locator("#root").innerHTML();
+  assert.equal(/notaton/.test(hidden), false, "the closed mark scheme must not show its doubts");
+  await shot("1-question");
+
+  const entry = (words) => page.locator("[data-doubt]", { hasText: words });
+  await button("采用", entry("x2 - 4x")).click();
+  await entry("x2 - 4x").getByText("已采用").waitFor();
+  await text.locator("mark.doubt-mark--changed .msupsub").first().waitFor();
+
+  await button("看评分标准").click();
+  const scheme = page.locator(".pp-text").nth(1);
+  await scheme.locator("td mark.doubt-mark--open", { hasText: "set notaton" }).waitFor();
+  await scheme.locator("td mark.doubt-mark .katex").waitFor();
+  assert.equal(await scheme.locator("tbody tr").count(), 3); // the table is still a table
+  await shot("2-scheme");
+  await button("采用", entry("set notaton")).click();
+  await scheme.locator("td mark.doubt-mark--changed", { hasText: "set notation" }).waitFor();
+
+});
