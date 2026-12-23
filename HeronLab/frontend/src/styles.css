@@ -246,7 +246,8 @@ code {
 /* 图标与「字标 + 版本号」这一组上下居中对齐 */
 .brand-mark {
   display: block;
-  height: 37px; /* 与换标志前同高，顶栏总高不变 */
+  height: 44px;
+  margin-block: -4px; /* 借用顶栏上下留白，放大标志但不撑高顶栏 */
 }
 
 .brand-text {
