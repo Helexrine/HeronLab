@@ -24,7 +24,7 @@
 │   │       └── <archive>/
 │   │           ├── .heron_archive.json
 │   │           └── .heron_archive_state.json # 题目、作答记录与 FSRS 排程的数据库行
-│   ├── past_papers/             # 预留（未开发）
+│   ├── past_papers/             # 真题题库：catalog-<spec>.json 与 <spec>/<YYYY-MM>-p<卷号>/（PDF、题目图；不归档、不建工作区）
 │   ├── video_notes/
 │   │   ├── <视频 key>/          # raw/、parsed/transcript.json、output/<模板>/vNNNN.{json,md}
 │   │   └── ARCHIVED/
@@ -47,7 +47,7 @@
 
 > **归档数据文件 `.heron_archive_state.json`**：仅由 `ModuleRestoreHandler.persist_state_in_archive=True` 的模块写入（目前为 `quiz`），格式 `{"schema_version": 1, "state": {<表名>: [<行>...]}}`。恢复成功后删除；文件缺失（旧归档）时只恢复卡组本身，文件损坏时拒绝恢复（422）且不改动归档。
 
-## 2. SQLite 核心表清单（`heron.db`，31 张表）
+## 2. SQLite 核心表清单（`heron.db`，35 张表）
 
 | 分类 | 表名 | 主键 / 关键关联 | 职责 |
 | --- | --- | --- | --- |
@@ -72,7 +72,8 @@
 | Memory Quiz | `quiz_cards` / `quiz_card_aliases` | `quiz_cards(id UUID)` / `quiz_card_aliases(alias_norm, card_id)` | 私有知识拓展小卡与别名消歧索引（与 M4 彻底解耦） |
 | Memory Quiz | `quiz_attempts` / `review_cards` | `quiz_attempts(deck_id, created_at)` / `review_cards(item_id UNIQUE)` | 普通 Quiz 作答记录与按题独立的 FSRS-5 排程 |
 | Memory Quiz | `quiz_drafts` / `quiz_import_audits` | `id` | 通用导入待校对草案与入库/MCP 审计日志 |
-| 预留 | `question_items` | `id` | 真题模块预留表 |
+| 真题题库 | `question_papers` / `question_groups` / `question_parts` / `question_search` | `question_papers(id, UNIQUE(spec, series, paper_code))` / `question_groups(paper_id, number)` / `question_parts(group_id, ord)` | 一套卷子、大题、小问与 FTS5 全文索引；大题的 `markdown` / `ms_markdown` 是可校对的转写，`ocr_markdown` / `ocr_ms_markdown` 保留引擎原文；`question_papers.dir` 存相对母目录的路径，迁移母目录无需改写 |
+| 预留 | `question_items` | `id` | 旧的真题占位表，不再使用 |
 
 ## 3. 新增或修改数据/模块时的 5 条铁律（防遗忘门禁）
 

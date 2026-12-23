@@ -26,6 +26,14 @@ DONE_STATUSES = {"completed", "done", "succeeded"}
 BAD_STATUSES = {"failed", "error", "canceled", "cancelled"}
 
 
+def _escape_pipes(text: str) -> str:
+    """A bar inside a cell would start a new column; in a formula it becomes \\vert."""
+    parts = text.split("$")
+    return "$".join(
+        re.sub(r"(?<!\\)\|", r"\\vert{}" if index % 2 else r"\\|", part) for index, part in enumerate(parts)
+    )
+
+
 class _HTMLTableParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -33,26 +41,40 @@ class _HTMLTableParser(HTMLParser):
         self._row: list[str] = []
         self._cell: list[str] | None = None
         self._colspan = 1
+        self._rowspan = 1
+        self._held: dict[int, int] = {}  # column -> further rows a merged cell covers
+
+    def _skip_held(self) -> None:
+        while self._held.get(len(self._row)):
+            self._held[len(self._row)] -= 1
+            self._row.append("")
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "tr":
             self._row = []
         elif tag in ("td", "th"):
             self._cell = []
-            self._colspan = 1
+            self._colspan = self._rowspan = 1
             for k, v in attrs:
                 if k == "colspan" and v and v.isdigit():
                     self._colspan = int(v)
+                elif k == "rowspan" and v and v.isdigit():
+                    self._rowspan = int(v)
         elif tag == "br" and self._cell is not None:
             self._cell.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in ("td", "th") and self._cell is not None:
             text = re.sub(r"\s+", " ", "".join(self._cell)).strip()
-            self._row.append(text)
+            self._skip_held()
+            start = len(self._row)
+            self._row.append(_escape_pipes(text))
             self._row.extend([""] * (self._colspan - 1))
+            if self._rowspan > 1:
+                self._held.update({column: self._rowspan - 1 for column in range(start, len(self._row))})
             self._cell = None
         elif tag == "tr" and self._row:
+            self._skip_held()
             self.rows.append(self._row)
             self._row = []
 

@@ -1,0 +1,228 @@
+/* Question bank. Page images are black on white, so they keep a white ground in both themes. */
+.pp-filters,
+.pp-actions,
+.pp-switch,
+.pp-check,
+.pp-row-head,
+.pp-catalog li,
+.pp-part {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pp-filters,
+.pp-actions,
+.pp-row-head {
+  flex-wrap: wrap;
+}
+
+.pp-filters {
+  margin-bottom: 12px;
+}
+
+.pp-filters input[type="text"] {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.pp-select {
+  width: 170px;
+}
+
+.pp-list,
+.pp-catalog {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+button.pp-row,
+button.pp-row:hover:not(:disabled),
+button.pp-row:active:not(:disabled) {
+  display: block;
+  width: 100%;
+  text-align: left;
+  box-shadow: none;
+  transform: none;
+}
+
+.pp-row-head {
+  flex-wrap: nowrap;
+}
+
+.pp-number {
+  min-width: 68px;
+}
+
+.pp-marks {
+  min-width: 40px;
+}
+
+.pp-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 400;
+  line-height: 2.2;
+}
+
+/* The preview is one line. KaTeX lays itself out, so only Markdown blocks are flattened. */
+.pp-preview .md-prose,
+.pp-preview .md-prose :is(p, div, ul, ol, li, h1, h2, h3, h4, blockquote) {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.pp-row > .pp-row-head + img {
+  margin-top: 6px;
+}
+
+.pp-row:has(.pp-thumb) .pp-row-head {
+  flex-wrap: wrap;
+}
+
+.pp-group + .pp-group {
+  margin-top: 16px;
+}
+
+.pp-group-head,
+.pp-group-toggle,
+.pp-missing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pp-group-head {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+button.pp-group-toggle,
+button.pp-group-toggle:hover:not(:disabled),
+button.pp-group-toggle:active:not(:disabled) {
+  border: none;
+  background: none;
+  box-shadow: none;
+  transform: none;
+  padding-left: 0;
+}
+
+button.pp-small,
+button.pp-small:hover:not(:disabled),
+button.pp-small:active:not(:disabled) {
+  box-shadow: none;
+  transform: none;
+  padding: 3px 10px;
+}
+
+.pp-tag {
+  border: var(--border-width) dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 0 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.pp-missing {
+  margin-bottom: 8px;
+}
+
+.pp-both {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.pp-both > * {
+  min-width: 0;
+}
+
+.pp-text {
+  overflow-x: auto;
+}
+
+.pp-text img {
+  max-width: 100%;
+}
+
+img.pp-thumb {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  height: 92px;
+  object-fit: cover;
+  object-position: top left;
+  background: #fff;
+}
+
+img.pp-page {
+  display: block;
+  width: 100%;
+  max-width: 860px;
+  margin: 8px auto 0;
+  background: #fff;
+}
+
+.pp-switch {
+  justify-content: flex-end;
+}
+
+.pp-switch button[aria-pressed="true"] {
+  background: var(--color-accent);
+}
+
+.pp-catalog li {
+  justify-content: space-between;
+}
+
+.pp-catalog-name {
+  min-width: 0;
+}
+
+.pp-proof {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.pp-proof > .panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pp-part {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.pp-part-label {
+  width: 90px;
+}
+
+.pp-part-marks {
+  width: 70px;
+}
+
+.pp-part-text {
+  flex: 1 1 220px;
+}
+
+.pp-actions {
+  justify-content: flex-end;
+}

@@ -238,6 +238,7 @@ _LIST_URLS = {
     "syllabus": "/api/modules/syllabus",
     "quiz": "/api/modules/quiz/decks",
     "knowledge": "/api/knowledge/graph",
+    "past_papers": "/api/modules/past_papers/papers",
 }
 
 
