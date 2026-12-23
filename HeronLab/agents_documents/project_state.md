@@ -3,26 +3,26 @@
 > **性质**：实时客观快照（可随时覆写保持精短）。历史变更见 `changelog/CHANGELOG.md`（索引）与 `changelog/releases/`；模块内部细节见各 `modules/<name>/README.md`。
 
 - **当前发布基线**：`v0.8.0-rc1`（同步于 `pyproject.toml`、`backend/main.py`、`src-tauri/tauri.conf.json`）
-- **最后核对日期**：2026-12-22
+- **最后核对日期**：2026-12-23
 
 ## 各模块当前状态
 
 | 模块 | 现状 | 待办 | 等你验收 | 文档 |
 | --- | --- | --- | --- | --- |
-| 框架（导航、设置、对话、任务、发布） | 可用；对话可选 API 模型或本机 Claude Code（只读） | 0 | — | `project_architecture.md` |
-| 教材解构 | 可用 | 0 | — | `modules/textbook/README.md` |
+| 框架（导航、设置、对话、任务、发布） | 可用；对话可选 API 模型或本机 Claude Code（只读） | 1 | — | `project_architecture.md` |
+| 教材解构 | 可用；可按小节提取条目并核对识别 | 0 | PaddleOCR 与小节提取 | `modules/textbook/README.md` |
 | 考纲库 | 可用；教材映射与覆盖率在这里 | 0 | — | `modules/syllabus/README.md` |
 | 会话管理 | 可用；以会话列表查找、整理和继续会话 | 0 | — | `modules/sessions/README.md` |
 | Memory Quiz | 可用 | 0 | — | `modules/quiz/README.md` |
 | 视频笔记 | 转写、整理与核对页面已完成；尚无 Obsidian 发布与 Agent 工具 | 3 | — | `modules/video_notes/README.md` |
-| 知识图谱 | 导图、大纲与卡片管理已完成；尚未用教材整合内容 | 见 M4 | — | `decisions/ADR-011`、`roadmap/M4-*` |
+| 知识图谱 | 导图、大纲、卡片管理与从教材映射已完成；尚未用真实教材和模型试用 | 见 M4 | 从教材映射 | `decisions/ADR-011`、`roadmap/M4-*` |
 | 真题题库（`past_papers`） | 9MA0 官网下载、切题、搜索与校对已实现，待用户验收 | 3 | 是 | `modules/past_papers/README.md` |
 
 「现状」只写一句话；做过什么见 `changelog/UNRELEASED.md`，还没合并的工作见 GitHub 上打开的 PR。
 
 ## Pending（框架与公共 UI）
 
-（暂无）
+- 统一的消息提醒位置：把 Quiz 卡片到期提醒、以后模型申请权限等提示集中到一处。方案未定，开工前先和用户讨论。
 
 ## 跨模块已知坑点与技术债（Gotchas & Tech Debt）
 

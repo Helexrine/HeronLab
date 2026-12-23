@@ -426,6 +426,14 @@ CREATE TABLE IF NOT EXISTS quiz_import_audits (
     created_at TEXT NOT NULL
 );
 
+-- One pass of mapping textbook items onto knowledge cards, with what the user has decided
+CREATE TABLE IF NOT EXISTS kg_runs (
+    id TEXT PRIMARY KEY,
+    state_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Knowledge graph (ADR-011): standalone cards; a branch is an ordered list of cards
 CREATE TABLE IF NOT EXISTS kg_cards (
     id TEXT PRIMARY KEY,

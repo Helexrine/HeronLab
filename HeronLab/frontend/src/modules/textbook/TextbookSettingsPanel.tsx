@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, ExtractionPreset, LLMProfile, OCRProfile, TextbookToolSettings } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
+import { useMappingText } from "../../components/mappingText";
+import { useNoteModels } from "../../components/textModels";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
 
@@ -42,6 +44,13 @@ export const TextbookSettingsForm: React.FC<TextbookSettingsFormProps> = ({ onUp
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
+  }, []);
+
+  const mt = useMappingText();
+  const textModels = useNoteModels(profiles);
+  const [defaultItemPrompt, setDefaultItemPrompt] = useState("");
+  React.useEffect(() => {
+    api.getDefaultItemPrompt().then((r) => setDefaultItemPrompt(r.default)).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -150,6 +159,27 @@ export const TextbookSettingsForm: React.FC<TextbookSettingsFormProps> = ({ onUp
               ]}
               onChange={(val) =>
                 setSettings({ ...settings, chapter_profile_id: val })
+              }
+            />
+          </label>
+          <label className="field">
+            {mt("s_item")} · {mt("model")}
+            <CustomSelect
+              value={settings.item_profile_id}
+              options={[{ value: "", label: mt("firstModel") }, ...textModels]}
+              onChange={(val) => setSettings({ ...settings, item_profile_id: val })}
+            />
+          </label>
+          <label className="field">
+            {mt("s_item")} · {mt("prompt")}
+            <textarea
+              rows={6}
+              value={settings.item_prompt || defaultItemPrompt}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  item_prompt: e.target.value === defaultItemPrompt ? "" : e.target.value,
+                })
               }
             />
           </label>
