@@ -7,15 +7,19 @@ import { isActiveJob, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { CatalogDialog } from "./CatalogDialog";
-import { PaperImage } from "./PaperImage";
+import { QuestionList } from "./QuestionList";
 import { QuestionView } from "./QuestionView";
 import { paperShortName, seriesName } from "./names";
+import { usePref } from "./usePref";
 import "./pastPapers.css";
 
 export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   const { t } = useI18n();
   const [papers, setPapers] = useState<QuestionPaper[] | null>(null);
-  const [ocrName, setOcrName] = useState("");
+  const [engines, setEngines] = useState<{ id: string; name: string }[]>([]);
+  const [defaultEngine, setDefaultEngine] = useState("");
+  const [chosenEngine, setChosenEngine] = usePref("engine", "");
+  const [images, setImages] = usePref("images", false);
   const [questions, setQuestions] = useState<QuestionSummary[]>([]);
   const [query, setQuery] = useState("");
   const [series, setSeries] = useState("");
@@ -36,7 +40,8 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
     try {
       const data = await api.listQuestionPapers();
       setPapers(data.papers);
-      setOcrName(data.ocr_name);
+      setEngines(data.engines);
+      setDefaultEngine(data.default_engine);
     } catch (err) {
       fail(err);
     }
@@ -80,6 +85,26 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   const questionCount = papers?.reduce((sum, p) => sum + p.question_count, 0) ?? 0;
   const seriesList = [...new Set(papers?.map((p) => p.series) ?? [])];
   const codeList = [...new Set(papers?.map((p) => p.paper_code) ?? [])].sort();
+  // A remembered engine that has since been removed falls back to the default one.
+  const engine = engines.some((e) => e.id === chosenEngine) ? chosenEngine : defaultEngine;
+  const busy = ownJobs.some(isActiveJob);
+  const transcribe = async (paperId: string, questionId = "") => {
+    try {
+      await api.recognisePaper(paperId, engine, questionId);
+      await reloadJobs();
+    } catch (err) {
+      fail(err);
+    }
+  };
+  const engineSelect = engines.length > 0 && (
+    <div className="pp-select" title={t("papers.engine")}>
+      <CustomSelect
+        value={engine}
+        onChange={setChosenEngine}
+        options={engines.map((e) => ({ value: e.id, label: e.name }))}
+      />
+    </div>
+  );
   const started = () => {
     setMsg(t("papers.started"));
     void reloadJobs();
@@ -93,13 +118,14 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
         questionId={openId}
         previousId={index > 0 ? questions[index - 1].id : ""}
         nextId={index >= 0 && index < questions.length - 1 ? questions[index + 1].id : ""}
-        ocrName={ocrName}
-        busy={ownJobs.some(isActiveJob)}
+        engineSelect={engineSelect}
+        cannotTranscribe={busy || !engine}
         banner={banner}
+        pageMessage={msg}
         revision={revision}
         onOpen={setOpenId}
         onChanged={() => setRevision((n) => n + 1)}
-        onStarted={() => void reloadJobs()}
+        onTranscribe={transcribe}
       />
     );
   }
@@ -110,9 +136,12 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
         title={t("papers.title")}
         meta={[t("papers.meta", { papers: papers?.length ?? 0, questions: questionCount })]}
         actions={
-          <button type="button" onClick={() => setAdding(true)}>
-            {t("papers.add")}
-          </button>
+          <>
+            {engineSelect}
+            <button type="button" onClick={() => setAdding(true)}>
+              {t("papers.add")}
+            </button>
+          </>
         }
         banner={banner}
         msg={msg}
@@ -151,6 +180,14 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
                   ]}
                 />
               </div>
+              <div className="pp-switch">
+                <button type="button" aria-pressed={!images} onClick={() => setImages(false)}>
+                  {t("papers.viewList")}
+                </button>
+                <button type="button" aria-pressed={images} onClick={() => setImages(true)}>
+                  {t("papers.viewImages")}
+                </button>
+              </div>
               {(flaggedCount > 0 || flagged) && (
                 <label className="pp-check">
                   <input
@@ -172,31 +209,14 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
               ))}
 
             {questions.length === 0 && <p className="muted">{t("papers.noMatch")}</p>}
-            <ul className="pp-list">
-              {questions.map((q) => (
-                <li key={q.id}>
-                  <button type="button" className="pp-row" onClick={() => setOpenId(q.id)}>
-                    <span className="pp-row-head">
-                      <strong>{t("papers.question", { number: q.number })}</strong>
-                      <span>{`${seriesName(q.series, t)} · ${paperShortName(q.paper_code)}`}</span>
-                      <span>{t("papers.marks", { marks: q.marks })}</span>
-                      {q.matched_parts.length > 0 && (
-                        <span>{t("papers.matched", { parts: q.matched_parts.join(" ") })}</span>
-                      )}
-                      {q.warnings.length > 0 && !q.reviewed && (
-                        <span className="badge failed">{t("papers.suspicious")}</span>
-                      )}
-                    </span>
-                    <PaperImage
-                      paperId={q.paper_id}
-                      name={`q${String(q.number).padStart(2, "0")}.png`}
-                      alt={q.preview}
-                      className="pp-thumb"
-                    />
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <QuestionList
+              papers={papers ?? []}
+              questions={questions}
+              images={images}
+              cannotTranscribe={busy || !engine}
+              onOpen={setOpenId}
+              onTranscribe={(paperId) => void transcribe(paperId)}
+            />
           </>
         )}
       </div>

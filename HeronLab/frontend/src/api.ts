@@ -77,7 +77,8 @@ export interface QuestionPaper {
   warnings: string[];
   question_count: number;
   flagged_count: number;
-  recognised_count: number;
+  /** Questions still missing the text of the question or of its mark scheme. */
+  unrecognised_count: number;
 }
 
 export interface QuestionSummary {
@@ -88,6 +89,9 @@ export interface QuestionSummary {
   number: number;
   marks: number;
   preview: string;
+  /** Start of the transcription, empty until recognised. */
+  markdown: string;
+  recognised: boolean;
   warnings: string[];
   reviewed: boolean;
   matched_parts: string[];
@@ -108,8 +112,9 @@ export interface QuestionDetail {
   number: number;
   marks: number;
   stem: string;
-  /** Transcription with LaTeX formulas; empty until recognised. */
+  /** Transcriptions with LaTeX formulas; empty until recognised. */
   markdown: string;
+  ms_markdown: string;
   image: string;
   ms_images: string[];
   warnings: string[];
@@ -2280,10 +2285,18 @@ export const api = {
     req<PaperCatalog>(`${PAPERS_API}/catalog/refresh`, { method: "POST" }),
   importPaper: (series: string, paper_code: string) =>
     req<{ job: JobRecord }>(`${PAPERS_API}/papers`, jsonBody("POST", { series, paper_code })),
-  recognisePaper: (paperId: string) =>
-    req<{ job: JobRecord }>(`${PAPERS_API}/papers/${paperId}/recognise`, { method: "POST" }),
+  /** Without a question, everything in the paper that has no text yet. */
+  recognisePaper: (paperId: string, profile_id: string, question_id = "") =>
+    req<{ job: JobRecord }>(
+      `${PAPERS_API}/papers/${paperId}/recognise`,
+      jsonBody("POST", { profile_id, question_id })
+    ),
   listQuestionPapers: () =>
-    req<{ papers: QuestionPaper[]; ocr_name: string }>(`${PAPERS_API}/papers`),
+    req<{
+      papers: QuestionPaper[];
+      engines: { id: string; name: string }[];
+      default_engine: string;
+    }>(`${PAPERS_API}/papers`),
   listQuestions: (filter: { q: string; series: string; paper_code: string; flagged: boolean }) =>
     req<{ questions: QuestionSummary[] }>(
       `${PAPERS_API}/questions?${new URLSearchParams({ ...filter, flagged: String(filter.flagged) })}`
@@ -2291,7 +2304,7 @@ export const api = {
   getQuestion: (id: string) => req<QuestionDetail>(`${PAPERS_API}/questions/${id}`),
   saveQuestion: (
     id: string,
-    body: Pick<QuestionDetail, "stem" | "markdown" | "reviewed" | "parts">
+    body: Pick<QuestionDetail, "stem" | "markdown" | "ms_markdown" | "reviewed" | "parts">
   ) => req<QuestionDetail>(`${PAPERS_API}/questions/${id}`, jsonBody("PATCH", body)),
   paperFileUrl: async (paperId: string, name: string) =>
     `${await hostBridge.getBackendUrl()}${PAPERS_API}/papers/${paperId}/files/${name}`,

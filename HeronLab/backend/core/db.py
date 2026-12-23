@@ -231,6 +231,10 @@ CREATE TABLE IF NOT EXISTS question_groups (
     stem TEXT NOT NULL DEFAULT '',
     markdown TEXT NOT NULL DEFAULT '',
     ms_text TEXT NOT NULL DEFAULT '',
+    ms_markdown TEXT NOT NULL DEFAULT '',
+    -- What the OCR engine returned; proofreading changes only markdown / ms_markdown.
+    ocr_markdown TEXT NOT NULL DEFAULT '',
+    ocr_ms_markdown TEXT NOT NULL DEFAULT '',
     image TEXT NOT NULL DEFAULT '',
     ms_images_json TEXT NOT NULL DEFAULT '[]',
     warnings_json TEXT NOT NULL DEFAULT '[]',

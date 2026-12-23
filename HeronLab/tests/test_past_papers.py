@@ -233,7 +233,7 @@ def test_download_search_and_proofread(env, monkeypatch: pytest.MonkeyPatch) -> 
     question["parts"][0]["text"] = "(a) Find the corrected sprocket wheel."
     edited = client.patch(
         f"{api}/questions/{qid}",
-        json={key: question[key] for key in ("stem", "markdown", "reviewed", "parts")},
+        json={key: question[key] for key in ("stem", "markdown", "ms_markdown", "reviewed", "parts")},
     ).json()
     assert edited["warnings"] == ["小问分值合计 7，题目总分是 5"]
     assert client.get(f"{api}/papers").json()["papers"][0]["flagged_count"] == 1
@@ -245,29 +245,98 @@ def test_download_search_and_proofread(env, monkeypatch: pytest.MonkeyPatch) -> 
     assert store.get_question(db, qid)["parts"][0]["marks"] == 4
 
 
-def test_recognised_text_is_stored_per_question(env, monkeypatch: pytest.MonkeyPatch) -> None:
-    client, db, _downloads = env
-    profile = {"name": "Fake OCR", "provider_type": "vlm_api", "config": {}}
-    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: profile)
+def _anchored(*pages: str) -> str:
+    return "".join(f'<a id="p{n:04d}"></a>\n<!-- pdf_page {n} -->\n\n{text}\n\n' for n, text in enumerate(pages, 1))
 
-    async def ocr(_profile, src_path: Path, _out, _offset, _report):
-        with pymupdf.open(str(src_path)) as doc:
-            assert doc.page_count == 2
-        return (
-            '<a id="p0001"></a>\n<!-- pdf_page 1 printed_page 1 -->\n\n$x^2$ widgets\n\n'
-            '<a id="p0002"></a>\n<!-- pdf_page 2 printed_page 2 -->\n\nzygote\n'
-        ), {}
 
-    monkeypatch.setattr(service, "run_ocr_with_profile", ocr)
+def _import_one(client: TestClient) -> None:
     api = "/api/modules/past_papers"
     client.post(f"{api}/catalog/refresh")
     body = {"series": "2023-06", "paper_code": "01"}
-    _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
-    # A paid engine is only used when asked for.
-    assert client.get(f"{api}/papers").json()["papers"][0]["recognised_count"] == 0
+    job = _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
+    assert job["status"] == "done", job["error"]
 
-    job = client.post(f"{api}/papers/9ma0-2023-06-p01/recognise").json()["job"]
+
+def test_paid_engine_transcribes_only_when_asked(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _downloads = env
+    profile = {"id": "paid", "name": "Fake OCR", "provider_type": "vlm_api", "config": {}}
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: profile)
+    monkeypatch.setattr(db, "get_ocr_profile", lambda _id: profile)
+    asked: list[int] = []
+
+    async def ocr(_profile, src_path: Path, _out, _offset, _report):
+        with pymupdf.open(str(src_path)) as doc:
+            asked.append(doc.page_count)
+        # Question by question: its image, then its mark scheme pages (two for the first).
+        return _anchored("$x^2$ widgets", "scheme one", "continued", "zygote", "scheme two"), {}
+
+    monkeypatch.setattr(service, "run_ocr_with_profile", ocr)
+    api = "/api/modules/past_papers"
+    _import_one(client)
+    assert asked == []
+    assert client.get(f"{api}/papers").json()["papers"][0]["unrecognised_count"] == 2
+    listed = client.get(f"{api}/questions").json()["questions"]
+    assert [(q["recognised"], q["markdown"]) for q in listed] == [(False, ""), (False, "")]
+
+    url = f"{api}/papers/9ma0-2023-06-p01/recognise"
+    job = client.post(url, json={"profile_id": "paid"}).json()["job"]
     assert _finish(client, job["id"])["result"]["recognised"] == 2
-
-    assert store.get_question(db, "9ma0-2023-06-p01-q1")["markdown"] == "$x^2$ widgets"
+    assert asked == [5]
+    first = store.get_question(db, "9ma0-2023-06-p01-q1")
+    assert (first["markdown"], first["ms_markdown"]) == ("$x^2$ widgets", "scheme one\n\ncontinued")
+    assert client.get(f"{api}/papers").json()["papers"][0]["unrecognised_count"] == 0
     assert [q["number"] for q in client.get(f"{api}/questions", params={"q": "zygote"}).json()["questions"]] == [2]
+
+    # Proofreading leaves what the engine returned untouched.
+    qid = "9ma0-2023-06-p01-q1"
+    question = client.get(f"{api}/questions/{qid}").json()
+    question["markdown"] = "corrected"
+    client.patch(
+        f"{api}/questions/{qid}",
+        json={key: question[key] for key in ("stem", "markdown", "ms_markdown", "reviewed", "parts")},
+    )
+    assert store.get_question(db, qid)["ocr_markdown"] == "$x^2$ widgets"
+    # The whole paper again does nothing; the proofreading stays.
+    job = client.post(url, json={"profile_id": "paid"}).json()["job"]
+    assert _finish(client, job["id"])["status"] == "done" and asked == [5]
+    assert store.get_question(db, qid)["markdown"] == "corrected"
+
+
+def test_local_engine_transcribes_on_download_page_by_page(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _downloads = env
+    profile = {"id": "paddle", "name": "PaddleOCR-VL", "provider_type": "paddle_vl", "config": {}}
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: profile)
+    asked: list[int] = []
+
+    async def ocr(_profile, src_path: Path, out: Path, _offset, _report):
+        with pymupdf.open(str(src_path)) as doc:
+            asked.append(doc.page_count)
+        # An engine that does not mark where its pages begin, and cuts out a figure.
+        (out / "images").mkdir(parents=True, exist_ok=True)
+        (out / "images" / "a.png").write_bytes(b"picture")
+        return "text ![](images/a.png) ![](images/gone.png)", {}
+
+    monkeypatch.setattr(service, "run_ocr_with_profile", ocr)
+    api = "/api/modules/past_papers"
+    _import_one(client)
+
+    # The batch could not be told apart, so every image was sent alone.
+    assert asked == [5, 1, 1, 1, 1, 1]
+    markdown = store.get_question(db, "9ma0-2023-06-p01-q1")["markdown"]
+    assert markdown == "text ![](fig-q01-a.png) （图见原页）"
+    assert client.get(f"{api}/papers/9ma0-2023-06-p01/files/fig-q01-a.png").status_code == 200
+    assert client.get(f"{api}/papers").json()["papers"][0]["unrecognised_count"] == 0
+
+
+@pytest.mark.parametrize(
+    "kind, endpoint, local",
+    [
+        ("mineru_local", "", True),
+        ("paddle_vl", "", True),
+        ("custom_http", "http://127.0.0.1:8000/ocr", True),
+        ("custom_http", "https://ocr.example/v1", False),
+        ("vlm_api", "", False),
+    ],
+)
+def test_only_local_engines_run_unasked(kind: str, endpoint: str, local: bool) -> None:
+    assert service.runs_locally({"provider_type": kind, "config": {"endpoint_url": endpoint}}) is local

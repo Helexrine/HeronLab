@@ -16,7 +16,9 @@ from . import service, source, split, store
 
 router = APIRouter(prefix="/api/modules/past_papers", tags=["past_papers"])
 
-_FILE_RE = re.compile(r"^(q\d{2}\.png|ms\d{2}-\d{1,2}\.png|paper\.pdf|ms\.pdf)$")
+_FILE_RE = re.compile(
+    r"^(q\d{2}\.png|ms\d{2}-\d{1,2}\.png|fig-[A-Za-z0-9_.-]+\.(png|jpg|jpeg)|paper\.pdf|ms\.pdf)$", re.I
+)
 _JOB_KIND = "past_papers"
 
 
@@ -59,9 +61,9 @@ async def refresh_catalog() -> dict[str, Any]:
 
 
 def _auto_ocr_profile() -> dict[str, Any] | None:
-    """Formulas are transcribed without asking only when that costs nothing (local MinerU)."""
+    """Text is transcribed without asking only when the default engine runs on this computer."""
     profile = get_db().get_default_ocr_profile()
-    return profile if profile and profile.get("provider_type") == "mineru_local" else None
+    return profile if profile and service.runs_locally(profile) else None
 
 
 class ImportRequest(BaseModel):
@@ -92,9 +94,9 @@ async def import_paper(payload: ImportRequest) -> dict[str, Any]:
         note = ""
         if profile:
             try:
-                await service.recognise_paper(get_db(), pid, profile, report)
+                await service.recognise(get_db(), pid, profile, report)
             except Exception as exc:  # the questions are already usable as images
-                note = f"公式识别没有完成：{exc}"
+                note = f"转写没有完成：{exc}"
                 job_manager.log(job, note)
         return {"paper_id": pid, "note": note}
 
@@ -102,32 +104,46 @@ async def import_paper(payload: ImportRequest) -> dict[str, Any]:
     return {"job": job_manager.submit(_JOB_KIND, key, title, _run, cancellable=False).to_dict()}
 
 
+class RecogniseRequest(BaseModel):
+    # Empty takes the default engine; with a question only that one is redone.
+    profile_id: str = ""
+    question_id: str = ""
+
+
 @router.post("/papers/{paper_id}/recognise")
-async def recognise_paper(paper_id: str) -> dict[str, Any]:
-    paper = store.get_paper(get_db(), paper_id)
+async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str, Any]:
+    db = get_db()
+    paper = store.get_paper(db, paper_id)
     if not paper:
         raise HTTPException(status_code=404, detail="没有这套卷子")
-    profile = get_db().get_default_ocr_profile()
+    profile = db.get_ocr_profile(payload.profile_id) if payload.profile_id else db.get_default_ocr_profile()
     if not profile:
         raise HTTPException(status_code=400, detail="请先在设置里添加 OCR 模型")
     if _busy(paper_id):
         raise HTTPException(status_code=409, detail="这套卷子正在处理中")
 
     async def _run(job: JobRecord) -> dict[str, Any]:
-        done = await service.recognise_paper(get_db(), paper_id, profile, job_manager.reporter(job))
+        done = await service.recognise(
+            get_db(), paper_id, profile, job_manager.reporter(job), payload.question_id
+        )
         return {"paper_id": paper_id, "recognised": done}
 
-    title = f"识别公式 9MA0 {paper['series']} {source.PAPER_NAMES.get(paper['paper_code'], '')}"
+    title = f"转写 9MA0 {paper['series']} {source.PAPER_NAMES.get(paper['paper_code'], '')}"
     return {"job": job_manager.submit(_JOB_KIND, paper_id, title, _run).to_dict()}
 
 
 @router.get("/papers")
 def list_papers() -> dict[str, Any]:
-    profile = get_db().get_default_ocr_profile()
-    papers = store.list_papers(get_db())
+    db = get_db()
+    default = db.get_default_ocr_profile()
+    papers = store.list_papers(db)
     for paper in papers:
         paper["paper_name"] = source.PAPER_NAMES.get(paper["paper_code"], paper["paper_code"])
-    return {"papers": papers, "ocr_name": (profile or {}).get("name", "")}
+    return {
+        "papers": papers,
+        "engines": [{"id": p["id"], "name": p["name"]} for p in db.list_ocr_profiles()],
+        "default_engine": (default or {}).get("id", ""),
+    }
 
 
 @router.get("/questions")
@@ -160,6 +176,7 @@ class PartEdit(BaseModel):
 class QuestionEdit(BaseModel):
     stem: str = Field(max_length=20000)
     markdown: str = Field(max_length=50000)
+    ms_markdown: str = Field(max_length=200000)
     reviewed: bool
     parts: list[PartEdit]
 
@@ -174,7 +191,8 @@ def edit_question(question_id: str, payload: QuestionEdit) -> dict[str, Any]:
     warnings = [w for w in question["warnings"] if not w.startswith("小问分值合计")]
     warnings += split.check_marks(question["marks"], [part.marks for part in payload.parts])
     store.update_question(
-        get_db(), question_id, stem=payload.stem, markdown=payload.markdown, reviewed=payload.reviewed,
+        get_db(), question_id, stem=payload.stem, markdown=payload.markdown, ms_markdown=payload.ms_markdown,
+        reviewed=payload.reviewed,
         parts=[part.model_dump() for part in payload.parts], warnings=warnings,
     )
     return get_question(question_id)

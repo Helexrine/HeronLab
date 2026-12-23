@@ -33,12 +33,13 @@ def save_paper(db: HeronDB, paper: dict[str, Any]) -> None:
 
 
 def _index(conn: Any, group_id: str) -> None:
-    group = conn.execute("SELECT stem, markdown, ms_text FROM question_groups WHERE id = ?", (group_id,)).fetchone()
+    group = conn.execute("SELECT stem, markdown, ms_text, ms_markdown FROM question_groups WHERE id = ?", (group_id,)).fetchone()
     conn.execute("DELETE FROM question_search WHERE group_id = ?", (group_id,))
     for part in conn.execute("SELECT id, text FROM question_parts WHERE group_id = ?", (group_id,)).fetchall():
         conn.execute(
             "INSERT INTO question_search (part_id, group_id, content) VALUES (?, ?, ?)",
-            (part["id"], group_id, "\n".join((group["stem"], part["text"], group["markdown"], group["ms_text"]))),
+            (part["id"], group_id, "\n".join(
+                (group["stem"], part["text"], group["markdown"], group["ms_text"], group["ms_markdown"]))),
         )
 
 
@@ -69,18 +70,31 @@ def replace_questions(db: HeronDB, pid: str, questions: list[dict[str, Any]]) ->
             _index(conn, gid)
 
 
-def set_markdown(db: HeronDB, group_id: str, markdown: str) -> None:
+def set_transcript(db: HeronDB, group_id: str, column: str, text: str) -> None:
+    """Store recognised text; ``column`` is ``markdown`` (the question) or ``ms_markdown``."""
+    if column not in ("markdown", "ms_markdown"):
+        raise ValueError(column)
     with db.connect() as conn:
-        conn.execute("UPDATE question_groups SET markdown = ? WHERE id = ?", (markdown, group_id))
+        conn.execute(f"UPDATE question_groups SET {column} = ?, ocr_{column} = ? WHERE id = ?", (text, text, group_id))
         _index(conn, group_id)
+
+
+# A question still needs recognising while either side has a page but no text.
+_UNRECOGNISED = "(markdown = '' OR (ms_markdown = '' AND ms_images_json != '[]'))"
+
+
+def question_ids(db: HeronDB, pid: str) -> list[str]:
+    with db.connect() as conn:
+        rows = conn.execute("SELECT id FROM question_groups WHERE paper_id = ? ORDER BY number", (pid,)).fetchall()
+    return [row["id"] for row in rows]
 
 
 def list_papers(db: HeronDB) -> list[dict[str, Any]]:
     with db.connect() as conn:
         rows = conn.execute(
-            """SELECT p.*, COUNT(g.id) AS question_count,
+            f"""SELECT p.*, COUNT(g.id) AS question_count,
                       COALESCE(SUM(g.reviewed = 0 AND g.warnings_json != '[]'), 0) AS flagged_count,
-                      COALESCE(SUM(g.markdown != ''), 0) AS recognised_count
+                      COALESCE(SUM(g.id IS NOT NULL AND {_UNRECOGNISED}), 0) AS unrecognised_count
                FROM question_papers p LEFT JOIN question_groups g ON g.paper_id = p.id
                GROUP BY p.id ORDER BY p.series DESC, p.paper_code"""
         ).fetchall()
@@ -136,7 +150,8 @@ def search_questions(
         if flagged:
             where.append("g.reviewed = 0 AND g.warnings_json != '[]'")
         rows = conn.execute(
-            f"""SELECT g.id, g.paper_id, g.number, g.marks, g.stem, g.warnings_json, g.reviewed,
+            f"""SELECT g.id, g.paper_id, g.number, g.marks, g.stem, g.warnings_json, g.reviewed, g.markdown,
+                       NOT {_UNRECOGNISED} AS recognised,
                        p.series, p.paper_code,
                        (SELECT text FROM question_parts WHERE group_id = g.id ORDER BY ord LIMIT 1) AS first_text
                 FROM question_groups g JOIN question_papers p ON p.id = g.paper_id
@@ -151,6 +166,8 @@ def search_questions(
         data["reviewed"] = bool(data["reviewed"])
         preview = " ".join(f"{data.pop('stem')} {data.pop('first_text') or ''}".split())
         data["preview"] = preview[:160]
+        data["recognised"] = bool(data["recognised"])
+        data["markdown"] = data["markdown"][:240]
         data["matched_parts"] = matched.get(data["id"], [])
         results.append(data)
     return results
@@ -175,13 +192,14 @@ def get_question(db: HeronDB, group_id: str) -> dict[str, Any] | None:
 
 
 def update_question(
-    db: HeronDB, group_id: str, *, stem: str, markdown: str, reviewed: bool,
+    db: HeronDB, group_id: str, *, stem: str, markdown: str, ms_markdown: str, reviewed: bool,
     parts: list[dict[str, Any]], warnings: list[str],
 ) -> None:
     with db.connect() as conn:
         conn.execute(
-            "UPDATE question_groups SET stem = ?, markdown = ?, reviewed = ?, warnings_json = ? WHERE id = ?",
-            (stem, markdown, int(reviewed), json.dumps(warnings, ensure_ascii=False), group_id),
+            """UPDATE question_groups SET stem = ?, markdown = ?, ms_markdown = ?, reviewed = ?, warnings_json = ?
+               WHERE id = ?""",
+            (stem, markdown, ms_markdown, int(reviewed), json.dumps(warnings, ensure_ascii=False), group_id),
         )
         for part in parts:
             conn.execute(
