@@ -64,6 +64,19 @@ def _require_non_empty(value: Any, field: str) -> str:
     return text
 
 
+def _source_types() -> frozenset[str]:
+    """The known types and those of any module that offers material."""
+    from .materials import list_sources
+
+    return VALID_SOURCE_TYPES | {source.mapping_source_type for _, source in list_sources()}
+
+
+def _target_types() -> frozenset[str]:
+    from .module_registry import list_modules
+
+    return VALID_TARGET_TYPES | {m.mapping_target.target_type for m in list_modules() if m.mapping_target}
+
+
 def _validate_enum(value: Any, allowed: frozenset[str], field: str) -> str:
     text = str(value or "").strip()
     if text not in allowed:
@@ -109,12 +122,12 @@ def upsert_mappings(
     """
     normalized: list[dict[str, Any]] = []
     for raw in items:
-        source_type = _validate_enum(raw.get("source_type"), VALID_SOURCE_TYPES, "source_type")
+        source_type = _validate_enum(raw.get("source_type"), _source_types(), "source_type")
         source_workspace_id = _require_non_empty(raw.get("source_workspace_id"), "source_workspace_id")
         source_id = _require_non_empty(raw.get("source_id"), "source_id")
         source_version = str(raw.get("source_version") or "").strip()
         source_chapter_no = str(raw.get("source_chapter_no") if raw.get("source_chapter_no") is not None else "").strip()
-        target_type = _validate_enum(raw.get("target_type"), VALID_TARGET_TYPES, "target_type")
+        target_type = _validate_enum(raw.get("target_type"), _target_types(), "target_type")
         target_scope_id = str(raw.get("target_scope_id") or "").strip()
         target_id = _require_non_empty(raw.get("target_id"), "target_id")
         match_level = _validate_enum(raw.get("match_level"), VALID_MATCH_LEVELS, "match_level")
@@ -276,7 +289,7 @@ def list_by_target(
 
     if target_type is not None:
         clauses.append("target_type = ?")
-        params.append(_validate_enum(target_type, VALID_TARGET_TYPES, "target_type"))
+        params.append(_validate_enum(target_type, _target_types(), "target_type"))
     if target_scope_id is not None:
         clauses.append("target_scope_id = ?")
         params.append(str(target_scope_id).strip())
@@ -292,7 +305,7 @@ def list_by_target(
         params.extend(tid_list)
     if source_type is not None:
         clauses.append("source_type = ?")
-        params.append(_validate_enum(source_type, VALID_SOURCE_TYPES, "source_type"))
+        params.append(_validate_enum(source_type, _source_types(), "source_type"))
     if source_workspace_id is not None:
         clauses.append("source_workspace_id = ?")
         params.append(str(source_workspace_id).strip())
@@ -341,7 +354,7 @@ def list_by_source(
 
     if source_type is not None:
         clauses.append("source_type = ?")
-        params.append(_validate_enum(source_type, VALID_SOURCE_TYPES, "source_type"))
+        params.append(_validate_enum(source_type, _source_types(), "source_type"))
     if source_workspace_id is not None:
         clauses.append("source_workspace_id = ?")
         params.append(str(source_workspace_id).strip())
@@ -353,7 +366,7 @@ def list_by_source(
         params.append(str(source_id).strip())
     if target_type is not None:
         clauses.append("target_type = ?")
-        params.append(_validate_enum(target_type, VALID_TARGET_TYPES, "target_type"))
+        params.append(_validate_enum(target_type, _target_types(), "target_type"))
     if target_scope_id is not None:
         clauses.append("target_scope_id = ?")
         params.append(str(target_scope_id).strip())
@@ -452,7 +465,7 @@ def mark_chapter_mappings_stale(
     params: list[Any] = [ws_id, ch_no]
 
     if source_types is not None:
-        st_list = [_validate_enum(st, VALID_SOURCE_TYPES, "source_type") for st in source_types]
+        st_list = [_validate_enum(st, _source_types(), "source_type") for st in source_types]
         if not st_list:
             return 0
         placeholders = ", ".join("?" for _ in st_list)
@@ -479,7 +492,7 @@ def delete_by_target(
     target_ids: Iterable[str] | None = None,
 ) -> int:
     """Delete mappings referencing a target (single point, point list, or entire scope)."""
-    valid_tt = _validate_enum(target_type, VALID_TARGET_TYPES, "target_type")
+    valid_tt = _validate_enum(target_type, _target_types(), "target_type")
     clauses = ["target_type = ?"]
     params: list[Any] = [valid_tt]
 
@@ -530,7 +543,7 @@ def delete_by_source(
     params: list[Any] = []
     if source_type is not None:
         clauses.append("source_type = ?")
-        params.append(_validate_enum(source_type, VALID_SOURCE_TYPES, "source_type"))
+        params.append(_validate_enum(source_type, _source_types(), "source_type"))
     if source_workspace_id is not None:
         clauses.append("source_workspace_id = ?")
         params.append(_require_non_empty(source_workspace_id, "source_workspace_id"))
@@ -542,7 +555,7 @@ def delete_by_source(
         params.append(_require_non_empty(source_id, "source_id"))
     if target_type is not None:
         clauses.append("target_type = ?")
-        params.append(_validate_enum(target_type, VALID_TARGET_TYPES, "target_type"))
+        params.append(_validate_enum(target_type, _target_types(), "target_type"))
     if target_scope_id is not None:
         clauses.append("target_scope_id = ?")
         params.append(str(target_scope_id).strip())
@@ -567,7 +580,7 @@ def migrate_target(
     When a source already maps to ``to_target_id``, the duplicate row is removed and the
     surviving row keeps the higher-priority status (``confirmed > suggested > stale > rejected``).
     """
-    valid_tt = _validate_enum(target_type, VALID_TARGET_TYPES, "target_type")
+    valid_tt = _validate_enum(target_type, _target_types(), "target_type")
     old_tid = _require_non_empty(from_target_id, "from_target_id")
     new_tid = _require_non_empty(to_target_id, "to_target_id")
     new_scope = str(to_target_scope_id).strip() if to_target_scope_id is not None else None
@@ -655,10 +668,10 @@ def summarize_source_references(
 
     if source_type is not None:
         clauses.append("source_type = ?")
-        params.append(_validate_enum(source_type, VALID_SOURCE_TYPES, "source_type"))
+        params.append(_validate_enum(source_type, _source_types(), "source_type"))
     if target_type is not None:
         clauses.append("target_type = ?")
-        params.append(_validate_enum(target_type, VALID_TARGET_TYPES, "target_type"))
+        params.append(_validate_enum(target_type, _target_types(), "target_type"))
 
     with db.connect() as conn:
         rows = conn.execute(
