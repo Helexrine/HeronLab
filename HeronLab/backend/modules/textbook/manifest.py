@@ -200,6 +200,7 @@ MANIFEST = ModuleManifest(
     ),
     role="source",
     api_prefix="/api/modules/textbook",
+    uses=("jobs", "ocr", "publish", "directory"),
     supports_workspaces=True,
     supports_agent_dock=True,
     supports_directory_sidebar=True,

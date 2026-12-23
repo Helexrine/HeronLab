@@ -43,6 +43,8 @@ export interface HeronModuleProps {
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onNavigateTab?: (tabId: string, workspaceId?: string) => void;
+  /** False for a module that is switched off or missing. */
+  isTabVisible?: (tabId: string) => boolean;
   /** Opens the global settings at one of the model pages. */
   onOpenModelSettings?: (page: ModelsSubTab) => void;
   registerDirectory?: (reg: DirectorySidebarRegistration | null) => void;
@@ -138,10 +140,10 @@ export const HERON_TABS: HeronTabModule[] = [
     id: "knowledge",
     labelKey: "tab.knowledge",
     icon: "knowledge",
-    role: "framework",
+    role: "target",
     navigationMode: "none",
     usesAgentDock: false,
-    togglable: false,
+    togglable: true,
     workspaceContainerClass: "container--knowledge",
     component: KnowledgePage,
   },

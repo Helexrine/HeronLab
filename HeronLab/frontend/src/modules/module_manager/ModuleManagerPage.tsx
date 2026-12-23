@@ -24,6 +24,13 @@ const ROLE_LABEL_KEYS: Record<ModuleRole, TranslationKey> = {
   tool: "modules.role.tool",
 };
 
+const FRAMEWORK_LABEL_KEYS: Record<string, TranslationKey> = {
+  jobs: "modules.framework.jobs",
+  ocr: "modules.framework.ocr",
+  publish: "modules.framework.publish",
+  directory: "modules.framework.directory",
+};
+
 function formatDateTime(raw: string): string {
   if (!raw) return "-";
   return raw.replace("T", " ").slice(0, 19);
@@ -467,6 +474,15 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
           </button>
         </div>
       </div>
+
+      {selectedModule.uses.length > 0 && (
+        <div className="mm-uses muted">
+          {t("modules.uses")}:{" "}
+          {selectedModule.uses
+            .map((name) => (FRAMEWORK_LABEL_KEYS[name] ? t(FRAMEWORK_LABEL_KEYS[name]) : name))
+            .join(" · ")}
+        </div>
+      )}
 
       {(showWorkspaceTabs || showSettingsTab) && (
         <div className="mm-subtabs" role="tablist">

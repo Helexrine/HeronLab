@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Protocol
 
-from . import kg_runs
-from .db import HeronDB
-from .text_models import text_model_name
+from backend.core.db import HeronDB
+from backend.core.text_models import text_model_name
+
+from . import runs as kg_runs
 
 MODULE_ID = "knowledge"
 STEPS = ("card", "assign", "draft")

@@ -18,6 +18,7 @@ interface Props {
   onStarted: () => void;
   onReview: (key: string) => void;
   onNavigateTab?: (tabId: string, workspaceId?: string) => void;
+  isTabVisible?: (tabId: string) => boolean;
   onError: (message: string) => void;
 }
 
@@ -27,6 +28,7 @@ export const SectionItemsPanel: React.FC<Props> = ({
   onStarted,
   onReview,
   onNavigateTab,
+  isTabVisible,
   onError,
 }) => {
   const mt = useMappingText();
@@ -76,9 +78,12 @@ export const SectionItemsPanel: React.FC<Props> = ({
       <div className="map-spread">
         <h3>{mt("stepD")}</h3>
         <div className="map-row">
-          <button type="button" onClick={() => onNavigateTab?.("knowledge", "mapping")}>
-            {mt("goMap")}
-          </button>
+          {/* The target is named here until materials get a shared interface (module framework, step 3). */}
+          {isTabVisible?.("knowledge") && (
+            <button type="button" onClick={() => onNavigateTab?.("knowledge", "mapping")}>
+              {mt("goMap")}
+            </button>
+          )}
           <button type="button" className="primary" disabled={!chosen.length} onClick={() => void extract()}>
             {mt("extract", { count: chosen.length })}
           </button>

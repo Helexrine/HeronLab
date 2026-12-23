@@ -142,6 +142,10 @@ const AppContent: React.FC<{
     () => getVisibleTabs(orderedTabs, settings.hiddenModules),
     [orderedTabs, settings.hiddenModules]
   );
+  const isTabVisible = useCallback(
+    (tabId: string) => visibleOrderedTabs.some((tab) => tab.id === tabId),
+    [visibleOrderedTabs]
+  );
   const current =
     visibleOrderedTabs.find((tab) => tab.id === activeTab) ||
     visibleOrderedTabs[0] ||
@@ -433,6 +437,7 @@ const AppContent: React.FC<{
             settings={settings}
             onUpdateSettings={onUpdateSettings}
             onNavigateTab={handleNavigateTab}
+            isTabVisible={isTabVisible}
             onOpenModelSettings={openModelSettings}
             registerDirectory={setDirectoryReg}
             onActiveWorkspaceChange={setActiveWorkspace}

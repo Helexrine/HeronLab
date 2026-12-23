@@ -8,9 +8,12 @@ from typing import Any
 
 import pytest
 
-from backend.core import kg_ai, kg_runs, knowledge_store, mapping_store, material_items
+from backend.core import mapping_store, material_items
 from backend.core.db import HeronDB
 from backend.core.ocr_providers import assemble_paddle_pages
+from backend.modules.knowledge import ai as kg_ai
+from backend.modules.knowledge import runs as kg_runs
+from backend.modules.knowledge import store as knowledge_store
 from backend.modules.textbook.items import chunk_text, extract_sections
 
 BOOK = """<a id="p0513"></a>

@@ -12,8 +12,8 @@ import unicodedata
 import uuid
 from typing import Any, Iterable
 
-from . import mapping_store
-from .db import HeronDB, utc_now
+from backend.core import mapping_store
+from backend.core.db import HeronDB, utc_now
 
 
 BRANCH_KINDS = frozenset({"child", "related"})
