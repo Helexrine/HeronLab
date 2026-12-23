@@ -1,5 +1,5 @@
 /* Checking a text: the list of doubts (TextDoubtList) and the marks in it (MarkedText). */
-.doubt-list { font-size: 13px; }
+.doubt-list { margin-bottom: 20px; font-size: 13px; }
 .doubt-list h4 { margin: 0 0 6px; }
 .doubt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 20px 0 6px; }
 .doubt-head h4 { margin: 0; }

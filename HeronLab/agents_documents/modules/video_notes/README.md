@@ -14,8 +14,9 @@
 | 识别链接、下载、分段 | `transcribe/source.py`、`fetch.py`、`segment.py`，由 `pipeline.py` 串联 |
 | Whisper 执行 | `transcribe/asr_worker.py`（由外部环境的 Python 运行，**禁止导入 HeronLab 代码**） |
 | AI 整理流程与校验 | `notes/runner.py`、`contract.py`、`templates.py` |
-| 丢句检查、改字检查 | `notes/compare.py`、`corrections.py` |
-| 排版、版本存储 | `notes/render.py`、`store.py` |
+| 丢句检查 | `notes/compare.py` |
+| 核对规则、改字检查 | `backend/core/text_check.py`（`frameworks/text_check.md`） |
+| 排版、版本存储、旧格式转换 | `notes/render.py`、`store.py`、`upgrade.py` |
 | 页面 | `frontend/src/modules/video_notes/`；`messages.ts` 把后端英文信息换成界面文字 |
 | 测试 | `tests/test_video_*.py`、`frontend/ui-tests/video-notes.test.mjs`（不需要网络、显卡或真实模型） |
 
@@ -51,13 +52,14 @@
 ```
 
 - 每个段落必须被引用，或在 `dropped` 里注明删除原因。
-- 听不清的词单独列在 `unclear`，不写进正文；`resolve()` 确认或替换后重新生成 md。
+- 版本文件里段落存原文，存疑都在 `doubts`：听不清的词为没把握，AI 改过的词为有把握并直接用上。`NotesStore.decide()` 记下决定并重新生成 md，随时可撤回；只影响全文，不改摘要与干货。
+- 旧版本文件（schema 1）由 `upgrade.py` 在读取时转换，第一次改动才写回并留 `vNNNN.v1.json`；找不回位置的只作历史显示。
 - 内置模板在 `templates.py`，规则来自用户的 `video-clean` 与 `video-musing`：
   - `lecture`（知识笔记）：每节附中文干货 `digest`，全文保留原文语言；各块完成后再调用一次模型写摘要。成稿为四段：摘要、干货、附注、全文。
   - `musing`（随想稿）：保留口吻和跑题，听不清的词由程序加 `==高光==`。字数比超出 0.7–1.0 时要求修复一次，仍超出则保存并写入 `warnings`。
-- `compare.py` 对照原稿与成稿的短词串，找出丢掉或多出的整句；先要求修复，仍有的写进 `warnings`。单个词的改动由 `corrections.py` 查。
+- `compare.py` 对照原稿与成稿的短词串，找出丢掉或多出的整句；先要求修复，仍有的写进 `warnings`。单个词的改动由 `text_check.find_corrections()` 查。
 - 知识笔记要分块时，先调用一次模型统一专名写法，再交给各块；失败不影响整理。
-- **上下文能确定的错字直接改正**，写进 `corrections`；没把握才保留原词并写进 `unclear`。`corrections.py` 不只信模型的列表：它对照原稿找出每一处改动的位置，漏报的短改动也补进列表。`set_correction()` 可改回或重新采用（只影响全文，不改摘要与干货）。
+- **上下文能确定的错字直接改正**，写进模型回答的 `corrections`；没把握才保留原词并写进 `unclear`。程序不只信模型的列表，还对照原稿补上漏报的短改动。
 - 模型不写时间戳和高光符号；删节、存疑与校正都以数据保存，由 `render.py` 排版。
 
 ## 工作区、任务与路由
@@ -65,7 +67,7 @@
 - 工作区存在 `workspaces` 表，目录名是视频 key；按 `meta.video.key` 查重，再次添加同一视频会打开已有的工作区。改标题不改目录名。
 - `POST /workspaces/{id}/run`：已有转写稿则直接整理，否则先转写；`template` 为空时只转写。同一视频同时只有一个任务，运行中不能归档。
 - 默认模型：公开链接用设置里的模型或模型池第一个；本地视频只会自动选用本机或内网地址的模型，没有就要求用户选择，不会自动发到线上。
-- `corrections[].places[].at` 按 Unicode 码点计数，前端用 `Array.from()` 取字。
+- `places[].at` 与 `marks` 都按 Unicode 码点计数，前端用 `Array.from()` 取字。
 - 时间链接用 `target="_blank"`，桌面版依赖 `shell:allow-open` 权限交给系统浏览器。
 
 ## 隔离边界
