@@ -36,6 +36,7 @@
 | 耗时操作在后台跑，有进度、能停止 | `jobs` | `job_manager.submit(...)`；用 `job_manager.reporter(job)` 汇报进度；页面用 `JobBanner` 或 `InlineJobProgress` | `tests/example_module/router.py` |
 | 把扫描件或 PDF 变成文字 | `ocr` | `run_ocr_with_profile(...)`，识别方案由用户在设置里选 | `backend/modules/syllabus/router.py` |
 | 把成稿同步到 Obsidian | `publish` | 写好工作区的 `output/manifest.json`，再调用 `publish_workspace_output(...)`（`ADR-002`） | `backend/modules/textbook/mapper.py` |
+| 把内容画成可缩放的导图，左侧配大纲 | `map` | 把条目转成 `MapItem`，交给 `ItemMap` 和 `ItemOutline`；见 `frameworks/map.md` | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
 | 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |
 
 ### 不用声明、直接可用的
@@ -52,7 +53,7 @@
 | 首页用网格而不是目录栏 | `navigationMode: "grid"` 与 `GridNavigator` |
 | 可拖动的分栏面板 | `SnapBoard`（`ADR-003`） |
 
-**还没有抽成框架**：材料接口、文字核对、映射审核、导图、复习排期。它们目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
+**还没有抽成框架**：材料接口、文字核对、映射审核、复习排期。它们目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
 
 ## 3. 不能做的事
 

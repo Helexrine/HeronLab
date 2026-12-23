@@ -1,25 +1,25 @@
-import type { KnowledgeCard } from "../../../api";
 import { listedBy } from "./mapLayout";
+import type { MapItem } from "./types";
 
-/** That a card is listed in a branch of another card. */
+/** That an item is listed in a branch of another item. */
 export interface PlaceRef {
   id: string;
   ownerId: string;
 }
 
-/** One card at one place. A shared card has an entry at each of its places. */
+/** One item at one place. A shared item has an entry at each of its places. */
 export interface OutlineEntry {
-  card: KnowledgeCard;
-  /** Missing for cards without a card above them. */
+  item: MapItem;
+  /** Missing for items without an item above them. */
   place?: PlaceRef;
   /** The name of the branch that lists it. */
   branchTitle: string;
 }
 
-/** A card with cards below it: the plain ones are entries, those with more below are groups. */
+/** An item with items below it: the plain ones are entries, those with more below are groups. */
 export interface OutlineGroup extends OutlineEntry {
   key: string;
-  /** How many different cards are below, on any level. */
+  /** How many different items are below, on any level. */
   count: number;
   entries: OutlineEntry[];
   groups: OutlineGroup[];
@@ -27,36 +27,34 @@ export interface OutlineGroup extends OutlineEntry {
   trail: string[];
 }
 
-const childBranches = (card: KnowledgeCard) => card.branches.filter((b) => b.kind === "child");
+const childBranches = (item: MapItem) => item.branches.filter((b) => b.kind === "child");
 
-export const childIds = (card: KnowledgeCard) => [
-  ...new Set(childBranches(card).flatMap((b) => b.card_ids)),
-];
+export const childIds = (item: MapItem) => [...new Set(childBranches(item).flatMap((b) => b.itemIds))];
 
-export const hasBelow = (card: KnowledgeCard) => childBranches(card).some((b) => b.card_ids.length > 0);
+export const hasBelow = (item: MapItem) => childBranches(item).some((b) => b.itemIds.length > 0);
 
 /**
  * The whole graph with a fixed depth, like module, folder and workspace in the list of chats:
- * a topic (no card above it), the cards below it, and every deeper card with cards below it.
+ * a topic (no item above it), the items below it, and every deeper item with items below it.
  * Deeper groups stand side by side instead of being nested ever further.
  */
-export function outlineOf(cards: KnowledgeCard[], byId: Map<string, KnowledgeCard>): OutlineGroup[] {
-  const upper = listedBy(cards, "child");
+export function outlineOf(items: MapItem[], byId: Map<string, MapItem>): OutlineGroup[] {
+  const upper = listedBy(items, "child");
   const counts = new Map<string, number>();
-  const countBelow = (card: KnowledgeCard) => {
-    const known = counts.get(card.id);
+  const countBelow = (item: MapItem) => {
+    const known = counts.get(item.id);
     if (known !== undefined) return known;
-    const below = belowOf(card, byId).size;
-    counts.set(card.id, below);
+    const below = belowOf(item, byId).size;
+    counts.set(item.id, below);
     return below;
   };
 
-  const childrenOf = (card: KnowledgeCard): OutlineEntry[] =>
-    childBranches(card).flatMap((b) =>
-      b.card_ids.flatMap((id) => {
+  const childrenOf = (item: MapItem): OutlineEntry[] =>
+    childBranches(item).flatMap((b) =>
+      b.itemIds.flatMap((id) => {
         const child = byId.get(id);
         return child
-          ? [{ card: child, place: { id: b.id, ownerId: card.id }, branchTitle: b.title }]
+          ? [{ item: child, place: { id: b.id, ownerId: item.id }, branchTitle: b.title }]
           : [];
       })
     );
@@ -65,40 +63,40 @@ export function outlineOf(cards: KnowledgeCard[], byId: Map<string, KnowledgeCar
     ...entry,
     key,
     trail,
-    count: countBelow(entry.card),
-    entries: childrenOf(entry.card).filter((e) => !hasBelow(e.card)),
+    count: countBelow(entry.item),
+    entries: childrenOf(entry.item).filter((e) => !hasBelow(e.item)),
     groups: [],
   });
 
-  return cards
+  return items
     .filter((c) => !upper.has(c.id) && hasBelow(c))
     .map((top) => {
-      const topic = groupOf({ card: top, branchTitle: "" }, top.id);
+      const topic = groupOf({ item: top, branchTitle: "" }, top.id);
       const folders = new Set<string>();
       for (const entry of childrenOf(top)) {
-        if (!hasBelow(entry.card) || folders.has(entry.card.id)) continue;
-        folders.add(entry.card.id);
-        const folder = groupOf(entry, `${topic.key}/${entry.card.id}`);
+        if (!hasBelow(entry.item) || folders.has(entry.item.id)) continue;
+        folders.add(entry.item.id);
+        const folder = groupOf(entry, `${topic.key}/${entry.item.id}`);
         const listed = new Set<string>();
-        const collect = (owner: KnowledgeCard, trail: string[]) => {
+        const collect = (owner: MapItem, trail: string[]) => {
           for (const below of childrenOf(owner)) {
-            if (!hasBelow(below.card) || listed.has(below.card.id)) continue;
-            listed.add(below.card.id);
-            folder.groups.push(groupOf(below, `${folder.key}/${below.card.id}`, trail));
-            collect(below.card, [...trail, below.card.title]);
+            if (!hasBelow(below.item) || listed.has(below.item.id)) continue;
+            listed.add(below.item.id);
+            folder.groups.push(groupOf(below, `${folder.key}/${below.item.id}`, trail));
+            collect(below.item, [...trail, below.item.title]);
           }
         };
-        collect(entry.card, []);
+        collect(entry.item, []);
         topic.groups.push(folder);
       }
       return topic;
     });
 }
 
-/** Ids of all cards below a card, on any level. */
-export function belowOf(card: KnowledgeCard, byId: Map<string, KnowledgeCard>): Set<string> {
+/** Ids of all items below an item, on any level. */
+export function belowOf(item: MapItem, byId: Map<string, MapItem>): Set<string> {
   const below = new Set<string>();
-  const add = (owner: KnowledgeCard) => {
+  const add = (owner: MapItem) => {
     for (const id of childIds(owner)) {
       const child = byId.get(id);
       if (!child || below.has(id)) continue;
@@ -106,17 +104,17 @@ export function belowOf(card: KnowledgeCard, byId: Map<string, KnowledgeCard>): 
       add(child);
     }
   };
-  add(card);
+  add(item);
   return below;
 }
 
-/** The cards from a topic down to a card. Of several cards above, a preferred one is taken. */
+/** The items from a topic down to an item. Of several items above, a preferred one is taken. */
 export function pathTo(
-  cardId: string,
-  upper: Map<string, KnowledgeCard[]>,
+  itemId: string,
+  upper: Map<string, MapItem[]>,
   preferred: (string | undefined)[] = []
 ): string[] {
-  const path = [cardId];
+  const path = [itemId];
   for (;;) {
     const above = upper.get(path[0])?.filter((c) => !path.includes(c.id));
     if (!above?.length) return path;
@@ -125,11 +123,11 @@ export function pathTo(
   }
 }
 
-/** Keys of the groups to open so that the last card of a path is in view. */
-export function keysAlong(path: string[], byId: Map<string, KnowledgeCard>): string[] {
+/** Keys of the groups to open so that the last item of a path is in view. */
+export function keysAlong(path: string[], byId: Map<string, MapItem>): string[] {
   const withBelow = path.filter((id) => {
-    const card = byId.get(id);
-    return card && hasBelow(card);
+    const item = byId.get(id);
+    return item && hasBelow(item);
   });
   const [topic, folder, ...deeper] = withBelow;
   if (!topic) return [];

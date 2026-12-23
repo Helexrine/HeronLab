@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { KnowledgeCard } from "../../../api";
+import { useI18n } from "../../../i18n";
 import { CustomSelect } from "../../CustomSelect";
 import type { PageHeaderMenuItem } from "../PageHeader";
 import { SidebarFrame } from "../SidebarFrame";
@@ -8,9 +8,7 @@ import { SidebarGroup } from "../SidebarGroup";
 import { SidebarRow } from "../SidebarRow";
 import { SidebarViewSwitch } from "../SidebarViewSwitch";
 import { useListPrefs } from "../useListPrefs";
-import { useI18n } from "../../../i18n";
-import { CardMenu, PopupMenu } from "./ItemMenu";
-import { searchCards, similarCards } from "../../../modules/knowledge/cardNames";
+import { ItemMenu, PopupMenu } from "./ItemMenu";
 import { listedBy } from "./mapLayout";
 import {
   belowOf,
@@ -23,24 +21,35 @@ import {
   type OutlineGroup,
   type PlaceRef,
 } from "./outlineData";
-import { type CardDrop, useCardDrag } from "./useItemDrag";
+import { searchItems } from "./search";
+import type { MapItem, MapLabels } from "./types";
+import { type ItemDrop, useItemDrag } from "./useItemDrag";
+import "./map.css";
 
-const STORAGE_KEY = "heron.knowledge.outline.v2";
 const VIEWS = ["current", "all"] as const;
 
-interface CardOutlineProps {
-  /** Cards without a card above them come first. */
-  cards: KnowledgeCard[];
+interface ItemOutlineProps {
+  /** Items without an item above them come first. */
+  items: MapItem[];
   centerId: string;
-  /** The card shown before this one, which tells where the user came from. */
+  /** The item shown before this one, which tells where the user came from. */
   previousId?: string;
-  /** `lowerId` is set for a card shown as the one above another. */
-  cardMenu: (card: KnowledgeCard, place?: PlaceRef, lowerId?: string) => PageHeaderMenuItem[];
-  branchMenu: (card: KnowledgeCard, branchId: string) => PageHeaderMenuItem[];
-  onEnter: (cardId: string) => void;
-  onAdd: (card: KnowledgeCard, branchId?: string) => void;
-  onDrop: (drop: CardDrop) => void;
-  onCreate: () => void;
+  labels: MapLabels;
+  /** Prefix of what is remembered on this computer. */
+  storageKey: string;
+  onEnter: (id: string) => void;
+  /** Buttons above the search box. */
+  header?: React.ReactNode;
+  /** Without these, rows and headings have no menu button. `lowerId` is set for an item shown as
+   *  the one above another. */
+  itemMenu?: (id: string, place?: PlaceRef, lowerId?: string) => PageHeaderMenuItem[];
+  branchMenu?: (id: string, branchId: string) => PageHeaderMenuItem[];
+  /** Without them, there are no "+" buttons, and nothing can be dragged. */
+  onAdd?: (id: string, branchId?: string) => void;
+  onCreate?: () => void;
+  onDrop?: (drop: ItemDrop) => void;
+  /** Groups of items with nearly the same name; without it there is nothing to sort. */
+  similar?: string[][];
   collapsed: boolean;
   width: number;
   onToggleCollapsed: () => void;
@@ -49,48 +58,56 @@ interface CardOutlineProps {
 
 /**
  * The list beside the map, built from the same parts as the list of chats. It shows either
- * the card in the centre with its branches, or all cards. A row stands for a place, not for a
- * card: a card below several others has one row under each.
+ * the item in the centre with its branches, or all items. A row stands for a place, not for an
+ * item: an item below several others has one row under each.
  */
-export const CardOutline: React.FC<CardOutlineProps> = ({
-  cards,
+export const ItemOutline: React.FC<ItemOutlineProps> = ({
+  items,
   centerId,
   previousId,
-  cardMenu,
-  branchMenu,
+  labels,
+  storageKey,
   onEnter,
+  header,
+  itemMenu,
+  branchMenu,
   onAdd,
-  onDrop,
   onCreate,
+  onDrop,
+  similar,
   collapsed,
   width,
   onToggleCollapsed,
   onWidthChange,
 }) => {
   const { t } = useI18n();
-  const { view, setView, isOpen, setOpen, resetClosed } = useListPrefs(STORAGE_KEY, VIEWS);
+  const { view, setView, isOpen, setOpen, resetClosed } = useListPrefs(`${storageKey}.outline.v2`, VIEWS);
   const [query, setQuery] = useState("");
   const [topicId, setTopicId] = useState("");
   const [scope, setScope] = useState<"all" | "toSort">("all");
-  /** The place the user clicked, of a card that has several. */
-  const [clicked, setClicked] = useState<{ cardId: string; ownerId?: string } | null>(null);
-  const [choice, setChoice] = useState<{ drop: CardDrop; x: number; y: number } | null>(null);
+  /** The place the user clicked, of an item that has several. */
+  const [clicked, setClicked] = useState<{ itemId: string; ownerId?: string } | null>(null);
+  const [choice, setChoice] = useState<{ drop: ItemDrop; x: number; y: number } | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
-  const upper = useMemo(() => listedBy(cards, "child"), [cards]);
-  const linkedFrom = useMemo(() => listedBy(cards, "related"), [cards]);
-  const topics = useMemo(() => outlineOf(cards, byId), [cards, byId]);
-  const similar = useMemo(() => similarCards(cards), [cards]);
-  const loose = useMemo(() => cards.filter((c) => !upper.has(c.id) && !hasBelow(c)), [cards, upper]);
+  const byId = useMemo(() => new Map(items.map((c) => [c.id, c])), [items]);
+  const upper = useMemo(() => listedBy(items, "child"), [items]);
+  const linkedFrom = useMemo(() => listedBy(items, "related"), [items]);
+  const topics = useMemo(() => outlineOf(items, byId), [items, byId]);
+  const alikeGroups = useMemo(
+    () => (similar ?? []).map((ids) => ids.flatMap((id) => byId.get(id) ?? [])),
+    [similar, byId]
+  );
+  const loose = useMemo(() => items.filter((c) => !upper.has(c.id) && !hasBelow(c)), [items, upper]);
 
-  const { drag, start, wasDragged, canTake } = useCardDrag(byId, listRef, (drop, at) => {
-    // A card that already has a place can move, or be listed in both.
+  const { drag, start, wasDragged, canTake } = useItemDrag(byId, listRef, (drop, at) => {
+    // An item that already has a place can move, or be listed in both.
     if (drop.fromBranchId) setChoice({ drop, ...at });
-    else onDrop(drop);
+    else onDrop?.(drop);
   });
+  const press = onDrop ? start : undefined;
 
-  const clickedOwner = clicked?.cardId === centerId ? clicked.ownerId : undefined;
+  const clickedOwner = clicked?.itemId === centerId ? clicked.ownerId : undefined;
   const path = useMemo(
     () => pathTo(centerId, upper, [clickedOwner, previousId]),
     [centerId, upper, clickedOwner, previousId]
@@ -99,70 +116,76 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
   const pathKeys = useMemo(() => keysAlong(path, byId), [path, byId]);
   const pathKey = pathKeys.join(" ");
 
-  // Follow the map: what leads to the card in the centre opens, even if it was closed before.
+  // Follow the map: what leads to the item in the centre opens, even if it was closed before.
   useEffect(() => {
     resetClosed(pathKey.split(" "));
-    setClicked((prev) => (prev && prev.cardId !== centerId ? null : prev));
+    setClicked((prev) => (prev && prev.itemId !== centerId ? null : prev));
   }, [pathKey, centerId, resetClosed]);
 
   useEffect(() => {
     listRef.current?.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
   }, [pathKey, centerId, view]);
 
-  const topic = topics.find((g) => g.card.id === topicId);
+  const topic = topics.find((g) => g.item.id === topicId);
   const inTopic = useMemo(
-    () => topic && new Set([topic.card.id, ...belowOf(topic.card, byId)]),
+    () => topic && new Set([topic.item.id, ...belowOf(topic.item, byId)]),
     [topic, byId]
   );
   const showsAll = view === "all";
-  const isShown = (card: KnowledgeCard) => !showsAll || !inTopic || inTopic.has(card.id);
+  const isShown = (item: MapItem) => !showsAll || !inTopic || inTopic.has(item.id);
 
   const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title).join(" › ");
-  const upperTitles = (card: KnowledgeCard, exceptId?: string) =>
-    (upper.get(card.id) ?? [])
+  const upperTitles = (item: MapItem, exceptId?: string) =>
+    (upper.get(item.id) ?? [])
       .filter((c) => c.id !== exceptId)
       .map((c) => c.title)
       .join("、");
-  const alsoIn = (card: KnowledgeCard, exceptId?: string) => {
-    const places = upperTitles(card, exceptId);
-    return places && t("knowledge.alsoIn", { places });
+  const alsoIn = (item: MapItem, exceptId?: string) => {
+    const places = upperTitles(item, exceptId);
+    return places && t("map.alsoIn", { places });
   };
-  const isIn = (card: KnowledgeCard) =>
-    upper.has(card.id) ? t("knowledge.isIn", { places: upperTitles(card) }) : t("knowledge.noParent");
+  const isIn = (item: MapItem) =>
+    upper.has(item.id) ? t("map.isIn", { places: upperTitles(item) }) : t("map.noParent");
 
-  const go = (card: KnowledgeCard, place?: PlaceRef) => {
+  const go = (item: MapItem, place?: PlaceRef) => {
     if (wasDragged()) return;
-    setClicked({ cardId: card.id, ownerId: place?.ownerId });
-    onEnter(card.id);
+    setClicked({ itemId: item.id, ownerId: place?.ownerId });
+    onEnter(item.id);
   };
 
-  const dropProps = (key: string, ownerId: string, branchId?: string) => ({
-    "data-key": key,
-    "data-owner": ownerId,
-    "data-branch": branchId,
-    className: `${drag?.targetKey === key ? "is-drag-over" : ""} ${
-      drag && !canTake(ownerId, drag.card) ? "is-blocked" : ""
-    }`,
-  });
-  const tooltip = (card: KnowledgeCard) =>
-    `${[card.title, ...card.aliases].join("、")}\n${t("knowledge.dragHint")}`;
-  const menu = (title: string, items: PageHeaderMenuItem[]) => (
-    <CardMenu label={t("knowledge.manage", { title })} items={items} />
+  const dropProps = (key: string, ownerId: string, branchId?: string) =>
+    onDrop
+      ? {
+          "data-key": key,
+          "data-owner": ownerId,
+          "data-branch": branchId,
+          className: `${drag?.targetKey === key ? "is-drag-over" : ""} ${
+            drag && !canTake(ownerId, drag.item) ? "is-blocked" : ""
+          }`,
+        }
+      : { className: "" };
+  const tooltip = (item: MapItem) => {
+    const names = [item.title, ...(item.aliases ?? [])].join("、");
+    return onDrop ? `${names}\n${t("map.dragHint")}` : names;
+  };
+  const menu = (title: string, entries: PageHeaderMenuItem[]) => (
+    <ItemMenu label={t("map.manage", { title })} items={entries} />
   );
-  const addButton = (card: KnowledgeCard, title: string, branchId?: string) => (
-    <button
-      type="button"
-      className="side-group-new"
-      title={t("knowledge.addCard")}
-      aria-label={t("knowledge.addUnder", { title })}
-      onClick={() => onAdd(card, branchId)}
-    >
-      +
-    </button>
-  );
+  const addButton = (item: MapItem, title: string, branchId?: string) =>
+    onAdd && (
+      <button
+        type="button"
+        className="side-group-new"
+        title={labels.addItem}
+        aria-label={t("map.addUnder", { title })}
+        onClick={() => onAdd(item.id, branchId)}
+      >
+        +
+      </button>
+    );
 
   const row = (
-    card: KnowledgeCard,
+    item: MapItem,
     key: string,
     {
       meta,
@@ -173,32 +196,28 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
       meta?: string;
       place?: PlaceRef;
       lowerId?: string;
-      /** Whether the row stands for one of the places in the whole graph. */
+      /** Whether the row stands for one of the places in the whole map. */
       isPlace?: boolean;
     }
   ) => {
-    const isCenter = isPlace && card.id === centerId;
+    const isCenter = isPlace && item.id === centerId;
     const selected = isCenter && place?.ownerId === ownerOnPath;
-    const props = dropProps(key, card.id);
-    const below = childIds(card).length;
+    const props = dropProps(key, item.id);
+    const below = childIds(item).length;
     return (
       <SidebarRow
         key={key}
         {...props}
         className={`${props.className} ${isCenter && !selected ? "is-same" : ""}`}
-        data-outline-card={card.title}
-        title={card.title}
-        tooltip={tooltip(card)}
+        data-outline-card={item.title}
+        title={item.title}
+        tooltip={tooltip(item)}
         meta={meta}
-        end={
-          below > 0 && (
-            <span className="side-row-time">{t("knowledge.belowCount", { count: below })}</span>
-          )
-        }
+        end={below > 0 && <span className="side-row-time">{t("map.belowCount", { count: below })}</span>}
         selected={selected}
-        onPress={(e) => start(e, card, place)}
-        onClick={() => go(card, place)}
-        actions={menu(card.title, cardMenu(card, place, lowerId))}
+        onPress={press && ((e) => press(e, item, place))}
+        onClick={() => go(item, place)}
+        actions={itemMenu && menu(item.title, itemMenu(item.id, place, lowerId))}
       />
     );
   };
@@ -224,11 +243,11 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
         {above.length > 0 &&
           section(
             "upper",
-            t("knowledge.upper"),
+            labels.upper,
             above.length,
-            above.map((card) =>
-              row(card, `upper/${card.id}`, {
-                meta: names(pathTo(card.id, upper).slice(0, -1)),
+            above.map((item) =>
+              row(item, `upper/${item.id}`, {
+                meta: names(pathTo(item.id, upper).slice(0, -1)),
                 lowerId: centerId,
               })
             )
@@ -237,23 +256,23 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
           <SidebarGroup
             key={b.id}
             title={b.title}
-            count={b.card_ids.length}
-            note={b.kind === "related" ? t("knowledge.kindRelated") : undefined}
+            count={b.itemIds.length}
+            note={b.kind === "related" ? t("map.kindRelated") : undefined}
             open={isOpen(b.id)}
             onToggle={() => setOpen(b.id, !isOpen(b.id))}
             headerProps={{
               ...(b.kind === "child" ? dropProps(b.id, centerId, b.id) : {}),
               "data-outline-branch": b.title,
             }}
-            actions={menu(b.title, branchMenu(center, b.id))}
+            actions={branchMenu && menu(b.title, branchMenu(center.id, b.id))}
             buttons={addButton(center, b.title, b.id)}
           >
-            {b.card_ids.map((id) => {
-              const card = byId.get(id);
+            {b.itemIds.map((id) => {
+              const item = byId.get(id);
               return (
-                card &&
-                row(card, `${b.id}/${id}`, {
-                  meta: b.kind === "child" ? alsoIn(card, centerId) : undefined,
+                item &&
+                row(item, `${b.id}/${id}`, {
+                  meta: b.kind === "child" ? alsoIn(item, centerId) : undefined,
                   place: { id: b.id, ownerId: centerId },
                 })
               );
@@ -263,25 +282,27 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
         {linked.length > 0 &&
           section(
             "linked",
-            t("knowledge.linkedFrom"),
+            labels.linkedFrom,
             linked.length,
-            linked.map((card) => row(card, `linked/${card.id}`, {}))
+            linked.map((item) => row(item, `linked/${item.id}`, {}))
           )}
         {!hasBelow(center) && (
           <div className="dir-empty muted kg-outline-empty">
-            {t("knowledge.noneBelow")}
-            <button type="button" onClick={() => onAdd(center)}>
-              {t("knowledge.addCard")}
-            </button>
+            {labels.noneBelow}
+            {onAdd && (
+              <button type="button" onClick={() => onAdd(center.id)}>
+                {labels.addItem}
+              </button>
+            )}
           </div>
         )}
       </>
     );
   };
 
-  const entryRow = ({ card, place, branchTitle }: OutlineEntry, groupKey: string) =>
-    row(card, `${groupKey}/${place?.id}/${card.id}`, {
-      meta: [branchTitle, alsoIn(card, place?.ownerId)].filter(Boolean).join(" · "),
+  const entryRow = ({ item, place, branchTitle }: OutlineEntry, groupKey: string) =>
+    row(item, `${groupKey}/${place?.id}/${item.id}`, {
+      meta: [branchTitle, alsoIn(item, place?.ownerId)].filter(Boolean).join(" · "),
       place,
       isPlace: true,
     });
@@ -290,31 +311,31 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
     group: OutlineGroup,
     level: "section" | "folder" | "group"
   ): React.ReactNode => {
-    const { key, card, place } = group;
+    const { key, item, place } = group;
     const open = isOpen(key, pathKeys.includes(key));
-    const isCenter = card.id === centerId;
+    const isCenter = item.id === centerId;
     const selected = isCenter && pathKeys.includes(key);
-    const props = dropProps(key, card.id);
+    const props = dropProps(key, item.id);
     return (
       <SidebarGroup
         key={key}
         level={level}
-        title={card.title}
+        title={item.title}
         count={group.count}
-        note={[group.trail.join(" › "), alsoIn(card, place?.ownerId)].filter(Boolean).join(" · ")}
-        tooltip={tooltip(card)}
+        note={[group.trail.join(" › "), alsoIn(item, place?.ownerId)].filter(Boolean).join(" · ")}
+        tooltip={tooltip(item)}
         open={open}
         onToggle={() => setOpen(key, !open)}
-        onOpen={() => go(card, place)}
-        onPress={(e) => start(e, card, place)}
+        onOpen={() => go(item, place)}
+        onPress={press && ((e) => press(e, item, place))}
         selected={selected}
         headerProps={{
           ...props,
           className: `${props.className} ${isCenter && !selected ? "is-same" : ""}`,
-          "data-outline-card": card.title,
+          "data-outline-card": item.title,
         }}
-        actions={menu(card.title, cardMenu(card, place))}
-        buttons={addButton(card, card.title)}
+        actions={itemMenu && menu(item.title, itemMenu(item.id, place))}
+        buttons={addButton(item, item.title)}
       >
         {open && (
           <>
@@ -329,17 +350,17 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
   const looseGroup = (
     <SidebarGroup
       key="loose"
-      title={t("knowledge.noParent")}
+      title={t("map.noParent")}
       count={loose.length}
       open={isOpen("loose")}
       onToggle={() => setOpen("loose", !isOpen("loose"))}
     >
-      {loose.map((card) => row(card, `loose/${card.id}`, { isPlace: true }))}
+      {loose.map((item) => row(item, `loose/${item.id}`, { isPlace: true }))}
     </SidebarGroup>
   );
 
   const renderToSort = () => {
-    const alike = similar.filter((group) => group.some(isShown));
+    const alike = alikeGroups.filter((group) => group.some(isShown));
     const count = new Set(alike.flat()).size;
     const showsLoose = !topic && loose.length > 0;
     if (!showsLoose && count === 0) return null;
@@ -348,19 +369,19 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
         {showsLoose && looseGroup}
         {count > 0 && (
           <SidebarGroup
-            title={t("knowledge.maybeSame")}
+            title={t("map.maybeSame")}
             count={count}
             open={isOpen("similar")}
             onToggle={() => setOpen("similar", !isOpen("similar"))}
           >
             {alike.flatMap((group, i) =>
-              group.map((card) =>
-                row(card, `similar/${i}/${card.id}`, {
+              group.map((item) =>
+                row(item, `similar/${i}/${item.id}`, {
                   meta: [
-                    t("knowledge.sameAs", {
-                      titles: group.filter((c) => c !== card).map((c) => c.title).join("、"),
+                    t("map.sameAs", {
+                      titles: group.filter((c) => c !== item).map((c) => c.title).join("、"),
                     }),
-                    isIn(card),
+                    isIn(item),
                   ].join(" · "),
                 })
               )
@@ -373,13 +394,13 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
 
   const renderList = () => {
     if (query.trim()) {
-      const found = searchCards(cards, query).filter(isShown);
+      const found = searchItems(items, query).filter(isShown);
       return found.length > 0
-        ? found.map((card) => row(card, `found/${card.id}`, { meta: isIn(card) }))
+        ? found.map((item) => row(item, `found/${item.id}`, { meta: isIn(item) }))
         : null;
     }
     if (!showsAll) return renderCurrent();
-    if (scope === "toSort") return renderToSort();
+    if (similar && scope === "toSort") return renderToSort();
     return (
       <>
         {topics.filter((g) => !topic || g === topic).map((g) => renderGroup(g, "section"))}
@@ -388,94 +409,104 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
     );
   };
 
-  const mark = (card: KnowledgeCard, shape: "square" | "circle") => (
+  const mark = (item: MapItem, shape: "square" | "circle") => (
     <button
-      key={card.id}
+      key={item.id}
       type="button"
-      className={`dir-shape-${shape} ${card.id === path[0] ? "is-active" : ""}`}
-      title={card.title}
-      aria-label={card.title}
-      onClick={() => onEnter(card.id)}
+      className={`dir-shape-${shape} ${item.id === path[0] ? "is-active" : ""}`}
+      title={item.title}
+      aria-label={item.title}
+      onClick={() => onEnter(item.id)}
     />
   );
+  // A module with one topic and nothing to sort needs no filters.
+  const showsTopicFilter = showsAll && (Boolean(similar) || topics.length > 1);
 
   return (
     <>
       <SidebarFrame
-        title={t("knowledge.outline")}
+        title={t("map.outline")}
         collapsed={collapsed}
         width={width}
         onToggleCollapsed={onToggleCollapsed}
         onWidthChange={onWidthChange}
         actions={
-          <button
-            type="button"
-            className="icon-btn-utility"
-            title={t("knowledge.newCard")}
-            aria-label={t("knowledge.newCard")}
-            onClick={onCreate}
-          >
-            +
-          </button>
+          onCreate && (
+            <button
+              type="button"
+              className="icon-btn-utility"
+              title={labels.newItem}
+              aria-label={labels.newItem}
+              onClick={onCreate}
+            >
+              +
+            </button>
+          )
         }
         collapsedList={
           <>
-            {topics.map((g) => mark(g.card, "square"))}
-            {loose.map((card) => mark(card, "circle"))}
+            {topics.map((g) => mark(g.item, "square"))}
+            {loose.map((item) => mark(item, "circle"))}
           </>
         }
       >
         <div className="side-filters">
+          {header}
           <input
             type="search"
             className="side-list-search"
-            placeholder={t("knowledge.search")}
-            aria-label={t("knowledge.search")}
+            placeholder={t("map.search")}
+            aria-label={t("map.search")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") setQuery("");
             }}
           />
-          {showsAll && (
+          {showsTopicFilter && (
             <div className="side-filter-row">
               <CustomSelect
                 compact
-                ariaLabel={t("knowledge.filter.topic")}
-                value={topic?.card.id ?? ""}
+                ariaLabel={t("map.topic")}
+                value={topic?.item.id ?? ""}
                 options={[
-                  { value: "", label: t("knowledge.filter.allTopics") },
-                  ...topics.map((g) => ({ value: g.card.id, label: g.card.title })),
+                  { value: "", label: t("map.allTopics") },
+                  ...topics.map((g) => ({ value: g.item.id, label: g.item.title })),
                 ]}
                 onChange={setTopicId}
               />
-              <CustomSelect
-                compact
-                ariaLabel={t("knowledge.filter.scope")}
-                value={scope}
-                options={[
-                  { value: "all", label: t("knowledge.filter.allCards") },
-                  { value: "toSort", label: t("knowledge.toSort") },
-                ]}
-                onChange={(value) => setScope(value as "all" | "toSort")}
-              />
+              {similar && (
+                <CustomSelect
+                  compact
+                  ariaLabel={labels.scope}
+                  value={scope}
+                  options={[
+                    { value: "all", label: labels.allItems },
+                    { value: "toSort", label: t("map.toSort") },
+                  ]}
+                  onChange={(value) => setScope(value as "all" | "toSort")}
+                />
+              )}
             </div>
           )}
           <SidebarViewSwitch
-            label={t("knowledge.view")}
+            label={t("map.view")}
             value={view}
-            options={VIEWS.map((value) => ({ value, label: t(`knowledge.view.${value}`) }))}
+            options={[
+              { value: "current", label: labels.current },
+              { value: "all", label: t("map.viewAll") },
+            ]}
             onChange={setView}
           />
         </div>
         <div ref={listRef} className={`side-list kg-outline ${drag ? "is-filing" : ""}`}>
-          {renderList() ?? <div className="dir-empty muted">{t("knowledge.noMatch")}</div>}
+          {renderList() ?? <div className="dir-empty muted">{labels.noMatch}</div>}
         </div>
       </SidebarFrame>
       {drag &&
         createPortal(
           <div className="dir-drag-ghost kg-drag-label" style={{ left: drag.x + 12, top: drag.y + 12 }}>
-            {drag.card.title}
+            {drag.item.title}
           </div>,
           document.body
         )}
@@ -484,11 +515,11 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
           anchor={{ left: choice.x, top: choice.y, bottom: choice.y }}
           onClose={() => setChoice(null)}
           items={[
-            { id: "move", label: t("knowledge.moveHere"), onSelect: () => onDrop(choice.drop) },
+            { id: "move", label: t("map.moveHere"), onSelect: () => onDrop?.(choice.drop) },
             {
               id: "both",
-              label: t("knowledge.alsoHere"),
-              onSelect: () => onDrop({ ...choice.drop, fromBranchId: undefined }),
+              label: labels.alsoHere ?? "",
+              onSelect: () => onDrop?.({ ...choice.drop, fromBranchId: undefined }),
             },
           ]}
         />

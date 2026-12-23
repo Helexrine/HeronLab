@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PageHeaderMenuItem } from "../PageHeader";
 
-interface CardMenuProps {
+interface ItemMenuProps {
   label: string;
   items: PageHeaderMenuItem[];
   className?: string;
@@ -90,8 +90,8 @@ export const PopupMenu: React.FC<PopupMenuProps> = ({ anchor, items, onClose }) 
   );
 };
 
-/** The "⋯" button of a card or branch, with its menu. */
-export const CardMenu: React.FC<CardMenuProps> = ({ label, items, className = "", onOpen, onDrag }) => {
+/** The "⋯" button of an item or branch, with its menu. */
+export const ItemMenu: React.FC<ItemMenuProps> = ({ label, items, className = "", onOpen, onDrag }) => {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const draggedRef = useRef(false);
