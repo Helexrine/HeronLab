@@ -14,6 +14,7 @@ import {
   SyllabusSection,
   SyllabusSummary,
 } from "../../api";
+import { TitleCreateForm } from "../../components/TitleCreateForm";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CoverageProgress } from "../../components/CoverageProgress";
 import { CustomSelect } from "../../components/CustomSelect";
@@ -77,7 +78,6 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   // Create & delete syllabus
   const [createOpen, setCreateOpen] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
   const [newSubject] = useState("AL-Mathematics");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -281,15 +281,12 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     [activeId, routes, loadDetail, t]
   );
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTitle.trim()) return;
+  const handleCreate = async (title: string) => {
     try {
       const created = await api.createSyllabus({
-        title: newTitle.trim(),
+        title,
         subject: newSubject.trim() || "General",
       });
-      setNewTitle("");
       setCreateOpen(false);
       lastAutoModeIdRef.current = "";
       await loadList(created.id);
@@ -577,24 +574,11 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       onCreateItemClick: () => setCreateOpen((o) => !o),
       createItemTitle: t("syllabus.newBtn"),
       createFormNode: createOpen ? (
-        <form className="ws-create-box" onSubmit={handleCreate}>
-          <input
-            type="text"
-            placeholder={t("syllabus.titlePlaceholder")}
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-            autoFocus
-            required
-          />
-          <div className="row" style={{ justifyContent: "flex-end" }}>
-            <button type="button" onClick={() => setCreateOpen(false)}>
-              {t("common.cancel")}
-            </button>
-            <button type="submit" className="primary">
-              {t("textbook.createBtn")}
-            </button>
-          </div>
-        </form>
+        <TitleCreateForm
+          placeholder={t("syllabus.titlePlaceholder")}
+          onCreate={handleCreate}
+          onCancel={() => setCreateOpen(false)}
+        />
       ) : null,
       onFoldersChanged: () => void loadList(),
     });
@@ -604,7 +588,6 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     folders,
     activeId,
     createOpen,
-    newTitle,
     t,
     loadList,
   ]);

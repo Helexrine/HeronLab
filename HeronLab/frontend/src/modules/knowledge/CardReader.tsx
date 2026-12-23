@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../../api";
 import { MarkdownBody } from "../../components/MarkdownReader";
+import { citationAt, PageImageModal, type PageRef } from "../../components/PageImage";
 import { useI18n } from "../../i18n";
 
 const AUTOSAVE_MS = 800;
@@ -36,6 +38,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
 }) => {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
+  const [source, setSource] = useState<PageRef | null>(null);
   const [body, setBody] = useState(draft ?? savedBody);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const savedRef = useRef(savedBody);
@@ -91,6 +94,10 @@ export const CardReader: React.FC<CardReaderProps> = ({
       ref={frameRef}
       role="region"
       aria-label={title}
+      onClickCapture={(e) => {
+        const cited = citationAt(e);
+        if (cited) setSource(cited);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
       }}
@@ -147,6 +154,8 @@ export const CardReader: React.FC<CardReaderProps> = ({
       ) : (
         <div className="kg-reader-body muted">{t("knowledge.emptyCard")}</div>
       )}
+      {source &&
+        createPortal(<PageImageModal source={source} onClose={() => setSource(null)} />, document.body)}
     </div>
   );
 };

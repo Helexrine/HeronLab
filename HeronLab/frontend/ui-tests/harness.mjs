@@ -12,7 +12,7 @@ import { chromium } from "playwright-core";
 const FRONTEND_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_DIR = path.resolve(FRONTEND_DIR, "..");
 
-function findPython() {
+export function findPython() {
   if (process.env.HERON_PYTHON) return process.env.HERON_PYTHON;
   const candidates = [
     path.join(REPO_DIR, ".venv", "Scripts", "python.exe"),

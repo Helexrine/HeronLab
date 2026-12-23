@@ -14,7 +14,7 @@ import { ModalDialog } from "../../components/ModalDialog";
 import { speechLanguageOptions, speechSummary } from "../../components/SpeechPanel";
 import { useI18n } from "../../i18n";
 import { errorText } from "./messages";
-import { useNoteModels } from "./noteModels";
+import { useNoteModels } from "../../components/textModels";
 
 const TRANSCRIPT_ONLY = "";
 const MEDIA = ".mp4,.mkv,.mov,.webm,.flv,.avi,.mp3,.m4a,.wav,.flac,.aac,.ogg";

@@ -12,6 +12,7 @@ ENTRY_SCRIPT = HERON_LAB_ROOT / "backend" / "sidecar_entry.py"
 ASR_WORKER = (
     HERON_LAB_ROOT / "backend" / "modules" / "video_notes" / "transcribe" / "asr_worker.py"
 )
+PADDLE_WORKER = HERON_LAB_ROOT / "backend" / "core" / "paddle_vl_worker.py"
 BINARIES_DIR = HERON_LAB_ROOT / "src-tauri" / "binaries"
 TARGET_TRIPLE = "x86_64-pc-windows-msvc"
 OUTPUT_NAME = f"heron-backend-{TARGET_TRIPLE}"
@@ -69,6 +70,9 @@ def main() -> None:
         # Run by the external Whisper Python, so it has to exist as a real file.
         "--add-data",
         f"{ASR_WORKER}{os.pathsep}backend/modules/video_notes/transcribe",
+        # Likewise run by the PaddleOCR-VL Python.
+        "--add-data",
+        f"{PADDLE_WORKER}{os.pathsep}backend/core",
         str(ENTRY_SCRIPT),
     ]
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -13,12 +14,14 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from backend.core import mapping_store
+from backend.core import mapping_store, material_items
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.ocr_providers import run_ocr_with_profile
+from backend.core.text_models import TextClient, text_model_name
 from backend.core.vault_publisher import build_obsidian_uri
 from backend.core.workspace_rows import archive_workspace
+from backend.modules.textbook import contents_pages, on_demand
 from backend.modules.textbook.book_ingestor import (
     extract_toc_from_pdf_bookmarks,
     extract_toc_with_llm,
@@ -29,6 +32,7 @@ from backend.modules.textbook.chapter_harness import (
     activate_chapter_version,
     run_chapter_refinement,
 )
+from backend.modules.textbook.items import DEFAULT_ITEM_PROMPT, extract_sections
 from backend.modules.textbook.mapper import rebuild_manifest_and_publish
 from backend.modules.textbook.settings import (
     get_textbook_settings,
@@ -131,6 +135,8 @@ def api_get_workspace_detail(workspace_id: str) -> dict[str, Any]:
     ws_dir = Path(ws["workspace_path"])
     state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
     toc = load_toc(ws_dir)
+    if (state.get("book") or {}).get("on_demand"):
+        toc = on_demand.chapter_progress(ws_dir, toc)
 
     return {
         **ws,
@@ -270,6 +276,7 @@ class LocalImportPayload(BaseModel):
     file_path: str = Field(..., min_length=1)
     page_offset: int = 0
     ocr_profile_id: str = ""
+    on_demand: bool = False
 
 
 def _resolve_ocr_profile(ocr_profile_id: str, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -310,14 +317,18 @@ async def api_upload_book(
     file: UploadFile = File(...),
     page_offset: int = Form(0),
     ocr_profile_id: str = Form(""),
+    on_demand_only: bool = Form(False, alias="on_demand"),
 ) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
-    profile = _resolve_ocr_profile(ocr_profile_id, get_textbook_settings())
+    _require_no_ingest(ws["id"])
+    profile = {} if on_demand_only else _resolve_ocr_profile(ocr_profile_id, get_textbook_settings())
     ws_dir = Path(ws["workspace_path"])
     raw_dest = ws_dir / "raw" / f"book_{Path(file.filename or 'textbook.pdf').name}"
     os.makedirs(raw_dest.parent, exist_ok=True)
     with raw_dest.open("wb") as f:
         shutil.copyfileobj(file.file, f)
+    if on_demand_only:
+        return _submit_index_job(ws, raw_dest, page_offset)
     return _submit_book_ingest_job(ws, raw_dest, page_offset, profile)
 
 
@@ -330,8 +341,237 @@ async def api_import_local_book(
     src = Path(payload.file_path.strip().strip('"'))
     if not src.exists():
         raise HTTPException(status_code=400, detail=f"File not found: {src}")
+    _require_no_ingest(ws["id"])
+    if payload.on_demand:
+        return _submit_index_job(ws, src, payload.page_offset)
     profile = _resolve_ocr_profile(payload.ocr_profile_id, get_textbook_settings())
     return _submit_book_ingest_job(ws, src, payload.page_offset, profile)
+
+
+def _require_no_ingest(workspace_id: str) -> None:
+    for job in job_manager.list_jobs(workspace_id):
+        if job["kind"] == "book_ingest" and job["status"] in ("queued", "running", "cancelling"):
+            raise HTTPException(status_code=409, detail="这本书还在识别中，请等它结束。")
+
+
+def _submit_index_job(ws: dict[str, Any], src_path: Path, page_offset: int) -> dict[str, Any]:
+    """Read only the table of contents; chapters are recognized later, when asked for."""
+    if src_path.suffix.lower() != ".pdf":
+        raise HTTPException(status_code=400, detail="只读目录只支持 PDF。")
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        ws_dir = Path(ws["workspace_path"])
+        job_manager.log(job, "读取 PDF 目录...", stage="toc", indeterminate=True)
+        page_count = on_demand.pdf_page_count(src_path)
+        chapters = extract_toc_from_pdf_bookmarks(src_path, page_offset=page_offset)
+        # Bookmarks point at PDF pages, so those chapters need no checking.
+        for chapter in chapters:
+            chapter["pdf_start"] = int(chapter["start_page"]) + page_offset
+            chapter["pdf_end"] = min(int(chapter["end_page"]) + page_offset, page_count)
+        state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+        before = state.get("book") or {}
+        previous = str(before.get("source_file") or "")
+        if before.get("page_count") not in (None, 0, page_count):
+            previous = ""  # another book under the same name
+        on_demand.adopt_index(ws_dir, src_path, previous)
+        # A second read of the same book keeps the chapter table the user has edited.
+        if previous and Path(previous) == src_path and load_toc(ws_dir):
+            chapters = load_toc(ws_dir)
+        on_demand.save_chapters(ws_dir, chapters)
+        state["page_offset"] = page_offset
+        state["book"] = {
+            "status": "indexed",
+            "on_demand": True,
+            "source_file": str(src_path),
+            "page_count": page_count,
+            "chapter_count": len(chapters),
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        save_state(ws_dir, state)
+        return {"page_count": page_count, "toc_chapters_detected": len(chapters)}
+
+    job = job_manager.submit("book_ingest", ws["id"], f"Read contents ({src_path.name})", _run)
+    return job.to_dict()
+
+
+class ReadContentsPayload(BaseModel):
+    first_page: int | None = None
+    last_page: int | None = None
+    ocr_profile_id: str = ""
+
+
+def _on_demand_book(ws: dict[str, Any]) -> tuple[Path, dict[str, Any], Path]:
+    ws_dir = Path(ws["workspace_path"])
+    state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+    book = state.get("book") or {}
+    source = Path(str(book.get("source_file") or ""))
+    if not book.get("on_demand") or not source.is_file():
+        raise HTTPException(status_code=400, detail="请先用“只读目录”导入这本书（原 PDF 需要还在原处）。")
+    return ws_dir, state, source
+
+
+def _contents_reader(ws_dir: Path, source: Path, profile: dict[str, Any], job: JobRecord) -> contents_pages.Reader:
+    return contents_pages.Reader(
+        ws_dir, source, on_demand.pdf_page_count(source), profile, job_manager.reporter(job)
+    )
+
+
+def _before_contents(workspace_id: str, payload: "ReadContentsPayload") -> tuple[dict[str, Any], Path, Path, dict[str, Any]]:
+    ws = _require_workspace(workspace_id)
+    ws_dir, _, source = _on_demand_book(ws)
+    _require_no_ingest(ws["id"])
+    profile = _resolve_ocr_profile(payload.ocr_profile_id, get_textbook_settings())
+    if on_demand.read_pages(ws_dir):
+        raise HTTPException(status_code=400, detail="已经识别过章节了，请直接改下面的章节表。")
+    return ws, ws_dir, source, profile
+
+
+@router.post("/workspaces/{workspace_id}/book/find-contents")
+async def api_find_contents(workspace_id: str, payload: ReadContentsPayload) -> dict[str, Any]:
+    """Step one: which PDF pages hold the contents. The user confirms them before they are read."""
+    ws, ws_dir, source, profile = _before_contents(workspace_id, payload)
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        first, last = await contents_pages.find_contents(_contents_reader(ws_dir, source, profile, job))
+        fresh = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+        fresh["book"].update(contents_pages=[first, last], contents_note="")
+        save_state(ws_dir, fresh)
+        job_manager.log(job, f"目录在 PDF 第 {first}–{last} 页，请确认。", stage="toc")
+        return {"contents_pages": [first, last]}
+
+    job = job_manager.submit("book_ingest", ws["id"], "Find contents pages", _run)
+    return job.to_dict()
+
+
+@router.post("/workspaces/{workspace_id}/book/read-contents")
+async def api_read_contents(workspace_id: str, payload: ReadContentsPayload) -> dict[str, Any]:
+    if not payload.first_page or not payload.last_page:
+        raise HTTPException(status_code=400, detail="请填目录在 PDF 的第几页到第几页，或先点“找目录页”。")
+    model = str(get_textbook_settings().get("toc_profile_id") or "").strip()
+    if not model:
+        raise HTTPException(status_code=400, detail="请先在教材设置里选择“考纲与目录提取模型”。")
+    ws, ws_dir, source, profile = _before_contents(workspace_id, payload)
+    pages = (payload.first_page, payload.last_page)
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        reader = _contents_reader(ws_dir, source, profile, job)
+        found = await contents_pages.read_contents(reader, model, pages)
+        fresh = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+        if found["offset"] is not None:
+            fresh["page_offset"] = found["offset"]
+        fresh["book"].update(
+            chapter_count=len(found["chapters"]),
+            contents_pages=found["contents_pages"],
+            contents_note=found["note"],
+            unlocated={},
+        )
+        on_demand.save_chapters(ws_dir, found["chapters"])
+        save_state(ws_dir, fresh)
+        return {"toc_chapters_detected": len(found["chapters"]), "note": found["note"]}
+
+    job = job_manager.submit("book_ingest", ws["id"], "Read contents pages", _run)
+    return job.to_dict()
+
+
+@router.get("/workspaces/{workspace_id}/book/pdf-pages/{number}/image")
+def api_pdf_page_image(workspace_id: str, number: int) -> dict[str, Any]:
+    """A page of the source PDF by its position, for checking the contents."""
+    _, _, source = _on_demand_book(_require_workspace(workspace_id))
+    import pymupdf
+
+    with pymupdf.open(str(source)) as doc:
+        if not 1 <= number <= len(doc):
+            raise HTTPException(status_code=404, detail="原书里没有这一页。")
+        png = doc[number - 1].get_pixmap(dpi=110).tobytes("png")
+    return {"image": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
+
+
+class RecognizePayload(BaseModel):
+    chapters: list[dict[str, Any]] = Field(..., min_length=1)
+    chapter_nos: list[str] = Field(..., min_length=1)
+    ocr_profile_id: str = ""
+    page_offset: int | None = None
+
+
+def _take_offset(ws_dir: Path, state: dict[str, Any], offset: int | None) -> None:
+    """The default offset only guides where to look; recognized pages keep their numbers."""
+    if offset is None or offset == int(state.get("page_offset") or 0):
+        return
+    state["page_offset"] = offset
+    state["book"]["contents_note"] = ""
+    save_state(ws_dir, state)
+
+
+@router.post("/workspaces/{workspace_id}/book/recognize")
+async def api_recognize_chapters(workspace_id: str, payload: RecognizePayload) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    ws_dir = Path(ws["workspace_path"])
+    state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+    book = state.get("book") or {}
+    source = Path(str(book.get("source_file") or ""))
+    if not book.get("on_demand") or not source.is_file():
+        raise HTTPException(status_code=400, detail="请先用“只读目录”导入这本书（原 PDF 需要还在原处）。")
+    _require_no_ingest(ws["id"])
+    profile = _resolve_ocr_profile(payload.ocr_profile_id, get_textbook_settings())
+    _take_offset(ws_dir, state, payload.page_offset)
+    chapters = _plain_chapters(payload.chapters)
+    chosen = [c for c in chapters if str(c["chapter_no"]) in payload.chapter_nos]
+    if not chosen:
+        raise HTTPException(status_code=400, detail="没有选中章节。")
+    offset = int(state.get("page_offset") or 0)
+    try:
+        waiting = on_demand.pending(ws_dir, chosen, on_demand.pdf_page_count(source))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    on_demand.save_chapters(ws_dir, chapters)
+    if not waiting:
+        raise HTTPException(status_code=400, detail="所选章节都已经识别过了。")
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        job_manager.log(job, "准备识别...", stage="preparing", indeterminate=True)
+        result = await on_demand.recognize(
+            ws_dir, source, chapters, payload.chapter_nos, offset, profile, job_manager.reporter(job)
+        )
+        fresh = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+        fresh["book"]["chapter_count"] = len(chapters)
+        fresh["book"]["ocr_profile_id"] = profile.get("id", "")
+        unlocated = {
+            no: found
+            for no, found in (fresh["book"].get("unlocated") or {}).items()
+            if no not in payload.chapter_nos
+        }
+        unlocated.update(result["unlocated"])
+        fresh["book"]["unlocated"] = unlocated
+        if result["unlocated"]:
+            names = "、".join(result["unlocated"])
+            job_manager.log(job, f"第 {names} 章没对上页码，请在章节表里指定首末页。", stage="toc")
+        for chapter in on_demand.chapter_progress(ws_dir, chapters):
+            if chapter["recognized"]:
+                fresh["chapters"].setdefault(
+                    str(chapter["chapter_no"]), {"status": "pending", "version": 0, "kp_count": 0}
+                )
+        save_state(ws_dir, fresh)
+        return result
+
+    title = f"Recognize chapter(s) {', '.join(str(c['chapter_no']) for c in chosen)}"
+    job = job_manager.submit("book_ingest", ws["id"], title, _run)
+    return job.to_dict()
+
+
+def _plain_chapters(chapters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    try:
+        return [
+            {
+                **{k: v for k, v in c.items() if k not in ("recognized", "pdf_start", "pdf_end")},
+                **{k: int(c[k]) for k in ("pdf_start", "pdf_end") if c.get(k)},
+                "chapter_no": str(c["chapter_no"]).strip(),
+                "start_page": int(c["start_page"]),
+                "end_page": int(c["end_page"]),
+            }
+            for c in chapters
+        ]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="章节表里有缺号或缺页码的行。") from exc
 
 
 def _submit_book_ingest_job(
@@ -353,6 +593,7 @@ def _submit_book_ingest_job(
         )
         md_text, meta = await _ocr_any_file(src_path, ocr_dir, profile, page_offset=page_offset, job=job)
         (ws_dir / "parsed" / "book_full.md").write_text(md_text, encoding="utf-8")
+        on_demand.forget(ws_dir)
 
         # Copy extracted images into ws_dir/ocr/images if located deeper
         if meta.get("images_dir"):
@@ -410,6 +651,7 @@ def _submit_book_ingest_job(
 class TocConfirmPayload(BaseModel):
     chapters: list[dict[str, Any]]
     trigger_coarse_mapping: bool = False
+    page_offset: int | None = None
 
 
 @router.post("/workspaces/{workspace_id}/book/slice-toc")
@@ -419,6 +661,15 @@ async def api_confirm_and_slice_toc(
 ) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
     ws_dir = Path(ws["workspace_path"])
+    state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+    if (state.get("book") or {}).get("on_demand"):
+        _require_no_ingest(ws["id"])
+        _take_offset(ws_dir, state, payload.page_offset)
+        chapters = _plain_chapters(payload.chapters)
+        on_demand.save_chapters(ws_dir, chapters)
+        state["book"]["chapter_count"] = len(chapters)
+        save_state(ws_dir, state)
+        return {"chapters": on_demand.chapter_progress(ws_dir, chapters), "mapping_job": None}
     full_md_path = ws_dir / "parsed" / "book_full.md"
     if not full_md_path.exists():
         raise HTTPException(status_code=400, detail="Full textbook Markdown not found. Digitize the textbook first.")
@@ -464,6 +715,9 @@ async def api_refine_chapters(
     targets = [toc_map[cno] for cno in payload.chapter_nos if str(cno) in toc_map]
     if not targets:
         raise HTTPException(status_code=400, detail="None of the requested chapters exist in TOC.")
+    book = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"]).get("book") or {}
+    if book.get("on_demand") and not all(c["recognized"] for c in on_demand.chapter_progress(ws_dir, targets)):
+        raise HTTPException(status_code=400, detail="所选章节还没有识别，请先在目录表里识别。")
 
     concurrency = max(1, int(cfg.get("chapter_concurrency") or 3))
 
@@ -594,3 +848,154 @@ def api_get_workspace_references(workspace_id: str) -> dict[str, Any]:
 def api_publish_to_obsidian(workspace_id: str) -> dict[str, Any]:
     ws = _require_workspace(workspace_id)
     return rebuild_manifest_and_publish(ws)
+
+
+# ---- Sections and their items, the material the knowledge graph maps ----
+def _workspace_dir(workspace_id: str) -> Path:
+    return Path(_require_workspace(workspace_id)["workspace_path"])
+
+
+@router.get("/item-prompt")
+def api_default_item_prompt() -> dict[str, str]:
+    return {"default": DEFAULT_ITEM_PROMPT}
+
+
+@router.get("/workspaces/{workspace_id}/sections")
+def api_list_sections(workspace_id: str) -> list[dict[str, Any]]:
+    ws_dir = _workspace_dir(workspace_id)
+    result = []
+    for section in material_items.read_sections(ws_dir):
+        data = material_items.load(ws_dir, section["key"])
+        result.append(
+            {
+                **{k: section[k] for k in ("key", "code", "title", "level", "page_start", "page_end")},
+                "has_text": bool(section["text"]),
+                "item_count": len(data["items"]) if data else 0,
+                "pending": material_items.pending_count(data) if data else 0,
+            }
+        )
+    return result
+
+
+class ExtractSectionsPayload(BaseModel):
+    keys: list[str] = Field(..., min_length=1)
+
+
+@router.post("/workspaces/{workspace_id}/sections/extract")
+async def api_extract_sections(workspace_id: str, payload: ExtractSectionsPayload) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    db = get_db()
+    cfg = get_textbook_settings()
+    profiles = db.list_llm_profiles()
+    profile_id = str(cfg.get("item_profile_id") or "") or (profiles[0]["id"] if profiles else "")
+    model = text_model_name(db, profile_id)
+    if not model:
+        raise HTTPException(status_code=400, detail="请先在映射设置里为“提取条目”选择模型。")
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        def progress(done: int, total: int, title: str) -> None:
+            job_manager.log(
+                job, f"提取条目 {done}/{total} {title}".strip(), stage="extracting_items",
+                indeterminate=False, current=done, total=total, unit="sections",
+            )
+
+        return await extract_sections(
+            db, ws, payload.keys, client=TextClient(db), profile_id=profile_id, model=model,
+            prompt=str(cfg.get("item_prompt") or ""), progress=progress,
+        )
+
+    job = job_manager.submit("item_extract", ws["id"], f"Extract items ({len(payload.keys)})", _run)
+    return job.to_dict()
+
+
+@router.get("/workspaces/{workspace_id}/sections/{key}/items")
+def api_get_items(workspace_id: str, key: str) -> dict[str, Any]:
+    ws_dir = _workspace_dir(workspace_id)
+    try:
+        data = material_items.load(ws_dir, key)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if data is None:
+        raise HTTPException(status_code=404, detail="This section has not been extracted")
+    return {**data, "items": material_items.view(data)}
+
+
+class CorrectionDecision(BaseModel):
+    decision: str
+    custom: str = ""
+
+
+def _change_items(change: Any) -> dict[str, Any]:
+    try:
+        data = change()
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**data, "items": material_items.view(data)}
+
+
+@router.post("/workspaces/{workspace_id}/sections/{key}/corrections/{correction_id}")
+def api_decide_correction(
+    workspace_id: str, key: str, correction_id: str, payload: CorrectionDecision
+) -> dict[str, Any]:
+    ws_dir = _workspace_dir(workspace_id)
+    return _change_items(
+        lambda: material_items.decide(ws_dir, key, correction_id, payload.decision, payload.custom)
+    )
+
+
+@router.post("/workspaces/{workspace_id}/sections/{key}/accept-confident")
+def api_accept_confident(workspace_id: str, key: str) -> dict[str, Any]:
+    ws_dir = _workspace_dir(workspace_id)
+    return _change_items(lambda: material_items.accept_confident(ws_dir, key))
+
+
+# ---- Original page images ----
+@router.get("/workspaces/{workspace_id}/pages/{printed_page}/image")
+def api_page_image(workspace_id: str, printed_page: int, find: str = "") -> dict[str, Any]:
+    """The page of the source PDF, with the places of ``find`` as fractions of its size."""
+    ws = _require_workspace(workspace_id)
+    ws_dir = Path(ws["workspace_path"])
+    state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+    source = Path(str((state.get("book") or {}).get("source_file") or ""))
+    if source.suffix.lower() != ".pdf" or not source.is_file():
+        raise HTTPException(status_code=404, detail="没有可显示的原书 PDF。")
+    pdf_page = material_items.pdf_page_of(ws_dir, printed_page, int(state.get("page_offset") or 0))
+
+    import pymupdf
+
+    with pymupdf.open(str(source)) as doc:
+        if not 1 <= pdf_page <= len(doc):
+            raise HTTPException(status_code=404, detail="原书里没有这一页。")
+        page = doc[pdf_page - 1]
+        png = page.get_pixmap(dpi=130).tobytes("png")
+        boxes = _find_on_page(ws_dir, pdf_page, page, material_items.plain_text(find)) if find else []
+    return {
+        "page": printed_page,
+        "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii"),
+        "boxes": boxes,
+    }
+
+
+def _find_on_page(ws_dir: Path, pdf_page: int, page: Any, wanted: str) -> list[list[float]]:
+    def squeeze(text: str) -> str:
+        return "".join(material_items.plain_text(text).split()).casefold()
+
+    layout = ws_dir / "ocr" / "paddle_layout.json"
+    if layout.is_file() and squeeze(wanted):
+        info = json.loads(layout.read_text(encoding="utf-8")).get(str(pdf_page)) or {}
+        width, height = info.get("width") or 0, info.get("height") or 0
+        found = [
+            [b["bbox"][0] / width, b["bbox"][1] / height, b["bbox"][2] / width, b["bbox"][3] / height]
+            for b in info.get("blocks", [])
+            if width and height and squeeze(wanted) in squeeze(b.get("content") or "")
+        ]
+        if found:
+            return found[:4]
+    # A PDF with its own text layer can be searched directly.
+    rect = page.rect
+    return [
+        [r.x0 / rect.width, r.y0 / rect.height, r.x1 / rect.width, r.y1 / rect.height]
+        for r in page.search_for(wanted)[:4]
+    ]
