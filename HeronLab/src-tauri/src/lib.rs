@@ -258,6 +258,58 @@ fn kill_sidecar(child_slot: &Arc<Mutex<Option<CommandChild>>>) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Tauri 默认只给窗口设一张 256 像素的图标，再由系统缩小，标题栏里会糊。
+/// 这里按窗口所在屏幕的缩放比例，从程序自带的 icon.ico 中取对应尺寸的图。
+#[cfg(target_os = "windows")]
+fn apply_window_icons(window: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+
+    const APP_ICON_ID: usize = 32512; // tauri-build 写入 exe 的图标编号
+    const IMAGE_ICON: u32 = 1;
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_SMALL: usize = 0;
+    const ICON_BIG: usize = 1;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn LoadImageW(
+            instance: *mut c_void,
+            name: *const u16,
+            kind: u32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> *mut c_void;
+        fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+    }
+
+    let (Ok(hwnd), Ok(scale)) = (window.hwnd(), window.scale_factor()) else {
+        return;
+    };
+    // 标题栏用 16，任务栏用 24（都是 100% 缩放时的尺寸）。
+    for (kind, base) in [(ICON_SMALL, 16.0), (ICON_BIG, 24.0)] {
+        let size = (base * scale).round() as i32;
+        // SAFETY: 句柄来自当前进程与存活的窗口；图标随进程结束释放。
+        unsafe {
+            let icon = LoadImageW(
+                GetModuleHandleW(std::ptr::null()),
+                APP_ICON_ID as *const u16,
+                IMAGE_ICON,
+                size,
+                size,
+                0,
+            );
+            if !icon.is_null() {
+                SendMessageW(hwnd.0 as *mut c_void, WM_SETICON, kind, icon as isize);
+            }
+        }
+    }
+}
+
 pub fn run() {
     let child_slot: Arc<Mutex<Option<CommandChild>>> = Arc::new(Mutex::new(None));
     let child_slot_for_exit = Arc::clone(&child_slot);
@@ -265,6 +317,11 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .setup(move |app| {
+            #[cfg(target_os = "windows")]
+            for window in app.webview_windows().values() {
+                apply_window_icons(window);
+            }
+
             let dev_backend_running =
                 cfg!(debug_assertions) && TcpStream::connect(("127.0.0.1", 8787)).is_ok();
 
