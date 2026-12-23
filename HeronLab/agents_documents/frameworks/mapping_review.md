@@ -21,7 +21,11 @@
 
 `MappingReview` 不传 `onNewTarget` 就没有“新建”按钮，不传 `onDuplicates` 就没有“重复”页。目标叫什么由 `targetWord` 决定。
 
-归属默认存在审核记录里。要存在别处时，实现 `HomeRecord` 的 `read` 和 `write`，传给 `ReviewTargets.homes`。
+归属默认存在审核记录里，整条一起批准。要存在别处时，实现 `HomeRecord` 的 `read` 和 `write`，传给 `ReviewTargets.homes`。
+
+**以映射表为准**：用 `HomesInTable(target_type, ids, scope_id).targets`。每个“材料—目标”各自待审、批准、驳回、待更新，批准时带上 `cid`，只改动过的行。没有单独的审核草稿，别处改了状态，审核页跟着变。材料已经不在的条目传 `ref["gone"]` 快照：照常显示、可驳回，不能批准。
+
+左侧目标多时给 `group`，`TargetSidebar` 和“改归属”按组显示；超过 12 个目标时“改归属”可以搜索。
 
 ## 文字核对的规则
 
@@ -33,8 +37,8 @@
 
 ## 看哪里的例子
 
-- 后端：`backend/modules/knowledge/runs.py`、`mapping_router.py`
-- 页面：`frontend/src/modules/knowledge/mapping/MappingView.tsx`
+- 归属存在审核记录里：`backend/modules/knowledge/runs.py`、`frontend/src/modules/knowledge/mapping/MappingView.tsx`
+- 以映射表为准：`backend/modules/syllabus/review.py`、`frontend/src/modules/syllabus/SyllabusReviewView.tsx`
 - 测试：`tests/test_materials_and_review.py`、`frontend/ui-tests/mapping-review.test.mjs`
 
 ## 常见的坑

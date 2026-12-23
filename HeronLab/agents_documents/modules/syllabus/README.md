@@ -12,15 +12,16 @@
 | 接口 | `router.py`、`schemas.py` |
 | 考纲增删改、归档、路线、覆盖率、考点迁移 | `library.py` |
 | Part 识别与考点提取 | `parser.py`、`preprocessor.py`、`prompts.py` |
-| 教材映射、重算与大纲发布 | `mapper.py`（读写都经 `backend/core/mapping_store.py`；还没有改用 `frameworks/mapping_review.md`，manifest 只声明了目标类型） |
+| AI 配对、重算与大纲发布 | `mapper.py`（材料经材料接口读取，不认识来源模块；见 `frameworks/materials.md`） |
+| 映射审核 | `review.py`（归属以映射表为准，见 `frameworks/mapping_review.md`）、`records.py`（`syllabus_mapping_runs`）、`sources.py` |
 | 模块设置 | `settings.py` |
-| 页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx`；映射弹窗 `SyllabusMappingModal.tsx`，覆盖证据 `SyllabusCoverageEvidenceTable.tsx`、`PointEvidence.tsx` |
+| 页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx`；从材料映射 `SyllabusMappingStart.tsx`，审核 `SyllabusReviewView.tsx`，覆盖证据 `SyllabusCoverageEvidenceTable.tsx`、`PointEvidence.tsx` |
 | 考点导图和大纲（只能浏览） | `syllabusMap.ts`（考纲转条目与色条，纯函数）、`SyllabusMapView.tsx`、`useSyllabusMapPlace.ts`、`SyllabusPointPanel.tsx`；框架见 `frameworks/map.md` |
 | 测试 | `tests/test_syllabus_*.py` |
 
 ## 数据流
 
-导入 → OCR 得到 `raw.md` → 识别 Part，用户校对 → 逐 Part 提取考点（可单独重跑一个 Part）→ 与教材做粗 / 细映射 → 覆盖率与大纲。没有 Part 的旧考纲仍走 `/slice` 与旧版提取。
+导入 → OCR 得到 `raw.md` → 识别 Part，用户校对 → 逐 Part 提取考点（可单独重跑一个 Part）→ 从材料映射（按知识点精细 / 按章节目录粗略），AI 给建议，审核归属 → 覆盖率与大纲。没有 Part 的旧考纲仍走 `/slice` 与旧版提取。
 
 - 三层数据：`syllabus_parts`、`syllabus_library_points`、`syllabus_routes`；`syllabus.json` 是同步快照，读取时以数据库为准。
 - `parts/<part_id>.json` 缓存单个 Part 的正文，单独重跑后靠它重新拼出全文。
@@ -36,8 +37,12 @@
 6. **删除、改名和考点迁移会同时改目录、数据库与映射**，任一步失败都要全部恢复。
 7. **只读接口不创建目录**，包括单页预览与引用查询。
 8. **静态路由写在 `/{syllabus_id}` 之前**，否则会被它截走。
+9. **打开审核和配过的范围不调用模型**；重新配要用户勾选，已批准和已驳回的不改写。
 
 ## 已知坑点
+
+- “配过”按记录里的 `asked`（单元 + 路线）或映射表里已有该单元的行判断；换路线会再问一次。
+- 旧映射没有 `evidence.confident`，审核页默认不勾选。
 
 - 导图的色条只把**已确认**算作有材料；覆盖率把“建议”也算已覆盖，两处数字可以不同。
 - 导图打开时页面用 `registerDirectory(null)` 收起考纲目录，自己画大纲。
