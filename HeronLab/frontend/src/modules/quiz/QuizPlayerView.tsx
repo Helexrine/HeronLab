@@ -36,7 +36,7 @@ import {
 } from "./utils/quizI18n";
 import { getDeckKind, QUIZ_KIND_LABEL_KEYS } from "./utils/quizKind";
 
-export type QuizPlayerMode = "quiz" | "anki" | "retired";
+export type QuizPlayerMode = "quiz" | "anki" | "manage" | "retired";
 
 interface QuizPlayerViewProps {
   deck: QuizDeckSummary;
@@ -141,7 +141,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const [queueData, setQueueData] = useState<QuizReviewQueueResponse | null>(null);
   const [ankiRevealed, setAnkiRevealed] = useState(false);
   const [ankiBusy, setAnkiBusy] = useState(false);
-  const [ankiViewMode, setAnkiViewMode] = useState<"card" | "list" | "manage">("card");
+  const [ankiViewMode, setAnkiViewMode] = useState<"card" | "list">("card");
 
   // Keep quiz shortcuts in sync with global AppSettings updates
   useEffect(() => {
@@ -392,7 +392,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       return currentResult === null;
     }
     if (mode === "anki") {
-      if (ankiViewMode === "manage") return false;
       if (!currentDueEntry) return false;
       if (!isMapDeck && ankiViewMode === "list") return !listCardUnlocked;
       return !ankiRevealed;
@@ -840,6 +839,16 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
               </button>
               <button
                 type="button"
+                className={mode === "manage" ? "active" : ""}
+                onClick={() => {
+                  setMode("manage");
+                  void loadReviewQueue();
+                }}
+              >
+                {t("quiz.anki.viewManage")}
+              </button>
+              <button
+                type="button"
                 className={mode === "retired" ? "active" : ""}
                 onClick={() => {
                   setMode("retired");
@@ -859,7 +868,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
 
       <div className="panel quiz-player-body">
       {/* Multi-dimension switcher & declarative PlayMode segmented bar */}
-      {(mode === "quiz" || mode === "anki") &&
+      {mode !== "retired" &&
         !isMapDeck &&
         (dimensions.length > 0 || (mode === "quiz" && hasMultiplePlayModes)) && (
           <div className="quiz-dimension-bar">
@@ -1209,40 +1218,10 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       {t("quiz.settings.ankiViewList")}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className={ankiViewMode === "manage" ? "active" : ""}
-                    onClick={() => {
-                      setAnkiViewMode("manage");
-                      void loadReviewQueue();
-                    }}
-                  >
-                    {t("quiz.anki.viewManage")}
-                  </button>
                 </div>
               </div>
 
-              {ankiViewMode === "manage" ? (
-                <AnkiManagerView
-                  deck={
-                    activeDeck.dimensions && activeDeck.dimensions.length > 0
-                      ? activeDeck
-                      : { ...activeDeck, dimensions }
-                  }
-                  items={items}
-                  queueData={queueData}
-                  busy={ankiBusy}
-                  activeDimensionKey={activeDimensionKey || undefined}
-                  activeDimensionLabel={localizedActiveDimensionLabel}
-                  onEnqueueItems={(ids, reactivate) =>
-                    void handleEnqueueItems(ids, reactivate)
-                  }
-                  onRetireItems={(ids) => void handleRetireItems(ids)}
-                  onRestoreItems={(ids) => void handleRestoreItems(ids)}
-                  onItemsChanged={handleMapItemsChanged}
-                  onOpenCard={handleOpenCard}
-                />
-              ) : !stats || stats.active_count === 0 ? (
+              {!stats || stats.active_count === 0 ? (
                 <div
                   style={{
                     display: "flex",
@@ -1322,6 +1301,26 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 />
               )}
             </div>
+          ) : mode === "manage" ? (
+            <AnkiManagerView
+              deck={
+                activeDeck.dimensions && activeDeck.dimensions.length > 0
+                  ? activeDeck
+                  : { ...activeDeck, dimensions }
+              }
+              items={items}
+              queueData={queueData}
+              busy={ankiBusy}
+              activeDimensionKey={activeDimensionKey || undefined}
+              activeDimensionLabel={localizedActiveDimensionLabel}
+              onEnqueueItems={(ids, reactivate) =>
+                void handleEnqueueItems(ids, reactivate)
+              }
+              onRetireItems={(ids) => void handleRetireItems(ids)}
+              onRestoreItems={(ids) => void handleRestoreItems(ids)}
+              onItemsChanged={handleMapItemsChanged}
+              onOpenCard={handleOpenCard}
+            />
           ) : (
             /* Retired management tab */
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

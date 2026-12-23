@@ -721,38 +721,45 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
       )}
 
       {/* Batch action bar */}
-      {validSelectedIds.length > 0 && (
-        <div className="quiz-anki-manager-batch-bar">
-          <span className="quiz-anki-manager-batch-count">
-            {t("quiz.manage.selected", { count: validSelectedIds.length })}
-          </span>
-          <div className="quiz-anki-manager-batch-actions">
-            <button
-              type="button"
-              className="quiz-anki-manager-btn primary"
-              disabled={busy}
-              onClick={() => onEnqueueItems(validSelectedIds, true)}
-            >
-              {t("quiz.manage.batchEnroll")}
-            </button>
-            <button
-              type="button"
-              className="quiz-anki-manager-btn"
-              disabled={busy || selectedActiveIds.length === 0}
-              onClick={() => onRetireItems(selectedActiveIds)}
-            >
-              {t("quiz.manage.batchRetire", { count: selectedActiveIds.length })}
-            </button>
-            <button
-              type="button"
-              className="quiz-anki-manager-btn"
-              onClick={() => setSelectedIds(new Set())}
-            >
-              {t("quiz.manage.clearSelection")}
-            </button>
-          </div>
+      <div className="quiz-anki-manager-batch-bar">
+        <label className="quiz-anki-manager-batch-count">
+          <input
+            type="checkbox"
+            checked={allFilteredSelected}
+            disabled={filteredRows.length === 0}
+            onChange={toggleSelectAllFiltered}
+          />
+          {validSelectedIds.length > 0
+            ? t("quiz.manage.selected", { count: validSelectedIds.length })
+            : t("quiz.manage.selectAll")}
+        </label>
+        <div className="quiz-anki-manager-batch-actions">
+          <button
+            type="button"
+            className="quiz-anki-manager-btn primary"
+            disabled={busy || validSelectedIds.length === 0}
+            onClick={() => onEnqueueItems(validSelectedIds, true)}
+          >
+            {t("quiz.manage.batchEnroll", { count: validSelectedIds.length })}
+          </button>
+          <button
+            type="button"
+            className="quiz-anki-manager-btn"
+            disabled={busy || selectedActiveIds.length === 0}
+            onClick={() => onRetireItems(selectedActiveIds)}
+          >
+            {t("quiz.manage.batchRetire", { count: selectedActiveIds.length })}
+          </button>
+          <button
+            type="button"
+            className="quiz-anki-manager-btn"
+            disabled={validSelectedIds.length === 0}
+            onClick={() => setSelectedIds(new Set())}
+          >
+            {t("quiz.manage.clearSelection")}
+          </button>
         </div>
-      )}
+      </div>
 
       {/* Entries table */}
       <div className="quiz-anki-manager-table-wrap">

@@ -1147,3 +1147,15 @@
 .quiz-list-fill-row .quiz-list-fill-row-input.is-wrong {
   border-color: var(--color-danger);
 }
+
+label.quiz-anki-manager-batch-count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+label.quiz-anki-manager-batch-count input {
+  width: auto;
+  margin: 0;
+}
