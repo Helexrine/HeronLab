@@ -92,6 +92,7 @@ function DoubtRow<T extends TextDoubt>({
   const { decision, confident, history } = doubt;
   const replacement = decision === "custom" ? doubt.custom : doubt.to;
   const usesReplacement = replacement !== "" && doubtValue(doubt) === replacement;
+  const other = decision || confident ? "doubt-out" : ""; // an open suggestion is not yet refused
   const waits = !decision && !(confident && confidentIsDone);
   const state = decision ? STATE[decision] : confident ? "doubt.sure" : "doubt.unsure";
 
@@ -115,18 +116,19 @@ function DoubtRow<T extends TextDoubt>({
     <div data-doubt={doubt.id} className={`doubt-item${focused === doubt.id ? " is-focused" : ""}`}>
       <div className="doubt-row">
         <button type="button" className="doubt-word" onClick={() => onFocus(doubt)}>
-          <span className={usesReplacement ? "doubt-out" : "doubt-in"}>{doubt.from}</span>
+          <span className={usesReplacement ? other : "doubt-in"}>{doubt.from}</span>
           {replacement && (
             <>
               {" → "}
-              <span className={usesReplacement ? "doubt-in" : "doubt-out"}>{replacement}</span>
+              <span className={usesReplacement ? "doubt-in" : other}>{replacement}</span>
             </>
           )}
         </button>
         <span className={`badge ${waits ? (confident ? "done" : "running") : ""}`}>{t(state)}</span>
       </div>
       <div className="doubt-hint">
-        {renderSource(doubt)} {doubt.reason}
+        {renderSource(doubt)}
+        {doubt.reason && ` · ${doubt.reason}`}
         {!doubt.to && ` ${t("doubt.noSuggestion")}`}
       </div>
       {history ? (
