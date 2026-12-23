@@ -1,0 +1,124 @@
+/* Question bank. Page images are black on white, so they keep a white ground in both themes. */
+.pp-filters,
+.pp-actions,
+.pp-switch,
+.pp-check,
+.pp-row-head,
+.pp-catalog li,
+.pp-part {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pp-filters,
+.pp-actions,
+.pp-row-head {
+  flex-wrap: wrap;
+}
+
+.pp-filters {
+  margin-bottom: 12px;
+}
+
+.pp-filters input[type="text"] {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.pp-select {
+  width: 170px;
+}
+
+.pp-list,
+.pp-catalog {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+button.pp-row,
+button.pp-row:hover:not(:disabled),
+button.pp-row:active:not(:disabled) {
+  display: block;
+  width: 100%;
+  text-align: left;
+  box-shadow: none;
+  transform: none;
+}
+
+.pp-row-head {
+  margin-bottom: 6px;
+}
+
+img.pp-thumb {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  height: 92px;
+  object-fit: cover;
+  object-position: top left;
+  background: #fff;
+}
+
+img.pp-page {
+  display: block;
+  width: 100%;
+  max-width: 860px;
+  margin: 8px auto 0;
+  background: #fff;
+}
+
+.pp-switch {
+  justify-content: flex-end;
+}
+
+.pp-switch button[aria-pressed="true"] {
+  background: var(--color-accent);
+}
+
+.pp-catalog li {
+  justify-content: space-between;
+}
+
+.pp-catalog-name {
+  min-width: 0;
+}
+
+.pp-proof {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.pp-proof > .panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pp-part {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.pp-part-label {
+  width: 90px;
+}
+
+.pp-part-marks {
+  width: 70px;
+}
+
+.pp-part-text {
+  flex: 1 1 220px;
+}
+
+.pp-actions {
+  justify-content: flex-end;
+}

@@ -207,6 +207,51 @@ CREATE TABLE IF NOT EXISTS question_items (
     created_at TEXT NOT NULL
 );
 
+-- Past paper question bank (past_papers module)
+CREATE TABLE IF NOT EXISTS question_papers (
+    id TEXT PRIMARY KEY,
+    spec TEXT NOT NULL,
+    series TEXT NOT NULL,
+    paper_code TEXT NOT NULL,
+    dir TEXT NOT NULL,
+    qp_url TEXT NOT NULL DEFAULT '',
+    ms_url TEXT NOT NULL DEFAULT '',
+    total_marks INTEGER NOT NULL DEFAULT 0,
+    warnings_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(spec, series, paper_code)
+);
+
+CREATE TABLE IF NOT EXISTS question_groups (
+    id TEXT PRIMARY KEY,
+    paper_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    marks INTEGER NOT NULL,
+    stem TEXT NOT NULL DEFAULT '',
+    markdown TEXT NOT NULL DEFAULT '',
+    ms_text TEXT NOT NULL DEFAULT '',
+    image TEXT NOT NULL DEFAULT '',
+    ms_images_json TEXT NOT NULL DEFAULT '[]',
+    warnings_json TEXT NOT NULL DEFAULT '[]',
+    reviewed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_question_groups_paper ON question_groups(paper_id, number);
+
+CREATE TABLE IF NOT EXISTS question_parts (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL,
+    ord INTEGER NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    marks INTEGER NOT NULL DEFAULT 0,
+    top REAL NOT NULL DEFAULT 0,
+    bottom REAL NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_question_parts_group ON question_parts(group_id, ord);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS question_search USING fts5(part_id UNINDEXED, group_id UNINDEXED, content);
+
 -- Reserved & active tracking for Obsidian Vault Publisher + Round 2 Knowledge Hub & Inbox
 CREATE TABLE IF NOT EXISTS vault_documents (
     doc_id TEXT PRIMARY KEY,
