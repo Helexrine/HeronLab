@@ -12,9 +12,10 @@ from typing import TYPE_CHECKING, Any, Callable
 from backend.core.module_registry import (
     AgentToolContext,
     ModuleAgentCapability,
-    ModuleAttention,
     ModuleManifest,
     ModuleRestoreHandler,
+    ReviewItem,
+    ReviewSource,
     make_slug_conflict_checker,
     make_slug_target_dir_resolver,
     slug_find_overwrite_conflicts,
@@ -199,17 +200,10 @@ def _rewrite_stored_paths(
             )
 
 
-def _attention(db: "HeronDB") -> ModuleAttention:
-    """Cards due for review, plus whether the user wants to be reminded of them."""
-    from backend.modules.quiz.repository import list_decks
-    from backend.modules.quiz.runtime import get_deck_stats_map
+def _review_items(db: "HeronDB", item_ids: list[str]) -> dict[str, ReviewItem]:
+    from backend.modules.quiz.review_items import describe
 
-    stats = get_deck_stats_map(db, [d["id"] for d in list_decks(db)])
-    settings = db.get_tool_settings("quiz", {"anki_reminder_enabled": True})
-    return ModuleAttention(
-        count=sum(int(s["due_count"]) for s in stats.values()),
-        remind=bool(settings.get("anki_reminder_enabled", True)),
-    )
+    return describe(db, item_ids)
 
 
 def _agent_summary(db: "HeronDB", workspace_id: str) -> dict[str, Any]:
@@ -285,11 +279,11 @@ MANIFEST = ModuleManifest(
     id="quiz",
     name="Memory Quiz",
     description=(
-        "Standalone memory quiz and spaced-repetition deck workspace."
+        "Standalone memory quiz and deck workspace."
     ),
     role="tool",
     api_prefix="/api/modules/quiz",
-    uses=("jobs", "ocr"),
+    uses=("jobs", "ocr", "review"),
     supports_workspaces=True,
     supports_agent_dock=True,
     supports_directory_sidebar=False,
@@ -314,7 +308,7 @@ MANIFEST = ModuleManifest(
         persist_state_in_archive=True,
     ),
     rewrite_stored_paths=_rewrite_stored_paths,
-    get_attention=_attention,
+    review=ReviewSource(mode="answer", describe=_review_items),
     agent=ModuleAgentCapability(
         build_summary=_agent_summary,
         preset_goals=_PRESET_GOALS,

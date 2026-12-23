@@ -17,6 +17,7 @@ _HERON_LAB_ROOT = Path(__file__).resolve().parents[1]
 if str(_HERON_LAB_ROOT) not in sys.path:
     sys.path.insert(0, str(_HERON_LAB_ROOT))
 
+from backend.core import review
 from backend.core.db import HeronDB
 from backend.core.jobs import job_manager
 from backend.modules.quiz.cards import get_card, resolve_card_by_alias
@@ -30,11 +31,8 @@ from backend.modules.quiz.importers.wordbook_ocr import (
 )
 from backend.modules.quiz.ingestion import ingest_payload, list_import_audits
 from backend.modules.quiz.runtime import (
-    enqueue_review_items,
-    get_review_queue,
+    change_review,
     list_deck_items,
-    rate_review_item,
-    set_review_card_status,
 )
 from backend.modules.quiz.schema import QuizValidationError
 
@@ -421,43 +419,21 @@ def test_cross_wordbook_shared_card_independent_fsrs_and_retired(tmp_path: Path)
         ).fetchone()["cnt"]
     assert cnt == 1
 
-    # Enroll both items into FSRS-5 review_cards
-    enqueue_review_items(db, commit_a.deck_id, item_ids=[item_a_eph["id"]])
-    enqueue_review_items(db, commit_b.deck_id, item_ids=[item_b_eph["id"]])
+    # Each deck's item has its own schedule, though they share a card.
+    change_review(db, "add", item_ids=[item_a_eph["id"], item_b_eph["id"]])
+    rated = review.rate(db, "quiz", item_a_eph["id"], 3, review.ReviewOptions())
+    assert rated["reps"] == 1 and rated["stability"] > 0
 
-    # Rate Deck A's item Good
-    rate_res = rate_review_item(db, item_a_eph["id"], "Good")
-    rc_a_after = rate_res["review_card"]
-    assert rc_a_after["reps"] == 1
-    assert rc_a_after["stability"] > 0
-    saved_reps = rc_a_after["reps"]
-    saved_stability = rc_a_after["stability"]
+    other = review.statuses(db, "quiz", [item_b_eph["id"]])[item_b_eph["id"]]
+    assert (other["state"], other["reps"], other["stability"]) == ("new", 0, 0)
 
-    # Assert Deck B's item retains its own independent `new`/due FSRS-5 schedule
-    queue_b_before = get_review_queue(db, commit_b.deck_id)
-    due_ids_b = {entry["item"]["id"] for entry in queue_b_before["due_cards"]}
-    assert item_b_eph["id"] in due_ids_b
-    rc_b = next(e["review_card"] for e in queue_b_before["due_cards"] if e["item"]["id"] == item_b_eph["id"])
-    assert rc_b["state"] == "new"
-    assert rc_b["reps"] == 0
-    assert rc_b["stability"] == 0
-
-    # Retire Deck A's item -> excluded from Deck A due queue, Deck B unaffected
-    retired = set_review_card_status(db, item_a_eph["id"], "retired")
-    assert retired["status"] == "retired"
-
-    queue_a_retired = get_review_queue(db, commit_a.deck_id)
-    assert item_a_eph["id"] not in {e["item"]["id"] for e in queue_a_retired["due_cards"]}
-    assert item_a_eph["id"] in {e["item"]["id"] for e in queue_a_retired["retired_cards"]}
-
-    queue_b_still_due = get_review_queue(db, commit_b.deck_id)
-    assert item_b_eph["id"] in {e["item"]["id"] for e in queue_b_still_due["due_cards"]}
-
-    # Restore Deck A's item -> FSRS-5 history (reps, stability) preserved
-    restored = set_review_card_status(db, item_a_eph["id"], "active")
-    assert restored["status"] == "active"
-    assert restored["reps"] == saved_reps
-    assert restored["stability"] == saved_stability
+    # Pausing one leaves the other alone, and resuming keeps the history.
+    change_review(db, "pause", item_ids=[item_a_eph["id"]])
+    now = review.statuses(db, "quiz")
+    assert [now[i["id"]]["status"] for i in (item_a_eph, item_b_eph)] == ["paused", "active"]
+    change_review(db, "resume", item_ids=[item_a_eph["id"]])
+    resumed = review.statuses(db, "quiz", [item_a_eph["id"]])[item_a_eph["id"]]
+    assert (resumed["status"], resumed["reps"], resumed["stability"]) == ("active", 1, rated["stability"])
 
 
 # ---------------------------------------------------------------------------

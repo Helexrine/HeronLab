@@ -55,6 +55,10 @@ class MergeTarget(BaseModel):
     into: str
 
 
+class ReviewChange(BaseModel):
+    action: Literal["add", "pause"]
+
+
 @contextmanager
 def _http_errors() -> Iterator[None]:
     try:
@@ -70,6 +74,21 @@ def _http_errors() -> Iterator[None]:
 @router.get("/graph")
 def get_graph() -> dict[str, Any]:
     return knowledge_store.get_graph(get_db())
+
+
+@router.get("/cards/{card_id}")
+def get_card(card_id: str) -> dict[str, Any]:
+    card = knowledge_store.get_card(get_db(), card_id)
+    if card is None:
+        raise HTTPException(status_code=404, detail="Card not found")
+    return card
+
+
+@router.post("/cards/{card_id}/review")
+def set_review(card_id: str, payload: ReviewChange) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.set_review(get_db(), card_id, payload.action)
+    return get_graph()
 
 
 @router.get("/cards/{card_id}/body")

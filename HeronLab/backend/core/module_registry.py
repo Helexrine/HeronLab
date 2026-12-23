@@ -28,6 +28,7 @@ FRAMEWORKS: dict[str, str | None] = {
     "ocr": "backend.core.ocr_providers",
     "publish": "backend.core.vault_publisher",
     "directory": None,
+    "review": "backend.core.review",
 }
 
 
@@ -108,6 +109,31 @@ class ModuleAttention:
 
     count: int = 0
     remind: bool = False
+    # ``count`` split by the module each thing comes from, so that the page can
+    # leave out modules that are switched off.
+    parts: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class ReviewItem:
+    """How one thing under spaced repetition is listed; the module's page shows the rest."""
+
+    title: str
+    group_id: str
+    group_title: str
+    detail: str = ""
+    # The module can also show it as one compact row of a list.
+    listable: bool = False
+
+
+@dataclass
+class ReviewSource:
+    """What a module offers for spaced repetition (``backend.core.review``)."""
+
+    # "recall": look, then judge yourself; "answer": answer first.
+    mode: Literal["recall", "answer"]
+    # Ids that are unknown are left out; they are skipped and keep their schedule.
+    describe: Callable[["HeronDB", list[str]], dict[str, ReviewItem]]
 
 
 @dataclass
@@ -135,6 +161,7 @@ class ModuleManifest:
         Callable[["sqlite3.Connection", Callable[[str], str], str], None] | None
     ) = None
     get_attention: Callable[["HeronDB"], ModuleAttention] | None = None
+    review: ReviewSource | None = None
     agent: ModuleAgentCapability = field(default_factory=ModuleAgentCapability)
     # HTTP routes mounted by ``create_app``.
     get_routers: Callable[[], list["APIRouter"]] | None = None

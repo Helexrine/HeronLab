@@ -12,11 +12,14 @@ import unicodedata
 import uuid
 from typing import Any, Iterable
 
-from backend.core import mapping_store
+from backend.core import mapping_store, review
 from backend.core.db import HeronDB, utc_now
+from backend.core.module_registry import ReviewItem
 
 
 BRANCH_KINDS = frozenset({"child", "related"})
+# The id this module's cards go by in the shared review tables.
+REVIEW_ID = "knowledge"
 
 
 class NameTakenError(ValueError):
@@ -180,6 +183,10 @@ def get_graph(db: HeronDB) -> dict[str, Any]:
                 row["dy"],
                 row["side"],
             ]
+        schedules = review.statuses(db, REVIEW_ID, conn=conn)
+        for card in cards:
+            # None, "active" or "paused".
+            card["review"] = (schedules.get(card["id"]) or {}).get("status")
     return {"cards": cards, "positions": positions}
 
 
@@ -226,6 +233,81 @@ def save_card_body(db: HeronDB, card_id: str, body: str) -> bool:
         if cur.rowcount:
             return True
         return conn.execute("SELECT 1 FROM kg_cards WHERE id = ?", (card_id,)).fetchone() is not None
+
+
+def get_card(db: HeronDB, card_id: str) -> dict[str, Any] | None:
+    """One card with its other names and text, for reading it outside the map."""
+    with db.connect() as conn:
+        row = conn.execute("SELECT * FROM kg_cards WHERE id = ?", (card_id,)).fetchone()
+        if row is None:
+            return None
+        aliases = [
+            r["name"]
+            for r in conn.execute(
+                "SELECT name, name_norm FROM kg_card_names WHERE card_id = ? ORDER BY rowid", (card_id,)
+            )
+            if r["name_norm"] != normalize_name(row["title"])
+        ]
+    return {"id": card_id, "title": row["title"], "aliases": aliases, "body": row["body_md"]}
+
+
+def set_review(db: HeronDB, card_id: str, action: str) -> None:
+    """``add`` a card to review or ``pause`` it. Only a card with text can be added."""
+    with db.connect() as conn:
+        card = _get_row(conn, "kg_cards", card_id)
+        if action == "add":
+            if not str(card["body_md"]).strip():
+                raise ValueError("A card without text cannot be reviewed")
+            review.add(db, REVIEW_ID, [card_id], conn=conn)
+        elif action == "pause":
+            review.pause(db, REVIEW_ID, [card_id], conn=conn)
+        else:
+            raise ValueError(f"Unknown review action: {action}")
+
+
+def describe_for_review(db: HeronDB, card_ids: list[str]) -> dict[str, ReviewItem]:
+    """A card with text is listed under the card furthest above it."""
+    with db.connect() as conn:
+        cards = {
+            r["id"]: (r["title"], bool(r["has_body"]))
+            for r in conn.execute(
+                "SELECT id, title, TRIM(body_md) <> '' AS has_body FROM kg_cards"
+            )
+        }
+        above: dict[str, list[str]] = {}
+        for row in conn.execute(
+            "SELECT b.card_id AS upper, i.card_id AS lower FROM kg_branch_items i"
+            " JOIN kg_branches b ON b.id = i.branch_id WHERE b.kind = 'child'"
+        ):
+            if row["upper"] in cards:
+                above.setdefault(row["lower"], []).append(row["upper"])
+
+    def path_above(card_id: str) -> list[str]:
+        """Ids from the top down to the card's upper card; the first title wins at each step."""
+        path: list[str] = []
+        seen = {card_id}
+        current = card_id
+        while True:
+            upper = [u for u in above.get(current, []) if u not in seen]
+            if not upper:
+                return path[::-1]
+            current = min(upper, key=lambda u: (cards[u][0].casefold(), u))
+            seen.add(current)
+            path.append(current)
+
+    out: dict[str, ReviewItem] = {}
+    for card_id in card_ids:
+        if card_id not in cards or not cards[card_id][1]:
+            continue
+        path = path_above(card_id)
+        group = path[0] if path else card_id
+        out[card_id] = ReviewItem(
+            title=cards[card_id][0],
+            group_id=group,
+            group_title=cards[group][0],
+            detail=" › ".join(cards[c][0] for c in path[1:]),
+        )
+    return out
 
 
 def create_card(db: HeronDB, title: str) -> str:
@@ -408,6 +490,7 @@ def merge_cards(db: HeronDB, source_id: str, target_id: str) -> None:
                 ("\n\n---\n\n".join(b for b in bodies if b), target_id),
             )
         conn.execute("UPDATE kg_card_names SET card_id = ? WHERE card_id = ?", (target_id, source_id))
+        review.transfer(db, REVIEW_ID, source_id, target_id, conn=conn)
         _mark_edited(conn, target_id)
         _delete_rows(conn, source_id)
     mapping_store.migrate_target(db, "kg_entry", source_id, target_id)
@@ -418,6 +501,7 @@ def delete_card(db: HeronDB, card_id: str) -> None:
     with db.connect() as conn:
         _get_row(conn, "kg_cards", card_id)
         _delete_rows(conn, card_id)
+        review.remove(db, REVIEW_ID, [card_id], conn=conn)
     mapping_store.delete_by_target(db, "kg_entry", target_ids=[card_id])
 
 
@@ -443,6 +527,7 @@ def delete_cards_by_origin(db: HeronDB, origin: str) -> int:
         ]
         for card_id in ids:
             _delete_rows(conn, card_id)
+        review.remove(db, REVIEW_ID, ids, conn=conn)
     if ids:
         mapping_store.delete_by_target(db, "kg_entry", target_ids=ids)
     return len(ids)

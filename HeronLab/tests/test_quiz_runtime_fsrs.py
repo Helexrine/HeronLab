@@ -1,8 +1,7 @@
-"""M3-3 unit and end-to-end tests: QuestionTypePlugin, FSRS-5 scheduler, and Quiz/Anki runtime API."""
+"""M3-3 unit and end-to-end tests: QuestionTypePlugin and the Quiz runtime API."""
 from __future__ import annotations
 
 import ast
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -12,11 +11,6 @@ from backend.core import config as core_config
 from backend.core import db as core_db
 from backend.main import create_app
 from backend.modules.quiz.plugins import TextRecallPlugin, get_question_type_plugin
-from backend.modules.quiz.scheduler import (
-    FsrsCardState,
-    fsrs5_next,
-    preview_fsrs5_ratings,
-)
 from backend.modules.quiz.schema import QuizItemInput
 
 
@@ -139,66 +133,7 @@ def test_text_recall_plugin_matching_and_validation() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2. Pure-Python FSRS-5 scheduler unit tests
-# ---------------------------------------------------------------------------
-
-
-def test_fsrs5_scheduler_new_review_lapse_and_monotonic_previews() -> None:
-    t0 = datetime(2026, 12, 20, 12, 0, 0, tzinfo=timezone.utc)
-    new_card = FsrsCardState()
-
-    previews = preview_fsrs5_ratings(new_card, now=t0)
-    assert set(previews.keys()) == {"again", "hard", "good", "easy"}
-    assert previews["again"]["interval_days"] < previews["hard"]["interval_days"]
-    assert previews["hard"]["interval_days"] < previews["good"]["interval_days"]
-    assert previews["good"]["interval_days"] < previews["easy"]["interval_days"]
-
-    # First Good review graduates to 'review'
-    r1 = fsrs5_next(new_card, "good", now=t0)
-    assert r1.state == "review"
-    assert r1.reps == 1
-    assert r1.lapses == 0
-    assert r1.stability > 0
-    assert 1.0 <= r1.difficulty <= 10.0
-    assert r1.interval_days >= 1.0
-
-    # Review again after interval passes -> stability grows
-    t1 = t0 + timedelta(days=max(2, round(r1.interval_days)))
-    card_after_r1 = FsrsCardState(
-        state=r1.state,
-        stability=r1.stability,
-        difficulty=r1.difficulty,
-        reps=r1.reps,
-        lapses=r1.lapses,
-        last_review_at=r1.last_review_at,
-        due_at=r1.due_at,
-    )
-    r2 = fsrs5_next(card_after_r1, 3, now=t1)
-    assert r2.state == "review"
-    assert r2.reps == 2
-    assert r2.stability > r1.stability
-    assert r2.interval_days > r1.interval_days
-
-    # Lapse (Again) on review card -> relearning, lapses += 1, stability drops
-    t2 = t1 + timedelta(days=max(2, round(r2.interval_days)))
-    card_after_r2 = FsrsCardState(
-        state=r2.state,
-        stability=r2.stability,
-        difficulty=r2.difficulty,
-        reps=r2.reps,
-        lapses=r2.lapses,
-        last_review_at=r2.last_review_at,
-        due_at=r2.due_at,
-    )
-    r3 = fsrs5_next(card_after_r2, "again", now=t2)
-    assert r3.state == "relearning"
-    assert r3.lapses == 1
-    assert r3.stability <= r2.stability
-    assert r3.interval_days < 1.0
-
-
-# ---------------------------------------------------------------------------
-# 3. Full E2E REST API flow (JSON draft -> commit -> quiz -> card -> Anki FSRS-5 -> retire/restore)
+# 2. Full E2E REST API flow (JSON draft -> commit -> quiz -> card -> review -> pause/resume)
 # ---------------------------------------------------------------------------
 
 
@@ -226,7 +161,7 @@ def test_m3_3_full_consumer_loop_e2e(quiz_client: TestClient) -> None:
     assert len(decks) == 1
     assert decks[0]["id"] == deck_id
     assert decks[0]["item_count"] == 2
-    assert decks[0]["due_count"] == 0
+    assert decks[0]["review_count"] == 0
 
     # 3. Fetch items & check answers
     items = quiz_client.get(f"/api/modules/quiz/decks/{deck_id}/items").json()["items"]
@@ -268,72 +203,30 @@ def test_m3_3_full_consumer_loop_e2e(quiz_client: TestClient) -> None:
     assert len(attempts) == 1
     assert attempts[0]["score"] == 1.0
 
-    # 5. One-click enqueue the missed item into Anki
-    enq_one = quiz_client.post(
-        f"/api/modules/quiz/decks/{deck_id}/reviews/enqueue",
-        json={"item_ids": [ubiquitous_item["id"]]},
-    )
-    assert enq_one.status_code == 200
-    assert enq_one.json()["enrolled"] == 1
+    # 5. The missed item joins review
+    def change(action: str, **ids: list[str]) -> dict:
+        res = quiz_client.post("/api/modules/quiz/review", json={"action": action, **ids})
+        assert res.status_code == 200, res.text
+        return res.json()
 
-    # Queue now has 1 due card with 4 FSRS-5 rating previews
-    queue = quiz_client.get(f"/api/modules/quiz/decks/{deck_id}/reviews/queue").json()
-    assert queue["stats"]["due_count"] == 1
-    assert len(queue["due_cards"]) == 1
-    assert set(queue["due_cards"][0]["rating_previews"].keys()) == {
-        "again",
-        "hard",
-        "good",
-        "easy",
-    }
+    missed = [ubiquitous_item["id"]]
+    assert change("add", item_ids=missed)["added"] == 1
+    assert quiz_client.get("/api/modules/quiz/decks").json()[0]["review_count"] == 1
+    shown = quiz_client.get(f"/api/modules/quiz/items/{missed[0]}").json()
+    assert shown["deck"]["id"] == deck_id and shown["item"]["review"]["reps"] == 0
 
-    # 6. Rate the card 'good' -> graduates to review & leaves immediate due queue
-    rated = quiz_client.post(
-        f"/api/modules/quiz/reviews/{ubiquitous_item['id']}/rate",
-        json={"rating": "good"},
-    )
-    assert rated.status_code == 200
-    rc_after = rated.json()["review_card"]
-    assert rc_after["state"] == "review"
-    assert rc_after["reps"] == 1
-    assert rc_after["stability"] > 0
+    # 6. Pause and resume
+    assert change("pause", item_ids=missed)["changed"] == missed
+    assert quiz_client.get("/api/modules/quiz/decks").json()[0]["paused_count"] == 1
+    assert change("resume", deck_ids=[deck_id])["changed"] == missed
 
-    queue_after_rate = quiz_client.get(
-        f"/api/modules/quiz/decks/{deck_id}/reviews/queue"
-    ).json()
-    assert queue_after_rate["stats"]["due_count"] == 0
-
-    # 7. Retire the card -> preserves history, cannot be rated while retired, then restore
-    retired = quiz_client.post(
-        f"/api/modules/quiz/reviews/{ubiquitous_item['id']}/retire"
-    )
-    assert retired.status_code == 200
-    assert retired.json()["status"] == "retired"
-    assert retired.json()["reps"] == 1
-    assert retired.json()["stability"] == rc_after["stability"]
-
-    rate_while_retired = quiz_client.post(
-        f"/api/modules/quiz/reviews/{ubiquitous_item['id']}/rate",
-        json={"rating": "good"},
-    )
-    assert rate_while_retired.status_code == 422
-
-    restored = quiz_client.post(
-        f"/api/modules/quiz/reviews/{ubiquitous_item['id']}/restore"
-    )
-    assert restored.status_code == 200
-    assert restored.json()["status"] == "active"
-    assert restored.json()["reps"] == 1
-    assert restored.json()["stability"] == rc_after["stability"]
-
-    # 8. Whole-deck enqueue enrolls only the remaining item idempotently
-    enq_all = quiz_client.post(
-        f"/api/modules/quiz/decks/{deck_id}/reviews/enqueue",
-        json={},
-    )
-    assert enq_all.status_code == 200
-    assert enq_all.json()["enrolled"] == 1
-    assert enq_all.json()["existing"] == 1
+    # 7. Joining the whole deck only adds what is not there yet
+    added = change("add", deck_ids=[deck_id])
+    assert (added["added"], added["existing"]) == (1, 1)
+    assert added["changed"] == [ephemeral_item["id"]]
+    assert quiz_client.post(
+        "/api/modules/quiz/review", json={"action": "add", "item_ids": ["nope"]}
+    ).status_code == 404
 
     # 9. Export deck as standard JSON payload and validate it
     exported = quiz_client.get(f"/api/modules/quiz/decks/{deck_id}/export")
@@ -354,7 +247,6 @@ def test_consumer_core_does_not_import_importers() -> None:
     core_files = [
         quiz_dir / "ingestion.py",
         quiz_dir / "cards.py",
-        quiz_dir / "scheduler.py",
         quiz_dir / "runtime.py",
         quiz_dir / "plugins" / "base.py",
         quiz_dir / "plugins" / "text_recall.py",
