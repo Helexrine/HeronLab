@@ -257,7 +257,6 @@ fn kill_sidecar(child_slot: &Arc<Mutex<Option<CommandChild>>>) {
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Tauri 默认只给窗口设一张 256 像素的图标，再由系统缩小，标题栏里会糊。
 /// 这里按窗口所在屏幕的缩放比例，从程序自带的 icon.ico 中取对应尺寸的图。
 #[cfg(target_os = "windows")]
@@ -310,6 +309,7 @@ fn apply_window_icons(window: &tauri::WebviewWindow) {
     }
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let child_slot: Arc<Mutex<Option<CommandChild>>> = Arc::new(Mutex::new(None));
     let child_slot_for_exit = Arc::clone(&child_slot);
