@@ -1551,9 +1551,18 @@ export const api = {
       }
     ),
   deleteQuizDeckItem: (deckId: string, itemId: string) =>
-    req<{ deleted: boolean; item_id?: string; id?: string }>(
+    req<{ deleted: boolean; item_id?: string; id?: string; undo_token: string }>(
       `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items/${encodeURIComponent(itemId)}`,
       { method: "DELETE" }
+    ),
+  restoreQuizDeckItem: (deckId: string, undoToken: string) =>
+    req<{ restored: boolean; item_id: string }>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items/restore`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ undo_token: undoToken }),
+      }
     ),
   matchQuizDeckInput: (
     deckId: string,

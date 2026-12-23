@@ -8,8 +8,10 @@ import {
 } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { ModalDialog } from "../../components/ModalDialog";
+import { useGuardedConfirm } from "../../components/framework/useGuardedConfirm";
 import { useI18n } from "../../i18n";
 import { notifyQuizMutated } from "./quizEvents";
+import { deleteItemWithUndo } from "./quizUndo";
 import {
   getDeckI18nMap,
   getItemI18nMap,
@@ -305,6 +307,8 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
   const [addingItem, setAddingItem] = useState(false);
   const [addShowI18n, setAddShowI18n] = useState(false);
 
+  const deleteGuard = useGuardedConfirm();
+
   const isMapDeck = deck?.question_type === "svg_map_click";
   const effectiveDimensions = useMemo(() => {
     if (dimensions.length > 0) return dimensions;
@@ -373,6 +377,23 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
   useEffect(() => {
     if (open && tab === "items") void loadItems();
   }, [open, tab, loadItems]);
+
+  // A delete can be undone from the toast while this list is open. Only the
+  // rows that came back get new drafts, so unsaved edits are kept.
+  useEffect(() => {
+    if (!open || tab !== "items" || !deckId) return;
+    const onMutated = (e: Event) => {
+      if ((e as CustomEvent<{ workspaceId?: string }>).detail?.workspaceId !== deckId) return;
+      void api.listQuizDeckItems(deckId).then((res) => {
+        setItems(res.items);
+        setItemDrafts((prev) =>
+          Object.fromEntries(res.items.map((it) => [it.id, prev[it.id] ?? itemToDraft(it)]))
+        );
+      });
+    };
+    window.addEventListener("heron:workspace-mutated", onMutated);
+    return () => window.removeEventListener("heron:workspace-mutated", onMutated);
+  }, [open, tab, deckId]);
 
   if (!open || !deck) return null;
 
@@ -545,7 +566,8 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     setItemBusyId(itemId);
     setItemsMsg(null);
     try {
-      await api.deleteQuizDeckItem(deck.id, itemId);
+      await deleteItemWithUndo(t, deck.id, itemId);
+      deleteGuard.done();
       setConfirmDeleteId("");
       setItems((prev) => prev.filter((it) => it.id !== itemId));
       setItemDrafts((prev) => {
@@ -822,7 +844,9 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
                     type="button"
                     className="danger quiz-compact-btn"
                     disabled={busy}
-                    onClick={() => void handleDeleteItem(item.id)}
+                    onClick={(e) => {
+                      if (deleteGuard.confirm(e)) void handleDeleteItem(item.id);
+                    }}
                   >
                     {t("common.confirm")}
                   </button>
@@ -841,9 +865,11 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
                   type="button"
                   className="danger quiz-compact-btn"
                   disabled={busy}
-                  onClick={() => setConfirmDeleteId(item.id)}
+                  onClick={(e) => {
+                    if (deleteGuard.arm(e)) setConfirmDeleteId(item.id);
+                  }}
                 >
-                  {t("common.delete")}
+                  {t("quiz.manage.delete")}
                 </button>
               )}
             </div>

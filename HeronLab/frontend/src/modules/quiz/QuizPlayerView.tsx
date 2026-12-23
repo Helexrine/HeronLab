@@ -15,6 +15,7 @@ import {
   loadAppSettings,
   type QuizShortcutSettings,
 } from "../../settings/appSettings";
+import { retireWithUndo } from "./quizUndo";
 import { SideCardDrawer } from "./SideCardDrawer";
 import { AnkiCardView } from "./components/AnkiCardView";
 import { AnkiListView } from "./components/AnkiListView";
@@ -693,23 +694,33 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     onDeckStatsChanged();
   }, [loadDeckItems, loadReviewQueue, onDeckStatsChanged]);
 
-  const handleRetireAnki = async (itemId: string) => {
+  const lastRetireRef = useRef(0);
+
+  const handleRetireItems = async (itemIds: string[]) => {
+    if (itemIds.length === 0) return;
     setAnkiBusy(true);
     setErrorMsg("");
+    setFeedbackMsg("");
+    let failure = "";
     try {
-      await api.retireQuizReview(itemId);
-      setEnrolledItemIds((prev) => {
-        const next = new Set(prev);
-        next.delete(itemId);
-        return next;
-      });
-      await loadReviewQueue();
-      onDeckStatsChanged();
+      await retireWithUndo(t, deck.id, itemIds);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAnkiBusy(false);
+      failure = err instanceof Error ? err.message : String(err);
     }
+    // Read back what really moved, in case only some of it did.
+    await loadDeckItems(true);
+    await loadReviewQueue();
+    if (failure) setErrorMsg(failure);
+    onDeckStatsChanged();
+    setAnkiBusy(false);
+  };
+
+  // Retiring brings the next card under the same button, so a double click
+  // would otherwise take two cards out.
+  const handleRetireAnki = (itemId: string) => {
+    if (Date.now() - lastRetireRef.current < 600) return;
+    lastRetireRef.current = Date.now();
+    void handleRetireItems([itemId]);
   };
 
   const handleRestoreRetired = async (itemId: string) => {
@@ -718,32 +729,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     try {
       await api.restoreQuizReview(itemId);
       setEnrolledItemIds((prev) => new Set(prev).add(itemId));
-      await loadReviewQueue();
-      onDeckStatsChanged();
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAnkiBusy(false);
-    }
-  };
-
-  const handleRetireItems = async (itemIds: string[]) => {
-    if (itemIds.length === 0) return;
-    setAnkiBusy(true);
-    setErrorMsg("");
-    setFeedbackMsg("");
-    try {
-      for (const id of itemIds) {
-        await api.retireQuizReview(id);
-      }
-      setEnrolledItemIds((prev) => {
-        const next = new Set(prev);
-        for (const id of itemIds) next.delete(id);
-        return next;
-      });
-      setFeedbackMsg(
-        t("quiz.anki.retiredMsg", { count: itemIds.length })
-      );
       await loadReviewQueue();
       onDeckStatsChanged();
     } catch (err: unknown) {
@@ -1266,7 +1251,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                   onRateAnki={(rating) =>
                     void handleRateAnki(rating as 1 | 2 | 3 | 4)
                   }
-                  onRetireAnki={() => void handleRetireAnki(currentDueEntry.item.id)}
+                  onRetireAnki={() => handleRetireAnki(currentDueEntry.item.id)}
                   onEnrollItem={(itemId) => void handleEnqueueItems([itemId])}
                   onOpenCard={handleOpenCard}
                   onRecordAttempt={handleRecordMapAttempt}
@@ -1282,7 +1267,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                   activeDimensionKey={activeDimensionKey || undefined}
                   activeDimensionLabel={localizedActiveDimensionLabel}
                   onRateItem={(itemId, rating) => void handleRateAnki(rating, itemId)}
-                  onRetireItem={(itemId) => void handleRetireAnki(itemId)}
+                  onRetireItem={(itemId) => handleRetireAnki(itemId)}
                   onOpenCard={handleOpenCard}
                 />
               ) : (
@@ -1296,7 +1281,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                   activeDimensionLabel={localizedActiveDimensionLabel}
                   onReveal={() => setAnkiRevealed(true)}
                   onRate={(rating) => void handleRateAnki(rating)}
-                  onRetire={(itemId) => void handleRetireAnki(itemId)}
+                  onRetire={(itemId) => handleRetireAnki(itemId)}
                   onOpenCard={handleOpenCard}
                 />
               )}

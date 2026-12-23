@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -358,10 +359,19 @@ def update_deck_item(
     return _row_to_item(updated_row, review_row)
 
 
+# Just-deleted rows, kept in memory so that the delete can be undone.
+_DELETED_ITEMS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_DELETED_ITEMS_LIMIT = 500
+
+
 def delete_deck_item(
     db: "HeronDB", deck_id: str, item_id: str
 ) -> dict[str, Any]:
-    """Delete a quiz item and any associated review_cards."""
+    """Delete a quiz item and any associated review_cards.
+
+    The returned ``undo_token`` brings both back through ``restore_deck_item``
+    for as long as the app keeps running.
+    """
     deck = get_deck(db, deck_id)
     if deck is None:
         raise QuizNotFoundError(f"Quiz deck not found: {deck_id}")
@@ -369,11 +379,14 @@ def delete_deck_item(
     now = utc_now()
     with db.connect() as conn:
         row = conn.execute(
-            "SELECT id FROM quiz_items WHERE id = ? AND deck_id = ?",
+            "SELECT * FROM quiz_items WHERE id = ? AND deck_id = ?",
             (item_id, deck_id),
         ).fetchone()
         if row is None:
             raise QuizNotFoundError(f"Quiz item not found: {item_id}")
+        review_rows = conn.execute(
+            "SELECT * FROM review_cards WHERE item_id = ?", (item_id,)
+        ).fetchall()
         conn.execute("DELETE FROM review_cards WHERE item_id = ?", (item_id,))
         conn.execute(
             "DELETE FROM quiz_items WHERE id = ? AND deck_id = ?",
@@ -383,7 +396,42 @@ def delete_deck_item(
             "UPDATE quiz_decks SET updated_at = ? WHERE id = ?", (now, deck_id)
         )
 
-    return {"deleted": True, "item_id": item_id, "deck_id": deck_id}
+    token = uuid.uuid4().hex
+    _DELETED_ITEMS[token] = {
+        "deck_id": deck_id,
+        "item": dict(row),
+        "reviews": [dict(r) for r in review_rows],
+    }
+    while len(_DELETED_ITEMS) > _DELETED_ITEMS_LIMIT:
+        _DELETED_ITEMS.popitem(last=False)
+
+    return {"deleted": True, "item_id": item_id, "deck_id": deck_id, "undo_token": token}
+
+
+def restore_deck_item(db: "HeronDB", deck_id: str, undo_token: str) -> dict[str, Any]:
+    """Put back a deleted item together with its Anki record."""
+    saved = _DELETED_ITEMS.get(undo_token)
+    if saved is None or saved["deck_id"] != deck_id or get_deck(db, deck_id) is None:
+        raise QuizNotFoundError("Nothing left to undo for this item")
+
+    item = saved["item"]
+    with db.connect() as conn:
+        if conn.execute(
+            "SELECT 1 FROM quiz_items WHERE id = ?", (item["id"],)
+        ).fetchone():
+            raise QuizValidationError(f"Quiz item id already exists: {item['id']}")
+        for table, rows in (("quiz_items", [item]), ("review_cards", saved["reviews"])):
+            for values in rows:
+                conn.execute(
+                    f"INSERT INTO {table} ({', '.join(values)}) "
+                    f"VALUES ({', '.join('?' for _ in values)})",
+                    tuple(values.values()),
+                )
+        conn.execute(
+            "UPDATE quiz_decks SET updated_at = ? WHERE id = ?", (utc_now(), deck_id)
+        )
+    del _DELETED_ITEMS[undo_token]
+    return {"restored": True, "item_id": item["id"], "deck_id": deck_id}
 
 
 def match_deck_input(
@@ -542,6 +590,10 @@ class MatchInputRequest(BaseModel):
     exact_only: bool = False
 
 
+class RestoreItemRequest(BaseModel):
+    undo_token: str
+
+
 deck_editor_router = APIRouter(tags=["quiz-deck-editor"])
 
 
@@ -581,6 +633,14 @@ def api_create_deck_item(deck_id: str, body: CreateItemRequest) -> dict[str, Any
 def api_delete_deck_item(deck_id: str, item_id: str) -> dict[str, Any]:
     try:
         return delete_deck_item(get_db(), deck_id, item_id)
+    except QuizError as exc:
+        _raise_http(exc)
+
+
+@deck_editor_router.post("/decks/{deck_id}/items/restore")
+def api_restore_deck_item(deck_id: str, body: RestoreItemRequest) -> dict[str, Any]:
+    try:
+        return restore_deck_item(get_db(), deck_id, body.undo_token)
     except QuizError as exc:
         _raise_http(exc)
 
