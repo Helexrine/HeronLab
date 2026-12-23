@@ -178,6 +178,10 @@ def decide(
     return _change(workspace_dir, key, lambda c: text_check.decide(c, correction_id, decision, custom))
 
 
+def decide_many(workspace_dir: Path, key: str, ids: list[str], decision: str) -> dict[str, Any]:
+    return _change(workspace_dir, key, lambda c: text_check.decide_many(c, ids, decision))
+
+
 def accept_confident(workspace_dir: Path, key: str) -> dict[str, Any]:
     return _change(workspace_dir, key, text_check.accept_confident)
 

@@ -2011,6 +2011,9 @@ export const api = {
       `${sectionUrl(ws, key)}/corrections/${encodeURIComponent(id)}`,
       jsonBody("POST", { decision, custom })
     ),
+  /** Accepts the chosen corrections, or takes their decisions back. */
+  decideCorrections: (ws: string, key: string, ids: string[], decision: "accept" | "") =>
+    req<SectionItems>(`${sectionUrl(ws, key)}/decide-corrections`, jsonBody("POST", { ids, decision })),
   acceptConfident: (ws: string, key: string) =>
     req<SectionItems>(`${sectionUrl(ws, key)}/accept-confident`, { method: "POST" }),
   getPageImage: (ws: string, page: number, find = "") =>
@@ -2540,6 +2543,12 @@ export const api = {
       `${PAPERS_API}/questions/${questionId}/doubts/${side}/${doubtId}`,
       jsonBody("POST", { decision, custom })
     ),
+  /** Accepts the chosen doubts, or takes their decisions back. */
+  decidePaperDoubts: (questionId: string, side: QuestionSide, ids: string[], decision: "accept" | "") =>
+    req<QuestionDetail>(
+      `${PAPERS_API}/questions/${questionId}/decide-doubts/${side}`,
+      jsonBody("POST", { ids, decision })
+    ),
   acceptPaperDoubts: (questionId: string, side: QuestionSide) =>
     req<QuestionDetail>(`${PAPERS_API}/questions/${questionId}/accept-confident/${side}`, {
       method: "POST",
@@ -2605,6 +2614,18 @@ export const api = {
     req<VideoNotes>(
       `${videoNotesUrl(id, template, version)}/doubts/${doubtId}`,
       jsonBody("POST", { decision, custom })
+    ),
+  /** Accepts the chosen doubts, or takes their decisions back. */
+  decideVideoDoubts: (
+    id: string,
+    template: string,
+    version: number,
+    ids: string[],
+    decision: "accept" | ""
+  ) =>
+    req<VideoNotes>(
+      `${videoNotesUrl(id, template, version)}/decide-doubts`,
+      jsonBody("POST", { ids, decision })
     ),
   acceptConfidentVideoDoubts: (id: string, template: string, version: number) =>
     req<VideoNotes>(`${videoNotesUrl(id, template, version)}/accept-confident`, { method: "POST" }),

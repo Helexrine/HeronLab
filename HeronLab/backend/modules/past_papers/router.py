@@ -309,6 +309,18 @@ def decide_doubt(question_id: str, side: str, doubt_id: str, payload: Decision) 
     )
 
 
+class Decisions(BaseModel):
+    ids: list[str]
+    decision: str  # accept, or empty to take the decisions back
+
+
+@router.post("/questions/{question_id}/decide-doubts/{side}")
+def decide_doubts(question_id: str, side: str, payload: Decisions) -> dict[str, Any]:
+    return _change_doubts(
+        question_id, side, lambda doubts: text_check.decide_many(doubts, payload.ids, payload.decision)
+    )
+
+
 @router.post("/questions/{question_id}/accept-confident/{side}")
 def accept_confident(question_id: str, side: str) -> dict[str, Any]:
     return _change_doubts(question_id, side, text_check.accept_confident)

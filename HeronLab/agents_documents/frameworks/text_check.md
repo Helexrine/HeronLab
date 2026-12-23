@@ -27,7 +27,7 @@ history（可选）              # 位置已丢失，只显示，不能再决定
 | 建立存疑 | `new_doubt(...)`；用 `occurrences()` 找位置，最后 `drop_overlaps()` |
 | 保存 | 自己读写文件，文件里存**原文**和存疑 |
 | 显示 | `shown(块 id, 原文, 存疑)` 返回显示文字和标记位置 |
-| 决定 | `decide()`、`accept_confident()`，改完保存；接口只转交参数 |
+| 决定 | `decide()`、`decide_many()`（勾选的一起采用或撤回）、`accept_confident()`，改完保存；接口只转交参数 |
 | 页面 | `TextDoubtList` 传入数据、做决定的函数和 `renderSource`（页码、时间链接等）；词里有公式等时可传 `renderText` 排版；能直接显示纯文本时再用 `MarkedText` |
 
 ## 找出 AI 没说的改动

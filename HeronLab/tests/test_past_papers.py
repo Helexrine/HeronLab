@@ -743,3 +743,25 @@ def test_checking_again_keeps_the_old_result_until_the_new_one_is_there(checked)
     question = client.get(f"{API}/questions/{Q1}").json()
     assert question["markdown"] == QUESTION_TEXT and question["has_user_work"] is False
     assert [d["from"] for d in question["text_check"]["markdown"]["doubts"]] == ["trapezium"]
+
+
+def test_ticked_doubts_are_decided_together_on_either_side(checked) -> None:
+    client, db, _model = checked
+    _check(client, Q1)
+    url = f"{API}/questions/{Q1}/decide-doubts"
+
+    both = client.post(f"{url}/markdown", json={"ids": ["c2", "c3"], "decision": "accept"}).json()
+    assert "$x^{2}$" in both["markdown"] and "sides" in both["markdown"] and _found(client, "sides") == [1]
+    scheme = client.post(f"{url}/ms_markdown", json={"ids": ["c1"], "decision": "accept"}).json()
+    assert "sprocket" in scheme["ms_markdown"] and scheme["markdown"] == both["markdown"]
+    listed = client.get(f"{API}/questions").json()["questions"]
+    assert [q["open_doubts"] for q in listed] == [0, 0]
+
+    back = client.post(f"{url}/markdown", json={"ids": ["c2", "c3"], "decision": ""}).json()
+    assert "sidcs" in back["markdown"] and "$x2$" in back["markdown"] and _found(client, "sides") == []
+    client.post(f"{url}/ms_markdown", json={"ids": ["c1"], "decision": ""})
+    assert store.get_question(db, Q1)["ms_markdown"] == SCHEME_TEXT
+    # One unknown id, and nothing is changed.
+    assert client.post(f"{url}/markdown", json={"ids": ["c2", "c9"], "decision": "accept"}).status_code == 404
+    assert client.post(f"{url}/markdown", json={"ids": ["c2"], "decision": "keep"}).status_code == 400
+    assert store.get_question(db, Q1)["markdown"] == back["markdown"]

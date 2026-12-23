@@ -191,6 +191,7 @@ export const QuestionView: React.FC<{
           <p className="muted">{t("papers.noDoubts")}</p>
         ) : (
           <TextDoubtList
+            key={check.checked_at} // a new check reuses the ids, so old ticks must not stay
             doubts={check.doubts}
             busy={deciding}
             confidentIsDone
@@ -203,6 +204,11 @@ export const QuestionView: React.FC<{
             }}
             onDecide={(doubt, decision, custom) =>
               void decide(() => api.decidePaperDoubt(question.id, side, doubt.id, decision, custom))
+            }
+            onDecideMany={(chosen, decision) =>
+              void decide(() =>
+                api.decidePaperDoubts(question.id, side, chosen.map((d) => d.id), decision)
+              )
             }
             onAcceptConfident={() => void decide(() => api.acceptPaperDoubts(question.id, side))}
             renderSource={() => null}

@@ -91,6 +91,11 @@ export const ItemReview: React.FC<Props> = ({ workspaceId, sectionKey, onClose }
               onDecide={(c, decision, custom) =>
                 void run(() => api.decideCorrection(workspaceId, sectionKey, c.id, decision, custom))
               }
+              onDecideMany={(chosen, decision) =>
+                void run(() =>
+                  api.decideCorrections(workspaceId, sectionKey, chosen.map((c) => c.id), decision)
+                )
+              }
               onAcceptConfident={() => void run(() => api.acceptConfident(workspaceId, sectionKey))}
               renderSource={(c) => mt("pageNo", { page: c.page })}
             />

@@ -38,6 +38,8 @@ export interface TextDoubtListProps<T extends TextDoubt> {
   focused: string;
   onFocus: (doubt: T) => void;
   onDecide: (doubt: T, decision: DoubtDecision, custom?: string) => void;
+  /** For the ticked doubts together: accept them, or take their decisions back. */
+  onDecideMany: (doubts: T[], decision: "accept" | "") => void;
   onAcceptConfident: () => void;
   /** Where to see the original, such as a page number or a link to a moment. */
   renderSource: (doubt: T) => React.ReactNode;
@@ -52,15 +54,68 @@ export interface TextDoubtListProps<T extends TextDoubt> {
 /** Everything doubtful in a text, the unsure ones first, with the user's decision on each. */
 export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>) {
   const { t } = useI18n();
-  const { doubts, busy, confidentIsDone, confidentHint, onAcceptConfident } = props;
+  const { doubts, busy, confidentIsDone, confidentHint, onAcceptConfident, onDecideMany } = props;
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const unsure = doubts.filter((d) => !d.confident);
   const sure = doubts.filter((d) => d.confident);
   const openUnsure = unsure.filter((d) => !d.decision).length;
   const openSure = sure.filter((d) => !d.decision).length;
-  const row = (doubt: T) => <DoubtRow key={doubt.id} doubt={doubt} {...props} />;
+  const tickable = doubts.filter((d) => !d.history);
+  const chosen = tickable.filter((d) => ticked.has(d.id));
+  const toAccept = chosen.filter((d) => d.to && d.decision !== "accept");
+  const toUndo = chosen.filter((d) => d.decision);
+  // The ticks stay after a decision, so that it can be taken back at once.
+  const tick = (id: string) =>
+    setTicked((old) => {
+      const next = new Set(old);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const row = (doubt: T) => (
+    <DoubtRow
+      key={doubt.id}
+      doubt={doubt}
+      ticked={ticked.has(doubt.id)}
+      onTick={() => tick(doubt.id)}
+      {...props}
+    />
+  );
 
   return (
     <div className="doubt-list">
+      {tickable.length > 0 && (
+        <div className="doubt-bar">
+          <label className="doubt-all">
+            <input
+              type="checkbox"
+              checked={chosen.length === tickable.length}
+              ref={(box) => {
+                if (box) box.indeterminate = chosen.length > 0 && chosen.length < tickable.length;
+              }}
+              onChange={() =>
+                setTicked(new Set(chosen.length === tickable.length ? [] : tickable.map((d) => d.id)))
+              }
+            />
+            {chosen.length ? t("doubt.ticked", { count: chosen.length }) : t("doubt.tickAll")}
+          </label>
+          <button
+            type="button"
+            className="doubt-btn"
+            disabled={busy || !toAccept.length}
+            onClick={() => onDecideMany(toAccept, "accept")}
+          >
+            {t("doubt.acceptTicked", { count: toAccept.length })}
+          </button>
+          <button
+            type="button"
+            className="doubt-btn"
+            disabled={busy || !toUndo.length}
+            onClick={() => onDecideMany(toUndo, "")}
+          >
+            {t("doubt.undoTicked", { count: toUndo.length })}
+          </button>
+        </div>
+      )}
       <h4>{t("doubt.unsureCount", { open: openUnsure, count: unsure.length })}</h4>
       {unsure.length === 0 && <p className="doubt-hint">{t("doubt.noUnsure")}</p>}
       {unsure.map(row)}
@@ -89,7 +144,9 @@ function DoubtRow<T extends TextDoubt>({
   renderSource,
   renderText = (text) => text,
   confidentIsDone,
-}: TextDoubtListProps<T> & { doubt: T }) {
+  ticked,
+  onTick,
+}: TextDoubtListProps<T> & { doubt: T; ticked: boolean; onTick: () => void }) {
   const { t } = useI18n();
   const [text, setText] = useState<string | null>(null);
   const { decision, confident, history } = doubt;
@@ -120,6 +177,14 @@ function DoubtRow<T extends TextDoubt>({
   return (
     <div data-doubt={doubt.id} className={`doubt-item${focused === doubt.id ? " is-focused" : ""}`}>
       <div className="doubt-row">
+        {!history && (
+          <input
+            type="checkbox"
+            aria-label={t("doubt.tick", { text: doubt.from })}
+            checked={ticked}
+            onChange={onTick}
+          />
+        )}
         <button type="button" className="doubt-word" onClick={() => onFocus(doubt)}>
           <span className={usesReplacement ? other : "doubt-in"}>{renderText(doubt.from)}</span>
           {replacement && (

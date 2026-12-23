@@ -121,6 +121,14 @@ test("checking is asked for, marks formulas and cells, and hides the scheme unti
   await button("采用", entry("set notaton")).click();
   await scheme.locator("td mark.doubt-mark--changed", { hasText: "set notation" }).waitFor();
 
+  // The ticked ones are accepted or taken back together.
+  const questionList = page.locator('[data-doubts="markdown"]');
+  await questionList.getByLabel("全选").check();
+  await questionList.getByRole("button", { name: /^撤回所选/ }).click();
+  await entry("平方").getByText("没把握").first().waitFor();
+  await questionList.getByRole("button", { name: /^采用所选/ }).click();
+  await entry("平方").getByText("已采用").waitFor();
+
   // Checking again says that the decisions are lost, before asking the model.
   await page.getByRole("button", { name: "更多操作" }).click();
   await page.getByText("重新检查", { exact: true }).click();
