@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
 
 from backend.core import material_items
 from backend.core.ocr_providers import _assemble_pages
-from backend.modules.textbook import on_demand
+from backend.modules.textbook import contents_pages, on_demand
 
 CHAPTERS = [
     {"chapter_no": "1", "title": "One", "start_page": 1, "end_page": 2, "sections": []},
@@ -18,46 +19,58 @@ CHAPTERS = [
 OFFSET = 2
 
 
-def make_pdf(path: Path) -> Path:
+def make_pdf(path: Path, pages: int = 8) -> Path:
     import pymupdf
 
     with pymupdf.open() as doc:
-        for number in range(1, 9):
+        for number in range(1, pages + 1):
             page = doc.new_page()
             page.insert_text((72, 72), f"pdf-{number}")
         doc.save(str(path))
     return path
 
 
-@pytest.fixture
-def scripted_ocr(monkeypatch):
-    """Reads the text layer of the file it is given, as an engine would read its pages."""
-    calls: list[list[int]] = []
+def fake_engine(monkeypatch, printed_on: dict[int, int | None]) -> list[list[int]]:
+    """Reads the text layer of the file it is given, as an engine would read its pages.
+
+    ``printed_on`` says which number each PDF page shows; records the pages of every run.
+    """
+    runs: list[list[int]] = []
 
     async def fake(profile, src, out_dir, page_offset, report):
         import pymupdf
 
-        texts, seen = [], []
         with pymupdf.open(str(src)) as doc:
-            for page in doc:
-                marker = page.get_text().strip()
-                original = int(marker.split("-")[1])
-                seen.append(original)
-                texts.append(
-                    f"## {original - OFFSET}.1 Topic {original}\n\ntext of {marker}" if original % 2 else f"more {marker}"
-                )
-        calls.append(seen)
+            seen = [int(page.get_text().strip().split("-")[1]) for page in doc]
+        runs.append(seen)
+        texts, layout = [], {}
+        for at, pdf_page in enumerate(seen, start=1):
+            number = printed_on.get(pdf_page)
+            heading = f"## {number}.1 Topic {pdf_page}\n\n" if pdf_page % 2 else ""
+            texts.append(f"{heading}text of pdf-{pdf_page}")
+            layout[str(at)] = {
+                "blocks": [] if number is None else [
+                    {"label": "number", "content": str(number)},
+                    {"label": "header", "content": "Ch. 3"},
+                ]
+            }
+        (Path(out_dir) / "paddle_layout.json").write_text(json.dumps(layout))
         return _assemble_pages(texts, Path(out_dir) / "x.md", page_offset, "fake")
 
     monkeypatch.setattr(on_demand, "run_ocr_with_profile", fake)
-    return calls
+    monkeypatch.setattr(contents_pages, "run_ocr_with_profile", fake)
+    return runs
 
 
-def run(ws: Path, pdf: Path, numbers: list[str]) -> None:
-    chosen = [c for c in CHAPTERS if c["chapter_no"] in numbers]
-    pages = on_demand.missing_pages(ws, chosen, OFFSET, 8)
-    on_demand.save_chapters(ws, CHAPTERS)
-    asyncio.run(on_demand.recognize(ws, pdf, pages, OFFSET, {}, lambda *a, **k: None))
+@pytest.fixture
+def scripted_ocr(monkeypatch):
+    return fake_engine(monkeypatch, {n: n - OFFSET for n in range(OFFSET + 1, 9)})
+
+
+def run(ws: Path, pdf: Path, chosen: list[str], chapters: list[dict] | None = None, offset: int = OFFSET) -> dict:
+    chapters = [dict(c) for c in chapters or CHAPTERS]
+    on_demand.save_chapters(ws, chapters)
+    return asyncio.run(on_demand.recognize(ws, pdf, chapters, chosen, offset, {}, lambda *a, **k: None))
 
 
 def test_later_chapters_join_the_same_book_without_moving_earlier_sections(tmp_path, scripted_ocr):
@@ -65,24 +78,82 @@ def test_later_chapters_join_the_same_book_without_moving_earlier_sections(tmp_p
     ws = tmp_path / "ws"
     on_demand.adopt_index(ws, pdf, "")
     run(ws, pdf, ["3"])
-    assert scripted_ocr == [[7, 8]]
+    assert scripted_ocr[-1] == [7, 8]
     third = material_items.read_sections(ws)
     assert [s["page_start"] for s in third] == [5]
     assert material_items.pdf_page_of(ws, 5, OFFSET) == 7
 
-    run(ws, pdf, ["1", "2", "3"])
-    assert scripted_ocr[1:] == [[3, 4], [5, 6]]  # chapter 3 is not read again
+    before = len(scripted_ocr)
+    run(ws, pdf, ["1", "2", "3"], on_demand.load_toc(ws))
+    assert [7, 8] not in scripted_ocr[before:]  # chapter 3 is not read again
     after = material_items.read_sections(ws)
     assert [s["page_start"] for s in after] == [1, 3, 5]
     assert after[-1] == third[0]
     assert all(c["recognized"] for c in on_demand.chapter_progress(ws, CHAPTERS))
     assert (ws / "parsed" / "chapters" / "ch02.md").read_text(encoding="utf-8").count("<a id=") == 2
-    assert on_demand.missing_pages(ws, CHAPTERS, OFFSET, 8) == []
+    assert on_demand.pending(ws, CHAPTERS, 8) == []
+    assert [(c["pdf_start"], c["pdf_end"]) for c in on_demand.load_toc(ws)] == [(3, 4), (5, 6), (7, 8)]
+
+
+def drifting_book(monkeypatch) -> list[list[int]]:
+    """60 pages, front matter of 5; unnumbered extra leaves after printed 10 and 30."""
+    printed: dict[int, int | None] = {}
+    pdf_page = 6
+    for number in range(1, 49):
+        printed[pdf_page] = number
+        pdf_page += 1
+        if number in (10, 30):
+            printed[pdf_page] = None
+            pdf_page += 1
+    printed[15 + 6] = None  # an opening page without its number
+    return fake_engine(monkeypatch, printed)
+
+
+def test_each_chapter_is_checked_against_the_numbers_on_its_pages(tmp_path, monkeypatch):
+    drifting_book(monkeypatch)
+    pdf = make_pdf(tmp_path / "book.pdf", 60)
+    ws = tmp_path / "ws"
+    chapters = [
+        {"chapter_no": "1", "title": "Before", "start_page": 1, "end_page": 15},
+        {"chapter_no": "2", "title": "Opening", "start_page": 16, "end_page": 27},
+        {"chapter_no": "3", "title": "Drift inside", "start_page": 28, "end_page": 34},
+    ]
+    # The default offset is that of the first body page, two less than at chapter 3's end.
+    result = run(ws, pdf, ["3"], chapters, offset=5)
+    assert result["unlocated"] == {}
+    third = on_demand.load_toc(ws)[2]
+    assert (third["pdf_start"], third["pdf_end"]) == (34, 41)
+    pages = on_demand.read_pages(ws)
+    assert sorted(pages) == list(range(28, 35))
+    assert "text of pdf-34" in pages[28]
+    # The extra leaf inside the chapter joins the page before it; later pages keep their numbers.
+    assert "text of pdf-36" in pages[30] and "text of pdf-37" in pages[30]
+    assert "text of pdf-38" in pages[31] and material_items.pdf_page_of(ws, 31, 5) == 38
+
+    result = run(ws, pdf, ["2"], on_demand.load_toc(ws), offset=5)
+    second = on_demand.load_toc(ws)[1]
+    assert (second["pdf_start"], second["pdf_end"]) == (22, 33) and result["unlocated"] == {}
+
+
+def test_a_chapter_without_page_numbers_waits_for_its_pages_to_be_given(tmp_path, monkeypatch):
+    runs = fake_engine(monkeypatch, {})
+    pdf = make_pdf(tmp_path / "book.pdf")
+    ws = tmp_path / "ws"
+    result = run(ws, pdf, ["2"])
+    assert result == {"page_count": 0, "unlocated": {"2": {"pages": [3, 4]}}}
+    assert on_demand.read_pages(ws) == {} and runs
+
+    chapters = [dict(c) for c in CHAPTERS]
+    chapters[1].update(pdf_start=4, pdf_end=5)
+    assert run(ws, pdf, ["2"], chapters)["page_count"] == 2
+    assert material_items.pdf_page_of(ws, 3, OFFSET) == 4
 
 
 def test_pages_outside_the_pdf_are_refused(tmp_path):
     with pytest.raises(ValueError):
-        on_demand.missing_pages(tmp_path, [{"chapter_no": "9", "start_page": 6, "end_page": 9}], OFFSET, 8)
+        on_demand.pending(tmp_path, [{"chapter_no": "9", "start_page": 9, "end_page": 12}], 8)
+    with pytest.raises(ValueError):
+        on_demand.pending(tmp_path, [{"chapter_no": "9", "start_page": 1, "end_page": 2, "pdf_start": 7, "pdf_end": 9}], 8)
 
 
 def test_a_fully_recognized_book_is_kept_when_reread_as_an_index(tmp_path):

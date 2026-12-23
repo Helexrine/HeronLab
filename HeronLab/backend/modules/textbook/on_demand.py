@@ -1,7 +1,8 @@
 """Recognize a large book chapter by chapter instead of all at once.
 
 The pages recognized so far live in ``parsed/pages.json`` (printed page number to
-Markdown). ``parsed/book_full.md`` is rebuilt from them after every run, so the
+Markdown). Each chapter's first and last PDF page are checked against the numbers
+printed on them before it is recognized, and kept as ``pdf_start``/``pdf_end``. ``parsed/book_full.md`` is rebuilt from them after every run, so the
 rest of the module sees one ordinary book. A break is written wherever a chapter
 starts or pages are missing, so that the sections of one chapter, and with them
 the items and mappings made from them, do not change when another is added.
@@ -18,9 +19,12 @@ from typing import Any
 from backend.core.material_items import SECTION_BREAK
 from backend.core.ocr_providers import run_ocr_with_profile
 from backend.core.page_anchors import PAGE_ANCHOR_RE, split_markdown_by_page
+from backend.modules.textbook import contents_pages
 from backend.modules.textbook.book_ingestor import load_toc, slice_book_by_toc
+from backend.modules.textbook.page_numbers import locate, margins, number_pages
 
-_PDF_PAGE = re.compile(r"<!--\s*pdf_page\s+(\d+)\s+printed_page")
+_PDF_COMMENT = re.compile(r"<!--\s*pdf_page\s+-?\d+\s+printed_page\s+-?\d+\s*-->")
+_BLOCK_ID = re.compile(r"(<!--\s*blk b)\d+-(\d+)(\s*-->)")
 
 
 def pdf_page_count(path: Path) -> int:
@@ -102,37 +106,75 @@ def chapter_progress(ws_dir: Path, chapters: list[dict[str, Any]]) -> list[dict[
     ]
 
 
-def missing_pages(ws_dir: Path, chapters: list[dict[str, Any]], offset: int, page_count: int) -> list[int]:
-    """PDF pages of the chosen chapters that have not been recognized yet."""
-    done = read_pages(ws_dir)
-    wanted: set[int] = set()
-    for chapter in chapters:
+def pending(ws_dir: Path, chosen: list[dict[str, Any]], page_count: int) -> list[dict[str, Any]]:
+    """The chosen chapters that are not fully recognized yet, with their numbers checked."""
+    waiting = []
+    for chapter in chapter_progress(ws_dir, chosen):
         start, end = int(chapter["start_page"]), int(chapter["end_page"])
         label = f"第 {chapter.get('chapter_no')} 章"
-        if start < 1 or end < start:
+        if start < 1 or end < start or start > page_count:
             raise ValueError(f"{label}的页码不对：{start}–{end}。")
-        if start + offset < 1 or end + offset > page_count:
-            raise ValueError(f"{label}超出了 PDF 的页数（{page_count} 页），请检查页码和页码偏移。")
-        wanted.update(p + offset for p in range(start, end + 1) if p not in done)
-    return sorted(wanted)
+        first, last = chapter.get("pdf_start"), chapter.get("pdf_end")
+        if first and last and not 1 <= int(first) <= int(last) <= page_count:
+            raise ValueError(f"{label}的 PDF 页要在 1 到 {page_count} 之间。")
+        if not chapter.pop("recognized"):
+            waiting.append(chapter)
+    return waiting
 
 
-def _runs(numbers: list[int], starts: set[int]) -> list[tuple[int, int]]:
-    """Contiguous stretches, cut at chapter starts so each chapter is kept as soon as it is done."""
-    runs: list[tuple[int, int]] = []
-    for number in numbers:
-        if runs and number == runs[-1][1] + 1 and number not in starts:
-            runs[-1] = (runs[-1][0], number)
+def guess_offset(chapters: list[dict[str, Any]], chapter: dict[str, Any], default: int) -> int:
+    """The offset at the checked chapter nearest by printed page, else the book's default."""
+    start = int(chapter["start_page"])
+    near: list[tuple[int, int]] = []
+    for other in chapters:
+        if not (other.get("pdf_start") and other.get("pdf_end")):
+            continue
+        if int(other["start_page"]) < start:
+            edge, pdf = int(other["end_page"]), int(other["pdf_end"])
         else:
-            runs.append((number, number))
-    return runs
+            edge, pdf = int(other["start_page"]), int(other["pdf_start"])
+        near.append((abs(start - edge), pdf - edge))
+    return min(near)[1] if near else default
+
+
+async def _find_chapter(
+    reader: contents_pages.Reader, chapters: list[dict[str, Any]], chapter: dict[str, Any], default: int
+) -> dict[str, int]:
+    """``pdf_start`` and ``pdf_end`` as far as the printed page numbers lead to them."""
+    start, end = int(chapter["start_page"]), int(chapter["end_page"])
+    reader.say(f"核对第 {chapter['chapter_no']} 章的首末页")
+    offset = guess_offset(chapters, chapter, default)
+    found: dict[str, int] = {}
+    first = await locate(reader, start, start + offset)
+    if first is not None:
+        found["pdf_start"], offset = first, first - start
+    last = await locate(reader, end, end + offset, last=True)
+    if last is not None:
+        found["pdf_end"] = last
+    if len(found) == 2:
+        # A range far longer or shorter than the chapter means a number was misread.
+        length, expected = last - first + 1, end - start + 1
+        short_is_fine = last == reader.page_count
+        if last < first or length - expected > 10 + expected // 10 or (
+            expected - length > 10 + expected // 10 and not short_is_fine
+        ):
+            del found["pdf_end"]
+    return found
+
+
+def _renumber(chunk: str, pdf_page: int, number: int, extra: int) -> str:
+    """One recognized page under its printed number; ``extra`` counts pages sharing it."""
+    body = _PDF_COMMENT.sub("", PAGE_ANCHOR_RE.sub("", chunk)).strip()
+    body = _BLOCK_ID.sub(lambda m: f"{m[1]}{number:04d}-{int(m[2]) + 1000 * extra}{m[3]}", body)
+    anchor = "" if extra else f'<a id="p{number:04d}"></a>\n'
+    return f"{anchor}<!-- pdf_page {pdf_page} printed_page {number} -->\n\n{body}"
 
 
 async def read_part(
-    ws_dir: Path, part: Path, source: Path, first: int, last: int, offset: int,
+    ws_dir: Path, part: Path, source: Path, first: int, last: int,
     profile: dict[str, Any], report: Any,
 ) -> tuple[str, dict[str, Any]]:
-    """Recognize PDF pages ``first``..``last`` in ``part``; page comments give the book's PDF pages."""
+    """Recognize PDF pages ``first``..``last`` in ``part``; its anchors count from 1."""
     import pymupdf
 
     shutil.rmtree(part, ignore_errors=True)
@@ -145,40 +187,73 @@ async def read_part(
     def progress(message: str, progress: float | None = None, stage: str | None = None, **kw: Any) -> None:
         report(f"PDF p.{first}–{last} · {message}", progress, stage, **kw)
 
-    # The subset starts at page 1, so the offset moves by the pages cut off before it.
-    text, meta = await run_ocr_with_profile(profile, subset, part, offset - (first - 1), progress)
-    return _PDF_PAGE.sub(lambda m: f"<!-- pdf_page {int(m.group(1)) + first - 1} printed_page", text), meta
+    return await run_ocr_with_profile(profile, subset, part, 0, progress)
+
+
+async def _recognize_chapter(
+    ws_dir: Path, source: Path, chapter: dict[str, Any], profile: dict[str, Any], report: Any
+) -> None:
+    first, last = int(chapter["pdf_start"]), int(chapter["pdf_end"])
+    start, end = int(chapter["start_page"]), int(chapter["end_page"])
+    part = ws_dir / "ocr" / "parts" / f"p{first:05d}-{last:05d}"
+    text, meta = await read_part(ws_dir, part, source, first, last, profile, report)
+    found = dict(split_markdown_by_page(text)) if PAGE_ANCHOR_RE.search(text) else {1: text}
+    pdf_pages = range(first, last + 1)
+    edges = margins(part, [found.get(at, "") for at in range(1, len(pdf_pages) + 1)])
+    numbers = number_pages(first, last, start, end, dict(zip(pdf_pages, edges)))
+    images = _keep_images(ws_dir, part, meta, text, first)
+    if images != text:
+        found = dict(split_markdown_by_page(images)) if PAGE_ANCHOR_RE.search(images) else {1: images}
+    _merge_layout(ws_dir, part, first)
+
+    new: dict[int, list[str]] = {}
+    for at, pdf_page in enumerate(pdf_pages, start=1):
+        number = numbers[pdf_page]
+        chunks = new.setdefault(number, [])
+        chunks.append(_renumber(found.get(at, ""), pdf_page, number, len(chunks)))
+    pages = read_pages(ws_dir)
+    for number in range(start, end + 1):
+        # A page recognized before keeps its text, and so do the items made from it.
+        if _PDF_COMMENT.search(pages.get(number, "")):
+            continue
+        # A page the scan lacks is kept empty, so the chapter counts as recognized.
+        pages[number] = "\n\n".join(new.get(number) or [f'<a id="p{number:04d}"></a>'])
+    _write_pages(ws_dir, pages)
+    rebuild_book(ws_dir, load_toc(ws_dir), pages)
 
 
 async def recognize(
     ws_dir: Path,
     source: Path,
-    pdf_pages: list[int],
+    chapters: list[dict[str, Any]],
+    chosen: list[str],
     offset: int,
     profile: dict[str, Any],
     report: Any,
-) -> int:
-    """Recognize the given PDF pages, keeping each contiguous run as it finishes."""
-    done = 0
-    starts = {int(c["start_page"]) + offset for c in load_toc(ws_dir)}
-    for first, last in _runs(pdf_pages, starts):
-        part = ws_dir / "ocr" / "parts" / f"p{first:05d}-{last:05d}"
-        text, meta = await read_part(ws_dir, part, source, first, last, offset, profile, report)
-        text = _keep_images(ws_dir, part, meta, text, first)
-        _merge_layout(ws_dir, part, first)
+) -> dict[str, Any]:
+    """Recognize the chosen chapters, keeping each as it finishes.
 
-        if PAGE_ANCHOR_RE.search(text):
-            found = dict(split_markdown_by_page(text))
-        else:
-            found = {first - offset: f'<a id="p{first - offset:04d}"></a>\n\n{text.strip()}'}
-        pages = read_pages(ws_dir)
-        for pdf_page in range(first, last + 1):
-            number = pdf_page - offset
-            pages[number] = found.get(number) or f'<a id="p{number:04d}"></a>'
-        _write_pages(ws_dir, pages)
-        rebuild_book(ws_dir, load_toc(ws_dir), pages)
-        done += last - first + 1
-    return done
+    Returns how many PDF pages were recognized and, under ``unlocated``, the
+    chapters whose first or last page could not be told from the page numbers.
+    """
+    page_count = pdf_page_count(source)
+    reader = contents_pages.Reader(ws_dir, source, page_count, profile, report)
+    waiting = pending(ws_dir, [c for c in chapters if str(c["chapter_no"]) in chosen], page_count)
+    done, unlocated = 0, {}
+    for wanted in sorted(waiting, key=lambda c: int(c["start_page"])):
+        number = str(wanted["chapter_no"])
+        chapter = next(c for c in chapters if str(c["chapter_no"]) == number)
+        if not (chapter.get("pdf_start") and chapter.get("pdf_end")):
+            found = await _find_chapter(reader, chapters, chapter, offset)
+            if len(found) < 2:
+                # The printed range says which row of the table this was about.
+                unlocated[number] = {**found, "pages": [int(chapter["start_page"]), int(chapter["end_page"])]}
+                continue
+            chapter.update(found)
+        save_chapters(ws_dir, chapters)
+        await _recognize_chapter(ws_dir, source, chapter, profile, report)
+        done += int(chapter["pdf_end"]) - int(chapter["pdf_start"]) + 1
+    return {"page_count": done, "unlocated": unlocated}
 
 
 def _keep_images(ws_dir: Path, part: Path, meta: dict[str, Any], text: str, first: int) -> str:
@@ -206,18 +281,3 @@ def _merge_layout(ws_dir: Path, part: Path, first: int) -> None:
     for page, info in json.loads(found.read_text(encoding="utf-8")).items():
         layout[str(int(page) + first - 1)] = info
     _write(path, json.dumps(layout, ensure_ascii=False))
-
-
-def change_offset(ws_dir: Path, old: int, new: int) -> None:
-    """Renumber what is already recognized after the page offset was corrected."""
-    pages = read_pages(ws_dir)
-    if old == new or not pages:
-        return
-    if any((ws_dir / "parsed" / "items").glob("*.json")):
-        raise ValueError("这本书已经提取过条目，不能再改页码偏移。")
-    moved: dict[int, str] = {}
-    for number, text in pages.items():
-        shifted = number + old - new
-        text = PAGE_ANCHOR_RE.sub(f'<a id="p{max(shifted, 0):04d}"></a>', text)
-        moved[shifted] = re.sub(r"printed_page\s+-?\d+", f"printed_page {shifted}", text)
-    _write_pages(ws_dir, moved)

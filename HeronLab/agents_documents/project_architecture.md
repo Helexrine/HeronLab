@@ -23,7 +23,7 @@
 | `knowledge_store.py` | 知识图谱仓储（`ADR-011`）：卡片、分支、名称查重与短文读写；`knowledge_sample.py` 提供可移除的示例卡片。 |
 | `material_items.py` | 教材小节、条目与识别存疑的读写契约：教材模块写入，图谱映射读取。 |
 | `kg_runs.py` & `kg_ai.py` | 从教材映射到图谱（`ADR-011`）：一次映射的状态、审核、短文草稿与出处检查；三步提示词与模型调用。只有用户确认的内容才写入图谱和 `knowledge_mappings`。 |
-| `paddle_vl_worker.py` | 由用户的 PaddleOCR 环境里的 Python 运行的脚本，不导入任何 HeronLab 代码；打包时作为数据文件带上。 |
+| `paddle_service.py` & `paddle_vl_worker.py` | 全应用共用一个常驻的 PaddleOCR 工作进程：模型只加载一次，串行处理，闲置自动结束，取消、出错或退出时一起结束。脚本由用户的 PaddleOCR 环境里的 Python 运行，不导入任何 HeronLab 代码，打包时作为数据文件带上。 |
 | `module_registry.py` | 模块契约 `ModuleManifest` 与注册表。各模块在 `backend/modules/<id>/manifest.py` 自我声明（`role`、`api_prefix`、能力标志、工作区列表、目录解析器、归档/恢复处理器、存储路径改写），内置清单只列在 `backend/modules/builtin.py`；`agent`（`ModuleAgentCapability`：工作区摘要、预设目标、工具定义与执行）和 `get_attention`（`ModuleAttention`：待办数量与是否提醒）同样由模块声明，框架代码不得出现业务模块名（详见 `decisions/ADR-005`、`ADR-008`）。 |
 | `text_models.py` | 用同一个接口向 API 模型或本机 Claude Code 要一段文字或 JSON；Claude Code 不带工具、不保存会话，取消时结束进程。 |
 | `speech.py` & `speech_api.py` | 各模块共用的语音识别设置：本机 Whisper（定位运行环境、列出模型、检测显卡），或任何 OpenAI 格式的 `/audio/transcriptions` 接口（模型不返回时间时按约 30 秒切段）；设置存于 `global_settings.speech`，优先于运行环境自带的 `config.json`，且不改写该文件。 |

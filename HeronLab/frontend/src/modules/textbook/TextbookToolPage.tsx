@@ -6,6 +6,7 @@ import {
   OCRProfile,
   WorkspaceReferencesSummary,
 } from "../../api";
+import { ChapterPages, pdfRange, unmatched, type Unlocated } from "./ChapterPages";
 import { ContentsImage, ContentsReader } from "./ContentsReader";
 import { TitleCreateForm } from "../../components/TitleCreateForm";
 import { ConfirmModal } from "../../components/ConfirmModal";
@@ -230,7 +231,14 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     const chosen = Object.keys(toRecognize).filter((k) => toRecognize[k]);
     if (!activeId || chosen.length === 0) return;
     try {
-      await api.recognizeChapters(activeId, tocDraft, chosen, ocrProfileId, pageOffset);
+      // Chapters shown with PDF pages to check are sent with those pages.
+      const unlocated = detail?.state?.book?.unlocated || {};
+      const rows = tocDraft.map((ch) => {
+        const no = String(ch.chapter_no);
+        const lost = chosen.includes(no) ? unmatched(ch, unlocated) : undefined;
+        return lost ? { ...ch, ...pdfRange(ch, lost) } : ch;
+      });
+      await api.recognizeChapters(activeId, rows, chosen, ocrProfileId, pageOffset);
       setToRecognize({});
       await reloadJobs();
     } catch (err: unknown) {
@@ -469,6 +477,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     );
     const reading = jobs.some((j) => j.kind === "book_ingest" && !j.finished_at);
     const contentsPages: number[] = (onDemand && detail.state?.book?.contents_pages) || [];
+    const unlocated: Record<string, Unlocated> = (onDemand && detail.state?.book?.unlocated) || {};
     const isPdf = (bookFile?.name || bookLocalPath).trim().replace(/"$/, "").toLowerCase().endsWith(".pdf");
     return [
       {
@@ -611,7 +620,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   />
                 )}
                 <label className="map-row" style={{ marginBottom: 8 }}>
-                  <span>{t("textbook.stepB.pageOffset")}</span>
+                  <span>{t("textbook.stepB2.defaultOffset")}</span>
                   <input
                     type="number"
                     style={{ width: 90 }}
@@ -647,7 +656,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                     </tr>
                   ) : (
                     tocDraft.map((ch, idx) => (
-                      <tr key={idx}>
+                      <React.Fragment key={idx}>
+                      <tr>
                         {onDemand && (
                           <td>
                             <input
@@ -699,7 +709,13 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                             value={ch.start_page}
                             onChange={(e) => {
                               const copy = [...tocDraft];
-                              copy[idx] = { ...ch, start_page: Number(e.target.value), recognized: false };
+                              copy[idx] = {
+                                ...ch,
+                                start_page: Number(e.target.value),
+                                recognized: false,
+                                pdf_start: undefined,
+                                pdf_end: undefined,
+                              };
                               setTocDraft(copy);
                             }}
                           />
@@ -710,7 +726,13 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                             value={ch.end_page}
                             onChange={(e) => {
                               const copy = [...tocDraft];
-                              copy[idx] = { ...ch, end_page: Number(e.target.value), recognized: false };
+                              copy[idx] = {
+                                ...ch,
+                                end_page: Number(e.target.value),
+                                recognized: false,
+                                pdf_start: undefined,
+                                pdf_end: undefined,
+                              };
                               setTocDraft(copy);
                             }}
                           />
@@ -732,6 +754,22 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                           </button>
                         </td>
                       </tr>
+                      {unmatched(ch, unlocated) && (
+                        <tr>
+                          <td colSpan={7}>
+                            <ChapterPages
+                              workspaceId={activeId}
+                              range={pdfRange(ch, unmatched(ch, unlocated)!)}
+                              onChange={(range) => {
+                                const copy = [...tocDraft];
+                                copy[idx] = { ...ch, ...range };
+                                setTocDraft(copy);
+                              }}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                      </React.Fragment>
                     ))
                   )}
                 </tbody>

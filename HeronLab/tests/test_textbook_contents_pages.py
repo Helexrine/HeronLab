@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from backend.core.ocr_providers import _assemble_pages
-from backend.modules.textbook import contents_pages, on_demand
+from backend.modules.textbook import contents_pages, page_numbers
 
 PAGES = 300
 OFFSET = 21
@@ -89,7 +89,7 @@ def test_the_whole_contents_is_found_and_no_page_is_read_twice(tmp_path, book, e
     assert asyncio.run(contents_pages.find_contents(reader(tmp_path, book))) == (FIRST, LAST)
     read = [n for run in engine for n in run]
     assert len(read) == len(set(read))
-    assert len(engine) <= 4  # every run loads the model again
+    assert max(n for run in engine[1:] for n in run) <= LAST + 3  # little is read past the end
 
 
 def test_confirmed_pages_are_reused_and_the_offset_comes_from_page_numbers(tmp_path, book, engine):
@@ -100,7 +100,8 @@ def test_confirmed_pages_are_reused_and_the_offset_comes_from_page_numbers(tmp_p
     assert "Topic 131" in model.asked  # the last contents page reaches the model
     assert found["offset"] == OFFSET and found["note"] == ""
     assert [(c["start_page"], c["end_page"]) for c in found["chapters"]] == [(1, 19), (20, 259)]
-    assert len(engine) == before + 1  # only the pages sampled for the offset
+    assert len(engine) <= before + 1
+    assert all(n <= LAST + 3 for run in engine[before:] for n in run)  # only the first body pages
 
 
 def test_a_contents_that_stops_far_from_the_end_is_questioned(tmp_path, book, engine):
@@ -135,12 +136,38 @@ def test_offset_needs_agreeing_pages():
     assert contents_pages.offset_from({30: ["ix"], 60: ["5"], 90: ["7"]}) is None
 
 
-def test_correcting_the_offset_renumbers_recognized_pages(tmp_path):
-    (tmp_path / "parsed").mkdir()
-    on_demand._write_pages(tmp_path, {5: '<a id="p0005"></a>\n<!-- pdf_page 11 printed_page 5 -->\n\nx'})
-    on_demand.change_offset(tmp_path, 6, 8)
-    assert on_demand.read_pages(tmp_path) == {3: '<a id="p0003"></a>\n<!-- pdf_page 11 printed_page 3 -->\n\nx'}
-    (tmp_path / "parsed" / "items").mkdir()
-    (tmp_path / "parsed" / "items" / "a.json").write_text("{}")
-    with pytest.raises(ValueError):
-        on_demand.change_offset(tmp_path, 8, 6)
+def test_the_sampled_scan_of_greenwood_has_no_single_offset():
+    """Page numbers as recognized on eight pages of a real 1383-page scan."""
+    seen = {173: 152, 324: 303, 476: 454, 627: 601, 778: 746, 930: 893, 1081: 1042, 1232: 1192}
+    assert contents_pages.offset_from({pdf: [str(n), "Ch. 6"] for pdf, n in seen.items()}) is None
+
+
+class Scan:
+    """Page numbers by PDF page, standing in for the recognized margins."""
+
+    page_count = 1383
+
+    def __init__(self):
+        jumps = {0: 21, 400: 22, 550: 26, 700: 32, 850: 37, 1000: 39, 1150: 40}
+        self.margins = {
+            n: [str(n - max(o for at, o in jumps.items() if n >= at)), "Ch. 14"] for n in range(22, 1384)
+        }
+        self.read_pages: set[int] = set()
+
+    async def read(self, numbers):
+        self.read_pages.update(numbers)
+
+
+@pytest.mark.parametrize("printed, expected", [(1, 22), (600, 626), (746, 778), (1192, 1232)])
+def test_a_page_is_found_by_its_number_from_the_opening_offset(printed, expected):
+    scan = Scan()
+    assert asyncio.run(page_numbers.locate(scan, printed, printed + 21)) == expected
+    assert len(scan.read_pages) <= 12
+
+
+def test_page_numbers_follow_the_scan_through_extra_and_missing_leaves():
+    shown = {10: ["5"], 11: ["6"], 12: [], 13: ["7"], 14: ["8"], 15: ["10"], 16: ["11"]}
+    assert page_numbers.number_pages(10, 16, 5, 11, shown) == {10: 5, 11: 6, 12: 6, 13: 7, 14: 8, 15: 10, 16: 11}
+    # One misread number does not move the pages after it.
+    shown = {10: ["5"], 11: ["8"], 12: ["7"], 13: ["8"]}
+    assert list(page_numbers.number_pages(10, 13, 5, 8, shown).values()) == [5, 6, 7, 8]

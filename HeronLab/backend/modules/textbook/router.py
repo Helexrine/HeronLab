@@ -364,6 +364,10 @@ def _submit_index_job(ws: dict[str, Any], src_path: Path, page_offset: int) -> d
         job_manager.log(job, "读取 PDF 目录...", stage="toc", indeterminate=True)
         page_count = on_demand.pdf_page_count(src_path)
         chapters = extract_toc_from_pdf_bookmarks(src_path, page_offset=page_offset)
+        # Bookmarks point at PDF pages, so those chapters need no checking.
+        for chapter in chapters:
+            chapter["pdf_start"] = int(chapter["start_page"]) + page_offset
+            chapter["pdf_end"] = min(int(chapter["end_page"]) + page_offset, page_count)
         state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
         before = state.get("book") or {}
         previous = str(before.get("source_file") or "")
@@ -459,6 +463,7 @@ async def api_read_contents(workspace_id: str, payload: ReadContentsPayload) -> 
             chapter_count=len(found["chapters"]),
             contents_pages=found["contents_pages"],
             contents_note=found["note"],
+            unlocated={},
         )
         on_demand.save_chapters(ws_dir, found["chapters"])
         save_state(ws_dir, fresh)
@@ -489,12 +494,9 @@ class RecognizePayload(BaseModel):
 
 
 def _take_offset(ws_dir: Path, state: dict[str, Any], offset: int | None) -> None:
+    """The default offset only guides where to look; recognized pages keep their numbers."""
     if offset is None or offset == int(state.get("page_offset") or 0):
         return
-    try:
-        on_demand.change_offset(ws_dir, int(state.get("page_offset") or 0), offset)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     state["page_offset"] = offset
     state["book"]["contents_note"] = ""
     save_state(ws_dir, state)
@@ -518,28 +520,38 @@ async def api_recognize_chapters(workspace_id: str, payload: RecognizePayload) -
         raise HTTPException(status_code=400, detail="没有选中章节。")
     offset = int(state.get("page_offset") or 0)
     try:
-        pages = on_demand.missing_pages(ws_dir, chosen, offset, on_demand.pdf_page_count(source))
+        waiting = on_demand.pending(ws_dir, chosen, on_demand.pdf_page_count(source))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     on_demand.save_chapters(ws_dir, chapters)
-    if not pages:
+    if not waiting:
         raise HTTPException(status_code=400, detail="所选章节都已经识别过了。")
 
     async def _run(job: JobRecord) -> dict[str, Any]:
-        job_manager.log(job, f"识别 {len(pages)} 页...", stage="preparing", indeterminate=True)
-        count = await on_demand.recognize(
-            ws_dir, source, pages, offset, profile, job_manager.reporter(job)
+        job_manager.log(job, "准备识别...", stage="preparing", indeterminate=True)
+        result = await on_demand.recognize(
+            ws_dir, source, chapters, payload.chapter_nos, offset, profile, job_manager.reporter(job)
         )
         fresh = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
         fresh["book"]["chapter_count"] = len(chapters)
         fresh["book"]["ocr_profile_id"] = profile.get("id", "")
+        unlocated = {
+            no: found
+            for no, found in (fresh["book"].get("unlocated") or {}).items()
+            if no not in payload.chapter_nos
+        }
+        unlocated.update(result["unlocated"])
+        fresh["book"]["unlocated"] = unlocated
+        if result["unlocated"]:
+            names = "、".join(result["unlocated"])
+            job_manager.log(job, f"第 {names} 章没对上页码，请在章节表里指定首末页。", stage="toc")
         for chapter in on_demand.chapter_progress(ws_dir, chapters):
             if chapter["recognized"]:
                 fresh["chapters"].setdefault(
                     str(chapter["chapter_no"]), {"status": "pending", "version": 0, "kp_count": 0}
                 )
         save_state(ws_dir, fresh)
-        return {"page_count": count}
+        return result
 
     title = f"Recognize chapter(s) {', '.join(str(c['chapter_no']) for c in chosen)}"
     job = job_manager.submit("book_ingest", ws["id"], title, _run)
@@ -550,7 +562,8 @@ def _plain_chapters(chapters: list[dict[str, Any]]) -> list[dict[str, Any]]:
     try:
         return [
             {
-                **{k: v for k, v in c.items() if k != "recognized"},
+                **{k: v for k, v in c.items() if k not in ("recognized", "pdf_start", "pdf_end")},
+                **{k: int(c[k]) for k in ("pdf_start", "pdf_end") if c.get(k)},
                 "chapter_no": str(c["chapter_no"]).strip(),
                 "start_page": int(c["start_page"]),
                 "end_page": int(c["end_page"]),

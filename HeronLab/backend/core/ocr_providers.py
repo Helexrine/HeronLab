@@ -9,7 +9,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -19,9 +18,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable
 
-from . import process_tree
 from .llm_client import LLMClient
 from .mineru_manager import check_mineru_health, mineru_manager
+from .paddle_service import paddle_service
 
 DONE_STATUSES = {"completed", "done", "succeeded"}
 BAD_STATUSES = {"failed", "error", "canceled", "cancelled"}
@@ -854,45 +853,23 @@ async def run_paddle_vl_ocr(
         raise ValueError(f"PaddleOCR-VL was not found: {python}")
     os.makedirs(out_dir, exist_ok=True)
     (out_dir / "paddle_pages.json").unlink(missing_ok=True)
-    _emit_report(report, "[PaddleOCR-VL] Loading the model...", None, "starting_service", indeterminate=True)
 
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    cmd = [python, PADDLE_WORKER, "--root", root, "--input", src_path, "--output", out_dir]
-    proc = process_tree.spawn(cmd, env)
+    def say(message: str) -> None:
+        _emit_report(report, f"[PaddleOCR-VL] {message}", None, "starting_service", indeterminate=True)
 
-    def _run() -> None:
-        tail: list[str] = []
-        errors: list[bytes] = []
-        drain = threading.Thread(target=lambda: errors.append(proc.stderr.read()), daemon=True)
-        drain.start()
-        for raw in proc.stdout:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line.startswith("HERON "):
-                tail[:] = (tail + [line])[-5:]
-                continue
-            data = json.loads(line[6:])
-            if data.get("stage") == "page":
-                _emit_report(
-                    report,
-                    f"[PaddleOCR-VL] Page {data['current']}/{data['total']}",
-                    None,
-                    "recognizing",
-                    indeterminate=False,
-                    current=data["current"],
-                    total=data["total"],
-                    unit="pages",
-                )
-        proc.wait()
-        drain.join(5)
-        if proc.returncode != 0:
-            detail = b"".join(errors).decode("utf-8", "replace").strip() or "\n".join(tail)
-            raise RuntimeError(f"PaddleOCR-VL failed ({proc.returncode}): {detail[-600:]}")
+    def on_page(current: int, total: int) -> None:
+        _emit_report(
+            report,
+            f"[PaddleOCR-VL] Page {current}/{total}",
+            None,
+            "recognizing",
+            indeterminate=False,
+            current=current,
+            total=total,
+            unit="pages",
+        )
 
-    try:
-        await asyncio.to_thread(_run)
-    finally:
-        process_tree.kill_tree(proc)
-        process_tree.release(proc)
+    await paddle_service.recognize(python, PADDLE_WORKER, root, src_path, out_dir, say, on_page)
     return assemble_paddle_pages(out_dir, page_offset)
 
 

@@ -3,7 +3,7 @@
 Two steps with the user in between: find which PDF pages hold the contents, then
 turn the confirmed pages into a chapter table. Only a few pages are recognized,
 each of them once. The offset between printed and PDF page numbers comes from the
-numbers printed on a handful of pages spread over the body.
+numbers printed on the first pages after the contents.
 """
 from __future__ import annotations
 
@@ -11,20 +11,22 @@ import json
 import os
 import re
 import shutil
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from backend.core.llm_client import LLMClient
 from backend.core.ocr_providers import run_ocr_with_profile
 from backend.core.page_anchors import PAGE_ANCHOR_RE, split_markdown_by_page
+from backend.modules.textbook.page_numbers import lines as _lines, margins as _margins, offset_from
 
 SEARCH_LIMIT = 40
 """How many leading pages may hold the start of the contents."""
 STEP = 3
 """The first look takes every third page; books' contents are rarely shorter."""
-AHEAD = 10
-OFFSET_SAMPLES = 8
+AHEAD = 3
+"""How far a run reaches past a contents page to see where the contents end."""
+BODY_BATCHES = ((1, 3), (4, 8), (9, 16))
+"""Pages after the contents to look at, in turn, until they agree on the offset."""
 
 CONTENTS_PROMPT = """You are given the recognized text of the printed table of contents of a textbook.
 Return STRICT JSON:
@@ -43,14 +45,6 @@ Rules:
 
 _HEADS = re.compile(r"^(table of contents|contents|目\s*录)\b", re.IGNORECASE)
 _NUMBERED_LINE = re.compile(r"\D(\d{1,4})\s*(\||<[^>]*>\s*)*$")
-# Whole numbers only: "§1.3" and "3.2.1" are section numbers, not pages.
-_WHOLE_NUMBER = re.compile(r"(?<![\d.])\d{1,4}(?!\.?\d)")
-_MARGIN_LABELS = ("number", "header", "footer", "page_number")
-
-
-def _lines(page: str) -> list[str]:
-    text = PAGE_ANCHOR_RE.sub("", re.sub(r"<!--.*?-->", "", page, flags=re.DOTALL))
-    return [line.strip() for line in re.sub(r"</tr>", "\n", text).splitlines() if line.strip()]
 
 
 def has_contents_heading(page: str) -> bool:
@@ -118,42 +112,6 @@ class Reader:
             self.pages[number], self.margins[number] = page, margin
         saved = {n: {"text": t, "margin": self.margins[n]} for n, t in self.pages.items()}
         self.cache.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
-
-
-def _margins(part: Path, texts: list[str]) -> list[list[str]]:
-    """What stands at the edges of each page, where the page number is printed.
-
-    PaddleOCR and MinerU keep headers and page numbers out of the text but record
-    them; for other engines the first and last lines have to do.
-    """
-    result = [_lines(t)[:2] + _lines(t)[-2:] for t in texts]
-    layout = part / "paddle_layout.json"
-    if layout.is_file():
-        for key, info in json.loads(layout.read_text(encoding="utf-8")).items():
-            found = [str(b.get("content") or "") for b in info.get("blocks", []) if b.get("label") in _MARGIN_LABELS]
-            if found and 0 < int(key) <= len(result):
-                result[int(key) - 1] = found
-        return result
-    for middle in part.rglob("*middle*.json"):
-        data = json.loads(middle.read_text(encoding="utf-8"))
-        pages = data.get("pdf_info") or data.get("pages") or [] if isinstance(data, dict) else data
-        for at, page in enumerate(pages[: len(result)]):
-            blocks = [*(page.get("discarded_blocks") or []), *(page.get("para_blocks") or page.get("blocks") or [])]
-            found = [json.dumps(_texts(b), ensure_ascii=False) for b in blocks if b.get("type") in _MARGIN_LABELS]
-            if found:
-                result[at] = found
-        break
-    return result
-
-
-def _texts(node: Any) -> list[str]:
-    """The text content anywhere inside a MinerU block, without its coordinates."""
-    if isinstance(node, dict):
-        own = [node["content"]] if isinstance(node.get("content"), str) else []
-        return own + [t for v in node.values() if isinstance(v, (dict, list)) for t in _texts(v)]
-    if isinstance(node, list):
-        return [t for item in node for t in _texts(item)]
-    return []
 
 
 async def _block_around(reader: Reader, hit: int) -> tuple[int, int]:
@@ -234,30 +192,20 @@ def chapters_from(data: Any) -> tuple[list[dict[str, Any]], int | None]:
     return rows, back
 
 
-def offset_from(margins: dict[int, list[str]]) -> int | None:
-    """PDF page minus printed page, as most of the pages with a number agree."""
-    votes: Counter[int] = Counter()
-    for number, texts in margins.items():
-        printed = {int(n) for text in texts for n in _WHOLE_NUMBER.findall(text)}
-        votes.update({number - p for p in printed if p > 0 and -5 <= number - p <= 200})
-    ranked = votes.most_common(2)
-    if not ranked:
-        return None
-    offset, count = ranked[0]
-    enough = min(3, len(margins))
-    if count < max(2, enough) or (len(ranked) > 1 and ranked[1][1] == count):
-        return None
-    return offset
-
-
 async def find_offset(reader: Reader, contents_end: int) -> int | None:
+    """The offset of the first body pages; later chapters are checked when recognized."""
     reader.say("对页码")
-    body = reader.page_count - contents_end
-    samples = sorted(
-        {min(reader.page_count, contents_end + 1 + k * body // (OFFSET_SAMPLES + 1)) for k in range(1, OFFSET_SAMPLES + 1)}
-    )
-    await reader.read(samples)
-    return offset_from({n: reader.margins.get(n, []) for n in samples})
+    looked: list[int] = []
+    for first, last in BODY_BATCHES:
+        batch = [p for p in range(contents_end + first, contents_end + last + 1) if p <= reader.page_count]
+        if not batch:
+            break
+        await reader.read(batch)
+        looked += batch
+        offset = offset_from({p: reader.margins.get(p, []) for p in looked})
+        if offset is not None:
+            return offset
+    return None
 
 
 def _last_listed(chapters: list[dict[str, Any]], back: int | None) -> int:

@@ -193,10 +193,16 @@ test("a large book shows its contents first, and the mapping tree folds and sear
   const stateFile = path.join(app.dataRoot, "data", "workspaces", "textbook", book.slug, "state.json");
   const state = JSON.parse(await readFile(stateFile, "utf-8"));
   state.book.contents_pages = [1, 2];
-  state.book.contents_note = "抽查第 15 章对不上，请检查页码偏移。";
+  state.book.contents_note = "没能从印刷页码对出页码偏移，请对照原书填写。";
+  // A chapter whose page numbers led nowhere asks for its PDF pages, with the pages shown.
+  const tocFile = path.join(path.dirname(stateFile), "parsed", "toc.json");
+  const row = JSON.parse(await readFile(tocFile, "utf-8")).chapters.find((c) => c.chapter_no === "15");
+  state.book.unlocated = { 15: { pdf_start: row.pdf_start, pages: [row.start_page, row.end_page] } };
   await writeFile(stateFile, JSON.stringify(state), "utf-8");
   await button("刷新").click();
-  await page.getByRole("img", { name: "PDF 1" }).waitFor();
+  await page.getByRole("img", { name: "PDF 1" }).first().waitFor();
+  await page.getByText("没能按印刷页码对上").waitFor();
+  assert.equal(await page.getByLabel("首页（PDF）").inputValue(), String(row.pdf_start));
   await shot("9-on-demand");
 
   // With a chapter table, a book folds to its chapters.
