@@ -591,6 +591,8 @@ const zh = {
   // Syllabus v2 — Browse View
   "syllabus.map.view.map": "导图",
   "syllabus.map.view.list": "列表",
+  "syllabus.map.full": "全屏阅读",
+  "syllabus.map.exitFull": "退出全屏",
   "syllabus.map.view": "考点显示方式",
   "syllabus.map.current": "当前主题",
   "syllabus.map.upper": "上级",
@@ -2074,6 +2076,8 @@ const en: Record<TranslationKey, string> = {
   // Syllabus v2 — Browse View
   "syllabus.map.view.map": "Map",
   "syllabus.map.view.list": "List",
+  "syllabus.map.full": "Full screen",
+  "syllabus.map.exitFull": "Exit full screen",
   "syllabus.map.view": "How points are shown",
   "syllabus.map.current": "This topic",
   "syllabus.map.upper": "Above",

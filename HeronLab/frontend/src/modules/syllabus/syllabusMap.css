@@ -87,3 +87,32 @@
   box-shadow: none;
   transform: none;
 }
+
+.syl-points-view > .syl-map-full-btn {
+  margin-left: auto;
+}
+
+/* Full screen: only the map and its top line are left under the page header, as in the graph. */
+.workbench-main.syl-map-full {
+  overflow: hidden;
+}
+
+.syl-map-full > .syl-browse-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0;
+}
+
+.syl-map-full > .syl-browse-panel > :not(.syl-map-summary, .syl-map-canvas) {
+  display: none;
+}
+
+.syl-map-full .syl-map-summary {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.syl-map-full .syl-map-canvas {
+  min-height: 0;
+  border-width: 2px 0 0;
+}

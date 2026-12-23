@@ -103,6 +103,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [pointsView, setPointsView] = useState<PointsView>(readPointsView);
   /** The directory of syllabuses, asked for while the outline takes its place. */
   const [showDirectory, setShowDirectory] = useState(false);
+  const [mapFull, setMapFull] = useState(false);
 
   // Create & delete syllabus
   const [createOpen, setCreateOpen] = useState(false);
@@ -608,6 +609,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   const changePointsView = (view: PointsView) => {
     setShowDirectory(false);
+    setMapFull(false);
     setPointsView(view);
     try {
       window.localStorage.setItem(POINTS_VIEW_KEY, view);
@@ -1009,7 +1011,11 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         onWidthChange={(sidebarWidth) => onUpdateSettings({ sidebarWidth })}
       />
     )}
-    <div className={`workbench-main ${mapShown ? "syl-map-page" : ""}`}>
+    <div
+      className={`workbench-main ${mapShown ? "syl-map-page" : ""} ${
+        mapShown && mapFull ? "syl-map-full" : ""
+      }`}
+    >
       <SyllabusHeaderBar
         detail={detail}
         mode={viewMode}
@@ -1065,6 +1071,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                     syllabusId={detail.id}
                     data={mapData}
                     viewSwitch={viewSwitch}
+                    full={mapFull}
+                    onToggleFull={() => setMapFull((v) => !v)}
                     map={map}
                     busyMappingId={busyMappingId}
                     onPreviewPage={setPreviewPage}
