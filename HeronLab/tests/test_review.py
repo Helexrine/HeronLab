@@ -113,6 +113,22 @@ def test_rating_is_guarded_and_can_be_undone(db: HeronDB) -> None:
     assert review.undo_last(db, ["a"], options, now=NOW, tz=UTC) is None
 
 
+def test_undo_can_be_limited_to_one_group(db: HeronDB) -> None:
+    review.add(db, "a", ["x1", "y1"])
+    options, offered = review.ReviewOptions(), {"a": _source()}
+    _rate(db, "x1", now=NOW - timedelta(minutes=2))
+    _rate(db, "y1", now=NOW - timedelta(minutes=1))
+
+    def undo(group: str):
+        return review.undo_last(db, ["a"], options, group_id=group, offered=offered, now=NOW, tz=UTC)
+
+    # The later rating belongs to another group and stays.
+    assert undo("x") == ("a", "x1")
+    assert review.statuses(db, "a")["y1"]["reps"] == 1
+    assert undo("x") is None
+    assert undo("y") == ("a", "y1")
+
+
 def test_undo_only_reaches_back_to_the_start_of_today(db: HeronDB) -> None:
     review.add(db, "a", ["x1"])
     _rate(db, "x1", now=NOW - timedelta(days=1))
@@ -427,7 +443,12 @@ def test_review_api_over_two_modules(client: TestClient, db: HeronDB) -> None:
     after = client.get(f"{base}/queue", params=both).json()
     assert after["done"] == 1 and [i["item_id"] for i in after["items"]] == [card]
 
-    assert client.post(f"{base}/undo", json=both).json() == {"module_id": "quiz", "item_id": word}
+    # While one group is reviewed, ratings outside it are not touched.
+    elsewhere = {**both, "module": "knowledge", "group": card}
+    assert client.post(f"{base}/undo", json=elsewhere).status_code == 404
+    assert client.post(f"{base}/undo", json=both).json() == {
+        "module_id": "quiz", "item_id": word, "title": "car",
+    }
     assert client.post(f"{base}/undo", json=both).status_code == 404
 
     item = {"module_id": "knowledge", "item_id": card}

@@ -98,6 +98,44 @@ test("a card and a question go through one round, with undo", async () => {
   await page.locator(".rv-card-face h2").waitFor();
 });
 
+test("undo stays within the group being reviewed, and names what it cannot show", async () => {
+  await clearReview();
+  const first = await createDeck("First group", [["alpha", "a"]]);
+  await createDeck("Second group", [["beta", "b"], ["gamma", "c"]]);
+  const [{ item_id }] = (await app.get("/api/modules/review/queue?modules=quiz")).items.filter(
+    (i) => i.group_id === first.id
+  );
+  const rate = () =>
+    app.post("/api/modules/review/rate", { module_id: "quiz", item_id, rating: 3, reps: 0 });
+  await rate();
+  page = await app.openTab("review");
+  await page.locator("tr", { hasText: "Second group" }).getByRole("button").click();
+  await page.locator(".rv-card-face h2").waitFor();
+
+  // The only rating today is outside this group, so there is nothing to take back here.
+  await page.getByRole("button", { name: "撤销上一张" }).click();
+  await page.getByText("今天还没有可以撤销的评分").waitFor();
+  assert.equal((await overview()).total, 2);
+
+  // An item paused after its rating does not come back to the queue, so say what was undone.
+  await app.post(`${quiz}/review`, { action: "pause", item_ids: [item_id] });
+  await page.getByRole("button", { name: "回到复习首页" }).click();
+  await page.getByRole("button", { name: "开始复习（2）" }).click();
+  await page.locator(".rv-card-face h2").waitFor();
+  await page.getByRole("button", { name: "撤销上一张" }).click();
+  await page.getByText("已撤销：alpha").waitFor();
+});
+
+test("a card under review is marked on the map and in the list beside it", async () => {
+  await createCard("Marked card", "Some text.");
+  page = await app.openTab("knowledge");
+  await page.getByRole("searchbox", { name: "搜索名称或别名" }).fill("Marked");
+  const row = page.locator('[data-outline-card="Marked card"]');
+  await row.locator(".kg-review-mark").waitFor();
+  await row.locator(".side-row-main").click();
+  await page.locator('[data-kg-node="Marked card"] .kg-review-mark').waitFor();
+});
+
 test("a word list is worked through, switching to one at a time and back", async () => {
   await clearReview();
   await createDeck("Words", [["汽车", "car"], ["苹果", "apple"], ["香蕉", "banana"]]);

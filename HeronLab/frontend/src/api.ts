@@ -2517,10 +2517,11 @@ export const api = {
     ),
   rateReview: (body: { module_id: string; item_id: string; rating: 1 | 2 | 3; reps: number }) =>
     req<{ rated: boolean }>("/api/modules/review/rate", jsonBody("POST", body)),
-  undoReview: (modules: string[]) =>
-    req<{ module_id: string; item_id: string }>(
+  /** With ``only``, the last rating within that group. */
+  undoReview: (modules: string[], only?: { module: string; group: string }) =>
+    req<{ module_id: string; item_id: string; title: string }>(
       "/api/modules/review/undo",
-      jsonBody("POST", { modules })
+      jsonBody("POST", { modules, ...only })
     ),
   pauseReview: (body: { module_id: string; item_id: string }) =>
     req<{ changed: boolean }>("/api/modules/review/pause", jsonBody("POST", body)),

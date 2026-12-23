@@ -194,9 +194,12 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
 
   const undo = () =>
     run(async () => {
-      let undone: { module_id: string; item_id: string };
+      let undone: { module_id: string; item_id: string; title: string };
       try {
-        undone = await api.undoReview(sources.map((s) => s.id));
+        undone = await api.undoReview(
+          sources.map((s) => s.id),
+          onlyModule !== undefined ? { module: onlyModule, group: onlyGroup ?? "" } : undefined
+        );
       } catch {
         setError(t("review.session.nothingToUndo"));
         return;
@@ -207,6 +210,11 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
       notifyReviewChanged();
       const next = await reload();
       const item = next?.items.find((i) => keyOf(i) === key);
+      // A paused item is not in the queue, and a list has no room for what it cannot
+      // show while it still has rows: name it, so that the undo is not invisible.
+      const hidden =
+        !item || (view === "list" && !item.listable && next!.items.some((i) => i.listable));
+      if (hidden) setError(t("review.session.undone", { title: undone.title }));
       if (!item) return;
       if (view === "list" && item.listable) {
         setBatch((rows) =>

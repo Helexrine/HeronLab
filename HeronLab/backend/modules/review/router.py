@@ -26,8 +26,11 @@ class Rating(Item):
     reps: int
 
 
-class Modules(BaseModel):
+class Undo(BaseModel):
     modules: list[str]
+    # Set while only one group is being reviewed: ``module`` and ``group`` name it.
+    module: str = ""
+    group: str | None = None
 
 
 @contextmanager
@@ -76,12 +79,17 @@ def rate(body: Rating) -> dict[str, bool]:
 
 
 @router.post("/undo")
-def undo(body: Modules) -> dict[str, Any]:
+def undo(body: Undo) -> dict[str, Any]:
     db = get_db()
-    undone = review.undo_last(db, body.modules, service.options(service.get_settings(db)))
+    modules = [m for m in body.modules if not body.module or m == body.module]
+    undone = review.undo_last(
+        db, modules, service.options(service.get_settings(db)), group_id=body.group
+    )
     if undone is None:
         raise HTTPException(status_code=404, detail="Nothing to undo today")
-    return {"module_id": undone[0], "item_id": undone[1]}
+    # The title, for the page to name an item that is not among the ones it shows.
+    item = review.describe(db, review.sources(modules), [undone]).get(undone)
+    return {"module_id": undone[0], "item_id": undone[1], "title": item.title if item else ""}
 
 
 @router.post("/pause")

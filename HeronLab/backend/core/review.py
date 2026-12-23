@@ -383,21 +383,41 @@ def undo_last(
     module_ids: Iterable[str],
     options: ReviewOptions,
     *,
+    group_id: str | None = None,
+    offered: dict[str, ReviewSource] | None = None,
     now: datetime | None = None,
     tz: tzinfo | None = None,
 ) -> Key | None:
-    """Take back today's latest rating among these modules; ``None`` when there is none."""
+    """Take back today's latest rating among these modules; ``None`` when there is none.
+
+    With ``group_id`` only ratings of items in that group count; ``offered`` says
+    who can tell an item's group, and defaults to the modules' own sources.
+    """
     ids = list(module_ids)
     if not ids:
         return None
     start, _ = day_bounds(now or datetime.now(timezone.utc), options.day_start_hour, tz=tz)
+    query = (
+        f"SELECT * FROM review_log WHERE module_id IN ({_marks(ids)}) AND reviewed_at >= ?"
+        " ORDER BY reviewed_at DESC, id DESC"
+    )
+    args = (*ids, format_utc_iso(start))
+    allowed: set[Key] | None = None
+    if group_id is not None:
+        with db.connect() as conn:
+            rated = [(r["module_id"], r["item_id"]) for r in conn.execute(query, args)]
+        items = describe(db, offered if offered is not None else sources(ids), rated)
+        allowed = {key for key, item in items.items() if item.group_id == group_id}
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        last = conn.execute(
-            f"SELECT * FROM review_log WHERE module_id IN ({_marks(ids)}) AND reviewed_at >= ?"
-            " ORDER BY reviewed_at DESC, id DESC LIMIT 1",
-            (*ids, format_utc_iso(start)),
-        ).fetchone()
+        last = next(
+            (
+                row
+                for row in conn.execute(query, args)
+                if allowed is None or (row["module_id"], row["item_id"]) in allowed
+            ),
+            None,
+        )
         if last is None:
             return None
         previous = json.loads(last["previous_json"])
