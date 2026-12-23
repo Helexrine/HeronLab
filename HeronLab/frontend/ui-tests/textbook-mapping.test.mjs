@@ -1,7 +1,7 @@
 // From a digitized book to card text, against a scripted model: no GPU, network or real model.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -187,6 +187,15 @@ test("a large book shows its contents first, and the mapping tree folds and sear
   await button("维护").first().click().catch(() => undefined);
   await page.getByRole("checkbox", { name: "15 Group 15" }).check();
   await button("识别所选章节（4 页）").waitFor();
+  // A scanned book is filled in from its contents pages; they stay beside the table.
+  await button("读目录页").waitFor();
+  const stateFile = path.join(app.dataRoot, "data", "workspaces", "textbook", book.slug, "state.json");
+  const state = JSON.parse(await readFile(stateFile, "utf-8"));
+  state.book.contents_pages = [1, 2];
+  state.book.contents_note = "抽查第 15 章对不上，请检查页码偏移。";
+  await writeFile(stateFile, JSON.stringify(state), "utf-8");
+  await button("刷新").click();
+  await page.getByRole("img", { name: "PDF 1" }).waitFor();
   await shot("9-on-demand");
 
   // With a chapter table, a book folds to its chapters.

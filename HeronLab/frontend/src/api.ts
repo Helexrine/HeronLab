@@ -2348,18 +2348,40 @@ export const api = {
         on_demand: onDemand,
       }),
     }),
-  recognizeChapters: (id: string, chapters: any[], chapterNos: string[], ocrProfileId: string) =>
+  readContents: (id: string, firstPage: number | null, lastPage: number | null, ocrProfileId: string) =>
+    req<JobRecord>(
+      `/api/modules/textbook/workspaces/${id}/book/read-contents`,
+      jsonBody("POST", { first_page: firstPage, last_page: lastPage, ocr_profile_id: ocrProfileId })
+    ),
+  getPdfPageImage: (id: string, page: number) =>
+    req<{ image: string }>(`/api/modules/textbook/workspaces/${id}/book/pdf-pages/${page}/image`),
+  recognizeChapters: (
+    id: string,
+    chapters: any[],
+    chapterNos: string[],
+    ocrProfileId: string,
+    pageOffset: number
+  ) =>
     req<JobRecord>(
       `/api/modules/textbook/workspaces/${id}/book/recognize`,
-      jsonBody("POST", { chapters, chapter_nos: chapterNos, ocr_profile_id: ocrProfileId })
+      jsonBody("POST", {
+        chapters,
+        chapter_nos: chapterNos,
+        ocr_profile_id: ocrProfileId,
+        page_offset: pageOffset,
+      })
     ),
-  sliceToc: (id: string, chapters: any[], triggerCoarseMapping: boolean) =>
+  sliceToc: (id: string, chapters: any[], triggerCoarseMapping: boolean, pageOffset?: number) =>
     req<{ chapters: any[]; mapping_job?: JobRecord }>(
       `/api/modules/textbook/workspaces/${id}/book/slice-toc`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chapters, trigger_coarse_mapping: triggerCoarseMapping }),
+        body: JSON.stringify({
+          chapters,
+          trigger_coarse_mapping: triggerCoarseMapping,
+          page_offset: pageOffset,
+        }),
       }
     ),
   refineChapters: (

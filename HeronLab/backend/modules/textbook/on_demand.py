@@ -127,6 +127,28 @@ def _runs(numbers: list[int], starts: set[int]) -> list[tuple[int, int]]:
     return runs
 
 
+async def read_part(
+    ws_dir: Path, part: Path, source: Path, first: int, last: int, offset: int,
+    profile: dict[str, Any], report: Any,
+) -> tuple[str, dict[str, Any]]:
+    """Recognize PDF pages ``first``..``last`` in ``part``; page comments give the book's PDF pages."""
+    import pymupdf
+
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(part, exist_ok=True)
+    subset = part / "pages.pdf"
+    with pymupdf.open(str(source)) as book, pymupdf.open() as out:
+        out.insert_pdf(book, from_page=first - 1, to_page=last - 1)
+        out.save(str(subset))
+
+    def progress(message: str, progress: float | None = None, stage: str | None = None, **kw: Any) -> None:
+        report(f"PDF p.{first}–{last} · {message}", progress, stage, **kw)
+
+    # The subset starts at page 1, so the offset moves by the pages cut off before it.
+    text, meta = await run_ocr_with_profile(profile, subset, part, offset - (first - 1), progress)
+    return _PDF_PAGE.sub(lambda m: f"<!-- pdf_page {int(m.group(1)) + first - 1} printed_page", text), meta
+
+
 async def recognize(
     ws_dir: Path,
     source: Path,
@@ -136,25 +158,11 @@ async def recognize(
     report: Any,
 ) -> int:
     """Recognize the given PDF pages, keeping each contiguous run as it finishes."""
-    import pymupdf
-
     done = 0
     starts = {int(c["start_page"]) + offset for c in load_toc(ws_dir)}
     for first, last in _runs(pdf_pages, starts):
         part = ws_dir / "ocr" / "parts" / f"p{first:05d}-{last:05d}"
-        shutil.rmtree(part, ignore_errors=True)
-        os.makedirs(part, exist_ok=True)
-        subset = part / "pages.pdf"
-        with pymupdf.open(str(source)) as book, pymupdf.open() as out:
-            out.insert_pdf(book, from_page=first - 1, to_page=last - 1)
-            out.save(str(subset))
-
-        def progress(message: str, progress: float | None = None, stage: str | None = None, **kw: Any) -> None:
-            report(f"PDF p.{first}–{last} · {message}", progress, stage, **kw)
-
-        # The subset starts at page 1, so the offset moves by the pages cut off before it.
-        text, meta = await run_ocr_with_profile(profile, subset, part, offset - (first - 1), progress)
-        text = _PDF_PAGE.sub(lambda m: f"<!-- pdf_page {int(m.group(1)) + first - 1} printed_page", text)
+        text, meta = await read_part(ws_dir, part, source, first, last, offset, profile, report)
         text = _keep_images(ws_dir, part, meta, text, first)
         _merge_layout(ws_dir, part, first)
 
@@ -197,3 +205,18 @@ def _merge_layout(ws_dir: Path, part: Path, first: int) -> None:
     for page, info in json.loads(found.read_text(encoding="utf-8")).items():
         layout[str(int(page) + first - 1)] = info
     _write(path, json.dumps(layout, ensure_ascii=False))
+
+
+def change_offset(ws_dir: Path, old: int, new: int) -> None:
+    """Renumber what is already recognized after the page offset was corrected."""
+    pages = read_pages(ws_dir)
+    if old == new or not pages:
+        return
+    if any((ws_dir / "parsed" / "items").glob("*.json")):
+        raise ValueError("这本书已经提取过条目，不能再改页码偏移。")
+    moved: dict[int, str] = {}
+    for number, text in pages.items():
+        shifted = number + old - new
+        text = PAGE_ANCHOR_RE.sub(f'<a id="p{max(shifted, 0):04d}"></a>', text)
+        moved[shifted] = re.sub(r"printed_page\s+-?\d+", f"printed_page {shifted}", text)
+    _write_pages(ws_dir, moved)

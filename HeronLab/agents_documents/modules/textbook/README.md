@@ -13,6 +13,7 @@
 | 目录识别与切章 | `book_ingestor.py` |
 | 按章精炼与版本切换 | `chapter_harness.py` |
 | 大部头按章识别 | `on_demand.py` |
+| 读扫描版印刷目录页、算页码偏移 | `contents_pages.py` |
 | 按小节提取条目与识别存疑 | `items.py`（格式与读写在 `backend/core/material_items.py`） |
 | 精炼格式（Preset） | `settings.py` |
 | 发布到 Obsidian | `mapper.py`（只生成 `output/manifest.json` 并发布，不做考纲映射） |

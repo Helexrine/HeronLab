@@ -21,7 +21,7 @@ from backend.core.ocr_providers import run_ocr_with_profile
 from backend.core.text_models import TextClient, text_model_name
 from backend.core.vault_publisher import build_obsidian_uri
 from backend.core.workspace_rows import archive_workspace
-from backend.modules.textbook import on_demand
+from backend.modules.textbook import contents_pages, on_demand
 from backend.modules.textbook.book_ingestor import (
     extract_toc_from_pdf_bookmarks,
     extract_toc_with_llm,
@@ -390,10 +390,90 @@ def _submit_index_job(ws: dict[str, Any], src_path: Path, page_offset: int) -> d
     return job.to_dict()
 
 
+class ReadContentsPayload(BaseModel):
+    first_page: int | None = None
+    last_page: int | None = None
+    ocr_profile_id: str = ""
+
+
+def _on_demand_book(ws: dict[str, Any]) -> tuple[Path, dict[str, Any], Path]:
+    ws_dir = Path(ws["workspace_path"])
+    state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+    book = state.get("book") or {}
+    source = Path(str(book.get("source_file") or ""))
+    if not book.get("on_demand") or not source.is_file():
+        raise HTTPException(status_code=400, detail="请先用“只读目录”导入这本书（原 PDF 需要还在原处）。")
+    return ws_dir, state, source
+
+
+@router.post("/workspaces/{workspace_id}/book/read-contents")
+async def api_read_contents(workspace_id: str, payload: ReadContentsPayload) -> dict[str, Any]:
+    ws = _require_workspace(workspace_id)
+    ws_dir, _, source = _on_demand_book(ws)
+    _require_no_ingest(ws["id"])
+    cfg = get_textbook_settings()
+    model = str(cfg.get("toc_profile_id") or "").strip()
+    if not model:
+        raise HTTPException(status_code=400, detail="请先在教材设置里选择“考纲与目录提取模型”。")
+    profile = _resolve_ocr_profile(payload.ocr_profile_id, cfg)
+    if on_demand.read_pages(ws_dir):
+        raise HTTPException(status_code=400, detail="已经识别过章节了，请直接改下面的章节表。")
+    pages = None
+    if payload.first_page or payload.last_page:
+        pages = (int(payload.first_page or payload.last_page), int(payload.last_page or payload.first_page))
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        reader = contents_pages.Reader(
+            ws_dir, source, on_demand.pdf_page_count(source), profile, job_manager.reporter(job)
+        )
+        job_manager.log(job, "识别目录页...", stage="toc", indeterminate=True)
+        found = await contents_pages.read_contents(reader, model, pages)
+        fresh = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+        if found["offset"] is not None:
+            fresh["page_offset"] = found["offset"]
+        fresh["book"].update(
+            chapter_count=len(found["chapters"]),
+            contents_pages=found["contents_pages"],
+            contents_note=found["note"],
+        )
+        on_demand.save_chapters(ws_dir, found["chapters"])
+        save_state(ws_dir, fresh)
+        return {"toc_chapters_detected": len(found["chapters"]), "note": found["note"]}
+
+    job = job_manager.submit("book_ingest", ws["id"], "Read contents pages", _run)
+    return job.to_dict()
+
+
+@router.get("/workspaces/{workspace_id}/book/pdf-pages/{number}/image")
+def api_pdf_page_image(workspace_id: str, number: int) -> dict[str, Any]:
+    """A page of the source PDF by its position, for checking the contents."""
+    _, _, source = _on_demand_book(_require_workspace(workspace_id))
+    import pymupdf
+
+    with pymupdf.open(str(source)) as doc:
+        if not 1 <= number <= len(doc):
+            raise HTTPException(status_code=404, detail="原书里没有这一页。")
+        png = doc[number - 1].get_pixmap(dpi=110).tobytes("png")
+    return {"image": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
+
+
 class RecognizePayload(BaseModel):
     chapters: list[dict[str, Any]] = Field(..., min_length=1)
     chapter_nos: list[str] = Field(..., min_length=1)
     ocr_profile_id: str = ""
+    page_offset: int | None = None
+
+
+def _take_offset(ws_dir: Path, state: dict[str, Any], offset: int | None) -> None:
+    if offset is None or offset == int(state.get("page_offset") or 0):
+        return
+    try:
+        on_demand.change_offset(ws_dir, int(state.get("page_offset") or 0), offset)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    state["page_offset"] = offset
+    state["book"]["contents_note"] = ""
+    save_state(ws_dir, state)
 
 
 @router.post("/workspaces/{workspace_id}/book/recognize")
@@ -407,6 +487,7 @@ async def api_recognize_chapters(workspace_id: str, payload: RecognizePayload) -
         raise HTTPException(status_code=400, detail="请先用“只读目录”导入这本书（原 PDF 需要还在原处）。")
     _require_no_ingest(ws["id"])
     profile = _resolve_ocr_profile(payload.ocr_profile_id, get_textbook_settings())
+    _take_offset(ws_dir, state, payload.page_offset)
     chapters = _plain_chapters(payload.chapters)
     chosen = [c for c in chapters if str(c["chapter_no"]) in payload.chapter_nos]
     if not chosen:
@@ -533,6 +614,7 @@ def _submit_book_ingest_job(
 class TocConfirmPayload(BaseModel):
     chapters: list[dict[str, Any]]
     trigger_coarse_mapping: bool = False
+    page_offset: int | None = None
 
 
 @router.post("/workspaces/{workspace_id}/book/slice-toc")
@@ -545,6 +627,7 @@ async def api_confirm_and_slice_toc(
     state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
     if (state.get("book") or {}).get("on_demand"):
         _require_no_ingest(ws["id"])
+        _take_offset(ws_dir, state, payload.page_offset)
         chapters = _plain_chapters(payload.chapters)
         on_demand.save_chapters(ws_dir, chapters)
         state["book"]["chapter_count"] = len(chapters)

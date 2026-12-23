@@ -6,6 +6,7 @@ import {
   OCRProfile,
   WorkspaceReferencesSummary,
 } from "../../api";
+import { ContentsImage, ContentsReader } from "./ContentsReader";
 import { TitleCreateForm } from "../../components/TitleCreateForm";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
@@ -89,6 +90,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [tocListCollapsed, setTocListCollapsed] = useState(false);
+  const [hasTocModel, setHasTocModel] = useState(false);
   // Chapters ticked for recognition in a book read chapter by chapter
   const [toRecognize, setToRecognize] = useState<Record<string, boolean>>({});
 
@@ -139,6 +141,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     setFolders(folderList);
     setPresets(prs);
     setOcrProfiles(ocrs);
+    setHasTocModel(Boolean(cfg.toc_profile_id));
     const preferred =
       ocrs.find((o) => o.id === cfg.default_ocr_profile_id)?.id ||
       ocrs.find((o) => o.is_default)?.id ||
@@ -227,7 +230,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     const chosen = Object.keys(toRecognize).filter((k) => toRecognize[k]);
     if (!activeId || chosen.length === 0) return;
     try {
-      await api.recognizeChapters(activeId, tocDraft, chosen, ocrProfileId);
+      await api.recognizeChapters(activeId, tocDraft, chosen, ocrProfileId, pageOffset);
       setToRecognize({});
       await reloadJobs();
     } catch (err: unknown) {
@@ -238,7 +241,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const handleSliceToc = async () => {
     if (!activeId) return;
     try {
-      await api.sliceToc(activeId, tocDraft, false);
+      await api.sliceToc(activeId, tocDraft, false, detail?.state?.book?.on_demand ? pageOffset : undefined);
       setMsg(detail?.state?.book?.on_demand ? "Contents saved." : "Chapters sliced.");
       await loadDetail(activeId);
       await reloadJobs();
@@ -464,6 +467,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           : sum,
       0
     );
+    const reading = jobs.some((j) => j.kind === "book_ingest" && !j.finished_at);
+    const contentsPages: number[] = (onDemand && detail.state?.book?.contents_pages) || [];
     const isPdf = (bookFile?.name || bookLocalPath).trim().replace(/"$/, "").toLowerCase().endsWith(".pdf");
     return [
       {
@@ -581,7 +586,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   <button
                     type="button"
                     className="primary"
-                    disabled={!pagesToRead || !ocrProfileId || jobs.some((j) => j.kind === "book_ingest" && !j.finished_at)}
+                    disabled={!pagesToRead || !ocrProfileId || reading}
                     onClick={() => void handleRecognize()}
                   >
                     {t("textbook.stepB2.recognize").replace("{count}", String(pagesToRead))}
@@ -591,7 +596,34 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
             </div>
 
             {onDemand && <InlineJobProgress jobs={jobs.filter((j) => !j.finished_at)} kinds={["book_ingest"]} />}
+            {onDemand && !tocListCollapsed && (
+              <>
+                {!tocDraft.some((ch) => ch.recognized) && (
+                  <ContentsReader
+                    workspaceId={activeId}
+                    ocrProfileId={ocrProfileId}
+                    hasModel={hasTocModel}
+                    busy={reading}
+                    onStarted={() => void reloadJobs()}
+                    onError={showError}
+                  />
+                )}
+                <label className="map-row" style={{ marginBottom: 8 }}>
+                  <span>{t("textbook.stepB.pageOffset")}</span>
+                  <input
+                    type="number"
+                    style={{ width: 90 }}
+                    value={pageOffset}
+                    onChange={(e) => setPageOffset(Number(e.target.value))}
+                  />
+                </label>
+                {detail.state?.book?.contents_note && (
+                  <div className="status-inline status-inline--error">{detail.state.book.contents_note}</div>
+                )}
+              </>
+            )}
             {!tocListCollapsed && (
+              <div className={contentsPages.length ? "map-split map-split--contents" : ""}>
               <table>
                 <thead>
                   <tr>
@@ -648,6 +680,16 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                               setTocDraft(copy);
                             }}
                           />
+                          {onDemand && ch.sections?.length > 0 && (
+                            <details className="muted">
+                              <summary>{t("textbook.contents.sections").replace("{count}", String(ch.sections.length))}</summary>
+                              {ch.sections.map((section: any, at: number) => (
+                                <div key={at}>
+                                  {section.code} {section.title} · {section.page}
+                                </div>
+                              ))}
+                            </details>
+                          )}
                         </td>
                         <td>
                           <input
@@ -692,6 +734,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   )}
                 </tbody>
               </table>
+                {contentsPages.length > 0 && <ContentsImage workspaceId={activeId} pages={contentsPages} />}
+              </div>
             )}
           </div>
         ),
@@ -871,6 +915,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     tocListCollapsed,
     refineListCollapsed,
     toRecognize,
+    hasTocModel,
     activeId,
     t,
     lang,
