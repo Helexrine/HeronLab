@@ -1,0 +1,166 @@
+// From a digitized book to card text, against a scripted model: no GPU, network or real model.
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { startApp } from "./harness.mjs";
+
+const BOOK = `<a id="p0513"></a>
+
+## 15.5 Hydrides
+
+Thermal stability falls from NH3 to BiH3.
+
+<a id="p0514"></a>
+
+The rate of inversion of NH3 is of the order of 109 s-1. NH3 is trigonal pyramidal.
+
+## 15.6 Nitrides
+
+Nitrides are many.
+`;
+
+const ANSWERS = [
+  [
+    "list of self-contained items",
+    {
+      items: [
+        { kind: "fact", text: "Thermal stability falls from NH3 to BiH3.", page: 513 },
+        { kind: "data", text: "The rate of inversion of NH3 is of the order of 109 s-1.", page: 514 },
+        { kind: "fact", text: "NH3 is trigonal pyramidal.", page: 514 },
+        { kind: "other", text: "Production figures for one year.", page: 514 },
+      ],
+      suspects: [{ from: "109 s-1", to: "10^9 s-1", page: 514, confident: true, reason: "丢了上标" }],
+    },
+  ],
+  [
+    "plan knowledge cards",
+    {
+      cards: [
+        { title: "Group 15 hydrides", parent: null, items: [1], covers: "trends" },
+        { title: "Ammonia", aliases: ["NH3"], existing: "氨", parent: "Group 15 hydrides", items: [2, 3] },
+      ],
+      reply: "氨单独建卡。",
+    },
+  ],
+  [
+    "Assign every item",
+    {
+      assignments: [
+        { item: 1, cards: ["k1"], confident: true },
+        { item: 2, cards: ["k2"], confident: true },
+        { item: 3, cards: ["k2"], confident: false },
+      ],
+      unassigned: [{ item: 4, reason: "可能过时" }],
+      duplicates: [{ items: [2, 3], type: "same", confident: true }],
+    },
+  ],
+  [
+    "Write the text of one knowledge card",
+    { markdown: "**Structure.** $NH_3$ inverts about $10^{9}$ times a second [#2]. It boils at 238.5 K [#2]." },
+  ],
+];
+
+let app;
+let model;
+let page;
+
+before(async () => {
+  model = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      const system = JSON.parse(body).messages[0].content;
+      const found = ANSWERS.find(([needle]) => system.includes(needle));
+      const content = JSON.stringify(found?.[1] ?? {});
+      const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "fake" };
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      for (const [delta, finish] of [[{ role: "assistant", content }, null], [{}, "stop"]]) {
+        res.write(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+      }
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
+  app = await startApp();
+  await app.post("/api/global/llm-profiles", {
+    name: "本地模型",
+    base_url: `http://127.0.0.1:${model.address().port}/v1`,
+    model: "fake",
+    api_key: "none",
+  });
+  const source = path.join(app.dataRoot, "book.md");
+  await writeFile(source, BOOK, "utf-8");
+  const book = await app.post("/api/modules/textbook/workspaces", { title: "Housecroft", subject: "Chemistry" });
+  await app.post(`/api/modules/textbook/workspaces/${book.id}/book/import-local`, { file_path: source });
+  await app.post("/api/knowledge/cards", { title: "氨" });
+});
+
+after(async () => {
+  await page?.context().close();
+  await app?.stop();
+  model?.close();
+});
+
+const button = (name) => page.getByRole("button", { name, exact: true });
+
+async function shot(label) {
+  if (process.env.HERON_UI_SHOTS) {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.HERON_UI_SHOTS}/${label}.png`, fullPage: true });
+  }
+}
+
+test("sections become items, then cards, approvals and card text", async () => {
+  page = await app.openTab("textbook");
+  await button("维护").first().click().catch(() => undefined);
+  await page.getByLabel("15.5 Hydrides").check();
+  await button("提取所选小节（1）").click();
+  await page.getByText("已提取 4 条").waitFor();
+  await shot("1-sections");
+
+  await button("核对").click();
+  await page.getByText("可能的识别错误（1）").waitFor();
+  await shot("2-review-items");
+  await button("采用有把握的（1）").click();
+  await page.getByText("已采用").waitFor();
+  await button("返回小节列表").click();
+
+  await button("去知识图谱映射").click();
+  await page.getByLabel("Housecroft 15.5 Hydrides").check();
+  await shot("3-start");
+  await button("让 AI 列卡片清单").click();
+  await page.getByText("并入「氨」").waitFor();
+  await shot("4-card-list");
+  await button("确认清单：新建 1 张，并入 1 张").click();
+
+  await page.getByText("没有归属（1）").waitFor();
+  await page.getByRole("button", { name: /^Ammonia/ }).click();
+  await shot("5-homes");
+  await button("批准所选（1）").click();
+  await page.getByText("已批准").first().waitFor();
+  await button("重复 1").click();
+  await shot("6-duplicates");
+  await button("批准所选（1）").click();
+  await button("下一步：写短文").click();
+
+  await button("让 AI 写这张的短文").click();
+  await page.getByText("1 处找不到出处").waitFor();
+  await shot("7-draft");
+  await page.getByRole("link", { name: "H p. 514" }).first().click();
+  await page.getByText("没有可显示的原书 PDF。").waitFor();
+  await page.keyboard.press("Escape");
+  await button("写入卡片").click();
+  await page.getByText("已写入").first().waitFor();
+
+  await page.getByRole("button", { name: /映射设置/ }).click();
+  await page.getByRole("button", { name: /归属与查重/ }).click();
+  await shot("8-settings");
+
+  const { cards } = await app.get("/api/knowledge/graph");
+  const ammonia = cards.find((c) => c.title === "Ammonia");
+  assert.ok(ammonia.aliases.includes("氨"));
+  const { body } = await app.get(`/api/knowledge/cards/${ammonia.id}/body`);
+  assert.match(body, /H p\. 514/);
+});
