@@ -50,6 +50,7 @@
 | `changelog/CHANGELOG.md` | 版本索引（只存版本、日期与归档链接，按需读取） | ≤ 80 行 |
 | `changelog/UNRELEASED.md` | 唯一活跃变更日志（每次开发读写，发版后重置） | 发版前按需增长 |
 | `changelog/releases/<version>.md` | 单版本完整变更记录（按需读取） | 无上限 |
+| `frameworks/<name>.md` | 一个框架怎么用：何时用、要提供什么、例子、坑（按需读取） | ≤ 60 行 |
 | `modules/<name>/README.md` | 模块用途、代码入口、边界、坑点与待办 | ≤ 100 行 |
 | `ARCHIVED/` | 已完成的阶段性目标规划与跨对话交接文档（工作即时文档，日常冷启动不读） | 按需归档 |
 

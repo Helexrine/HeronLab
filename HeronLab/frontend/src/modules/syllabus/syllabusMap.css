@@ -1,0 +1,89 @@
+/* While the map is shown the page fills the window: the outline at the edge, the map beside it. */
+.container--workspace:has(> .syl-map-page) {
+  display: flex;
+  overflow: hidden;
+  padding: 0;
+}
+
+.workbench-main.syl-map-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 320px;
+  min-width: 240px;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 18px 20px;
+}
+
+.syl-map-page > .panel {
+  flex: none;
+}
+
+.syl-map-page > .syl-browse-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  /* Whatever the route bar takes, the map keeps a usable height. */
+  height: 0;
+  min-height: 620px;
+  margin-bottom: 0;
+}
+
+.syl-points-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.syl-view-switch {
+  display: flex;
+  gap: 6px;
+}
+
+.syl-view-switch > button,
+.syl-points-view > button {
+  box-shadow: none;
+  transform: none;
+}
+
+.syl-map-canvas {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 320px;
+  border: 2px solid var(--color-border);
+}
+
+.syl-point-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  white-space: pre-line;
+}
+
+.syl-point-panel .syl-evidence-books,
+.syl-point-panel .syl-evidence-empty {
+  white-space: normal;
+}
+
+.syl-point-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.syl-browse-panel .syl-points-view h3 {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.syl-all-btn {
+  width: 100%;
+  margin-bottom: 8px;
+  box-shadow: none;
+  transform: none;
+}

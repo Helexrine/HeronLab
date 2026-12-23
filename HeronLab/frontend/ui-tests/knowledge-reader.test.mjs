@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   app,
   page,
+  openPage,
   node,
   name,
   reader,
@@ -170,6 +171,42 @@ test("with auto zoom off nothing changes the zoom, also after a restart", async 
   await page.locator('[data-rail-tab-id="knowledge"]').click();
   await heading("氮族").waitFor();
   assert.equal(await toggle.getAttribute("aria-checked"), "false");
+});
+
+test("positions and settings saved before the map became a framework still apply", async () => {
+  await app.post("/api/knowledge/sample");
+  const { cards } = await app.get("/api/knowledge/graph");
+  const topic = cards.find((c) => c.title === "氮族");
+  const branch = topic.branches.find((b) => b.title === "元素");
+  // The node path, the storage keys and their values are written as earlier versions did.
+  await app.put(`/api/knowledge/cards/${topic.id}/positions`, {
+    node_key: `root/${branch.id}`,
+    dx: -420,
+    dy: 180,
+    side: "left",
+  });
+  await openPage();
+  await page.evaluate((id) => {
+    localStorage.setItem("heron.knowledge.lastCard.v1", id);
+    localStorage.setItem("heron.knowledge.autoZoom.v1", "off");
+    localStorage.setItem("heron.knowledge.outline.v2", JSON.stringify({ view: "all", opened: [], closed: [] }));
+  }, topic.id);
+  await page.reload();
+  await page.locator('[data-rail-tab-id="knowledge"]').click();
+  await heading("氮族").waitFor();
+  await settle();
+
+  assert.equal(await page.getByRole("switch", { name: /自动缩放/ }).getAttribute("aria-checked"), "false");
+  assert.equal(
+    await page.getByRole("button", { name: "全部", exact: true }).getAttribute("aria-pressed"),
+    "true"
+  );
+  const [root, moved] = [await box("氮族"), await box("元素")];
+  const scale = root.width / 224;
+  const offset = (b) => [b.x + b.width / 2 - (root.x + root.width / 2), b.y + b.height / 2 - (root.y + root.height / 2)];
+  const [dx, dy] = offset(moved).map((v) => v / scale);
+  assert.ok(Math.abs(dy - 180) < 3 && dx < -200, `the branch is where it was left: ${dx}, ${dy}`);
+  await page.getByRole("button", { name: "恢复自动排布" }).waitFor();
 });
 
 test("closing text brings back the view from before it was opened", async () => {

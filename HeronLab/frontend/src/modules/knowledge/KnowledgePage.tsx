@@ -7,20 +7,34 @@ import type { StartMapping } from "../../components/framework/types";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
-import { CardOutline } from "./CardOutline";
-import { KnowledgeMap, type OpenCard } from "./KnowledgeMap";
+import { ItemMap } from "../../components/framework/map/ItemMap";
+import { ItemOutline } from "../../components/framework/map/ItemOutline";
+import { type MapNode, type Pin, ROOT_KEY } from "../../components/framework/map/mapLayout";
+import type { MapLabels } from "../../components/framework/map/types";
+import type { ItemDrop } from "../../components/framework/map/useItemDrag";
+import { listedBy, toMapItem } from "./cardItems";
+import { similarCards } from "./cardNames";
+import { CardReader } from "./CardReader";
 import { MappingStart } from "./mapping/MappingStart";
 import { MappingView } from "./mapping/MappingView";
-import { listedBy, type MapNode, type Pin } from "./mapLayout";
-import type { CardDrop } from "./useCardDrag";
 import "./knowledge.css";
 
 const LAST_CARD_KEY = "heron.knowledge.lastCard.v1";
+/** Kept from before the map was a framework, so what a user chose stays. */
+const MAP_STORAGE_KEY = "heron.knowledge";
 
 const NO_PINS = {};
 
 /** Where a node is, as far as its menu and the bin need to know. */
 type NodePlace = Partial<Pick<MapNode, "branch" | "key" | "lowerId">>;
+
+/** A card whose text is open at one place of the map. */
+interface OpenCard {
+  key: string;
+  cardId: string;
+  body: string;
+  draft?: string;
+}
 
 interface Place {
   cardId: string;
@@ -76,6 +90,25 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
 
   const byId = useMemo(() => new Map((cards || []).map((c) => [c.id, c])), [cards]);
   const ordered = useMemo(() => entrancesFirst(cards || []), [cards]);
+  const items = useMemo(() => new Map((cards || []).map((c) => [c.id, toMapItem(c)])), [cards]);
+  const orderedItems = useMemo(() => ordered.map((c) => items.get(c.id)!), [ordered, items]);
+  const similar = useMemo(() => similarCards(ordered).map((g) => g.map((c) => c.id)), [ordered]);
+  const openItems = useMemo(() => openCards.map((c) => ({ key: c.key, id: c.cardId })), [openCards]);
+  const labels = useMemo<MapLabels>(
+    () => ({
+      current: t("knowledge.view.current"),
+      upper: t("knowledge.upper"),
+      linkedFrom: t("knowledge.linkedFrom"),
+      noneBelow: t("knowledge.noneBelow"),
+      noMatch: t("knowledge.noMatch"),
+      allItems: t("knowledge.filter.allCards"),
+      scope: t("knowledge.filter.scope"),
+      addItem: t("knowledge.addCard"),
+      newItem: t("knowledge.newCard"),
+      alsoHere: t("knowledge.alsoHere"),
+    }),
+    [t]
+  );
   const showError = useCallback((message: string) => setMsg(`Error: ${message}`), []);
 
   const reload = useCallback(async () => {
@@ -220,9 +253,10 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
 
   const trash = (node: MapNode) => {
     const owner = node.branch && byId.get(node.branch.ownerId);
-    if (node.card) {
-      const link = linkOf(node.card, node);
-      setDialog(link ? { type: "trash", card: node.card, link } : { type: "delete", card: node.card });
+    const nodeCard = node.item && byId.get(node.item.id);
+    if (nodeCard) {
+      const link = linkOf(nodeCard, node);
+      setDialog(link ? { type: "trash", card: nodeCard, link } : { type: "delete", card: nodeCard });
     } else if (node.branch && owner) {
       setDialog({ type: "deleteBranch", card: owner, branchId: node.branch.id });
     }
@@ -249,9 +283,10 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   };
 
   /** Files a card dragged in the outline. */
-  const drop = async ({ card, fromBranchId, ownerId, branchId }: CardDrop) => {
+  const drop = async ({ itemId, fromBranchId, ownerId, branchId }: ItemDrop) => {
+    const card = byId.get(itemId);
     const owner = byId.get(ownerId);
-    if (!owner) return;
+    if (!card || !owner) return;
     if (!branchId) {
       setDialog({ type: "move", card, fromBranchId, toTitle: owner.title });
       return;
@@ -316,7 +351,8 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   };
 
   const nodeMenu = (node: MapNode): PageHeaderMenuItem[] => {
-    if (node.card) return cardMenu(node.card, node);
+    const nodeCard = node.item && byId.get(node.item.id);
+    if (nodeCard) return cardMenu(nodeCard, node);
     const card = node.branch && byId.get(node.branch.ownerId);
     if (!node.branch || !card) return [];
     return branchMenu(card, node.branch.id, node.key.slice(0, node.key.lastIndexOf("/")));
@@ -342,6 +378,41 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         onSelect: () => setDialog({ type: "deleteBranch", card, branchId }),
       },
     ];
+  };
+
+  const renderCard = (node: MapNode, actions: { onHeight: (height: number) => void; onClose: () => void }) => {
+    const open = openCards.find((c) => c.key === node.key);
+    if (!open) return null;
+    const { key, cardId } = open;
+    return (
+      <CardReader
+        key={key + cardId}
+        cardId={cardId}
+        title={node.title}
+        savedBody={open.body}
+        draft={open.draft}
+        onEnter={node.key === ROOT_KEY ? undefined : () => enter(cardId)}
+        onClose={actions.onClose}
+        onHeightChange={actions.onHeight}
+        onSaving={(done) => {
+          savingRef.current.set(cardId, done);
+        }}
+        onSaved={(body) => {
+          draftsRef.current.delete(cardId);
+          setCards(
+            (list) =>
+              list &&
+              list.map((c) =>
+                c.id === cardId ? { ...c, has_body: Boolean(body.trim()), is_sample: false } : c
+              )
+          );
+        }}
+        onSaveFailed={(body, message) => {
+          draftsRef.current.set(cardId, body);
+          showError(message);
+        }}
+      />
+    );
   };
 
   if (!cards) return <div className="panel muted">{t("common.loading")}</div>;
@@ -385,13 +456,16 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   return (
     <>
       {place && center && (
-        <CardOutline
-          cards={ordered}
+        <ItemOutline
+          items={orderedItems}
           centerId={center.id}
           previousId={previous?.cardId}
-          cardMenu={(card, branch, lowerId) => cardMenu(card, { branch, lowerId })}
-          branchMenu={branchMenu}
-          onAdd={(card, branchId) => setDialog({ type: "add", card, branchId })}
+          labels={labels}
+          storageKey={MAP_STORAGE_KEY}
+          similar={similar}
+          itemMenu={(id, branch, lowerId) => cardMenu(byId.get(id)!, { branch, lowerId })}
+          branchMenu={(id, branchId) => branchMenu(byId.get(id)!, branchId)}
+          onAdd={(id, branchId) => setDialog({ type: "add", card: byId.get(id)!, branchId })}
           onEnter={enter}
           onDrop={(dropped) => void drop(dropped)}
           onCreate={() => setDialog({ type: "create" })}
@@ -420,11 +494,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         />
         {place && center ? (
           <div className="panel kg-map-panel">
-            <KnowledgeMap
-              cards={byId}
+            <ItemMap
+              items={items}
               centerId={place.cardId}
               expanded={place.expanded}
-              openCards={openCards}
+              labels={labels}
+              storageKey={MAP_STORAGE_KEY}
+              openItems={openItems}
+              renderOpen={renderCard}
               menuFor={nodeMenu}
               pins={positions[place.cardId] || NO_PINS}
               onPin={(key, offset) => void pin(place.cardId, key, offset)}
@@ -435,23 +512,6 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               onOpen={(key, cardId) => void openReader(key, cardId)}
               onClose={(key) => setOpenCards((open) => open.filter((c) => c.key !== key))}
               onCloseAll={closeAll}
-              onSaving={(cardId, done) => {
-                savingRef.current.set(cardId, done);
-              }}
-              onSaved={(cardId, body) => {
-                draftsRef.current.delete(cardId);
-                setCards(
-                  (list) =>
-                    list &&
-                    list.map((c) =>
-                      c.id === cardId ? { ...c, has_body: Boolean(body.trim()), is_sample: false } : c
-                    )
-                );
-              }}
-              onSaveFailed={(cardId, body, message) => {
-                draftsRef.current.set(cardId, body);
-                showError(message);
-              }}
             />
           </div>
         ) : (

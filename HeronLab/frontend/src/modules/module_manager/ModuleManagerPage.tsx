@@ -32,6 +32,7 @@ const FRAMEWORK_LABEL_KEYS: Record<string, TranslationKey> = {
   materials: "modules.framework.materials",
   mapping_review: "modules.framework.mapping_review",
   text_check: "modules.framework.text_check",
+  map: "modules.framework.map",
 };
 
 function formatDateTime(raw: string): string {
