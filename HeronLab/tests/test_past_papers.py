@@ -5,6 +5,7 @@ and no request leaves the machine.
 """
 from __future__ import annotations
 
+import json
 import shutil
 import time
 from pathlib import Path
@@ -14,6 +15,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.core import ocr_providers
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
 from backend.modules.past_papers import service, source, split, store
@@ -340,3 +342,31 @@ def test_local_engine_transcribes_on_download_page_by_page(env, monkeypatch: pyt
 )
 def test_only_local_engines_run_unasked(kind: str, endpoint: str, local: bool) -> None:
     assert service.runs_locally({"provider_type": kind, "config": {"endpoint_url": endpoint}}) is local
+
+
+def test_paddle_engine_goes_through_the_core_ocr_entry(env, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _downloads = env
+    profile = {"id": "paddle", "name": "PaddleOCR-VL", "provider_type": "paddle_vl", "config": {}}
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: profile)
+    python = folder / "python.exe"
+    python.write_bytes(b"")
+    monkeypatch.setattr(ocr_providers, "paddle_python", lambda _root: python)
+    asked: list[int] = []
+
+    async def recognize(_python, _script, _root, src_path: Path, out: Path, _say, _on_page):
+        with pymupdf.open(str(src_path)) as doc:
+            count = doc.page_count
+        asked.append(count)
+        pages = [
+            {"width": 1, "height": 1, "blocks": [], "markdown": f"<div>page {n} $x^{n}$</div><img src='x.png'>"}
+            for n in range(1, count + 1)
+        ]
+        (out / "paddle_pages.json").write_text(json.dumps(pages), encoding="utf-8")
+
+    monkeypatch.setattr(ocr_providers.paddle_service, "recognize", recognize)
+    _import_one(client)
+
+    # One run of the model for the whole paper, split back into questions and schemes.
+    assert asked == [5]
+    second = store.get_question(db, "9ma0-2023-06-p01-q2")
+    assert (second["markdown"], second["ms_markdown"]) == ("page 4 $x^4$", "page 5 $x^5$")
