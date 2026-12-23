@@ -604,6 +604,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                     ocrProfileId={ocrProfileId}
                     hasModel={hasTocModel}
                     busy={reading}
+                    found={contentsPages}
+                    preview={!tocDraft.length}
                     onStarted={() => void reloadJobs()}
                     onError={showError}
                   />
@@ -623,7 +625,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               </>
             )}
             {!tocListCollapsed && (
-              <div className={contentsPages.length ? "map-split map-split--contents" : ""}>
+              <div className={contentsPages.length && tocDraft.length ? "map-split map-split--contents" : ""}>
               <table>
                 <thead>
                   <tr>
@@ -734,7 +736,9 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   )}
                 </tbody>
               </table>
-                {contentsPages.length > 0 && <ContentsImage workspaceId={activeId} pages={contentsPages} />}
+                {contentsPages.length > 0 && tocDraft.length > 0 && (
+                  <ContentsImage workspaceId={activeId} pages={contentsPages} />
+                )}
               </div>
             )}
           </div>

@@ -1,83 +1,138 @@
-"""A scanned book: chapters come from its printed contents, the offset from the body."""
+"""A scanned book: find its printed contents, then take chapters and the page offset.
+
+The engine is faked at the level every engine shares: it reads the file it is given
+and numbers the pages the way the real assembly does.
+"""
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
 
+from backend.core.ocr_providers import _assemble_pages
 from backend.modules.textbook import contents_pages, on_demand
 
-CONTENTS = """# Contents
-
-Preface xv
-1 Hydrogen 1
-1.1 Introduction 1
-2 Lithium 5
-2.1 The element 5
-3 Boron 9
-Index 13"""
-ANSWER = {
-    "chapters": [
-        {"chapter_no": "1", "title": "Hydrogen", "page": 1, "sections": [{"code": "1.1", "title": "Introduction", "page": 1}]},
-        {"chapter_no": "2", "title": "Lithium", "page": 5},
-        {"chapter_no": "3", "title": "Boron", "page": 9},
-    ],
-    "back_matter_page": 13,
-}
-OFFSET = 6
-BOOK = {3: CONTENTS, 7: "# 1 Hydrogen\n\ntext", 11: "CHAPTER 2\n\nLithium\n\ntext", 15: "# Boron\n\ntext"}
+PAGES = 300
+OFFSET = 21
+FIRST, LAST = 8, 21
 
 
-class Model:
-    def __init__(self):
-        self.asked = ""
+def contents_page(at: int) -> str:
+    rows = "\n".join(f"{at}.{i} Topic {10 * at + i}" for i in range(1, 8))
+    return f"## Contents\n\n{rows}" if at == 0 else f"{rows}"
 
-    async def chat_json(self, profile_id, system_prompt, user_prompt, **_):
-        self.asked = user_prompt
-        return ANSWER
+
+def body_of(number: int) -> str:
+    if FIRST <= number <= LAST:
+        return contents_page(number - FIRST)
+    if number == 2:
+        return "\n".join(f"Office {n}" for n in (8, 2001, 225, 1801, 2041, 11))
+    return f"Prose about page {number} and nothing else."
 
 
 @pytest.fixture
-def scanned(monkeypatch):
-    """A 20-page PDF of which the engine reads only what it is given."""
-    read: list[tuple[int, int]] = []
+def engine(monkeypatch):
+    """Records which pages of the book each run was given."""
+    runs: list[list[int]] = []
 
-    async def read_part(ws_dir, part, source, first, last, offset, profile, report):
-        read.append((first, last))
-        text = "\n\n".join(
-            f'<a id="p{n - first + 1:04d}"></a>\n\n{BOOK.get(n, "body")}' for n in range(first, last + 1)
-        )
-        return text, {}
+    async def fake(profile, src, out_dir, page_offset, report):
+        import pymupdf
 
-    monkeypatch.setattr(on_demand, "read_part", read_part)
-    return read
+        with pymupdf.open(str(src)) as doc:
+            numbers = [int(page.get_text().split("-")[1]) for page in doc]
+        runs.append(numbers)
+        layout = {
+            str(at): {"blocks": [{"label": "number", "content": str(n - OFFSET)}]}
+            for at, n in enumerate(numbers, start=1) if n > OFFSET
+        }
+        (Path(out_dir) / "paddle_layout.json").write_text(json.dumps(layout))
+        return _assemble_pages([body_of(n) for n in numbers], Path(out_dir) / "x.md", page_offset, "fake")
+
+    monkeypatch.setattr(contents_pages, "run_ocr_with_profile", fake)
+    return runs
 
 
-def reader(tmp_path: Path) -> contents_pages.Reader:
-    return contents_pages.Reader(tmp_path, tmp_path / "book.pdf", 20, {}, lambda *a, **k: None)
+@pytest.fixture
+def book(tmp_path: Path) -> Path:
+    import pymupdf
+
+    path = tmp_path / "book.pdf"
+    with pymupdf.open() as doc:
+        for number in range(1, PAGES + 1):
+            doc.new_page().insert_text((72, 72), f"pdf-{number}")
+        doc.save(str(path))
+    return path
 
 
-def test_contents_are_found_read_and_the_offset_checked(tmp_path, scanned):
+def reader(tmp_path: Path, book: Path) -> contents_pages.Reader:
+    return contents_pages.Reader(tmp_path / "ws", book, PAGES, {}, lambda *a, **k: None)
+
+
+class Model:
+    def __init__(self, last_page: int = 260):
+        self.last_page, self.asked = last_page, ""
+
+    async def chat_json(self, profile_id, system_prompt, user_prompt, **_):
+        self.asked = user_prompt
+        return {
+            "chapters": [
+                {"chapter_no": "1", "title": "Origin", "page": 1},
+                {"chapter_no": "2", "title": "Periodicity", "page": 20},
+            ],
+            "back_matter_page": self.last_page,
+        }
+
+
+def test_the_whole_contents_is_found_and_no_page_is_read_twice(tmp_path, book, engine):
+    assert asyncio.run(contents_pages.find_contents(reader(tmp_path, book))) == (FIRST, LAST)
+    read = [n for run in engine for n in run]
+    assert len(read) == len(set(read))
+    assert len(engine) <= 4  # every run loads the model again
+
+
+def test_confirmed_pages_are_reused_and_the_offset_comes_from_page_numbers(tmp_path, book, engine):
+    asyncio.run(contents_pages.find_contents(reader(tmp_path, book)))
+    before = len(engine)
     model = Model()
-    found = asyncio.run(contents_pages.read_contents(reader(tmp_path), "m", None, model))
-    assert found["contents_pages"] == [3, 3]
-    assert "Lithium 5" in model.asked
+    found = asyncio.run(contents_pages.read_contents(reader(tmp_path, book), "m", (FIRST, LAST), model))
+    assert "Topic 131" in model.asked  # the last contents page reaches the model
     assert found["offset"] == OFFSET and found["note"] == ""
-    assert [(c["start_page"], c["end_page"]) for c in found["chapters"]] == [(1, 4), (5, 8), (9, 12)]
-    assert sum(last - first + 1 for first, last in scanned) < 20 + 3  # pages are not read twice
-    assert len({n for a, b in scanned for n in range(a, b + 1)}) == sum(b - a + 1 for a, b in scanned)
+    assert [(c["start_page"], c["end_page"]) for c in found["chapters"]] == [(1, 19), (20, 259)]
+    assert len(engine) == before + 1  # only the pages sampled for the offset
 
 
-def test_a_given_range_is_the_only_search(tmp_path, scanned):
-    asyncio.run(contents_pages.read_contents(reader(tmp_path), "m", (3, 3), Model()))
-    assert scanned[0] == (3, 3)
+def test_a_contents_that_stops_far_from_the_end_is_questioned(tmp_path, book, engine):
+    found = asyncio.run(contents_pages.read_contents(reader(tmp_path, book), "m", (FIRST, 12), Model(90)))
+    assert "漏了" in found["note"]
 
 
-def test_a_wrong_second_chapter_is_reported(tmp_path, scanned, monkeypatch):
-    monkeypatch.setitem(BOOK, 11, "body")
-    found = asyncio.run(contents_pages.read_contents(reader(tmp_path), "m", None, Model()))
-    assert found["offset"] == OFFSET and "第 2 章" in found["note"]
+def test_a_short_contents_between_the_looked_at_pages_is_still_found(tmp_path, book, engine, monkeypatch):
+    monkeypatch.setitem(globals(), "FIRST", 5)
+    monkeypatch.setitem(globals(), "LAST", 6)
+    assert asyncio.run(contents_pages.find_contents(reader(tmp_path, book))) == (5, 6)
+
+
+def test_blank_recognition_stops_at_once(tmp_path, book, monkeypatch):
+    calls = []
+
+    async def blank(profile, src, out_dir, page_offset, report):
+        import pymupdf
+
+        calls.append(1)
+        with pymupdf.open(str(src)) as doc:
+            return _assemble_pages([""] * len(doc), Path(out_dir) / "x.md", page_offset, "fake")
+
+    monkeypatch.setattr(contents_pages, "run_ocr_with_profile", blank)
+    with pytest.raises(ValueError, match="空白"):
+        asyncio.run(contents_pages.find_contents(reader(tmp_path, book)))
+    assert len(calls) == 1
+
+
+def test_offset_needs_agreeing_pages():
+    assert contents_pages.offset_from({30: ["9"], 60: ["§2.4", "39"], 90: ["69", "Ch. 3"]}) == 21
+    assert contents_pages.offset_from({30: ["ix"], 60: ["5"], 90: ["7"]}) is None
 
 
 def test_correcting_the_offset_renumbers_recognized_pages(tmp_path):

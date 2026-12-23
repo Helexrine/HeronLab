@@ -188,7 +188,8 @@ test("a large book shows its contents first, and the mapping tree folds and sear
   await page.getByRole("checkbox", { name: "15 Group 15" }).check();
   await button("识别所选章节（4 页）").waitFor();
   // A scanned book is filled in from its contents pages; they stay beside the table.
-  await button("读目录页").waitFor();
+  await button("找目录页").waitFor();
+  await button("整理目录").waitFor();
   const stateFile = path.join(app.dataRoot, "data", "workspaces", "textbook", book.slug, "state.json");
   const state = JSON.parse(await readFile(stateFile, "utf-8"));
   state.book.contents_pages = [1, 2];

@@ -2348,7 +2348,12 @@ export const api = {
         on_demand: onDemand,
       }),
     }),
-  readContents: (id: string, firstPage: number | null, lastPage: number | null, ocrProfileId: string) =>
+  findContents: (id: string, ocrProfileId: string) =>
+    req<JobRecord>(
+      `/api/modules/textbook/workspaces/${id}/book/find-contents`,
+      jsonBody("POST", { ocr_profile_id: ocrProfileId })
+    ),
+  readContents: (id: string, firstPage: number, lastPage: number, ocrProfileId: string) =>
     req<JobRecord>(
       `/api/modules/textbook/workspaces/${id}/book/read-contents`,
       jsonBody("POST", { first_page: firstPage, last_page: lastPage, ocr_profile_id: ocrProfileId })

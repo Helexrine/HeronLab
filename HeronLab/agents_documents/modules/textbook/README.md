@@ -13,7 +13,7 @@
 | 目录识别与切章 | `book_ingestor.py` |
 | 按章精炼与版本切换 | `chapter_harness.py` |
 | 大部头按章识别 | `on_demand.py` |
-| 读扫描版印刷目录页、算页码偏移 | `contents_pages.py` |
+| 扫描版找目录页、整理章节表、算页码偏移 | `contents_pages.py` |
 | 按小节提取条目与识别存疑 | `items.py`（格式与读写在 `backend/core/material_items.py`） |
 | 精炼格式（Preset） | `settings.py` |
 | 发布到 Obsidian | `mapper.py`（只生成 `output/manifest.json` 并发布，不做考纲映射） |
@@ -37,6 +37,7 @@
 
 ## 已知坑点
 
+- 抽出部分页做 OCR 时，页锚点是子文件内的页码还是原书页码取决于传入的 `page_offset`；测试里的假 OCR 必须用真实的 `_assemble_pages` 拼页码。
 - 按需识别的书里，`parsed/pages.json` 是已识别页的来源，`book_full.md` 由它重建；章节起始处写分节标记，补识别别的章不能改变已有小节的内容和编号。
 - 按需识别依赖原 PDF 留在导入时的位置。
 - 小节条目按小节版本编号（`tbitem-…`），重新提取会把旧映射标为过期。

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from backend.core import material_items
+from backend.core.ocr_providers import _assemble_pages
 from backend.modules.textbook import on_demand
 
 CHAPTERS = [
@@ -36,19 +37,17 @@ def scripted_ocr(monkeypatch):
     async def fake(profile, src, out_dir, page_offset, report):
         import pymupdf
 
-        parts, seen = [], []
+        texts, seen = [], []
         with pymupdf.open(str(src)) as doc:
-            for index, page in enumerate(doc):
+            for page in doc:
                 marker = page.get_text().strip()
                 original = int(marker.split("-")[1])
                 seen.append(original)
-                printed = index + 1 - page_offset
-                body = f"## {original - OFFSET}.1 Topic {original}\n\ntext of {marker}" if original % 2 else f"more {marker}"
-                parts.append(
-                    f'<a id="p{printed:04d}"></a>\n<!-- pdf_page {index + 1} printed_page {printed} -->\n\n{body}'
+                texts.append(
+                    f"## {original - OFFSET}.1 Topic {original}\n\ntext of {marker}" if original % 2 else f"more {marker}"
                 )
         calls.append(seen)
-        return "\n\n".join(parts), {}
+        return _assemble_pages(texts, Path(out_dir) / "x.md", page_offset, "fake")
 
     monkeypatch.setattr(on_demand, "run_ocr_with_profile", fake)
     return calls
@@ -147,20 +146,27 @@ def test_index_then_recognize_through_the_api(client, tmp_path, scripted_ocr):
     assert [s["page_start"] for s in client.get(f"{base}/{ws}/sections").json()] == [3]
 
 
-def test_contents_pages_fill_the_chapter_table(client, tmp_path, monkeypatch):
+def test_contents_are_found_then_read_into_the_chapter_table(client, tmp_path, monkeypatch):
     import time
 
     from backend.core.llm_client import LLMClient
-    from backend.modules.textbook import router
+    from backend.core.ocr_providers import _assemble_pages
+    from backend.modules.textbook import contents_pages, router
 
-    async def read_part(ws_dir, part, source, first, last, offset, profile, report):
-        pages = {1: "# Contents\n\n1 Alpha 1\n2 Beta 3", 3: "# Alpha", 5: "# Beta"}
-        return "\n\n".join(f'<a id="p{n - first + 1:04d}"></a>\n\n{pages.get(n, "body")}' for n in range(first, last + 1)), {}
+    async def ocr(profile, src, out_dir, page_offset, report):
+        import pymupdf
+
+        with pymupdf.open(str(src)) as doc:
+            numbers = [int(page.get_text().strip().split("-")[1]) for page in doc]
+        texts = [
+            "# Contents\n\n1 Alpha 1\n2 Beta 3\nIndex 6" if n == 1 else f"body\n\n{n - 2}" for n in numbers
+        ]
+        return _assemble_pages(texts, Path(out_dir) / "x.md", page_offset, "fake")
 
     async def chat_json(self, **_):
         return {"chapters": [{"chapter_no": "1", "title": "Alpha", "page": 1}, {"chapter_no": "2", "title": "Beta", "page": 3}]}
 
-    monkeypatch.setattr(on_demand, "read_part", read_part)
+    monkeypatch.setattr(contents_pages, "run_ocr_with_profile", ocr)
     monkeypatch.setattr(LLMClient, "chat_json", chat_json)
     pdf = make_pdf(tmp_path / "scan.pdf")
     base = "/api/modules/textbook/workspaces"
@@ -179,12 +185,14 @@ def test_contents_pages_fill_the_chapter_table(client, tmp_path, monkeypatch):
     wait(client.post(f"{base}/{ws}/book/import-local", json={"file_path": str(pdf), "on_demand": True}))
     profile = client.post("/api/global/ocr-profiles", json={"name": "fake", "provider_type": "paddle_vl", "config": {}}).json()
     body = {"ocr_profile_id": profile["id"]}
-    assert "目录提取模型" in client.post(f"{base}/{ws}/book/read-contents", json=body).json()["detail"]
+    wait(client.post(f"{base}/{ws}/book/find-contents", json=body))
+    assert client.get(f"{base}/{ws}").json()["state"]["book"]["contents_pages"] == [1, 1]
 
+    pages = {**body, "first_page": 1, "last_page": 1}
+    assert "目录提取模型" in client.post(f"{base}/{ws}/book/read-contents", json=pages).json()["detail"]
     monkeypatch.setattr(router, "get_textbook_settings", lambda: {"toc_profile_id": "model"})
-    wait(client.post(f"{base}/{ws}/book/read-contents", json=body))
+    wait(client.post(f"{base}/{ws}/book/read-contents", json=pages))
     detail = client.get(f"{base}/{ws}").json()
     assert detail["state"]["page_offset"] == 2
-    assert detail["state"]["book"]["contents_pages"] == [1, 1]
     assert [(c["title"], c["start_page"], c["end_page"]) for c in detail["toc"]] == [("Alpha", 1, 2), ("Beta", 3, 6)]
     assert client.get(f"{base}/{ws}/book/pdf-pages/1/image").json()["image"].startswith("data:image/png")

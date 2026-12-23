@@ -406,27 +406,51 @@ def _on_demand_book(ws: dict[str, Any]) -> tuple[Path, dict[str, Any], Path]:
     return ws_dir, state, source
 
 
-@router.post("/workspaces/{workspace_id}/book/read-contents")
-async def api_read_contents(workspace_id: str, payload: ReadContentsPayload) -> dict[str, Any]:
+def _contents_reader(ws_dir: Path, source: Path, profile: dict[str, Any], job: JobRecord) -> contents_pages.Reader:
+    return contents_pages.Reader(
+        ws_dir, source, on_demand.pdf_page_count(source), profile, job_manager.reporter(job)
+    )
+
+
+def _before_contents(workspace_id: str, payload: "ReadContentsPayload") -> tuple[dict[str, Any], Path, Path, dict[str, Any]]:
     ws = _require_workspace(workspace_id)
     ws_dir, _, source = _on_demand_book(ws)
     _require_no_ingest(ws["id"])
-    cfg = get_textbook_settings()
-    model = str(cfg.get("toc_profile_id") or "").strip()
-    if not model:
-        raise HTTPException(status_code=400, detail="请先在教材设置里选择“考纲与目录提取模型”。")
-    profile = _resolve_ocr_profile(payload.ocr_profile_id, cfg)
+    profile = _resolve_ocr_profile(payload.ocr_profile_id, get_textbook_settings())
     if on_demand.read_pages(ws_dir):
         raise HTTPException(status_code=400, detail="已经识别过章节了，请直接改下面的章节表。")
-    pages = None
-    if payload.first_page or payload.last_page:
-        pages = (int(payload.first_page or payload.last_page), int(payload.last_page or payload.first_page))
+    return ws, ws_dir, source, profile
+
+
+@router.post("/workspaces/{workspace_id}/book/find-contents")
+async def api_find_contents(workspace_id: str, payload: ReadContentsPayload) -> dict[str, Any]:
+    """Step one: which PDF pages hold the contents. The user confirms them before they are read."""
+    ws, ws_dir, source, profile = _before_contents(workspace_id, payload)
 
     async def _run(job: JobRecord) -> dict[str, Any]:
-        reader = contents_pages.Reader(
-            ws_dir, source, on_demand.pdf_page_count(source), profile, job_manager.reporter(job)
-        )
-        job_manager.log(job, "识别目录页...", stage="toc", indeterminate=True)
+        first, last = await contents_pages.find_contents(_contents_reader(ws_dir, source, profile, job))
+        fresh = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
+        fresh["book"].update(contents_pages=[first, last], contents_note="")
+        save_state(ws_dir, fresh)
+        job_manager.log(job, f"目录在 PDF 第 {first}–{last} 页，请确认。", stage="toc")
+        return {"contents_pages": [first, last]}
+
+    job = job_manager.submit("book_ingest", ws["id"], "Find contents pages", _run)
+    return job.to_dict()
+
+
+@router.post("/workspaces/{workspace_id}/book/read-contents")
+async def api_read_contents(workspace_id: str, payload: ReadContentsPayload) -> dict[str, Any]:
+    if not payload.first_page or not payload.last_page:
+        raise HTTPException(status_code=400, detail="请填目录在 PDF 的第几页到第几页，或先点“找目录页”。")
+    model = str(get_textbook_settings().get("toc_profile_id") or "").strip()
+    if not model:
+        raise HTTPException(status_code=400, detail="请先在教材设置里选择“考纲与目录提取模型”。")
+    ws, ws_dir, source, profile = _before_contents(workspace_id, payload)
+    pages = (payload.first_page, payload.last_page)
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        reader = _contents_reader(ws_dir, source, profile, job)
         found = await contents_pages.read_contents(reader, model, pages)
         fresh = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
         if found["offset"] is not None:

@@ -85,6 +85,7 @@ def adopt_index(ws_dir: Path, source: Path, previous_source: str) -> None:
             _write_pages(ws_dir, dict(split_markdown_by_page(text)))
     if not same:
         forget(ws_dir)
+        shutil.rmtree(ws_dir / "ocr" / "contents", ignore_errors=True)
         if book.is_file():
             os.replace(book, book.with_name("book_full.bak.md"))
 
