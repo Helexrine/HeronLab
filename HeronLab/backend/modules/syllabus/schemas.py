@@ -85,8 +85,34 @@ class SyllabusPointDeletePayload(BaseModel):
     target_point_id: str = ""
 
 
+class SyllabusMaterialUnit(BaseModel):
+    """A unit of a material source; ``workspace_id`` is its container."""
+
+    module: str
+    kind: str
+    workspace_id: str
+    key: str
+
+
+class SyllabusReviewPayload(BaseModel):
+    units: list[SyllabusMaterialUnit] = Field(default_factory=list)
+    everything: bool = False
+    route_id: str = ""
+
+
+class SyllabusHomeChangePayload(BaseModel):
+    action: Literal["approve", "remove", "set", "drop", "restore"]
+    numbers: list[int]
+    cids: list[str] = Field(default_factory=list)
+    cid: str = ""
+
+
 class SyllabusMappingRunPayload(BaseModel):
-    workspace_ids: list[str]
+    workspace_ids: list[str] = Field(default_factory=list)
+    # What to ask about instead of whole books; what was asked before is left
+    # out unless ``remap``.
+    units: list[SyllabusMaterialUnit] = Field(default_factory=list)
+    remap: bool = False
     mode: Literal["coarse", "refined", "both", "stale_only"] = "both"
     chapter_nos_by_workspace: dict[str, list[str]] = Field(default_factory=dict)
     llm_profile_id: str = ""

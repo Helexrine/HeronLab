@@ -46,4 +46,7 @@ def test_old_database_is_read_without_changing_a_row(tmp_path: Path) -> None:
 
     assert len(cards) == 6 and "氨" in cards["Ammonia"]["aliases"] and "三角锥形" in body
     assert len(runs) == 2 and "用中文写。" in str(settings)
-    assert _tables(path) == before
+    after = _tables(path)
+    assert {name: after[name] for name in before} == before
+    # Tables added since are made empty.
+    assert not any(after[name] for name in after.keys() - before.keys())

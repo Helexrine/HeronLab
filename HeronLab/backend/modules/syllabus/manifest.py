@@ -291,7 +291,7 @@ MANIFEST = ModuleManifest(
     ),
     role="target",
     api_prefix="/api/modules/syllabus",
-    uses=("jobs", "ocr", "publish", "directory", "materials", "map"),
+    uses=("jobs", "ocr", "publish", "directory", "materials", "mapping_review", "map"),
     supports_workspaces=True,
     supports_agent_dock=True,
     supports_directory_sidebar=True,
@@ -319,8 +319,7 @@ MANIFEST = ModuleManifest(
         build_summary=_agent_summary,
         preset_goals=_PRESET_GOALS,
     ),
-    # It still reads the books' files itself, so no material is accepted here yet.
-    mapping_target=MappingTarget("syllabus_point"),
+    mapping_target=MappingTarget("syllabus_point", ("chapter_point", "chapter")),
     get_routers=_routers,
     prepare_data=_prepare_data,
 )

@@ -327,10 +327,6 @@ FRAMEWORK_FILES = [
     ROOT / "backend/core/materials.py", ROOT / "backend/core/materials_api.py",
     ROOT / "backend/core/mapping_review.py", *(SRC / "components" / "framework").rglob("*.ts*"),
 ]
-# Step 6 of the module framework gives the syllabus its material through ``materials``.
-READS_BOOKS_ITSELF = {"syllabus"}
-
-
 def _names(text: str) -> set[str]:
     return set(re.findall(r"""["'`](%s)["'`]""" % "|".join(MODULE_IDS), text))
 
@@ -353,7 +349,7 @@ def test_backend_modules_do_not_name_each_other() -> None:
                 if isinstance(n, ast.Constant) and isinstance(n.value, str)
             }
             found |= {(owner, name) for name in (strings & MODULE_IDS) - {owner}}
-    assert {f for f in found if f[0] not in READS_BOOKS_ITSELF} == set()
+    assert found == set()
 
 
 def _api_owners() -> dict[str, str]:

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from backend.core import legacy_links
 from backend.core.db import HeronDB, get_db
 from backend.core.llm_client import LLMClient, extract_json_payload
 from backend.modules.syllabus.preprocessor import (
@@ -549,7 +550,7 @@ async def parse_syllabus_markdown(
             user_prompt=user_prompt,
             temperature=0.1,
             label=f"Parse Syllabus ({idx}/{len(chunks)})",
-            module_type="textbook",
+            module_type=legacy_links.FORMER_OWNER,
             workspace_id=workspace_id,
         )
         if not syllabus_title and isinstance(data, dict) and data.get("syllabus_title"):

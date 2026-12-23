@@ -222,6 +222,30 @@ def _page_image(db: "HeronDB", workspace_id: str, page: int, find: str) -> dict[
     return materials.page_image(db, workspace_id, page, find)
 
 
+def _point_units(db: "HeronDB", workspace_id: str) -> list[Unit]:
+    from backend.modules.textbook import chapter_materials
+
+    return chapter_materials.list_point_units(db, workspace_id)
+
+
+def _point_items(db: "HeronDB", workspace_id: str, keys: list[str]) -> list[MaterialItem]:
+    from backend.modules.textbook import chapter_materials
+
+    return chapter_materials.load_point_items(db, workspace_id, keys)
+
+
+def _contents_units(db: "HeronDB", workspace_id: str) -> list[Unit]:
+    from backend.modules.textbook import chapter_materials
+
+    return chapter_materials.list_contents_units(db, workspace_id)
+
+
+def _contents_items(db: "HeronDB", workspace_id: str, keys: list[str]) -> list[MaterialItem]:
+    from backend.modules.textbook import chapter_materials
+
+    return chapter_materials.load_contents_items(db, workspace_id, keys)
+
+
 def _decide_doubt(db: "HeronDB", *args: str) -> None:
     from backend.modules.textbook import materials
 
@@ -290,6 +314,27 @@ MANIFEST = ModuleManifest(
             decide_doubt=_decide_doubt,
             get_settings=_item_settings,
             save_settings=_save_item_settings,
+        ),
+        MaterialSource(
+            kind="chapter_point",
+            mapping_source_type="textbook_kp",
+            match_level="refined",
+            list_containers=_containers,
+            list_units=_point_units,
+            load_items=_point_items,
+            label=("按知识点（精细）", "By knowledge point (detailed)"),
+            unavailable_label=("未精读", "Not refined"),
+            hint=("没精读的章，先到教材里做精读。", "Refine a chapter in the textbook first."),
+        ),
+        MaterialSource(
+            kind="chapter",
+            mapping_source_type="textbook_toc",
+            match_level="coarse",
+            list_containers=_containers,
+            list_units=_contents_units,
+            load_items=_contents_items,
+            label=("按章节目录（粗略）", "By table of contents (rough)"),
+            unavailable_label=("还没有目录", "No contents yet"),
         ),
     ),
     get_routers=_routers,

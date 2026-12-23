@@ -385,6 +385,14 @@ CREATE TABLE IF NOT EXISTS kg_runs (
     updated_at TEXT NOT NULL
 );
 
+-- What one syllabus keeps about reviewing its mappings, which are rows of knowledge_mappings
+CREATE TABLE IF NOT EXISTS syllabus_mapping_runs (
+    id TEXT PRIMARY KEY,
+    state_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Knowledge graph (ADR-011): standalone cards; a branch is an ordered list of cards
 CREATE TABLE IF NOT EXISTS kg_cards (
     id TEXT PRIMARY KEY,

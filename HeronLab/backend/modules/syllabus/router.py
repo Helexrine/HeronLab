@@ -5,14 +5,16 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
 
-from backend.core import mapping_store
+from backend.core import legacy_links, mapping_store
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.ocr_providers import run_ocr_with_profile
+from backend.modules.syllabus import review as mapping_reviews
 from backend.modules.syllabus.library import (
     bind_workspace,
     compute_cross_book_coverage,
@@ -43,6 +45,8 @@ from backend.modules.syllabus.schemas import (
     SyllabusCreatePayload,
     SyllabusExtractPartPayload,
     SyllabusExtractPayload,
+    SyllabusHomeChangePayload,
+    SyllabusReviewPayload,
     SyllabusImportPayload,
     SyllabusLibraryUpdate,
     SyllabusLocalDigitizePayload,
@@ -64,9 +68,9 @@ from backend.modules.syllabus.settings import (
 router = APIRouter(prefix="/api/modules/syllabus", tags=["syllabus"])
 
 
-def _require_textbook_workspace(workspace_id: str) -> dict[str, Any]:
-    ws = get_db().get_workspace(workspace_id)
-    if not ws or ws["module_type"] != "textbook":
+def _require_book_workspace(workspace_id: str) -> dict[str, Any]:
+    ws = legacy_links.former_workspace(get_db(), workspace_id)
+    if not ws:
         raise HTTPException(status_code=404, detail="Textbook workspace not found")
     return ws
 
@@ -299,7 +303,7 @@ def start_syllabus_from_path(
 ) -> dict[str, Any]:
     cfg = get_syllabus_settings()
     ocr_profile = _resolve_ocr_profile(ocr_profile_id, cfg)
-    bind_ws = _require_textbook_workspace(bind_workspace_id) if bind_workspace_id else None
+    bind_ws = _require_book_workspace(bind_workspace_id) if bind_workspace_id else None
     final_subject = (subject or (bind_ws["subject"] if bind_ws else "")).strip()
     if not final_subject:
         raise HTTPException(status_code=400, detail="Subject is required.")
@@ -369,7 +373,7 @@ async def api_upload_syllabus_to_library(
 ) -> dict[str, Any]:
     cfg = get_syllabus_settings()
     _resolve_ocr_profile(ocr_profile_id, cfg)  # fail fast before touching disk
-    bind_ws = _require_textbook_workspace(bind_workspace_id) if bind_workspace_id else None
+    bind_ws = _require_book_workspace(bind_workspace_id) if bind_workspace_id else None
     final_subject = (subject or (bind_ws["subject"] if bind_ws else "")).strip()
     if not final_subject:
         raise HTTPException(status_code=400, detail="Subject is required.")
@@ -1026,12 +1030,48 @@ def _resolve_mapping_llm_profile_or_400(llm_profile_id: str) -> dict[str, Any]:
     return profile
 
 
-@router.get("/{syllabus_id}/available-books")
-def api_list_available_books(syllabus_id: str) -> list[dict[str, Any]]:
-    import backend.modules.syllabus.mapper as mapper_mod
+@contextmanager
+def _review_errors() -> Iterator[None]:
+    try:
+        yield
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0]) if exc.args else "") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+
+@router.get("/{syllabus_id}/mapping/summary")
+def api_mapping_summary(syllabus_id: str, route_id: str = "") -> dict[str, Any]:
     require_syllabus(syllabus_id)
-    return mapper_mod.list_available_textbooks(syllabus_id)
+    with _review_errors():
+        return mapping_reviews.summary(get_db(), syllabus_id, route_id.strip())
+
+
+@router.post("/{syllabus_id}/mapping/review")
+def api_open_mapping_review(syllabus_id: str, payload: SyllabusReviewPayload) -> dict[str, Any]:
+    require_syllabus(syllabus_id)
+    with _review_errors():
+        return mapping_reviews.open_review(
+            get_db(),
+            syllabus_id,
+            units=[u.model_dump() for u in payload.units],
+            everything=payload.everything,
+            route_id=payload.route_id.strip(),
+        )
+
+
+@router.get("/{syllabus_id}/mapping/review")
+def api_get_mapping_review(syllabus_id: str) -> dict[str, Any]:
+    require_syllabus(syllabus_id)
+    with _review_errors():
+        return mapping_reviews.view(get_db(), syllabus_id)
+
+
+@router.post("/{syllabus_id}/mapping/review/homes")
+def api_change_mapping_homes(syllabus_id: str, payload: SyllabusHomeChangePayload) -> dict[str, Any]:
+    require_syllabus(syllabus_id)
+    with _review_errors():
+        return mapping_reviews.change_homes(get_db(), syllabus_id, **payload.model_dump())
 
 
 @router.get("/{syllabus_id}/mappings")
@@ -1081,7 +1121,7 @@ def api_list_syllabus_mappings(
         statuses=statuses,
     )
 
-    ws_lookup = {str(ws["id"]): ws for ws in db.list_workspaces(module_type="textbook")}
+    ws_lookup = {str(ws["id"]): ws for ws in db.list_workspaces()}
     parts = db.list_syllabus_parts(syllabus_id)
     part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
     pt_lookup: dict[str, dict[str, Any]] = {}
@@ -1128,6 +1168,12 @@ async def api_run_syllabus_mappings(
         route = get_db().get_syllabus_route(payload.route_id.strip())
         if not route or str(route.get("syllabus_id") or "") != syllabus_id:
             raise HTTPException(status_code=404, detail="Syllabus route not found")
+    units = [u.model_dump() for u in payload.units]
+    if units and not payload.remap:
+        with _review_errors():
+            units = mapping_reviews.unasked(get_db(), syllabus_id, units, payload.route_id.strip())
+    if payload.units and not units:
+        return {"id": "", "status": "done"}  # nothing that has not been asked about
     profile = _resolve_mapping_llm_profile_or_400(payload.llm_profile_id)
 
     async def _run(job: JobRecord) -> dict[str, Any]:
@@ -1137,6 +1183,7 @@ async def api_run_syllabus_mappings(
         return await mapper_mod.run_mappings_for_syllabus(
             syllabus_id,
             payload.workspace_ids,
+            units=units or None,
             mode=payload.mode,
             chapter_nos_by_workspace=payload.chapter_nos_by_workspace,
             profile_id=profile["id"],
@@ -1210,6 +1257,9 @@ def api_update_syllabus_mapping_status(
         payload.status,
         role=payload.role,
     )
+    if updated and existing["status"] == "stale" and payload.status == "confirmed":
+        mapping_reviews.confirm_current(db, updated)
+        updated = mapping_store.get_mapping(db, mapping_id)
     if not updated:
         raise HTTPException(status_code=404, detail="Mapping not found for this syllabus")
     return updated

@@ -9,11 +9,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from backend.core import mapping_store
+from backend.core import legacy_links, mapping_store
 from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
 from backend.core.db import HeronDB, get_db
 from backend.core.ocr_providers import load_ocr_output_dir
 from backend.core.workspace_state import load_state, save_state
+from backend.modules.syllabus import records, sources
 
 
 def _now() -> str:
@@ -1001,7 +1002,7 @@ def migrate_legacy_workspace(ws: dict[str, Any], db: HeronDB | None = None) -> b
 
 def migrate_all_legacy(db: HeronDB | None = None) -> int:
     database = db or get_db()
-    return sum(1 for ws in database.list_workspaces(module_type="textbook") if migrate_legacy_workspace(ws, database))
+    return sum(1 for ws in legacy_links.former_workspaces(database) if migrate_legacy_workspace(ws, database))
 
 
 def _unique_child_path(parent: Path, name: str, *, is_dir: bool) -> Path:
@@ -1139,7 +1140,7 @@ def migrate_legacy_syllabi_dir(db: HeronDB | None = None) -> dict[str, int]:
             rewritten_syllabi += 1
 
     # Rewrite legacy syllabus.source_file paths in existing textbook state.json files
-    for ws in database.list_workspaces(module_type="textbook"):
+    for ws in legacy_links.former_workspaces(database):
         ws_path = str(ws.get("workspace_path") or "").strip()
         if not ws_path:
             continue
@@ -1234,6 +1235,8 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
         mappings_deleted = True
         mapping_store.delete_by_target(database, "syllabus_point", target_scope_id=syllabus_id)
         ok = database.delete_syllabus(syllabus_id)
+        if ok:
+            records.forget(database, syllabus_id)
     except Exception:
         if mappings_deleted:
             try:
@@ -1402,7 +1405,7 @@ def compute_cross_book_coverage(
         referenced_ws_ids.add(str(b["id"]))
 
     ws_lookup = {
-        str(ws["id"]): ws for ws in database.list_workspaces(module_type="textbook")
+        str(ws["id"]): ws for ws in database.list_workspaces()
     }
     books_summary = []
     for ws_id in referenced_ws_ids:
@@ -1570,30 +1573,6 @@ def compute_cross_book_coverage(
     }
 
 
-def _load_ws_toc_titles_readonly(ws_dir: Path) -> dict[str, str]:
-    path = ws_dir / "parsed" / "toc.json"
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    chapters = data if isinstance(data, list) else (data.get("chapters") if isinstance(data, dict) else [])
-    titles: dict[str, str] = {}
-    for ch in chapters or []:
-        if not isinstance(ch, dict):
-            continue
-        ch_no = str(ch.get("chapter_no") or "").strip()
-        title = str(ch.get("title") or "").strip()
-        if not ch_no:
-            continue
-        if title:
-            titles[ch_no] = title if title.lower().startswith("chapter ") else f"Chapter {ch_no}: {title}"
-        else:
-            titles[ch_no] = f"Chapter {ch_no}"
-    return titles
-
-
 def _chapter_sort_key(ch_no: str) -> tuple[int, Any]:
     return (0, int(ch_no)) if ch_no.isdigit() else (1, ch_no)
 
@@ -1629,7 +1608,7 @@ def get_syllabus_point_references(
         target_id=point_id,
     )
     ws_lookup = {
-        str(ws["id"]): ws for ws in database.list_workspaces(module_type="textbook")
+        str(ws["id"]): ws for ws in database.list_workspaces()
     }
     by_ws: dict[str, list[dict[str, Any]]] = {}
     for m in rows:
@@ -1647,8 +1626,7 @@ def get_syllabus_point_references(
         ),
     ):
         ws = ws_lookup.get(ws_id) or {}
-        ws_dir = Path(str(ws.get("workspace_path") or "")) if ws.get("workspace_path") else None
-        toc_titles = _load_ws_toc_titles_readonly(ws_dir) if ws_dir else {}
+        titles = sources.chapter_titles(database, ws_id)
         chapters = {
             str(m.get("source_chapter_no") or "").strip()
             for m in ws_rows
@@ -1657,7 +1635,7 @@ def get_syllabus_point_references(
         kp_count = sum(1 for m in ws_rows if m.get("source_type") == "textbook_kp")
         stale_count = sum(1 for m in ws_rows if m.get("status") == "stale")
         chapter_titles = [
-            toc_titles.get(ch_no) or f"Chapter {ch_no}"
+            titles.get(ch_no) or f"Chapter {ch_no}"
             for ch_no in sorted(chapters, key=_chapter_sort_key)
         ]
         total_references += len(ws_rows)
