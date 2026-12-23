@@ -128,7 +128,10 @@ test("both splitters resize, keep a minimum, survive a reload and can be reset",
 
   await page.getByRole("button", { name: "更多操作" }).click();
   await page.getByText("重置布局").click();
-  // The textbook's default layout is one full-width row per block.
+  // The textbook's default layout is one full-width row per block. The board redraws
+  // itself, so wait for that before measuring.
+  await page.locator(".snap-row--tiled").waitFor({ state: "detached" });
+  await block("stepC").waitFor();
   const reset = await boxes();
   near(reset.upper.width, reset.main.width, "reset width");
   assert.ok(reset.upper.y + reset.upper.height <= reset.lower.y, "reset to separate rows");
