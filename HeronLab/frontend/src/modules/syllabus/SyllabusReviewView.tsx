@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, type JobRecord, type MaterialUnitRef, type SyllabusReview } from "../../api";
 import { MappingReview } from "../../components/framework/mapping/MappingReview";
 import { TargetSidebar } from "../../components/framework/mapping/TargetSidebar";
@@ -46,11 +46,18 @@ export const SyllabusReviewView: React.FC<Props> = ({
   const [answers, setAnswers] = useState(0);
   const [error, setError] = useState("");
 
+  // Answers can overtake each other: one asked for earlier never replaces a later one.
+  const asked = useRef(0);
+  const shown = useRef(0);
   const show = useCallback(async (read: () => Promise<SyllabusReview>) => {
+    const turn = ++asked.current;
     try {
       const next = await read();
-      setReview(next);
-      setError("");
+      if (turn > shown.current) {
+        shown.current = turn;
+        setReview(next);
+        setError("");
+      }
       return next;
     } catch (e) {
       setError(message(e));
