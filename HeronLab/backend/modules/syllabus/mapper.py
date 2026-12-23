@@ -60,51 +60,24 @@ def _emit_progress(
             on_progress(message)
 
 
-def _snapshot_mappings(
-    database: HeronDB,
-    syllabus_id: str,
-    workspace_ids: list[str] | None = None,
-) -> list[dict[str, Any]]:
-    rows = mapping_store.list_by_target(
-        database,
-        target_type="syllabus_point",
-        target_scope_id=syllabus_id,
-    )
-    ws_filter = {str(w).strip() for w in (workspace_ids or []) if str(w).strip()}
-    if ws_filter:
-        rows = [r for r in rows if str(r.get("source_workspace_id") or "") in ws_filter]
-    return [dict(r) for r in rows]
+class _Written:
+    """What one job wrote, so that rolling it back leaves alone what the user did meanwhile."""
 
+    def __init__(self) -> None:
+        # Row id -> the row as it was before the job (None if new) and as the job left it.
+        self.changes: dict[str, tuple[dict[str, Any] | None, dict[str, Any]]] = {}
 
-def _restore_mappings_snapshot(
-    database: HeronDB,
-    syllabus_id: str,
-    snapshot: list[dict[str, Any]],
-    workspace_ids: list[str] | None = None,
-) -> int:
-    ws_filter = {str(w).strip() for w in (workspace_ids or []) if str(w).strip()}
-    if ws_filter:
-        for ws_id in sorted(ws_filter):
-            mapping_store.delete_by_source(
-                database,
-                source_workspace_id=ws_id,
-                target_type="syllabus_point",
-                target_scope_id=syllabus_id,
-            )
-    else:
-        mapping_store.delete_by_target(
-            database,
-            target_type="syllabus_point",
-            target_scope_id=syllabus_id,
-        )
-    if snapshot:
-        mapping_store.upsert_mappings(
-            database,
-            snapshot,
-            preserve_rejected=False,
-            preserve_confirmed=False,
-        )
-    return len(snapshot)
+    def add(self, before: dict[str, dict[str, Any]], saved: list[dict[str, Any]]) -> None:
+        for row in saved:
+            # A model only suggests: any other status is a decision the write kept.
+            if row["status"] != "suggested":
+                self.changes.pop(row["id"], None)
+                continue
+            old = before.get(row["id"])
+            first, last = self.changes.get(row["id"], (old, None))
+            if last is not None and old != last:
+                first = old  # changed by someone between two writes of this job
+            self.changes[row["id"]] = (first, row)
 
 COARSE_MAPPING_PROMPT = """You are a curriculum alignment specialist.
 Map each Syllabus Point to the matching Textbook Chapters/Sections based on the textbook Table of Contents.
@@ -338,6 +311,7 @@ async def _map_batch(
     route_id: str,
     client: LLMClient,
     db: HeronDB,
+    written: _Written,
     on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
     """Ask a model which points one batch of material belongs to, and store that as suggestions."""
@@ -454,11 +428,11 @@ async def _map_batch(
         }
 
     # What the user has decided is not written again.
+    rows = mapping_store.list_by_target(db, target_type="syllabus_point", target_scope_id=syllabus_id)
     decided = {
         (row["source_type"], row["source_id"], row["target_id"]): row
-        for row in mapping_store.list_by_target(
-            db, target_type="syllabus_point", target_scope_id=syllabus_id, statuses=["confirmed", "rejected"]
-        )
+        for row in rows
+        if row["status"] in ("confirmed", "rejected")
     }
 
     def keeps(record: dict[str, Any]) -> bool:
@@ -470,6 +444,7 @@ async def _map_batch(
     upserted = mapping_store.upsert_mappings(
         db, [r for r in found.values() if not keeps(r)], preserve_rejected=True
     )
+    written.add({row["id"]: row for row in rows}, upserted["items"])
 
     why = {}
     for entry in data.get("unassigned") or []:
@@ -524,12 +499,7 @@ async def recompute_stale_mappings(
         groups.setdefault((row["source_workspace_id"], row["source_chapter_no"]), set()).add(row["match_level"])
     ordered = sorted(groups, key=lambda g: (g[0], _chapter_sort_key(g[1])))
 
-    target_ws_ids = sorted({ws_id for ws_id, _ in ordered})
-    snapshot = (
-        _snapshot_mappings(database, syllabus_id, target_ws_ids)
-        if (cancel_event is not None or should_rollback is not None) and target_ws_ids
-        else []
-    )
+    written = _Written()
     record_before = records.ensure(database, syllabus_id)
 
     client = llm_client or LLMClient(db=database)
@@ -567,7 +537,8 @@ async def recompute_stale_mappings(
                     keys = [ch_no] if level == "refined" else ready
                     for batch in _batches(module, source, container, keys):
                         res = await _map_batch(
-                            syllabus_id, batch, resolved_pid, route_id="", client=client, db=database
+                            syllabus_id, batch, resolved_pid,
+                            route_id="", client=client, db=database, written=written,
                         )
                         total_created += int(res["created"])
                         total_updated += int(res["updated"])
@@ -586,7 +557,7 @@ async def recompute_stale_mappings(
             report(f"Recomputed stale mapping {idx + 1}/{total_groups} ({ws_id} {ch_no or 'TOC'}).", idx + 1)
     except asyncio.CancelledError:
         if should_rollback and should_rollback():
-            _restore_mappings_snapshot(database, syllabus_id, snapshot, target_ws_ids)
+            mapping_store.revert_mappings(database, written.changes.values())
             records.restore(database, syllabus_id, record_before)
             _emit_progress(on_progress, "Rolled back partial mappings.", None, "cancelled")
         else:
@@ -715,11 +686,7 @@ async def run_mappings_for_syllabus(
         dedup_ws_ids = list(dict.fromkeys(w for wid in workspace_ids or [] if (w := str(wid or "").strip())))
         batches = _plan_containers(database, dedup_ws_ids, mode, chapter_nos_by_workspace or {}, warnings)
 
-    snapshot = (
-        _snapshot_mappings(database, syllabus_id, dedup_ws_ids)
-        if (cancel_event is not None or should_rollback is not None) and dedup_ws_ids
-        else []
-    )
+    written = _Written()
     record_before = records.ensure(database, syllabus_id)
 
     client = llm_client or LLMClient(db=database)
@@ -744,7 +711,8 @@ async def run_mappings_for_syllabus(
             verb = "Refined" if refined else "Coarse"
             report(f"{verb} mapping {name} ({index + 1}/{total_units})...", stage, index)
             res = await _map_batch(
-                syllabus_id, batch, resolved_pid, route_id=route_id, client=client, db=database
+                syllabus_id, batch, resolved_pid,
+                route_id=route_id, client=client, db=database, written=written,
             )
             total_created += int(res["created"])
             total_updated += int(res["updated"])
@@ -762,7 +730,7 @@ async def run_mappings_for_syllabus(
             report(f"{verb} mapped {name} ({index + 1}/{total_units}).", stage, index + 1)
     except asyncio.CancelledError:
         if should_rollback and should_rollback():
-            _restore_mappings_snapshot(database, syllabus_id, snapshot, dedup_ws_ids)
+            mapping_store.revert_mappings(database, written.changes.values())
             records.restore(database, syllabus_id, record_before)
             _emit_progress(on_progress, "Rolled back partial mappings.", None, "cancelled")
         else:

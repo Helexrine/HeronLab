@@ -298,6 +298,71 @@ def test_asking_again_keeps_what_was_decided_and_can_be_rolled_back(
     assert snapshot() == kept and review.records.find(db, ONE)["asked"] == asked
 
 
+def _aligned(*pairs: tuple[str, str]) -> dict[str, Any]:
+    return {"alignments": [{"kp_id": kp, "point_id": point(key), "role": "example", "note": "run"} for kp, key in pairs]}
+
+
+@pytest.mark.parametrize("stale_only", [False, True])
+def test_rolling_back_keeps_what_the_user_decided_during_the_run(
+    db: HeronDB, client: TestClient, monkeypatch: pytest.MonkeyPatch, stale_only: bool
+) -> None:
+    """Only what the job wrote and nobody touched since is taken back."""
+    mine = f"tbkp-{A}-1-KP-A-1.2"
+    outside = f"tbkp-{A}-2-KP-A-2.2"
+    if stale_only:
+        mapping_store.update_status(db, row(db, "tbkp-a-1-1", point("P2:3.1"))["id"], "stale")
+    before = {r["id"]: r for r in table(db)}
+    decided: dict[str, dict[str, Any]] = {}
+    calls: list[str] = []
+
+    def act() -> None:
+        view = open_all(client)
+        one, two = number(view, "tbkp-a-1-1"), number(view, mine)
+        homes(client, "approve", [one], cid=point("P2:3.1"))
+        homes(client, "remove", [one], cid=point("P1:2.1"))
+        homes(client, "set", [two], cids=[point("P2:3.1")])
+        url = f"/api/modules/syllabus/{ONE}/mappings/{row(db, outside, point('P1:2.1'))['id']}"
+        assert client.patch(url, json={"status": "confirmed"}).status_code == 200
+        for source_id, key in [
+            ("tbkp-a-1-1", "P2:3.1"), ("tbkp-a-1-1", "P1:2.1"),
+            (mine, "P2:3.2"), (mine, "P2:3.1"), (outside, "P1:2.1"),
+        ]:
+            found = row(db, source_id, point(key))["id"]
+            decided[found] = next(r for r in table(db) if r["id"] == found)
+
+    async def fake(_self: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs["label"])
+        if kwargs["label"].endswith("Ch.1)"):
+            return _aligned(
+                ("KP-A-1.1", "P2:3.1"), ("KP-A-1.1", "P1:2.1"), ("KP-A-1.1", "P2:3.2"), ("KP-A-1.2", "P2:3.2")
+            )
+        if len(calls) == 2:
+            act()  # while the second chapter is being asked about
+            if stale_only:
+                raise asyncio.CancelledError()
+            return _aligned(("KP-A-2.1", "P1:2.1"), ("KP-A-2.2", "P1:2.1"), ("KP-A-2.1", "P2:3.2"))
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(llm_client.LLMClient, "chat_json", fake)
+    stop = {"db": db, "cancel_event": asyncio.Event(), "should_rollback": lambda: True}
+    job = (
+        mapper.recompute_stale_mappings(ONE, **stop)
+        if stale_only
+        else mapper.run_mappings_for_syllabus(
+            ONE, [], units=[unit("chapter_point", A, "1"), unit("chapter_point", A, "2"),
+                            unit("chapter_point", B, "4")], **stop,
+        )
+    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(job)
+
+    assert len(calls) == (2 if stale_only else 3)
+    statuses = [r["status"] for r in decided.values()]
+    assert statuses == ["confirmed", "rejected", "rejected", "confirmed", "confirmed"]
+    # The decisions stay; every other row is as it was, and what the job added is gone.
+    assert {r["id"]: r for r in table(db)} == {**before, **decided}
+
+
 def test_refining_a_chapter_again_shows_in_the_review(db: HeronDB, client: TestClient, tmp_path: Path) -> None:
     path = tmp_path / "Physical Chemistry" / "parsed" / "kp" / "ch04.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
