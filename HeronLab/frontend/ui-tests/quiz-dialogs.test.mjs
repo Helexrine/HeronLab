@@ -124,6 +124,7 @@ test("a deck is answered and left again from the shared page header", async () =
   page = await app.openTab("quiz");
   await page.locator(`[data-grid-item="${deck.id}"]`).dblclick({ position: { x: 60, y: 60 } });
   await page.getByRole("heading", { name: "Answer me" }).waitFor();
+  await page.getByRole("button", { name: "逐题弹出" }).click();
   await page.getByPlaceholder(/输入答案/).fill("Paris");
   await page.keyboard.press("Enter");
   await page.getByText("回答正确").first().waitFor();
