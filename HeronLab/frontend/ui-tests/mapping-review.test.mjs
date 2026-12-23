@@ -157,7 +157,14 @@ test("an unsure text is checked in the review before its item can be approved", 
 
   // An item without a home can be checked just as well.
   await button("先核对文字").click();
+  const loose = page.locator("tr", { hasText: "Bismuthane" }).first();
+  await page.getByLabel("选择“decornposes”").check();
+  await button("采用所选（1）").click();
+  await loose.getByText("Bismuthane decomposes at room temperature.").waitFor();
+  await button("撤回所选（1）").click();
+  await loose.getByText("Bismuthane decornposes at room temperature.").waitFor();
   await button("保留原样", doubt("decornposes")).click();
+  await doubt("decornposes").getByText("已保留").waitFor();
   await button("收起").click();
   await button("看改动").last().waitFor();
   assert.equal(await button("先核对文字").count(), 0);

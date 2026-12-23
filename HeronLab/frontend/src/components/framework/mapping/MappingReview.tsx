@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Duplicate, ItemHome, RunItem } from "../../../api";
 import { useMappingText } from "../../mappingText";
 import { MarkdownBody } from "../../MarkdownReader";
@@ -94,10 +94,11 @@ export const MappingReview: React.FC<Props> = ({
     setChecking(0);
     setSkipped(0);
   }, [cid, reviewId]);
-  // Checking a text can settle other items too: they are selected, or no longer, at once.
+  // Checking a text can settle other items too: they are selected, or no longer, together
+  // with the new text.
   const blocked = items.filter((i) => i.blocked).map((i) => i.n);
   const wasBlocked = useRef(blocked);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const before = wasBlocked.current;
     wasBlocked.current = blocked;
     setPicked((old) => {
