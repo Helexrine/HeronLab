@@ -685,3 +685,61 @@ def test_checking_a_paper_keeps_what_is_done_and_resumes(checked) -> None:
     assert len(model.asked) == 2 and not any("widg" in user for user in model.asked)
     assert client.get(f"{API}/papers").json()["papers"][0]["check_calls"] == 0
     assert _check(client)["result"]["checked"] == 0
+
+
+def test_a_word_is_not_found_inside_a_longer_number(checked) -> None:
+    doubts, discarded = check.build_doubts("110 and 210 marks", "", [_suspect("10", "16")])
+    assert (doubts, discarded) == ([], 1)
+    client, db, model = checked
+    model.answers = {"gadgct": [_suspect("10", "16")]}
+    store.set_transcript(db, Q1, "markdown", "a gadgct of 10 marks")
+    _check(client, Q1)
+    saved = _save(client, Q1, markdown="a gadgct of 110 marks")
+    assert saved["dropped_doubts"] == 1 and saved["text_check"]["markdown"]["doubts"] == []
+
+
+@pytest.mark.parametrize(
+    "old, new, layer, certain",
+    [
+        ("109", "$10^{9}$", "there are 10 9 atoms", True),
+        ("109", "$10^{9}$", "there are 109 atoms", False),
+        ("109", "$10^{9}$", "10 9 here and 109 there", False),  # which one is meant is not known
+        ("$x2$", "$x^2$", "y = x\n2", True),
+        ("$x2$", "$x²$", "y = x2", False),
+        ("$x²$", "$x^{2}$", "", True),  # the same, written differently
+        ("$x^2$", "$x_2$", "x 2", False),
+        ("12", "$\\frac{1}{2}$", "1\n2", True),
+        ("12", "$\\frac{1}{2}$", "12", False),
+        ("$10g$", "$10^9$", "109", False),
+    ],
+)
+def test_a_new_superscript_needs_the_text_layer_to_set_it_apart(old: str, new: str, layer: str, certain: bool) -> None:
+    doubts, _ = check.build_doubts(f"see {old} here", layer, [_suspect(old, new, True)])
+    assert doubts[0]["confident"] is certain
+
+
+def test_checking_again_keeps_the_old_result_until_the_new_one_is_there(checked) -> None:
+    client, db, model = checked
+    _check(client, Q1)
+    url = f"{API}/papers/{PAPER}/check"
+    body = {"profile_id": "m", "question_id": Q1, "again": True}
+    word = client.get(f"{API}/questions/{Q1}").json()["text_check"]["markdown"]["doubts"][2]
+    client.post(f"{API}/questions/{Q1}/doubts/markdown/{word['id']}", json={"decision": "accept"})
+    refused = client.post(url, json=body)
+    assert refused.status_code == 409 and "决定" in refused.json()["detail"]
+    assert client.post(url, json={"profile_id": "m", "again": True}).status_code == 400
+
+    answers = model.answers
+    model.answers = {"gadgct": RuntimeError("busy"), "sprockct": RuntimeError("busy")}
+    job = client.post(url, json={**body, "discard": True}).json()["job"]
+    assert _finish(client, job["id"])["result"]["failed"] == [1]
+    assert "sides" in store.get_question(db, Q1)["markdown"]
+
+    # Asked about the transcription, not about the text with the suggestions built in.
+    model.answers, model.asked = {**answers, "gadgct": [_suspect("trapezium", "parallelogram")]}, []
+    job = client.post(url, json={**body, "discard": True}).json()["job"]
+    assert _finish(client, job["id"])["result"]["checked"] == 1
+    assert QUESTION_TEXT in model.asked[0] and len(model.asked) == 2
+    question = client.get(f"{API}/questions/{Q1}").json()
+    assert question["markdown"] == QUESTION_TEXT and question["has_user_work"] is False
+    assert [d["from"] for d in question["text_check"]["markdown"]["doubts"]] == ["trapezium"]

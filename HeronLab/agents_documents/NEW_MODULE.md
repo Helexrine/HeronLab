@@ -36,9 +36,8 @@
 | 耗时操作在后台跑，有进度、能停止 | `jobs` | `job_manager.submit(...)`；用 `job_manager.reporter(job)` 汇报进度；页面用 `JobBanner` 或 `InlineJobProgress` | `tests/example_module/router.py` |
 | 把扫描件或 PDF 变成文字 | `ocr` | `run_ocr_with_profile(...)`，识别方案由用户在设置里选 | `backend/modules/syllabus/router.py` |
 | 把成稿同步到 Obsidian | `publish` | 写好工作区的 `output/manifest.json`，再调用 `publish_workspace_output(...)`（`ADR-002`） | `backend/modules/textbook/mapper.py` |
-| 让用户核对转写、识别或 AI 改过的文字 | `text_check` | 存疑用 `text_check.new_doubt` 建，页面用 `TextDoubtList`、`MarkedText`；说明见 `frameworks/text_check.md` | `backend/modules/video_notes/notes/` |
+| 让用户核对转写、识别或 AI 改过的文字 | `text_check` | 存疑用 `text_check.new_doubt` 建，页面用 `TextDoubtList`、`MarkedText`；说明见 `frameworks/text_check.md` | `backend/modules/video_notes/notes/`、`backend/modules/past_papers/check.py` |
 | 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |
-| 识别或 AI 整理出的文字里拿不准的地方，让用户逐处决定 | `text_check` | `core/text_check.py` 记存疑和决定；页面用 `TextDoubtList`、`MarkedText` | `backend/modules/past_papers/check.py` |
 
 ### 不用声明、直接可用的
 

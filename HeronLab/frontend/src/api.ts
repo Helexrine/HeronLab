@@ -2523,10 +2523,11 @@ export const api = {
       jsonBody("POST", { profile_id, question_id, discard })
     ),
   /** Without a question, everything in the paper the AI has not checked. */
-  checkPaper: (paperId: string, profile_id: string, question_id = "") =>
+  /** `again` checks one question anew; the decisions made about it are then discarded. */
+  checkPaper: (paperId: string, profile_id: string, question_id = "", again = false) =>
     req<{ job: JobRecord }>(
       `${PAPERS_API}/papers/${paperId}/check`,
-      jsonBody("POST", { profile_id, question_id })
+      jsonBody("POST", { profile_id, question_id, again, discard: again })
     ),
   decidePaperDoubt: (
     questionId: string,

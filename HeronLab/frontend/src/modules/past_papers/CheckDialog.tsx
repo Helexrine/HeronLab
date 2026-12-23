@@ -13,6 +13,10 @@ export interface CheckTarget {
   title: string;
   questions: number;
   calls: number;
+  /** Checks a question that has been checked before. */
+  again?: boolean;
+  /** Decisions have been made that checking again throws away. */
+  discards?: boolean;
 }
 
 /** Says what checking will cost and with which model, before any model is asked. */
@@ -45,7 +49,13 @@ export const CheckDialog: React.FC<{
   return (
     <ModalDialog
       open
-      title={t(target.questionId ? "papers.aiCheck" : "papers.aiCheckPaper")}
+      title={t(
+        target.again
+          ? "papers.aiCheckAgain"
+          : target.questionId
+            ? "papers.aiCheck"
+            : "papers.aiCheckPaper"
+      )}
       className="modal-dialog--narrow"
       onClose={onClose}
       onSubmit={() => {
@@ -81,6 +91,9 @@ export const CheckDialog: React.FC<{
         <div className="status-inline status-inline--error">{t("papers.aiCheckNoModel")}</div>
       )}
       {error && <div className="status-inline status-inline--error">{error}</div>}
+      {target.discards && (
+        <div className="status-inline status-inline--error">{t("papers.aiCheckDiscards")}</div>
+      )}
       <p className="muted">{t("papers.aiCheckNote")}</p>
     </ModalDialog>
   );

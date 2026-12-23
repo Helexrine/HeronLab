@@ -122,7 +122,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   const startCheck = async (target: CheckTarget, profileId: string) => {
     setCheckTarget(null);
     try {
-      await api.checkPaper(target.paperId, profileId, target.questionId);
+      await api.checkPaper(target.paperId, profileId, target.questionId, target.again);
       setMsg(t("papers.aiCheckStarted"));
       await reloadJobs();
     } catch (err) {

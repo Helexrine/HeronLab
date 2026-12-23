@@ -5,6 +5,7 @@ import { TextDoubtList } from "../../components/framework/TextDoubtList";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
 import type { CheckTarget } from "./CheckDialog";
+import { doubtWords } from "./DoubtWords";
 import { PaperImage } from "./PaperImage";
 import { Transcript, type TranscriptMarks } from "./Transcript";
 import { paperShortName, seriesName } from "./names";
@@ -205,6 +206,7 @@ export const QuestionView: React.FC<{
             }
             onAcceptConfident={() => void decide(() => api.acceptPaperDoubts(question.id, side))}
             renderSource={() => null}
+            renderText={doubtWords}
           />
         )}
         {check.discarded > 0 && (
@@ -217,6 +219,19 @@ export const QuestionView: React.FC<{
   const unchecked = (["markdown", "ms_markdown"] as const).filter(
     (side) => question?.[side] && !question.text_check[side]
   );
+  const checkAgain = () => {
+    if (!question) return;
+    const transcribed = (["markdown", "ms_markdown"] as const).filter((side) => question[side]);
+    onCheck({
+      paperId: question.paper_id,
+      questionId: question.id,
+      title,
+      questions: 1,
+      calls: transcribed.length,
+      again: true,
+      discards: Object.values(question.text_check).some((c) => c.doubts.some((d) => d.decision)),
+    });
+  };
   const hiddenDoubts =
     question?.text_check.ms_markdown?.doubts.filter((d) => !d.confident && !d.decision).length ?? 0;
 
@@ -278,6 +293,16 @@ export const QuestionView: React.FC<{
           </>
         }
         menuItems={[
+          ...(question && Object.keys(question.text_check).length > 0
+            ? [
+                {
+                  id: "recheck",
+                  label: t("papers.aiCheckAgain"),
+                  disabled: busy || draft !== null,
+                  onSelect: checkAgain,
+                },
+              ]
+            : []),
           {
             id: "retranscribe",
             label: t("papers.retranscribe"),

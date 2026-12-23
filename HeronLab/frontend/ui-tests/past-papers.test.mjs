@@ -13,7 +13,7 @@ const doubt = (from, to, confident, reason) => ({ from, to, confident, reason })
 // Found by the text the model is asked about.
 const ANSWERS = [
   ["A curve has equation", [
-    doubt("$y = x2 - 4x + 7$", "$y = x^2 - 4x + 7$", false, "丢了上标"),
+    doubt("$y = x2 - 4x + 7$", "$y = x^2 - 4x + 7$", false, "平方的上标丢了"),
     doubt("decreasinq", "decreasing", true, "g 认成了 q"),
   ]],
   ["$\\frac{dy}{dx}", [
@@ -105,8 +105,11 @@ test("checking is asked for, marks formulas and cells, and hides the scheme unti
   await shot("1-question");
 
   const entry = (words) => page.locator("[data-doubt]", { hasText: words });
-  await button("采用", entry("x2 - 4x")).click();
-  await entry("x2 - 4x").getByText("已采用").waitFor();
+  // The words in the list are typeset, and a suggestion that is still open is not struck through.
+  await entry("平方").locator(".doubt-word .katex").first().waitFor();
+  assert.equal(await entry("平方").locator(".doubt-out").count(), 0);
+  await button("采用", entry("平方")).click();
+  await entry("平方").getByText("已采用").waitFor();
   await text.locator("mark.doubt-mark--changed .msupsub").first().waitFor();
 
   await button("看评分标准").click();
@@ -118,4 +121,13 @@ test("checking is asked for, marks formulas and cells, and hides the scheme unti
   await button("采用", entry("set notaton")).click();
   await scheme.locator("td mark.doubt-mark--changed", { hasText: "set notation" }).waitFor();
 
+  // Checking again says that the decisions are lost, before asking the model.
+  await page.getByRole("button", { name: "更多操作" }).click();
+  await page.getByText("重新检查", { exact: true }).click();
+  const again = page.getByRole("dialog");
+  await again.getByText("决定会丢掉").waitFor();
+  const before = asked;
+  await button("开始检查", again).click();
+  await entry("平方").getByText("没把握").first().waitFor();
+  assert.equal(asked, before + 2);
 });

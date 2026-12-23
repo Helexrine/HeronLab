@@ -155,6 +155,9 @@ async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str,
 class CheckRequest(BaseModel):
     profile_id: str
     question_id: str = ""
+    # Check one question anew; decisions already made are lost, which needs a yes.
+    again: bool = False
+    discard: bool = False
 
 
 @router.post("/papers/{paper_id}/check")
@@ -169,6 +172,12 @@ async def check_paper(paper_id: str, payload: CheckRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="请选择一个可用的模型")
     if _busy(paper_id):
         raise HTTPException(status_code=409, detail="这套卷子正在处理中")
+    if payload.again:
+        question = store.get_question(db, payload.question_id)
+        if not question or question["paper_id"] != paper_id:
+            raise HTTPException(status_code=400, detail="重新检查只能针对一道题")
+        if not payload.discard and any(check.decisions(question["checks"], side) for side in store.SIDES):
+            raise HTTPException(status_code=409, detail="重新检查会丢掉已经做过的决定")
 
     async def _run(job: JobRecord) -> dict[str, Any]:
         def progress(done: int, total: int, number: int) -> None:
@@ -179,7 +188,7 @@ async def check_paper(paper_id: str, payload: CheckRequest) -> dict[str, Any]:
 
         return await check.run(
             get_db(), paper_id, client=TextClient(get_db()), profile_id=payload.profile_id, model=model,
-            question_id=payload.question_id, progress=progress,
+            question_id=payload.question_id, again=payload.again, progress=progress,
         )
 
     title = f"检查文字 9MA0 {paper['series']} {source.PAPER_NAMES.get(paper['paper_code'], '')}"

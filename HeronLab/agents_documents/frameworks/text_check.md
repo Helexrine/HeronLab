@@ -28,7 +28,7 @@ history（可选）              # 位置已丢失，只显示，不能再决定
 | 保存 | 自己读写文件，文件里存**原文**和存疑 |
 | 显示 | `shown(块 id, 原文, 存疑)` 返回显示文字和标记位置 |
 | 决定 | `decide()`、`accept_confident()`，改完保存；接口只转交参数 |
-| 页面 | `TextDoubtList` 传入数据、做决定的函数和 `renderSource`（页码、时间链接等）；能直接显示纯文本时再用 `MarkedText` |
+| 页面 | `TextDoubtList` 传入数据、做决定的函数和 `renderSource`（页码、时间链接等）；词里有公式等时可传 `renderText` 排版；能直接显示纯文本时再用 `MarkedText` |
 
 ## 找出 AI 没说的改动
 
@@ -40,6 +40,7 @@ history（可选）              # 位置已丢失，只显示，不能再决定
 
 - 逐词比对、旧格式转换：`backend/modules/video_notes/notes/contract.py`（`assemble`）、`upgrade.py`、`store.py`
 - 只比对事实：`backend/modules/textbook/items.py`（`_doubts`、`_unreported`）
+- 模型只列存疑、程序再核对一遍，Markdown 与公式里的标记：`backend/modules/past_papers/check.py`、`frontend/src/modules/past_papers/`
 - 页面：`frontend/src/modules/video_notes/NotesView.tsx`、`frontend/src/modules/textbook/ItemReview.tsx`
 - 规则的测试：`tests/test_text_check.py`
 
