@@ -1028,7 +1028,7 @@ const zh = {
   // Textbook Read-only References Bar (M2-5)
   "textbook.references.label": "考纲引用",
   "textbook.references.empty": "暂未被任何考纲映射引用",
-  "textbook.references.goSyllabus": "前往考纲页映射 →",
+  "textbook.references.goTarget": "前往{target} →",
   "textbook.references.points": "个考点",
   "textbook.references.stale": "条过期",
 
@@ -1091,6 +1091,8 @@ const zh = {
   "modules.framework.ocr": "文字识别",
   "modules.framework.publish": "Obsidian 发布",
   "modules.framework.directory": "目录栏",
+  "modules.framework.materials": "材料接口",
+  "modules.framework.mapping_review": "映射审核",
   "modules.framework.text_check": "文字核对",
   "doubt.unsureCount": "没把握（{count}，待核对 {open}）",
   "doubt.noUnsure": "没有拿不准的地方。",
@@ -2492,7 +2494,7 @@ const en: Record<TranslationKey, string> = {
   // Textbook Read-only References Bar (M2-5)
   "textbook.references.label": "Referenced by",
   "textbook.references.empty": "Not referenced by any syllabus yet",
-  "textbook.references.goSyllabus": "Map in Syllabus →",
+  "textbook.references.goTarget": "Open {target} →",
   "textbook.references.points": "pts",
   "textbook.references.stale": "stale",
 
@@ -2555,6 +2557,8 @@ const en: Record<TranslationKey, string> = {
   "modules.framework.ocr": "Text recognition",
   "modules.framework.publish": "Obsidian publishing",
   "modules.framework.directory": "Directory sidebar",
+  "modules.framework.materials": "Material interface",
+  "modules.framework.mapping_review": "Mapping review",
   "modules.framework.text_check": "Text check",
   "doubt.unsureCount": "Unsure ({count}, {open} to check)",
   "doubt.noUnsure": "Nothing unsure.",

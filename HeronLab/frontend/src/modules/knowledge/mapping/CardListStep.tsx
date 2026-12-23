@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import type { MappingRun, RunCard } from "../../../api";
 import { CustomSelect } from "../../../components/CustomSelect";
-import { useMappingText } from "../../../components/mappingText";
+import { useCardText } from "./cardText";
 
 interface Props {
   run: MappingRun;
@@ -38,7 +38,7 @@ function isBelow(cards: RunCard[], cid: string, above: string): boolean {
 
 /** Step 2: the card list, edited by hand or by talking to the model, before anything is created. */
 export const CardListStep: React.FC<Props> = ({ run, busy, onSave, onChat, onDecide, onConfirm }) => {
-  const mt = useMappingText();
+  const mt = useCardText();
   const [selected, setSelected] = useState<string[]>([]);
   const [naming, setNaming] = useState<{ kind: "rename" | "split" | "add"; text: string } | null>(null);
   const [message, setMessage] = useState("");
@@ -99,7 +99,7 @@ export const CardListStep: React.FC<Props> = ({ run, busy, onSave, onChat, onDec
     const found = new Set<string>();
     for (const item of run.items) {
       if (!card.ns.includes(item.n)) continue;
-      const ref = run.sections.find((s) => s.workspace_id === item.workspace_id && item.id.includes(`-${s.key}-v`));
+      const ref = run.sections.find((s) => s.workspace_id === item.workspace_id && s.key === item.key);
       if (ref) found.add(`${item.short} ${ref.code || ref.title}`);
     }
     return [...found].join(" · ") || "—";

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api, WorkspaceReferencesSummary } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
+import { useMaterialModules, useModuleName } from "../../components/framework/materials/useMaterialModules";
 import { MarkdownReader } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 import "./TextbookBrowse.css";
@@ -11,6 +12,7 @@ export interface TextbookBrowseViewProps {
   references: WorkspaceReferencesSummary | null;
   refinedChapters: number;
   onNavigateTab?: (tabId: string, workspaceId?: string) => void;
+  isTabVisible?: (tabId: string) => boolean;
   onPublishObsidian: () => void;
   onEnterMaintain: () => void;
   onActivateVersion: (
@@ -85,11 +87,14 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
   references,
   refinedChapters,
   onNavigateTab,
+  isTabVisible,
   onPublishObsidian,
   onEnterMaintain,
   onActivateVersion,
 }) => {
   const { t, lang } = useI18n();
+  const modules = useMaterialModules(isTabVisible);
+  const nameOf = useModuleName();
   const chapters = useMemo(() => buildChapterEntries(detail), [detail]);
 
   const [selectedChapterNo, setSelectedChapterNo] = useState<string>("");
@@ -237,34 +242,39 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
           <span className="muted">{t("textbook.references.empty")}</span>
         ) : (
           <div className="tb-ref-chips">
-            {references.references.map((ref) => (
-              <button
-                key={ref.target_scope_id}
-                type="button"
-                className="tb-ref-chip"
-                onClick={() => onNavigateTab?.("syllabus", ref.target_scope_id)}
-                title={ref.target_title}
-              >
-                <span>{ref.target_title}</span>
-                <span className="muted">
-                  · {ref.distinct_targets} {t("textbook.references.points")}
-                </span>
-                {ref.stale_count > 0 && (
-                  <span className="badge syl-badge-stale">
-                    {ref.stale_count} {t("textbook.references.stale")}
+            {references.references.map((ref) => {
+              const owner = modules.find((m) => m.mapping_target?.target_type === ref.target_type);
+              return (
+                <button
+                  key={ref.target_scope_id}
+                  type="button"
+                  className="tb-ref-chip"
+                  // Without the module it only says what refers to the book.
+                  disabled={!owner}
+                  onClick={() => owner && onNavigateTab?.(owner.id, ref.target_scope_id)}
+                  title={ref.target_title}
+                >
+                  <span>{ref.target_title}</span>
+                  <span className="muted">
+                    · {ref.distinct_targets} {t("textbook.references.points")}
                   </span>
-                )}
-              </button>
-            ))}
+                  {ref.stale_count > 0 && (
+                    <span className="badge syl-badge-stale">
+                      {ref.stale_count} {t("textbook.references.stale")}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
-        <button
-          type="button"
-          className="tb-ref-link"
-          onClick={() => onNavigateTab?.("syllabus")}
-        >
-          {t("textbook.references.goSyllabus")}
-        </button>
+        {modules
+          .filter((m) => m.mapping_target)
+          .map((m) => (
+            <button key={m.id} type="button" className="tb-ref-link" onClick={() => onNavigateTab?.(m.id)}>
+              {t("textbook.references.goTarget", { target: nameOf(m) })}
+            </button>
+          ))}
       </div>
 
       <div className="tb-browse-split">

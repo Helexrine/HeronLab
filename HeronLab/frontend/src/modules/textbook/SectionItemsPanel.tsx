@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, type BookSection, type JobRecord } from "../../api";
+import { MapToButtons } from "../../components/framework/materials/MapButtons";
+import type { StartMapping } from "../../components/framework/types";
 import { useMappingText } from "../../components/mappingText";
 import { InlineJobProgress } from "../../components/TaskProgressCenter";
 
@@ -17,7 +19,7 @@ interface Props {
   jobs: JobRecord[];
   onStarted: () => void;
   onReview: (key: string) => void;
-  onNavigateTab?: (tabId: string, workspaceId?: string) => void;
+  onStartMapping?: (tabId: string, start: StartMapping) => void;
   isTabVisible?: (tabId: string) => boolean;
   onError: (message: string) => void;
 }
@@ -27,7 +29,7 @@ export const SectionItemsPanel: React.FC<Props> = ({
   jobs,
   onStarted,
   onReview,
-  onNavigateTab,
+  onStartMapping,
   isTabVisible,
   onError,
 }) => {
@@ -78,12 +80,13 @@ export const SectionItemsPanel: React.FC<Props> = ({
       <div className="map-spread">
         <h3>{mt("stepD")}</h3>
         <div className="map-row">
-          {/* The target is named here until materials get a shared interface (module framework, step 3). */}
-          {isTabVisible?.("knowledge") && (
-            <button type="button" onClick={() => onNavigateTab?.("knowledge", "mapping")}>
-              {mt("goMap")}
-            </button>
-          )}
+          <MapToButtons
+            module="textbook"
+            containerId={workspaceId}
+            unitKeys={chosen}
+            isTabVisible={isTabVisible}
+            onStartMapping={onStartMapping}
+          />
           <button type="button" className="primary" disabled={!chosen.length} onClick={() => void extract()}>
             {mt("extract", { count: chosen.length })}
           </button>

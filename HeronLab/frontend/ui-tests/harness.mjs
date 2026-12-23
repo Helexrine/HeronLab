@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -33,6 +34,35 @@ function freePort() {
       srv.close(() => resolve(port));
     });
   });
+}
+
+/** A scripted model: answers with the first entry whose words are in the system prompt. */
+export async function startFakeModel(answers) {
+  const server = createHttpServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      const system = JSON.parse(body).messages[0].content;
+      const found = answers.find(([needle]) => system.includes(needle));
+      const content = JSON.stringify(found?.[1] ?? {});
+      const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "fake" };
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      for (const [delta, finish] of [[{ role: "assistant", content }, null], [{}, "stop"]]) {
+        res.write(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+      }
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    profile: {
+      name: "本地模型",
+      base_url: `http://127.0.0.1:${server.address().port}/v1`,
+      model: "fake",
+      api_key: "none",
+    },
+    close: () => server.close(),
+  };
 }
 
 async function launchBrowser() {

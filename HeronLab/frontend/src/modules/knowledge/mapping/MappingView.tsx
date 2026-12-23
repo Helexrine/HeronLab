@@ -1,17 +1,19 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, type JobRecord, type MappingRun } from "../../../api";
-import { useMappingText } from "../../../components/mappingText";
-import { SidebarFrame } from "../../../components/framework/SidebarFrame";
+import { MappingReview } from "../../../components/framework/mapping/MappingReview";
+import { TargetSidebar } from "../../../components/framework/mapping/TargetSidebar";
+import type { IsTabVisible } from "../../../components/framework/materials/useMaterialModules";
 import { InlineJobProgress, useJobs } from "../../../components/TaskProgressCenter";
 import type { AppSettings } from "../../../settings/appSettings";
 import { cardTree, CardListStep } from "./CardListStep";
+import { useCardText } from "./cardText";
 import { DraftStep } from "./DraftStep";
 import { MappingSettings } from "./MappingSettings";
-import { ReviewStep } from "./ReviewStep";
 import "../../../components/mapping.css";
 
 interface Props {
   runId: string;
+  isTabVisible?: IsTabVisible;
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onClose: () => void;
@@ -20,9 +22,9 @@ interface Props {
 const KINDS = ["kg_cards", "kg_chat", "kg_assign", "kg_draft"];
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** One pass from textbook items to card text, in four steps. */
-export const MappingView: React.FC<Props> = ({ runId, settings, onUpdateSettings, onClose }) => {
-  const mt = useMappingText();
+/** One pass from material to card text, in four steps. */
+export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, onUpdateSettings, onClose }) => {
+  const mt = useCardText();
   const [run, setRun] = useState<MappingRun | null>(null);
   const [step, setStep] = useState(0);
   const [cid, setCid] = useState("");
@@ -55,10 +57,12 @@ export const MappingView: React.FC<Props> = ({ runId, settings, onUpdateSettings
     if (run && !step) setStep(run.confirmed ? 3 : 2);
   }, [run, step]);
 
-  const act = async (action: () => Promise<MappingRun>) => {
+  const act = async (action: () => Promise<MappingRun>): Promise<MappingRun | undefined> => {
     try {
-      setRun(await action());
+      const next = await action();
+      setRun(next);
       setError("");
+      return next;
     } catch (e) {
       setError(text(e));
     }
@@ -87,36 +91,21 @@ export const MappingView: React.FC<Props> = ({ runId, settings, onUpdateSettings
   return (
     <>
       {step >= 3 && (
-        <SidebarFrame
+        <TargetSidebar
           title={mt("thisRun")}
-          collapsed={settings.directorySidebarCollapsed}
-          width={settings.sidebarWidth}
-          onToggleCollapsed={() =>
-            onUpdateSettings({ directorySidebarCollapsed: !settings.directorySidebarCollapsed })
-          }
-          onWidthChange={(sidebarWidth) => onUpdateSettings({ sidebarWidth })}
-          collapsedList={null}
-        >
-          <div className="side-list">
-            {cards.map((c) => (
-              <button
-                key={c.cid}
-                type="button"
-                className={`map-side-card ${c.cid === active ? "primary" : ""}`}
-                onClick={() => setCid(c.cid)}
-              >
-                <span className="map-spread">
-                  <strong>{c.title}</strong>
-                  <small>{mt("nItems", { count: count(c.cid) })}</small>
-                </span>
-                <small>
-                  {c.existing_id && !c.as_new ? mt("mergeInto", { title: c.existing_title }) : mt("isNew")}
-                  {c.draft?.written ? ` · ${mt(`written_${c.draft.written}`)}` : ""}
-                </small>
-              </button>
-            ))}
-          </div>
-        </SidebarFrame>
+          targets={cards.map((c) => ({
+            id: c.cid,
+            title: c.title,
+            count: count(c.cid),
+            note: `${c.existing_id && !c.as_new ? mt("mergeInto", { title: c.existing_title }) : mt("isNew")}${
+              c.draft?.written ? ` · ${mt(`written_${c.draft.written}`)}` : ""
+            }`,
+          }))}
+          activeId={active}
+          onSelect={setCid}
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+        />
       )}
       <div className="kg-page map-page">
         <div className="panel">
@@ -181,7 +170,25 @@ export const MappingView: React.FC<Props> = ({ runId, settings, onUpdateSettings
           />
         )}
         {step === 3 && run.assigned && (
-          <ReviewStep run={run} cid={active} act={act} onNext={() => setStep(4)} />
+          <MappingReview
+            reviewId={run.id}
+            items={run.items}
+            targets={cards.map((c) => ({ id: c.cid, title: c.title, parent: c.parent }))}
+            targetId={active}
+            targetWord={mt("cardWord")}
+            homes={run.assignments}
+            onHomes={async (change) => (await act(() => api.changeRunHomes(run.id, change)))?.skipped ?? 0}
+            duplicates={run.duplicates}
+            onDuplicates={async (ids, action) => void (await act(() => api.changeRunDuplicates(run.id, ids, action)))}
+            onNewTarget={async (title, numbers) => void (await act(() => api.addRunCard(run.id, title, numbers)))}
+            onTextChanged={load}
+          >
+            <div className="map-row" style={{ justifyContent: "flex-end" }}>
+              <button type="button" className="primary" onClick={() => setStep(4)}>
+                {mt("next")}
+              </button>
+            </div>
+          </MappingReview>
         )}
         {step === 4 && (
           <DraftStep
@@ -193,7 +200,7 @@ export const MappingView: React.FC<Props> = ({ runId, settings, onUpdateSettings
           />
         )}
       </div>
-      {showSettings && <MappingSettings onClose={() => setShowSettings(false)} />}
+      {showSettings && <MappingSettings isTabVisible={isTabVisible} onClose={() => setShowSettings(false)} />}
     </>
   );
 };

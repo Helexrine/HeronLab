@@ -15,6 +15,7 @@ import { TopModuleBar } from "./components/framework/TopModuleBar";
 import type {
   ActiveWorkspaceRef,
   DirectorySidebarRegistration,
+  StartMapping,
 } from "./components/framework/types";
 import { SettingsModal, type ModelsSubTab } from "./components/SettingsModal";
 import { TopbarTaskPill } from "./components/TaskProgressCenter";
@@ -207,6 +208,7 @@ const AppContent: React.FC<{
   const [directoryReg, setDirectoryReg] = useState<DirectorySidebarRegistration | null>(null);
   const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspaceRef | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [pendingMapping, setPendingMapping] = useState<{ tabId: string; start: StartMapping } | null>(null);
   const [pendingWorkspaceJump, setPendingWorkspaceJump] = useState<{
     tabId: string;
     workspaceId: string;
@@ -304,6 +306,15 @@ const AppContent: React.FC<{
       setPendingWorkspaceJump({ tabId, workspaceId });
     }
     setActiveTab(tabId);
+  }, []);
+
+  const handleStartMapping = useCallback((tabId: string, start: StartMapping) => {
+    setPendingMapping({ tabId, start });
+    setActiveTab(tabId);
+  }, []);
+
+  const handleConsumeStartMapping = useCallback(() => {
+    setPendingMapping(null);
   }, []);
 
   const handleConsumeInitialWorkspace = useCallback(() => {
@@ -448,6 +459,9 @@ const AppContent: React.FC<{
                 : undefined
             }
             onConsumeInitialWorkspace={handleConsumeInitialWorkspace}
+            onStartMapping={handleStartMapping}
+            startMapping={pendingMapping?.tabId === current.id ? pendingMapping.start : null}
+            onConsumeStartMapping={handleConsumeStartMapping}
             activeRuns={activeRuns}
             initialSessionId={
               pendingSessionJump?.tabId === current.id ? pendingSessionJump.sessionId : undefined

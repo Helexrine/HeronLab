@@ -3,6 +3,7 @@ import React from "react";
 import type {
   ActiveWorkspaceRef,
   DirectorySidebarRegistration,
+  StartMapping,
 } from "./components/framework/types";
 import type { ModelsSubTab } from "./components/SettingsModal";
 import type { TranslationKey } from "./i18n";
@@ -52,6 +53,10 @@ export interface HeronModuleProps {
   reloadToken?: number;
   initialWorkspaceId?: string;
   onConsumeInitialWorkspace?: () => void;
+  /** Goes to a module that maps material and opens its picker at this material. */
+  onStartMapping?: (tabId: string, start: StartMapping) => void;
+  startMapping?: StartMapping | null;
+  onConsumeStartMapping?: () => void;
   /** Running and recently finished chats, for pages that show chats themselves. */
   activeRuns?: AgentActiveRun[];
   initialSessionId?: string;
