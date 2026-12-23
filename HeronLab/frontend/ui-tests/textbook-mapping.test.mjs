@@ -133,6 +133,11 @@ test("sections become items, then cards, approvals and card text", async () => {
   await entry("157 K").getByText("原文里找不到").waitFor();
   assert.equal(await button("采用", entry("157 K")).count(), 0);
   await shot("2-review-items");
+  await page.getByLabel("全选").check();
+  await button("采用所选（2）").click(); // 157 K has no suggestion
+  await items.getByText("Tetrafluoride melts").waitFor();
+  await button("撤回所选（2）").click();
+  await items.getByText("Tetraf1uoride melts").waitFor();
   await button("采用有把握的（1）").click();
   await entry("109 s-1").getByText("已采用").waitFor();
   await button("保留原样", entry("109 s-1")).click();
