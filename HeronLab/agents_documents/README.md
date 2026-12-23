@@ -20,12 +20,13 @@
 | 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` | `modules/textbook`, `modules/syllabus` |
 | 开发/修改**Memory Quiz**（消费核心、私有小卡、FSRS-5、受控 MCP 与生产适配器） | `modules/quiz/README.md`（底层权衡见 `decisions/ADR-008`） | `modules/textbook`, `modules/syllabus`, `modules/sessions` |
 | 开发/修改**视频笔记**（转写、AI 整理、页面） | `modules/video_notes/README.md` | 其它 `modules/*` |
-| 开发/修改**知识图谱**（框架级卡片与导图） | `decisions/ADR-011` → `roadmap/M4-*` → `project_architecture.md` | `modules/*` |
+| 开发/修改**知识图谱**（卡片、导图、从教材映射） | `modules/knowledge/README.md`（底层权衡见 `decisions/ADR-011`、`ADR-012`；规划见 `roadmap/M4-*`） | 其它 `modules/*` |
+| **新建模块**，或让模块用上某个框架 | `NEW_MODULE.md` → `ui_design.md` | 其它模块的业务代码 |
 | 了解项目当前状态、已知坑点、待办或近期变更 | `project_state.md` → `changelog/UNRELEASED.md`（历史版本：`changelog/CHANGELOG.md` 索引 → 按需读取 `releases/<version>.md`） | 业务代码 |
 | 修改数据库表、磁盘目录布局、工作区/考纲新建改名删除归档或新增业务模块 | `DATA_SCHEMA.md` → 对应模块文档 + `project_architecture.md` | 无关前端样式 |
 | 修改前端 UI 视觉、交互控件、滚动条、折叠三角或布局 | `ui_design.md` → 对应模块或 `project_architecture.md` | 无关后端代码 |
 | 发版、Changelog 归档、桌面打包或提交 GitHub Release | `RELEASE.md` | 业务代码 |
-| 新增业务模块或执行任务收尾 | `MAINTENANCE.md` | 业务代码 |
+| 执行任务收尾 | `MAINTENANCE.md` | 业务代码 |
 | 准备调用 subagent 或 Swarm | `SWARM.md` | — |
 | 查看中长期演进规划、或启动某里程碑分析与拆 `pending` | `roadmap/README.md` → 对应 `roadmap/M*.md` | 无关里程碑、业务代码 |
 
@@ -36,6 +37,7 @@
 | `README.md` | 总地图与任务路由表（本文件） | ≤ 120 行 |
 | `project_architecture.md` | 框架层静态架构、跨模块契约与构建命令 | ≤ 220 行 |
 | `project_state.md` | 版本基线、每个模块的现状与待办、跨模块坑点 | ≤ 120 行 |
+| `NEW_MODULE.md` | 新建模块的步骤、可用框架对照表与禁止事项 | ≤ 100 行 |
 | `MAINTENANCE.md` | 文档更新规则与任务收尾步骤 | ≤ 100 行 |
 | `SWARM.md` | 何时直接做、何时调用 subagent 或 Swarm，以及怎样交代和收口 | ≤ 80 行 |
 | `RELEASE.md` | 发版、Changelog 归档、桌面打包与 GitHub Release | ≤ 120 行 |
@@ -56,3 +58,4 @@
 - `modules/video_notes/` — 视频转写与 AI 整理（`backend/modules/video_notes`、`frontend/src/modules/video_notes`）
 - `modules/sessions/` — 跨工作区会话管理与工作区/文件夹两级 `Agents.md` 编辑器（`frontend/src/modules/sessions` + `/api/agent/*`）
 - `modules/quiz/` — 独立 Memory Quiz 消费端模块（`backend/modules/quiz` + `frontend/src/modules/quiz`）
+- `modules/knowledge/` — 知识卡片、导图与从教材映射（`backend/modules/knowledge` + `frontend/src/modules/knowledge`）

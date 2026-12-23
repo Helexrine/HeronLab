@@ -1,0 +1,66 @@
+# 新建模块指南（NEW_MODULE）
+
+> 从零加一个业务模块要做的事，以及现成的框架怎么用。能照抄的例子是 `tests/example_module/`：它跟着测试运行，不会过期，也不进安装包。设计原因见 `decisions/ADR-005`、`ADR-012`。
+
+## 1. 步骤
+
+以下 `<id>` 用小写加下划线，定了就不要改：数据目录、设置和会话都用它。
+
+1. **后端文件夹** `backend/modules/<id>/`：`__init__.py`、`manifest.py`、`router.py`。照 `tests/example_module/` 写。
+   - `manifest.py` 只声明，业务代码在函数里再导入，避免循环导入。
+   - 接口地址用 `/api/modules/<id>/…`，路由由 `get_routers` 交出，不改 `backend/main.py`。
+2. **登记后端**：把 `<id>` 加进 `backend/modules/builtin.py` 的 `BUILTIN_MODULE_IDS`，顺序就是模块管理里的显示顺序。
+3. **前端页面** `frontend/src/modules/<id>/`：页面组件接收 `HeronModuleProps`。先读 `ui_design.md`，第 7 节列出了要复用的页头、弹窗和列表组件。
+4. **登记前端**：在 `frontend/src/moduleRegistry.ts` 的 `HERON_TABS` 加一项。`role`、`togglable` 必须与 manifest 相同；`navigationMode` 为 `directory` 时，manifest 的 `supports_directory_sidebar` 必须为 `True`。新图标加在 `HeronTabIcon` 和 `App.tsx` 的 `TabIconSvg`。
+5. **界面文字**：中英文都写进 `frontend/src/i18n/index.ts`，至少要有 `tab.<id>`。
+6. **数据**（需要时）：先读 `DATA_SCHEMA.md`。新表在 `backend/core/db.py` 用 `CREATE TABLE IF NOT EXISTS` 建；模块自己的设置用 `db.get_tool_settings("<id>", 默认值)`，不建表。
+   - 有工作区的模块（`supports_workspaces=True`）还要声明 `list_workspaces`、`resolve_workspace_dir`、`get_archive_root`、`restore_handler`、`rewrite_stored_paths` 和 `agent`。使用 `workspaces` 表的，照 `backend/modules/video_notes/manifest.py` 写最省事。
+7. **声明框架**：在 manifest 的 `uses` 里写上第 2 节用到的名字。漏写、多写或写错名字，测试或启动会报错。
+8. **测试**：
+   - `tests/test_module_contract.py` 的 `_LIST_URLS` 加一行（一个不带参数就能访问的 GET 接口），“拿掉这个模块后应用仍能启动”就会自动检查。
+   - `tests/test_module_registry_and_archives.py` 里写死的模块顺序加上 `<id>`。
+   - 业务逻辑写 `tests/test_<id>*.py`，页面写 `frontend/ui-tests/<id>.test.mjs`；不能依赖网络、显卡或真实模型。
+9. **文档**：按 `MAINTENANCE.md` 第 3 节新增模块文档并登记，再按第 2 节收尾。
+10. **打包验收**：按 `RELEASE.md` 第 4 节打包，再交给用户核验。
+
+运行测试的命令见 `project_architecture.md` 第 5 节。
+
+## 2. 想要某种功能，用哪个框架
+
+### 要写进 `uses` 的
+
+清单以 `backend/core/module_registry.py` 的 `FRAMEWORKS` 为准。
+
+| 我想要 | 写 | 怎么用 | 看哪里的例子 |
+| --- | --- | --- | --- |
+| 耗时操作在后台跑，有进度、能停止 | `jobs` | `job_manager.submit(...)`；用 `job_manager.reporter(job)` 汇报进度；页面用 `JobBanner` 或 `InlineJobProgress` | `tests/example_module/router.py` |
+| 把扫描件或 PDF 变成文字 | `ocr` | `run_ocr_with_profile(...)`，识别方案由用户在设置里选 | `backend/modules/syllabus/router.py` |
+| 把成稿同步到 Obsidian | `publish` | 写好工作区的 `output/manifest.json`，再调用 `publish_workspace_output(...)`（`ADR-002`） | `backend/modules/textbook/mapper.py` |
+| 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |
+
+### 不用声明、直接可用的
+
+| 我想要 | 用什么 |
+| --- | --- |
+| 向模型要一段文字或 JSON | `backend/core/text_models.py` 的 `TextClient` |
+| 语音识别 | `backend/core/speech.py`、`speech_api.py` |
+| 记录“材料的某一条对应某个目标” | `backend/core/mapping_store.py`（`ADR-007`） |
+| 读取教材的小节和条目 | `backend/core/material_items.py` |
+| 右侧对话 | `supports_agent_dock=True`，加 manifest 的 `agent` |
+| 导航角标和提醒条 | manifest 的 `get_attention`，加前端的 `attention` |
+| 模块管理里的设置页 | 前端的 `settingsComponent`，manifest 的 `has_module_settings=True` |
+| 首页用网格而不是目录栏 | `navigationMode: "grid"` 与 `GridNavigator` |
+| 可拖动的分栏面板 | `SnapBoard`（`ADR-003`） |
+
+**还没有抽成框架**：材料接口、文字核对、映射审核、导图、复习排期。它们目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
+
+## 3. 不能做的事
+
+1. **不导入别的模块**。两个模块都要用的代码放进 `backend/core/` 或 `frontend/src/components/`。
+2. **不在代码里写别的模块名**，框架代码也不写任何业务模块名。现有的例外是教材页的“去知识图谱映射”按钮和教材浏览页跳到考纲的链接；确实要跳转时，先用 `isTabVisible` 判断目标有没有打开。
+3. **不直接读写别的模块的表**，只用 `backend/core/` 提供的读写函数。
+4. **不假设别的模块存在**。任何一个模块被拿掉，应用都必须能启动。
+
+## 4. 新增一个框架
+
+共用代码抽进 `backend/core/` 之后，在 `FRAMEWORKS` 加一行，给用到它的模块补上 `uses`，在 `i18n` 加 `modules.framework.<名字>` 并登记到 `ModuleManagerPage.tsx` 的 `FRAMEWORK_LABEL_KEYS`，最后更新本文第 2 节。只登记已经有模块在用的，不预留。

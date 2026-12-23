@@ -1,6 +1,6 @@
 # ADR-011: 知识图谱采用独立卡片模型，并归入框架级
 
-- **Status**: Accepted
+- **Status**: Accepted（「实现时的选择」第 1、17 条已被 [ADR-012](ADR-012-knowledge-module-and-framework-declarations.md) 取代）
 - **Date**: 2026-12-22
 - **Scope**: `backend/core/{db,knowledge_store,knowledge_sample}.py`, `backend/routers/knowledge.py`, `frontend/src/modules/knowledge/`
 
@@ -25,7 +25,7 @@
 10. **先做导图界面，再用两本真教材（Greenwood、Housecroft）做「氮」。**
 
 ### 实现时的选择（可调整）
-1. **图谱归框架级**，存储收口在 `backend/core/knowledge_store.py`，拆装教材或考纲模块不影响卡片。
+1. （已被 ADR-012 取代：图谱现为普通模块，代码在 `backend/modules/knowledge/`）**图谱归框架级**，存储收口在 `backend/core/knowledge_store.py`，拆装教材或考纲模块不影响卡片。
 2. **框架不含学科分类。** 分支名称是数据，「族 → 元素 → 化合物」只是无机化学的一种用法，数学等学科用同一套卡片。
 3. **名称全局唯一。** 标题和别名经 NFKC、大小写与空白归一后登记在 `kg_card_names`，重名时复用已有卡片，防止「PCl₃」「三氯化磷」重复建卡。通用标题须写全，如「氮气的工业制法」。
 4. **短文存 SQLite**，不按 M4 原计划逐卡写 `.md`：卡片小而多，且需要与分支在同一事务内更新（理由同 `ADR-008` 的小卡）。
@@ -42,7 +42,7 @@
 15. **一张卡片的短文同一时间只在一处打开**，避免两处编辑互相覆盖。
 16. **改动过的示例卡片归用户所有**，移除示例时保留。
 
-17. **从教材映射归框架级**（2026-12-23）：教材模块只产出小节条目（`core/material_items.py` 定义格式），映射、审核和写短文在 `core/kg_runs.py`、`core/kg_ai.py` 与 `routers/knowledge_mapping.py`。AI 只提议，归属和重复由用户批量批准；已有短文的卡片只做新旧对照，确认后才写入。
+17. （已被 ADR-012 取代：代码随图谱搬到 `backend/modules/knowledge/`，审核规则不变）**从教材映射归框架级**（2026-12-23）：教材模块只产出小节条目（`core/material_items.py` 定义格式），映射、审核和写短文在 `core/kg_runs.py`、`core/kg_ai.py` 与 `routers/knowledge_mapping.py`。AI 只提议，归属和重复由用户批量批准；已有短文的卡片只做新旧对照，确认后才写入。
 
 ## 放弃的备选方案（Rejected Alternatives）
 

@@ -15,7 +15,7 @@
 | 会话管理 | 可用；以会话列表查找、整理和继续会话 | 0 | — | `modules/sessions/README.md` |
 | Memory Quiz | 可用 | 0 | — | `modules/quiz/README.md` |
 | 视频笔记 | 转写、整理与核对页面已完成；尚无 Obsidian 发布与 Agent 工具 | 3 | — | `modules/video_notes/README.md` |
-| 知识图谱 | 导图、大纲、卡片管理与从教材映射已完成；尚未用真实教材和模型试用 | 见 M4 | 从教材映射 | `decisions/ADR-011`、`roadmap/M4-*` |
+| 知识图谱 | 导图、大纲、卡片管理与从教材映射已完成；尚未用真实教材和模型试用 | 见 M4 | 从教材映射；在模块管理里开关 | `modules/knowledge/README.md`、`roadmap/M4-*` |
 | 综合题库（`past_papers`） | 未开始，只预留了目录和表 | 见 M5 | — | `roadmap/M5-*` |
 
 「现状」只写一句话；做过什么见 `changelog/UNRELEASED.md`，还没合并的工作见 GitHub 上打开的 PR。

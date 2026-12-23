@@ -1,0 +1,47 @@
+# 知识图谱（`modules/knowledge`）
+
+> 把多本教材的内容整合成可共用的知识卡片，用可缩放的导图浏览，并可从教材条目映射、写成短文。设计原因见 `decisions/ADR-011`、`ADR-012`，后续计划见 `roadmap/M4-*`。
+
+**现状**：导图、大纲、卡片管理与从教材映射已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
+
+## 从哪里看代码
+
+| 要改什么 | 从这里开始 |
+| --- | --- |
+| 模块声明 | `backend/modules/knowledge/manifest.py` |
+| 卡片、分支、名称查重、短文、格子位置 | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
+| 示例卡片 | `sample.py` |
+| 一次映射的状态、审核、草稿与出处检查 | `runs.py`；接口在 `mapping_router.py`（`/api/knowledge/mapping/*`） |
+| 提示词、模型调用、映射设置 | `ai.py` |
+| 页面：当前卡片、展开状态、返回历史 | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
+| 画布交互 | `KnowledgeMap.tsx`；布局 `mapLayout.ts` 与缩放定位 `viewport.ts` 是纯函数 |
+| 左侧大纲 | `CardOutline.tsx`；分组在 `outlineData.ts`，拖动在 `useCardDrag.ts` |
+| 增删改的弹窗和菜单、短文阅读与编辑 | `CardDialogs.tsx`、`CardMenu.tsx`、`CardReader.tsx` |
+| 「从教材映射」的各步界面 | `mapping/` |
+| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs` |
+
+表结构见 `DATA_SCHEMA.md`。
+
+## 数据流
+
+教材模块产出小节条目（`backend/core/material_items.py`）→ `runs.create_run()` 记下所选小节 → AI 列卡片清单 → 用户确认后建卡 → AI 提议归属与重复 → 用户批准后写入 `knowledge_mappings` → AI 按批准的条目写草稿 → 用户确认后写入卡片。
+
+## 不能违反的边界
+
+1. **不导入其它业务模块**：教材内容只经 `core/material_items.py` 读取，映射只经 `core/mapping_store.py` 读写。
+2. **读写 `kg_*` 表**：`kg_runs` 只经 `runs.py`，其余只经 `store.py`。
+3. **AI 只提议**：没有用户确认的内容不进入图谱和 `knowledge_mappings`。
+4. **名称全局唯一**：标题与别名归一后登记在 `kg_card_names`，建卡前先查重。
+5. **引用可以成环**：遍历时按需展开，不能无限递归；上下级（`child`）不允许成环。
+6. **删除卡片时一并清理它的映射**；合并时迁移映射。
+7. **表名、接口地址、设置键 `knowledge` 和 `kg_entry` 不能改**，旧数据靠它们打开（`tests/test_knowledge_module_move.py`）。
+
+## 已知坑点
+
+- 左侧大纲与会话管理共用侧栏组件，改动要验两处（见 `project_architecture.md`）。
+- 一张卡片的短文同一时间只在一处打开，避免两处编辑互相覆盖。
+- 其他页面用 `onNavigateTab("knowledge", "mapping")` 打开映射窗口；跳转前要用 `isTabVisible` 确认图谱没有关闭。
+
+## Pending
+
+见 `roadmap/M4-*`。
