@@ -6,6 +6,7 @@ import {
   OCRProfile,
   WorkspaceReferencesSummary,
 } from "../../api";
+import { TitleCreateForm } from "../../components/TitleCreateForm";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
@@ -75,7 +76,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const [createOpen, setCreateOpen] = useState(false);
 
   // Create workspace form
-  const [newTitle, setNewTitle] = useState("");
   const [newSubject, setNewSubject] = useState("AL-Mathematics");
 
   // Ingestion inputs
@@ -186,12 +186,9 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     if (activeId) loadDetail(activeId);
   }, [activeId]);
 
-  const handleCreateWorkspace = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTitle.trim()) return;
+  const handleCreateWorkspace = async (title: string) => {
     try {
-      const ws = await api.createWorkspace({ title: newTitle, subject: newSubject.trim() || "General" });
-      setNewTitle("");
+      const ws = await api.createWorkspace({ title, subject: newSubject.trim() || "General" });
       setCreateOpen(false);
       lastAutoModeIdRef.current = "";
       await loadList();
@@ -413,24 +410,11 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       onCreateItemClick: () => setCreateOpen((o) => !o),
       createItemTitle: t("textbook.newWorkspace"),
       createFormNode: createOpen ? (
-        <form className="ws-create-box" onSubmit={handleCreateWorkspace}>
-          <input
-            type="text"
-            placeholder={t("textbook.titlePlaceholder")}
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-            autoFocus
-            required
-          />
-          <div className="row" style={{ justifyContent: "flex-end" }}>
-            <button type="button" onClick={() => setCreateOpen(false)}>
-              {t("common.cancel")}
-            </button>
-            <button type="submit" className="primary">
-              {t("textbook.createBtn")}
-            </button>
-          </div>
-        </form>
+        <TitleCreateForm
+          placeholder={t("textbook.titlePlaceholder")}
+          onCreate={handleCreateWorkspace}
+          onCancel={() => setCreateOpen(false)}
+        />
       ) : null,
       onFoldersChanged: () => loadList(),
     });
@@ -442,7 +426,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     settings.workspaceSortMode,
     createOpen,
     newSubject,
-    newTitle,
     t,
     onUpdateSettings,
     loadList,
