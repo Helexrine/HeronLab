@@ -16,6 +16,7 @@ Thermal stability falls from NH3 to BiH3.
 <a id="p0514"></a>
 
 The rate of inversion of NH3 is of the order of 109 s-1. NH3 is trigonal pyramidal.
+Tetraf1uoride melts at 175 K.
 
 ## 15.6 Nitrides
 
@@ -30,9 +31,12 @@ const ANSWERS = [
         { kind: "fact", text: "Thermal stability falls from NH3 to BiH3.", page: 513 },
         { kind: "data", text: "The rate of inversion of NH3 is of the order of 109 s-1.", page: 514 },
         { kind: "fact", text: "NH3 is trigonal pyramidal.", page: 514 },
-        { kind: "other", text: "Production figures for one year.", page: 514 },
+        { kind: "other", text: "Tetraf1uoride melts at 157 K.", page: 514 },
       ],
-      suspects: [{ from: "109 s-1", to: "10^9 s-1", page: 514, confident: true, reason: "丢了上标" }],
+      suspects: [
+        { from: "109 s-1", to: "10^9 s-1", page: 514, confident: true, reason: "丢了上标" },
+        { from: "Tetraf1uoride", to: "Tetrafluoride", page: 514, confident: false, reason: "l 读成 1" },
+      ],
     },
   ],
   [
@@ -104,7 +108,7 @@ after(async () => {
   model?.close();
 });
 
-const button = (name) => page.getByRole("button", { name, exact: true });
+const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
 
 async function shot(label) {
   if (process.env.HERON_UI_SHOTS) {
@@ -122,10 +126,26 @@ test("sections become items, then cards, approvals and card text", async () => {
   await shot("1-sections");
 
   await button("核对").click();
-  await page.getByText("可能的识别错误（1）").waitFor();
+  // One of the three was not reported: the model wrote 157 where the book says 175.
+  await page.getByText("可能的识别错误（3）").waitFor();
+  const entry = (text) => page.locator("[data-doubt]", { hasText: text });
+  const items = page.locator("table").last();
+  await entry("157 K").getByText("原文里找不到").waitFor();
+  assert.equal(await button("采用", entry("157 K")).count(), 0);
   await shot("2-review-items");
   await button("采用有把握的（1）").click();
-  await page.getByText("已采用").waitFor();
+  await entry("109 s-1").getByText("已采用").waitFor();
+  await button("保留原样", entry("109 s-1")).click();
+  await items.getByText("of the order of 109 s-1").waitFor();
+  await button("撤回", entry("109 s-1")).click();
+  await items.getByText("of the order of 10^9 s-1").waitFor();
+  await button("采用", entry("Tetraf1uoride")).click();
+  await items.getByText("Tetrafluoride melts").waitFor();
+  await button("自己填", entry("157 K")).click();
+  await page.getByLabel("“157 K”改成").fill("175 K");
+  await button("确定").click();
+  await items.getByText("Tetrafluoride melts at 175 K.").waitFor();
+  await shot("2-review-decided");
   await button("返回小节列表").click();
 
   await button("去知识图谱映射").click();
@@ -137,6 +157,8 @@ test("sections become items, then cards, approvals and card text", async () => {
   await button("确认清单：新建 1 张，并入 1 张").click();
 
   await page.getByText("没有归属（1）").waitFor();
+  await button("没有归属（1）").click().catch(() => undefined);
+  await page.getByText("Tetrafluoride melts at 175 K.").waitFor(); // the graph reads what was decided
   await page.getByRole("button", { name: /^Ammonia/ }).click();
   await shot("5-homes");
   await button("批准所选（1）").click();
@@ -186,7 +208,7 @@ test("switching the graph off hides its tab and the textbook button, and keeps i
 
   assert.equal(await graphSwitch.getAttribute("aria-checked"), "true");
   await page.locator(".mm-module-card", { hasText: "教材" }).first().click();
-  await page.getByText("使用的框架: 后台任务 · 文字识别 · Obsidian 发布 · 目录栏").waitFor();
+  await page.getByText("使用的框架: 后台任务 · 文字识别 · Obsidian 发布 · 目录栏 · 文字核对").waitFor();
   await shot("11-frameworks");
   await tab("textbook").click();
   await tab("modules").click();

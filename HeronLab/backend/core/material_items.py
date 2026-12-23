@@ -17,12 +17,12 @@ import os
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
+from . import text_check
 from .page_anchors import PAGE_ANCHOR_RE
 
 ITEM_KINDS = ("fact", "reaction", "data", "definition", "method", "example", "other")
-DECISIONS = ("", "accept", "keep", "custom")
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _NUMBERED = re.compile(r"^(\d+(?:\.\d+)+)\.?\s+(.+)$")
@@ -141,66 +141,45 @@ def save(workspace_dir: Path, data: dict[str, Any]) -> None:
     os.replace(temp, path)
 
 
-def _value(correction: dict[str, Any]) -> str:
-    """What stands in the text for a suspected error, decided or not."""
-    decision = correction.get("decision") or ""
-    if decision == "accept":
-        return correction["to"]
-    if decision == "custom":
-        return correction.get("custom") or correction["from"]
-    if decision == "keep":
-        return correction["from"]
-    return correction["to"] if correction.get("confident") else correction["from"]
-
-
 def view(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The items as they are shown and passed on; ``flagged`` until every doubt is settled."""
     result = []
     for item in data.get("items", []):
-        text, flagged = item["text"], False
-        for correction in data.get("corrections", []):
-            if item["id"] not in correction.get("item_ids", []):
-                continue
-            text = text.replace(correction["from"], _value(correction), 1)
-            flagged = flagged or not correction.get("decision")
-        result.append({**item, "text": text, "flagged": flagged})
+        doubts = [c for c in data.get("corrections", []) if item["id"] in c.get("item_ids", [])]
+        text = item["text"]
+        if all("places" in c for c in doubts):
+            text, _ = text_check.shown(item["id"], text, doubts)
+        else:
+            # Files from before places were kept. The words are exchanged one after another, once
+            # each, exactly as then: places worked out now could read differently where they overlap.
+            for doubt in doubts:
+                text = text.replace(doubt["from"], text_check.value(doubt), 1)
+        result.append({**item, "text": text, "flagged": any(not c.get("decision") for c in doubts)})
     return result
 
 
 def pending_count(data: dict[str, Any]) -> int:
-    return sum(1 for c in data.get("corrections", []) if not c.get("decision"))
+    return sum(text_check.pending(data.get("corrections", [])).values())
+
+
+def _change(workspace_dir: Path, key: str, change: Callable[[list[text_check.Doubt]], Any]) -> dict[str, Any]:
+    with lock:
+        data = load(workspace_dir, key)
+        if data is None:
+            raise LookupError("This section has not been extracted")
+        change(data["corrections"])
+        save(workspace_dir, data)
+    return data
 
 
 def decide(
     workspace_dir: Path, key: str, correction_id: str, decision: str, custom: str = ""
 ) -> dict[str, Any]:
-    if decision not in DECISIONS:
-        raise ValueError(f"Unknown decision: {decision}")
-    if decision == "custom" and not custom.strip():
-        raise ValueError("The replacement text is empty")
-    with lock:
-        data = load(workspace_dir, key)
-        if data is None:
-            raise LookupError("This section has not been extracted")
-        for correction in data["corrections"]:
-            if correction["id"] == correction_id:
-                correction["decision"] = decision
-                correction["custom"] = custom.strip() if decision == "custom" else ""
-                save(workspace_dir, data)
-                return data
-    raise LookupError("Correction not found")
+    return _change(workspace_dir, key, lambda c: text_check.decide(c, correction_id, decision, custom))
 
 
 def accept_confident(workspace_dir: Path, key: str) -> dict[str, Any]:
-    with lock:
-        data = load(workspace_dir, key)
-        if data is None:
-            raise LookupError("This section has not been extracted")
-        for correction in data["corrections"]:
-            if correction.get("confident") and not correction.get("decision"):
-                correction["decision"] = "accept"
-        save(workspace_dir, data)
-    return data
+    return _change(workspace_dir, key, text_check.accept_confident)
 
 
 def plain_text(text: str) -> str:

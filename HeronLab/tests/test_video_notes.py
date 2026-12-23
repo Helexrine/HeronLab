@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from backend.core.text_check import find_corrections
 from backend.modules.video_notes.notes import (
-    TEMPLATES, NotesError, NotesStore, Template, generate_notes,
+    TEMPLATES, NotesError, NotesStore, Template, generate_notes, view,
 )
 from backend.modules.video_notes.notes.compare import missing_runs
 from backend.modules.video_notes.notes.contract import chunk_paragraphs, validate
-from backend.modules.video_notes.notes.corrections import find_corrections
 from backend.modules.video_notes.notes.render import timed_url
 
 PARAGRAPHS = [
@@ -318,17 +318,31 @@ def test_versions_are_kept_and_can_be_switched(work: Path) -> None:
         store.load("../raw", 1)
 
 
-def test_unclear_words_can_be_corrected_once(work: Path) -> None:
+def _texts(notes: dict) -> list[str]:
+    return [b["text"] for s in view(notes)["sections"] for b in s["blocks"]]
+
+
+def test_unclear_words_can_be_corrected_and_taken_back(work: Path) -> None:
     run(work, FakeClient(good()))
     store = NotesStore(work)
-    notes = store.resolve("musing", 1, "u001", "圆心角")
-    assert notes["sections"][0]["blocks"][1]["text"] == "弧长等于半径乘圆心角。"
+    notes = store.decide("musing", 1, "u001", "accept")
+    assert _texts(notes)[1] == "弧长等于半径乘圆心角。"
     text = (work / "output/musing/v0001.md").read_text(encoding="utf-8")
     assert "圆心角。" in text and "==" not in text and "uncertain: 0" in text
-    with pytest.raises(NotesError, match="already"):
-        store.resolve("musing", 1, "u001")
+    assert _texts(store.decide("musing", 1, "u001", "custom", " 圆心 "))[1] == "弧长等于半径乘圆心。"
+    assert _texts(store.decide("musing", 1, "u001", ""))[1] == "弧长等于半径乘圆心叫。"
+    assert "==圆心叫==" in (work / "output/musing/v0001.md").read_text(encoding="utf-8")
     transcript = json.loads((work / "parsed/transcript.json").read_text(encoding="utf-8"))
     assert transcript["paragraphs"] == PARAGRAPHS
+
+
+def test_a_change_inside_an_unclear_passage_is_told_there(work: Path) -> None:
+    part = good()
+    part["sections"][0]["blocks"][1]["text"] = "弧线长度等于半径乘圆心叫。"
+    part["unclear"] = [{"ref": "p0002", "text": "弧线长度等于", "guess": "", "reason": "听不清"}]
+    part["corrections"] = [{"from": "弧长", "to": "弧线长度"}]
+    doubts = run(work, FakeClient(part))["doubts"]
+    assert [(d["id"], d["reason"]) for d in doubts] == [("u001", "听不清；转写稿原文是“弧长”")]
 
 
 def _corrected(source: str, text: str, *listed: tuple[str, str]) -> list[tuple[str, str, list[int]]]:
@@ -360,16 +374,16 @@ def test_a_correction_can_be_taken_back_and_redone(work: Path) -> None:
     fixed["corrections"] = [{"from": "圆心叫", "to": "圆心角"}, {"from": "弧长", "to": "弧线长度"}]
     run(work, FakeClient(fixed))
     store = NotesStore(work)
-    ids = {c["to"]: c["id"] for c in store.load("musing")["corrections"]}
-    text = lambda notes: notes["sections"][0]["blocks"][1]["text"]  # noqa: E731
+    ids = {d["to"]: d["id"] for d in store.load("musing")["doubts"]}
+    text = lambda decision, to: _texts(store.decide("musing", 1, ids[to], decision))[1]  # noqa: E731
     # The first change moves the second one.
-    assert text(store.set_correction("musing", 1, ids["弧线长度"], False)) == "弧长等于半径乘圆心角。"
-    assert text(store.set_correction("musing", 1, ids["圆心角"], False)) == "弧长等于半径乘圆心叫。"
+    assert text("keep", "弧线长度") == "弧长等于半径乘圆心角。"
+    assert text("keep", "圆心角") == "弧长等于半径乘圆心叫。"
     assert "圆心叫。" in (work / "output/musing/v0001.md").read_text(encoding="utf-8")
-    assert text(store.set_correction("musing", 1, ids["弧线长度"], True)) == "弧线长度等于半径乘圆心叫。"
-    assert text(store.set_correction("musing", 1, ids["圆心角"], True)) == "弧线长度等于半径乘圆心角。"
+    assert text("", "弧线长度") == "弧线长度等于半径乘圆心叫。"
+    assert text("accept", "圆心角") == "弧线长度等于半径乘圆心角。"
     with pytest.raises(NotesError):
-        store.set_correction("musing", 1, "c099", False)
+        store.decide("musing", 1, "c099", "keep")
 
 
 def test_damaged_index_is_not_overwritten(work: Path) -> None:

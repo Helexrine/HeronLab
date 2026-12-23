@@ -1,7 +1,6 @@
 /* Video notes: article on the left, everything to check on the right. */
 .vn-toolbar,
-.vn-toolbar-actions,
-.vn-review-row {
+.vn-toolbar-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -111,41 +110,12 @@ a.vn-time:hover {
   color: var(--text-primary);
 }
 
-.vn-mark {
-  padding: 0 1px;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
-}
-
-.vn-mark--unclear {
-  color: var(--text-on-accent);
-  background: var(--color-accent);
-}
-
-.vn-mark--applied {
-  border-bottom: 2px solid var(--color-success);
-}
-
-.vn-mark--reverted {
-  border-bottom: 2px dashed var(--text-muted);
-}
-
-.vn-mark.is-focused {
-  outline: 2px solid var(--color-secondary);
-}
-
 .vn-review {
   padding: 0 10px 0 16px;
   border-left: 1px solid var(--color-row-divider);
   font-size: 13px;
 }
 
-.vn-review h4 {
-  margin: 0 0 6px;
-}
-
-.vn-review h4:not(:first-child),
 .vn-review details {
   margin-top: 20px;
 }
@@ -156,45 +126,8 @@ a.vn-time:hover {
   line-height: 1.5;
 }
 
-.vn-review-item.is-focused {
-  background: var(--bg-select-selected);
-}
-
 .vn-review-item .vn-hint {
   margin: 2px 0 6px;
-}
-
-.vn-review-row {
-  justify-content: space-between;
-}
-
-.vn-review-row input {
-  flex: 1;
-  min-width: 0;
-  height: 28px;
-  margin: 0;
-  padding: 2px 7px;
-  box-sizing: border-box;
-}
-
-button.vn-word,
-button.vn-word:hover:not(:disabled),
-button.vn-word:active:not(:disabled) {
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  transform: none;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.vn-old {
-  color: var(--text-muted);
-  font-weight: 400;
-  text-decoration: line-through;
 }
 
 .vn-check {

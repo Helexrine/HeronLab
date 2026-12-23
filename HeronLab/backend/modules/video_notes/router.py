@@ -11,7 +11,7 @@ from backend.core.text_models import text_model_name
 from backend.core.workspace_rows import archive_workspace
 
 from . import service
-from .notes import NotesError, NotesStore
+from .notes import NotesError, NotesStore, view
 from .settings import MODULE_ID, default_profile_id, get_template, public_settings, save_settings
 from .transcribe import TranscribeError, TranscribeOptions
 
@@ -36,12 +36,9 @@ class RunRequest(BaseModel):
     allow_upload: bool = False  # send the sound of a local video to an online speech service
 
 
-class UnclearDecision(BaseModel):
-    replacement: str | None = None  # None = the words are right as they are
-
-
-class CorrectionDecision(BaseModel):
-    applied: bool
+class DoubtDecision(BaseModel):
+    decision: str  # accept, keep, custom, or empty to take the decision back
+    custom: str = ""
 
 
 def _require(workspace_id: str) -> dict[str, Any]:
@@ -151,30 +148,27 @@ def api_activate_notes(workspace_id: str, template_id: str, version: int) -> dic
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post(_VERSION + "/unclear/{item_id}")
-def api_settle_unclear(
-    workspace_id: str, template_id: str, version: int, item_id: str, payload: UnclearDecision
+@router.post(_VERSION + "/doubts/{doubt_id}")
+def api_decide_doubt(
+    workspace_id: str, template_id: str, version: int, doubt_id: str, payload: DoubtDecision
 ) -> dict[str, Any]:
     store = _store(workspace_id)
     try:
-        return _with_markdown(store, store.resolve(template_id, version, item_id, payload.replacement))
+        notes = store.decide(template_id, version, doubt_id, payload.decision, payload.custom)
     except NotesError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _with_markdown(store, notes)
 
 
-@router.post(_VERSION + "/corrections/{item_id}")
-def api_set_correction(
-    workspace_id: str, template_id: str, version: int, item_id: str, payload: CorrectionDecision
-) -> dict[str, Any]:
+@router.post(_VERSION + "/accept-confident")
+def api_accept_confident(workspace_id: str, template_id: str, version: int) -> dict[str, Any]:
     store = _store(workspace_id)
     try:
-        return _with_markdown(
-            store, store.set_correction(template_id, version, item_id, payload.applied)
-        )
+        return _with_markdown(store, store.accept_confident(template_id, version))
     except NotesError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _with_markdown(store: NotesStore, notes: dict[str, Any]) -> dict[str, Any]:
     path = store.path(notes["template"], notes["version"], "md")
-    return {**notes, "markdown": path.read_text(encoding="utf-8"), "markdown_path": str(path)}
+    return {**view(notes), "markdown": path.read_text(encoding="utf-8"), "markdown_path": str(path)}
