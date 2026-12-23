@@ -23,6 +23,7 @@ import {
   getAvailablePlayModes,
   resolveInitialPlayMode,
 } from "./modes/registry";
+import { ListFillPlayer } from "./plugins/ListFillPlayer";
 import { SvgMapPlayer } from "./plugins/SvgMapPlayer";
 import { TextRecallPlayer } from "./plugins/TextRecallPlayer";
 import { VisualGridMatchPlayer } from "./plugins/VisualGridMatchPlayer";
@@ -174,6 +175,12 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     setTimerRunning(false);
     setElapsedSec(0);
   }, []);
+
+  // A new round of the list also forgets which card it had opened.
+  const resetRound = useCallback(() => {
+    resetTimer();
+    setGridCardUnlocked(false);
+  }, [resetTimer]);
 
   const stopTimer = useCallback(() => {
     if (roundStartRef.current !== null) {
@@ -377,7 +384,8 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         if (gridRecallFinished) return false;
         return !gridCardUnlocked;
       }
-      if (playStyle === "visual_grid_match") {
+      // These only offer a card for an answer that is already on screen.
+      if (playStyle === "visual_grid_match" || playStyle === "list_fill") {
         return !gridCardUnlocked;
       }
       if (roundFinished) return false;
@@ -915,6 +923,22 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 onRecordAttempt={handleRecordMapAttempt}
                 onItemsChanged={handleMapItemsChanged}
                 onUnlockCard={setMapCardUnlocked}
+              />
+            ) : playStyle === "list_fill" && hasMultiplePlayModes ? (
+              <ListFillPlayer
+                deckId={deck.id}
+                items={items}
+                shuffle={shuffleOrder}
+                activeDimensionKey={activeDimensionKey || undefined}
+                elapsedSec={elapsedSec}
+                enrolledItemIds={enrolledItemIds}
+                ankiBusy={ankiBusy}
+                onFirstAnswer={startTimerIfNeeded}
+                onResetRound={resetRound}
+                onToggleShuffle={() => setShuffleOrder((v) => !v)}
+                onEnrollItems={(ids) => void handleEnqueueItems(ids)}
+                onOpenCard={handleOpenCard}
+                onRecordAttempt={handleRecordGridAttempt}
               />
             ) : playStyle === "visual_grid_match" && hasMultiplePlayModes ? (
               <VisualGridMatchPlayer

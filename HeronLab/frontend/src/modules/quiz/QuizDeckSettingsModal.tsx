@@ -669,6 +669,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
             options={[
               { value: "", label: t("quiz.create.defaultPlayModeGlobal") },
               { value: "sequential_card", label: t("quiz.player.styleCard") },
+              { value: "list_fill", label: t("quiz.player.styleList") },
               { value: "visual_grid_match", label: t("quiz.player.styleVisualGrid") },
               { value: "visual_grid_recall", label: t("quiz.player.styleVisualGridRecall") },
             ]}

@@ -23,6 +23,7 @@ from .plugins.svg_map_click import (
     extract_item_region_ids,
     match_free_type_input,
 )
+from .plugins.text_recall import TextRecallPlugin
 from .repository import get_deck
 from .runtime import list_deck_items
 from .schema import (
@@ -390,8 +391,17 @@ def match_deck_input(
     deck_id: str,
     user_input: str,
     answered_item_ids: list[str] | None = None,
+    *,
+    dimension_key: str | None = None,
+    exact_only: bool = False,
 ) -> dict[str, Any]:
-    """Match free-typed input against unanswered items in a deck."""
+    """Match free-typed input against unanswered items in a deck.
+
+    For text decks ``matches`` lists every item the input answers, and
+    ``has_longer`` says another open answer starts with the input, so the
+    caller should not clear the box yet. ``exact_only`` is for matching while
+    the player is still typing: no typo tolerance.
+    """
     deck = get_deck(db, deck_id)
     if deck is None:
         raise QuizNotFoundError(f"Quiz deck not found: {deck_id}")
@@ -428,39 +438,62 @@ def match_deck_input(
     # Generic fallback for other question types (e.g., text_recall)
     raw = str(user_input or "").strip()
     if not raw:
-        return no_match
-    tier_priority = {"exact": 0, "alias": 1, "fuzzy": 2}
-    best: tuple[int, dict[str, Any]] | None = None
+        return {**no_match, "matches": [], "has_longer": False}
+    quiz_cfg = db.get_tool_settings("quiz", {"allow_fuzzy_spelling": True})
+    allow_fuzzy = not exact_only and bool(quiz_cfg.get("allow_fuzzy_spelling", True))
+    exact: list[dict[str, Any]] = []
+    fuzzy: list[dict[str, Any]] = []
+    has_longer = False
     for item in items:
         iid = str(item.get("id") or "")
         if iid in answered_set:
             continue
         payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
         aliases = item.get("aliases") if isinstance(item.get("aliases"), list) else []
-        res = plugin.check_answer(
-            raw,
-            answer_canonical=str(item.get("answer_canonical") or ""),
-            aliases=[str(a) for a in aliases],
-            payload=payload,
-        )
+        answers: dict[str, Any] = {
+            "answer_canonical": str(item.get("answer_canonical") or ""),
+            "aliases": [str(a) for a in aliases],
+            "payload": payload,
+        }
+        if isinstance(plugin, TextRecallPlugin):
+            res = plugin.check_answer(
+                raw, dimension_key=dimension_key, allow_fuzzy=allow_fuzzy, **answers
+            )
+            canonical, accepted = plugin.accepted_answers(
+                dimension_key=dimension_key, **answers
+            )
+        else:
+            res = plugin.check_answer(raw, **answers)
+            canonical, accepted = answers["answer_canonical"], answers["aliases"]
         if not res.correct:
+            typed = plugin.normalize_answer(raw, payload=payload)
+            has_longer = has_longer or (
+                bool(typed)
+                and any(
+                    plugin.normalize_answer(a, payload=payload).startswith(typed)
+                    for a in (canonical, *accepted)
+                )
+            )
             continue
         candidate = {
             "matched": True,
             "item_id": iid,
-            "answer_canonical": str(item.get("answer_canonical") or ""),
+            "answer_canonical": canonical,
             "region_ids": extract_item_region_ids(payload),
             "card_id": str(item.get("card_id") or ""),
             "match_type": res.match_type,
             "similarity": res.similarity,
         }
-        rank = tier_priority.get(res.match_type, 99)
-        if rank == 0:
-            return candidate
-        if best is None or rank < best[0]:
-            best = (rank, candidate)
+        if res.match_type in ("exact", "alias"):
+            exact.append(candidate)
+        elif not exact_only:
+            fuzzy.append(candidate)
 
-    return best[1] if best is not None else no_match
+    # A typo only counts when nothing matches exactly, and then for one item.
+    matches = exact or sorted(fuzzy, key=lambda c: -c["similarity"])[:1]
+    best = next((c for c in matches if c["match_type"] == "exact"), None)
+    best = best or (matches[0] if matches else no_match)
+    return {**best, "matches": matches, "has_longer": has_longer}
 
 
 # ---------------------------------------------------------------------------
@@ -505,6 +538,8 @@ class UpdateItemRequest(BaseModel):
 class MatchInputRequest(BaseModel):
     user_input: str
     answered_item_ids: list[str] = Field(default_factory=list)
+    dimension_key: str | None = None
+    exact_only: bool = False
 
 
 deck_editor_router = APIRouter(tags=["quiz-deck-editor"])
@@ -554,7 +589,12 @@ def api_delete_deck_item(deck_id: str, item_id: str) -> dict[str, Any]:
 def api_match_deck_input(deck_id: str, body: MatchInputRequest) -> dict[str, Any]:
     try:
         return match_deck_input(
-            get_db(), deck_id, body.user_input, body.answered_item_ids
+            get_db(),
+            deck_id,
+            body.user_input,
+            body.answered_item_ids,
+            dimension_key=body.dimension_key,
+            exact_only=body.exact_only,
         )
     except QuizError as exc:
         _raise_http(exc)

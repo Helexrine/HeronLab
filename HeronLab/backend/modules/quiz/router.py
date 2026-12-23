@@ -38,6 +38,9 @@ VALID_VISUAL_PLAY_MODES = (
     "visual_grid_recall",
 )
 
+# A deck may also default to filling in the whole list, which is for text only.
+VALID_DECK_PLAY_MODES = (*VALID_VISUAL_PLAY_MODES, "list_fill")
+
 VALID_ANKI_VIEWS = ("card", "list")
 
 DEFAULT_QUIZ_SETTINGS: dict[str, Any] = {
@@ -296,7 +299,7 @@ def api_update_deck(deck_id: str, payload: UpdateDeckPayload) -> dict[str, Any]:
     db = get_db()
     if payload.meta and "default_play_mode" in payload.meta:
         pm = payload.meta.get("default_play_mode")
-        if pm is not None and pm != "" and pm not in VALID_VISUAL_PLAY_MODES:
+        if pm is not None and pm != "" and pm not in VALID_DECK_PLAY_MODES:
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid default_play_mode: {pm}",
