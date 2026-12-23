@@ -103,6 +103,8 @@ def test_registry_metadata_health_modules_and_items() -> None:
         "api_prefix",
         "status",
         "uses",
+        "materials",
+        "mapping_target",
         "supports_workspaces",
         "supports_agent_dock",
         "supports_directory_sidebar",

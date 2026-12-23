@@ -59,7 +59,7 @@ class MergeTarget(BaseModel):
 def _http_errors() -> Iterator[None]:
     try:
         yield
-    except knowledge_store.NotFoundError as exc:
+    except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except knowledge_store.NameTakenError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

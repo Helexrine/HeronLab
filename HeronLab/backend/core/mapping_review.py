@@ -1,0 +1,387 @@
+"""Reviewing which target each piece of material belongs to (ADR-014).
+
+A review run holds the chosen material as numbered items, the homes and repeats a
+model proposed for them, and what the user decided. The target module says what a
+target is; items are read live from their source (``materials``), and what is
+approved goes to ``mapping_store``. Functions that take a ``run`` change it in
+place, so call them inside ``RunStore.update``.
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Callable, Protocol
+
+from . import mapping_store, materials, text_check
+from .db import HeronDB, utc_now
+
+Run = dict[str, Any]
+Home = dict[str, Any]
+
+# Runs saved before materials had a shared interface do not name their source. This is
+# the only place where the framework names a module.
+_FORMER_SOURCE = {"module": "textbook", "kind": "text_item"}
+
+
+# ---- runs ----
+class RunNotFoundError(LookupError):
+    """The run does not exist (any more)."""
+
+
+class RunStore:
+    """Runs in one table with the columns ``id, state_json, created_at, updated_at``."""
+
+    def __init__(self, table: str, id_prefix: str) -> None:
+        if not re.fullmatch(r"[a-z_]+", table):
+            raise ValueError(f"Not a table name: {table}")
+        self._table = table
+        self._id_prefix = id_prefix
+        self._lock = threading.RLock()
+
+    def create(self, db: HeronDB, state: dict[str, Any]) -> Run:
+        run_id, now = f"{self._id_prefix}-{uuid.uuid4().hex[:12]}", utc_now()
+        with db.connect() as conn:
+            conn.execute(
+                f"INSERT INTO {self._table} (id, state_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (run_id, json.dumps(state, ensure_ascii=False), now, now),
+            )
+        return self.get(db, run_id)
+
+    def get(self, db: HeronDB, run_id: str) -> Run:
+        with self._lock:
+            with db.connect() as conn:
+                row = conn.execute(f"SELECT * FROM {self._table} WHERE id = ?", (run_id,)).fetchone()
+            if row is None:
+                raise RunNotFoundError("Mapping run not found")
+            return {**json.loads(row["state_json"]), "id": run_id, "created_at": row["created_at"]}
+
+    def update(self, db: HeronDB, run_id: str, change: Callable[[Run], Any]) -> Run:
+        """Read, change and write one run without another change getting in between."""
+        with self._lock:
+            run = self.get(db, run_id)
+            change(run)
+            state = {k: v for k, v in run.items() if k not in ("id", "created_at")}
+            with db.connect() as conn:
+                conn.execute(
+                    f"UPDATE {self._table} SET state_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(state, ensure_ascii=False), utc_now(), run_id),
+                )
+        return run
+
+    def list(self, db: HeronDB) -> list[Run]:
+        """All runs, the newest first."""
+        with db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM {self._table} ORDER BY created_at DESC, rowid DESC"
+            ).fetchall()
+        return [{**json.loads(r["state_json"]), "id": r["id"], "created_at": r["created_at"]} for r in rows]
+
+    def delete(self, db: HeronDB, run_id: str) -> None:
+        """Forget the working state; approved mappings stay."""
+        with db.connect() as conn:
+            conn.execute(f"DELETE FROM {self._table} WHERE id = ?", (run_id,))
+
+
+# ---- material ----
+def _source_of(ref: dict[str, Any]) -> tuple[str, str]:
+    return ref.get("module") or _FORMER_SOURCE["module"], ref.get("kind") or _FORMER_SOURCE["kind"]
+
+
+def choose_units(db: HeronDB, units: list[dict[str, str]]) -> dict[str, list[dict[str, Any]]]:
+    """The ``sections`` and numbered ``items`` a run starts with.
+
+    A chosen unit is ``{"module", "kind", "workspace_id", "key"}``; ``workspace_id``
+    is the container. Every unit must have been prepared.
+    """
+    sections: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
+    listed: dict[tuple[str, str, str], tuple[str, dict[str, materials.Unit]]] = {}
+    for ref in units:
+        module, kind = _source_of(ref)
+        source, container_id = materials.require_source(module, kind), ref["workspace_id"]
+        place = (module, kind, container_id)
+        if place not in listed:
+            container = next((c for c in source.list_containers(db) if c.id == container_id), None)
+            if container is None:
+                raise LookupError("所选的材料已不存在。")
+            rows = materials.walk(source.list_units(db, container_id))
+            listed[place] = container.title, {u.key: u for u in rows if u.key}
+        book, known = listed[place]
+        unit = known.get(ref["key"])
+        found = source.load_items(db, container_id, [ref["key"]])
+        if unit is None or not found:
+            raise ValueError("Extract every chosen section first.")
+        origin = {"module": module, "kind": kind, "workspace_id": container_id, "key": unit.key}
+        sections.append(
+            {
+                **origin,
+                "book": book,
+                "code": unit.code,
+                "title": unit.title or unit.label,
+                "page_start": unit.page,
+                "page_end": unit.page_end or unit.page,
+                "count": len(found),
+            }
+        )
+        items += [{**origin, "item_id": item.id} for item in found]
+    if not items:
+        raise ValueError("Choose at least one section.")
+    return {"sections": sections, "items": [{"n": n, **item} for n, item in enumerate(items, start=1)]}
+
+
+def _short_names(run: Run) -> dict[str, str]:
+    """``H`` for Housecroft in citations, the full title where initials collide."""
+    titles = {s["workspace_id"]: s["book"] for s in run["sections"]}
+    initials = [t.strip()[:1].upper() for t in titles.values()]
+    return {
+        ws: t.strip()[:1].upper() if initials.count(t.strip()[:1].upper()) == 1 else t
+        for ws, t in titles.items()
+    }
+
+
+def is_blocked(doubts: list[dict[str, Any]]) -> bool:
+    """Whether an unsure reading still waits for the user; such an item cannot be approved."""
+    return text_check.pending([d for d in doubts if not d.get("history")])["unsure"] > 0
+
+
+def resolve_items(db: HeronDB, run: Run, numbers: set[int] | None = None) -> dict[int, dict[str, Any]]:
+    """The run's items as they read now, by number; those that are gone are left out."""
+    titles = {s["workspace_id"]: s["book"] for s in run["sections"]}
+    short = _short_names(run)
+    units: dict[tuple[str, str, str], dict[str, None]] = {}
+    refs = [ref for ref in run["items"] if numbers is None or ref["n"] in numbers]
+    for ref in refs:
+        units.setdefault((*_source_of(ref), ref["workspace_id"]), {})[ref["key"]] = None
+    loaded: dict[tuple[str, str, str], dict[str, materials.MaterialItem]] = {}
+    for (module, kind, container_id), keys in units.items():
+        source = materials.get_source(module, kind)
+        try:
+            found = source.load_items(db, container_id, list(keys)) if source else []
+        except LookupError:
+            found = []
+        loaded[module, kind, container_id] = {item.id: item for item in found}
+    result: dict[int, dict[str, Any]] = {}
+    for ref in refs:
+        module, kind = _source_of(ref)
+        item = loaded[module, kind, ref["workspace_id"]].get(ref["item_id"])
+        if item is None:
+            continue
+        result[ref["n"]] = {
+            "n": ref["n"],
+            "id": item.id,
+            "kind": item.item_kind,
+            "text": item.text,
+            "page": item.page,
+            "flagged": any(not d.get("decision") for d in item.doubts),
+            "blocked": is_blocked(item.doubts),
+            "doubts": item.doubts,
+            "source": {"module": module, "kind": kind},
+            "workspace_id": ref["workspace_id"],
+            "key": ref["key"],
+            "book": titles[ref["workspace_id"]],
+            "short": short[ref["workspace_id"]],
+            "version": item.version,
+            "chapter_no": item.chapter_no,
+            "evidence": item.evidence,
+        }
+    return result
+
+
+# ---- homes ----
+class HomeRecord(Protocol):
+    """Where the homes of a run's items are kept. Replace it if they are not kept in the run."""
+
+    def read(self, db: HeronDB, run: Run) -> dict[str, Home]:
+        """The homes by item number; the caller may change them."""
+
+    def write(self, db: HeronDB, run: Run, targets: "ReviewTargets", homes: dict[str, Home], numbers: set[int]) -> None:
+        """Keep the homes; only those of ``numbers`` have changed."""
+
+
+@dataclass
+class ReviewTargets:
+    """What the target module tells the review about its targets."""
+
+    target_type: str
+    # The targets of this run: the id used in the review -> the id written to the mapping table.
+    ids: Callable[[Run], dict[str, str]]
+    # Targets that exist once per scope, such as the points of one syllabus.
+    scope_id: Callable[[Run], str] = lambda run: ""
+    homes: HomeRecord = field(default_factory=lambda: HomesInRun())
+
+
+class HomesInRun:
+    """Homes live in the run; the mapping table only receives what is approved."""
+
+    def read(self, db: HeronDB, run: Run) -> dict[str, Home]:
+        return run["assignments"]
+
+    def write(self, db: HeronDB, run: Run, targets: ReviewTargets, homes: dict[str, Home], numbers: set[int]) -> None:
+        run["assignments"] = homes
+        _sync_mappings(db, run, targets, homes, numbers)
+
+
+def _claims(row: dict[str, Any]) -> list[str]:
+    """The runs that approved a mapping. ``run_ids`` is only there if it was more than one."""
+    evidence = row["evidence"]
+    return evidence.get("run_ids") or [r for r in [evidence.get("run_id")] if r]
+
+
+def _claimed_by(runs: list[str]) -> dict[str, Any]:
+    return {"run_id": runs[-1], **({"run_ids": runs} if len(runs) > 1 else {})}
+
+
+def _sync_mappings(
+    db: HeronDB, run: Run, targets: ReviewTargets, homes: dict[str, Home], numbers: set[int]
+) -> None:
+    """Make the mapping table say what this run approved for these items, and leave other runs alone."""
+    ids, scope = targets.ids(run), targets.scope_id(run)
+    refs = {i["n"]: i for i in run["items"]}
+    items = resolve_items(db, run, numbers)
+    rows: list[dict[str, Any]] = []
+    for n in numbers:
+        ref, home = refs[n], homes.get(str(n)) or {}
+        source = materials.get_source(*_source_of(ref))
+        wanted = (
+            [ids[c] for c in home.get("cids", []) if c in ids]
+            if home.get("approved") and not home.get("dropped")
+            else []
+        )
+        shared: dict[str, list[str]] = {}
+        for row in mapping_store.list_by_source(
+            db, source_workspace_id=ref["workspace_id"], source_id=ref["item_id"],
+            target_type=targets.target_type, target_scope_id=scope,
+        ):
+            if row["status"] == "rejected" or (source and row["source_type"] != source.mapping_source_type):
+                continue
+            runs = _claims(row)
+            others = [r for r in runs if r != run["id"]]
+            if row["target_id"] in wanted:
+                shared[row["target_id"]] = others
+            elif run["id"] in runs and others:
+                # Another run approved it too, so it stays, without this one.
+                evidence = {k: v for k, v in row["evidence"].items() if k not in ("run_id", "run_ids")}
+                mapping_store.upsert_mappings(
+                    db, [{**row, "evidence": {**evidence, **_claimed_by(others)}}], preserve_rejected=False
+                )
+            elif run["id"] in runs:
+                mapping_store.update_status(db, row["id"], "rejected")
+        item = items.get(n)
+        if item is None or source is None:
+            continue  # material that is gone cannot be mapped anew
+        rows += [
+            {
+                "source_type": source.mapping_source_type,
+                "source_workspace_id": ref["workspace_id"],
+                "source_id": ref["item_id"],
+                "source_version": item["version"],
+                "source_chapter_no": item["chapter_no"],
+                "target_type": targets.target_type,
+                "target_scope_id": scope,
+                "target_id": target_id,
+                "match_level": source.match_level,
+                "role": "primary" if order == 0 else "secondary",
+                "status": "confirmed",
+                "evidence": {**item["evidence"], **_claimed_by([*shared.get(target_id, []), run["id"]])},
+            }
+            for order, target_id in enumerate(wanted)
+        ]
+    mapping_store.upsert_mappings(db, rows, preserve_rejected=False)
+
+
+def store_proposal(db: HeronDB, run: Run, targets: ReviewTargets, answer: dict[str, Any]) -> None:
+    """The model's homes and repeats. Every item is kept, with a home or without."""
+    ids = targets.ids(run)
+    numbers = {i["n"] for i in run["items"]}
+    homes: dict[str, Home] = {
+        str(n): {"cids": [], "confident": False, "approved": False, "reason": "AI 没有处理", "dropped": False}
+        for n in numbers
+    }
+    for raw in answer.get("assignments") or []:
+        if not isinstance(raw, dict) or raw.get("item") not in numbers:
+            continue
+        cids = list(dict.fromkeys(c for c in raw.get("cards") or [] if c in ids))
+        if cids:
+            homes[str(raw["item"])].update(cids=cids, confident=raw.get("confident") is True, reason="")
+    for raw in answer.get("unassigned") or []:
+        if isinstance(raw, dict) and raw.get("item") in numbers and not homes[str(raw["item"])]["cids"]:
+            homes[str(raw["item"])]["reason"] = str(raw.get("reason") or "").strip()
+    duplicates: list[dict[str, Any]] = []
+    used: set[int] = set()
+    for raw in answer.get("duplicates") or []:
+        if not isinstance(raw, dict):
+            continue
+        ns = sorted({n for n in raw.get("items") or [] if n in numbers and n not in used})
+        if len(ns) < 2:
+            continue
+        used.update(ns)
+        duplicates.append(
+            {
+                "id": f"d{len(duplicates) + 1}",
+                "ns": ns,
+                "type": "differs" if raw.get("type") == "differs" else "same",
+                "confident": raw.get("confident") is True,
+                "note": str(raw.get("note") or "").strip(),
+                "status": "",
+            }
+        )
+    run["duplicates"], run["assigned"] = duplicates, True
+    targets.homes.write(db, run, targets, homes, numbers)
+
+
+def change_homes(
+    db: HeronDB, run: Run, targets: ReviewTargets, action: str, numbers: list[int], cids: list[str], cid: str = ""
+) -> int:
+    """Approve, move, take out, discard or restore items.
+
+    Returns how many were not approved because their text is unchecked or gone. An
+    item given a new home by the user counts as approved, unless its text is unchecked.
+    """
+    ids = targets.ids(run)
+    homes = targets.homes.read(db, run)
+    chosen = {n for n in numbers if str(n) in homes}
+    items = resolve_items(db, run, chosen) if action in ("approve", "set") else {}
+    free = {n for n, item in items.items() if not item["blocked"]}
+    skipped = 0
+    for n in chosen:
+        home = homes[str(n)]
+        if action == "approve":
+            if not home["cids"] or home["approved"]:
+                continue
+            if n in free:
+                home.update(approved=True, dropped=False)
+            else:
+                skipped += 1
+        elif action == "remove":
+            home["cids"] = [c for c in home["cids"] if c != cid]
+            home["approved"] = home["approved"] and bool(home["cids"])
+            if not home["cids"]:
+                home["reason"] = "已移出"
+        elif action == "set":
+            wanted = [c for c in dict.fromkeys(cids) if c in ids]
+            home.update(cids=wanted, approved=bool(wanted) and n in free, dropped=False, confident=True)
+        elif action == "drop":
+            home.update(cids=[], approved=False, dropped=True)
+        elif action == "restore":
+            home.update(dropped=False)
+        else:
+            raise ValueError(f"Unknown action: {action}")
+    targets.homes.write(db, run, targets, homes, chosen)
+    return skipped
+
+
+def change_duplicates(run: Run, ids: list[str], action: str) -> None:
+    for duplicate in run["duplicates"]:
+        if duplicate["id"] not in ids:
+            continue
+        if action == "approve":
+            duplicate["status"] = "approved"
+        elif action == "reject":
+            duplicate["status"] = "rejected"
+        elif action in ("same", "differs"):
+            duplicate["type"], duplicate["status"] = action, ""
+        else:
+            raise ValueError(f"Unknown action: {action}")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from backend.core.materials import MappingTarget
 from backend.core.module_registry import ModuleManifest
 
 if TYPE_CHECKING:
@@ -22,11 +23,12 @@ MANIFEST = ModuleManifest(
     description="Shared knowledge cards browsed as a zoomable map.",
     role="target",
     api_prefix="/api/knowledge",
-    uses=("jobs", "text_check"),
+    uses=("jobs", "text_check", "materials", "mapping_review"),
     supports_workspaces=False,
     supports_agent_dock=False,
     supports_directory_sidebar=False,
     has_module_settings=False,
     togglable=True,
+    mapping_target=MappingTarget("kg_entry", ("text_item",)),
     get_routers=_routers,
 )

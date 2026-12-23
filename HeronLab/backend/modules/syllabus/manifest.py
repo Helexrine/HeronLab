@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from backend.core.materials import MappingTarget
 from backend.core.module_registry import (
     ModuleAgentCapability,
     ModuleManifest,
@@ -290,7 +291,7 @@ MANIFEST = ModuleManifest(
     ),
     role="target",
     api_prefix="/api/modules/syllabus",
-    uses=("jobs", "ocr", "publish", "directory"),
+    uses=("jobs", "ocr", "publish", "directory", "materials"),
     supports_workspaces=True,
     supports_agent_dock=True,
     supports_directory_sidebar=True,
@@ -318,6 +319,8 @@ MANIFEST = ModuleManifest(
         build_summary=_agent_summary,
         preset_goals=_PRESET_GOALS,
     ),
+    # It still reads the books' files itself, so no material is accepted here yet.
+    mapping_target=MappingTarget("syllabus_point"),
     get_routers=_routers,
     prepare_data=_prepare_data,
 )
