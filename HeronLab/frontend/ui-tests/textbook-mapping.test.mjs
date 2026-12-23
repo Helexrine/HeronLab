@@ -194,12 +194,22 @@ test("a large book shows its contents first, and the mapping tree folds and sear
   await app.post(`/api/modules/textbook/workspaces/${housecroft.id}/book/slice-toc`, {
     chapters: [{ chapter_no: "15", title: "Group 15", start_page: 513, end_page: 514 }],
   });
+  const folder = await app.post("/api/folders", { module_type: "textbook", name: "化学" });
+  await app.post("/api/folders/reorder", {
+    module_type: "textbook",
+    folder_orders: [],
+    item_orders: [{ id: housecroft.id, folder_id: folder.id, sort_order: 0 }],
+  });
   await button("去知识图谱映射").click();
   await page.getByText("未识别").first().waitFor();
   assert.equal(await page.getByLabel("Housecroft 15.6 Nitrides").count(), 0);
   await button("15 Group 15").click();
   assert.equal(await page.getByLabel("Housecroft 15.6 Nitrides").count(), 1);
   await button("15 Group 15").click();
+  // Books are put away by the textbook page's groups.
+  await button("化学").click();
+  assert.equal(await page.getByLabel("Housecroft 15 Group 15").count(), 0);
+  await button("化学").click();
   await page.getByLabel("按标题或编号查找，如 ammonia、15.5").fill("nitr");
   assert.equal(await page.getByLabel("Housecroft 15.5 Hydrides").count(), 0);
   await page.getByLabel("Housecroft 15.6 Nitrides").check();

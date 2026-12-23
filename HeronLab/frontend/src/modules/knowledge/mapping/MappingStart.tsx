@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api, type MappingRunSummary } from "../../../api";
 import { useMappingText } from "../../../components/mappingText";
 import { ModalDialog } from "../../../components/ModalDialog";
-import { BookTree, sectionId, type Book } from "./BookTree";
+import { BookTree, sectionId, type Book, type BookGroup } from "./BookTree";
 
 interface Props {
   onClose: () => void;
@@ -15,6 +15,7 @@ const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve,
 export const MappingStart: React.FC<Props> = ({ onClose, onOpen }) => {
   const mt = useMappingText();
   const [books, setBooks] = useState<Book[]>([]);
+  const [groups, setGroups] = useState<BookGroup[]>([]);
   const [runs, setRuns] = useState<MappingRunSummary[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState("");
@@ -22,11 +23,13 @@ export const MappingStart: React.FC<Props> = ({ onClose, onOpen }) => {
   const alive = useRef(true);
 
   const load = async () => {
-    const workspaces = await api.listWorkspaces();
+    const [workspaces, folders] = await Promise.all([api.listWorkspaces(), api.listFolders("textbook")]);
+    setGroups(folders);
     const loaded = await Promise.all(
-      workspaces.map(async (w: { id: string; title: string }) => ({
+      workspaces.map(async (w: { id: string; title: string; folder_id?: string }) => ({
         id: w.id,
         title: w.title,
+        folderId: w.folder_id || "",
         chapters: (await api.getWorkspace(w.id)).toc || [],
         sections: await api.listSections(w.id),
       }))
@@ -129,6 +132,7 @@ export const MappingStart: React.FC<Props> = ({ onClose, onOpen }) => {
       <p className="muted">{mt("startHint")}</p>
       {error && <div className="status-inline status-inline--error">{error}</div>}
       <BookTree
+        groups={groups}
         books={books}
         picked={picked}
         onPick={(ids, on) =>

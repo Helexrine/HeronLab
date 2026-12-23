@@ -51,6 +51,7 @@ const TEXT = {
   extracting: ["正在提取条目…", "Extracting items…"],
   findSection: ["按标题或编号查找，如 ammonia、15.5", "Find by title or number, e.g. ammonia, 15.5"],
   unread: ["未识别", "Not recognized"],
+  ungrouped: ["未分组", "Ungrouped"],
   resume: ["继续之前的映射", "Continue an earlier mapping"],
   openRun: ["继续", "Open"],
   forget: ["删除记录", "Forget"],

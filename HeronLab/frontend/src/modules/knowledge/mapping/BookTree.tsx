@@ -14,6 +14,8 @@ export interface Chapter {
 export interface Book {
   id: string;
   title: string;
+  /** The textbook page's group the book is in; empty for none. */
+  folderId: string;
   chapters: Chapter[];
   sections: BookSection[];
 }
@@ -77,19 +79,44 @@ function leaves(node: Node): string[] {
   return own.concat(node.children.flatMap(leaves));
 }
 
+export interface BookGroup {
+  id: string;
+  name: string;
+}
+
+const CLOSED_KEY = "heron.mappingTree.closed";
+
+function readClosed(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(CLOSED_KEY) || "[]"));
+  } catch {
+    return new Set();
+  }
+}
+
 interface Props {
+  groups: BookGroup[];
   books: Book[];
   picked: Set<string>;
   onPick: (ids: string[], on: boolean) => void;
 }
 
-/** Book, chapter, section: folded to chapters until opened or searched. */
-export const BookTree: React.FC<Props> = ({ books, picked, onPick }) => {
+/** Group, book, chapter, section: folded to chapters until opened or searched. */
+export const BookTree: React.FC<Props> = ({ groups, books, picked, onPick }) => {
   const mt = useMappingText();
   const [query, setQuery] = useState("");
   const [toggled, setToggled] = useState<Set<string>>(new Set());
   const trees = useMemo(() => books.map((book) => ({ book, nodes: bookNodes(book) })), [books]);
   const wanted = query.trim().toLowerCase();
+  // Groups and books put away stay away the next time.
+  const [closed, setClosed] = useState<Set<string>>(readClosed);
+  const fold = (id: string) =>
+    setClosed((old) => {
+      const next = new Set(old);
+      if (!next.delete(id)) next.add(id);
+      localStorage.setItem(CLOSED_KEY, JSON.stringify([...next]));
+      return next;
+    });
 
   const found = (node: Node): boolean =>
     node.label.toLowerCase().includes(wanted) || node.children.some(found);
@@ -150,6 +177,27 @@ export const BookTree: React.FC<Props> = ({ books, picked, onPick }) => {
     );
   };
 
+  const shown = trees.filter(({ nodes }) => !wanted || nodes.some(found));
+  const known = new Set(groups.map((g) => g.id));
+  // Without any group the books stand on their own.
+  const sections = (
+    groups.length
+      ? [...groups, { id: "ungrouped", name: mt("ungrouped") }].map((group) => ({
+          group: group as BookGroup | null,
+          members: shown.filter(({ book }) =>
+            group.id === "ungrouped" ? !known.has(book.folderId) : book.folderId === group.id
+          ),
+        }))
+      : [{ group: null as BookGroup | null, members: shown }]
+  ).filter((section) => section.members.length);
+
+  const heading = (className: string, id: string, label: string, open: boolean) => (
+    <button type="button" className={className} aria-expanded={open} onClick={() => fold(id)}>
+      <span className="map-tree-fold" aria-hidden="true">{open ? "▾" : "▸"}</span>
+      {label}
+    </button>
+  );
+
   return (
     <>
       <input
@@ -164,12 +212,24 @@ export const BookTree: React.FC<Props> = ({ books, picked, onPick }) => {
         }}
       />
       <div className="map-tree">
-        {trees.filter(({ nodes }) => !wanted || nodes.some(found)).map(({ book, nodes }) => (
-          <React.Fragment key={book.id}>
-            <div className="map-tree-book">{book.title}</div>
-            {nodes.map((node) => row(book, node, 0, false))}
-          </React.Fragment>
-        ))}
+        {sections.map(({ group, members }) => {
+          const groupOpen = !group || Boolean(wanted) || !closed.has(group.id);
+          return (
+            <React.Fragment key={group?.id ?? "all"}>
+              {group && heading("map-tree-group", group.id, group.name, groupOpen)}
+              {groupOpen &&
+                members.map(({ book, nodes }) => {
+                  const open = Boolean(wanted) || !closed.has(book.id);
+                  return (
+                    <React.Fragment key={book.id}>
+                      {heading("map-tree-book", book.id, book.title, open)}
+                      {open && nodes.map((node) => row(book, node, 1, false))}
+                    </React.Fragment>
+                  );
+                })}
+            </React.Fragment>
+          );
+        })}
       </div>
     </>
   );

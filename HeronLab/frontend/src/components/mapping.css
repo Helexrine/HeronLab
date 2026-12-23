@@ -27,7 +27,10 @@
 @media (max-width: 1100px) { .map-split, .map-cols { grid-template-columns: minmax(0, 1fr); } }
 .map-tree { max-height: 46vh; overflow: auto; border: var(--border-width) solid var(--color-border); }
 .map-tree-search { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
-.map-tree-book { padding: 6px 10px; font-weight: 700; background: var(--bg-surface-alt); }
+.map-tree-group, .map-tree-book { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--color-row-divider); box-shadow: none; text-align: left; }
+.map-tree-group { background: var(--bg-select-selected); }
+.map-tree-book { padding-left: 20px; }
+.map-tree-group:hover, .map-tree-book:hover { transform: none; box-shadow: none; }
 .map-tree-row { display: flex; align-items: center; gap: 8px; padding-block: 4px; padding-right: 8px; border-top: 1px solid var(--color-row-divider); }
 .map-tree-row .map-tree-fold { width: 26px; flex-shrink: 0; margin-left: 6px; padding: 0; border: 0; box-shadow: none; background: none; }
 .map-tree-label { flex: 1; min-width: 0; }
