@@ -28,7 +28,8 @@
 
 ## 例子
 
-知识图谱（可编辑）：`modules/knowledge/KnowledgePage.tsx`，转换在 `cardItems.ts`。
+- 知识图谱（可编辑）：`modules/knowledge/KnowledgePage.tsx`，转换在 `cardItems.ts`。
+- 考纲（只能浏览）：`modules/syllabus/syllabusMap.ts`、`SyllabusMapView.tsx`、`useSyllabusMapPlace.ts`。
 
 ## 常见的坑
 
@@ -36,4 +37,5 @@
 - 根节点即使 `hasBody` 为假也会调用 `onOpen`；没有内容可开的条目，模块忽略即可。
 - 换了一整套内容（换一本、换一个目录）时，给 `ItemMap` 和 `ItemOutline` 换 `key`。
 - 展开状态由模块决定，想默认展开就在进入条目时填好节点键。
+- 带 `badge` 的节点高 58，拖动位置的换算仍按 44。同时要拖动和色条时，先改 `mapLayout.ts` 里的这处换算。
 - 类名保留 `kg-` 前缀，界面测试依赖它。

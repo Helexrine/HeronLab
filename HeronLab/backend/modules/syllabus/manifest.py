@@ -290,7 +290,7 @@ MANIFEST = ModuleManifest(
     ),
     role="target",
     api_prefix="/api/modules/syllabus",
-    uses=("jobs", "ocr", "publish", "directory"),
+    uses=("jobs", "ocr", "publish", "directory", "map"),
     supports_workspaces=True,
     supports_agent_dock=True,
     supports_directory_sidebar=True,
