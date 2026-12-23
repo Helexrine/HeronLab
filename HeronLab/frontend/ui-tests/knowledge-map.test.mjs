@@ -1,66 +1,34 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, test } from "node:test";
-import { startApp } from "./harness.mjs";
+import { test } from "node:test";
+import {
+  app,
+  page,
+  openPage,
+  node,
+  name,
+  reader,
+  heading,
+  canvas,
+  row,
+  branchRow,
+  showAll,
+  showCurrent,
+  unfold,
+  openRowMenu,
+  enter,
+  box,
+  settle,
+  shot,
+  openAt,
+  goTo,
+  cardBody,
+  useApp,
+} from "./knowledge-shared.mjs";
 
-let app;
-let page;
-
-before(async () => {
-  app = await startApp();
-});
-after(() => app?.stop());
-afterEach(() => page?.context().close());
-
-const node = (title) => page.locator(`[data-kg-node="${title}"]`);
-const name = (title) => node(title).locator(".kg-node-name");
-const reader = (title) => page.getByRole("region", { name: title });
-const heading = (title) => page.getByRole("heading", { name: title, exact: true });
-const canvas = () => page.locator(".kg-canvas");
-const row = (title) => page.locator(`[data-outline-card="${title}"]`);
-const branchRow = (title) => page.locator(`[data-outline-branch="${title}"]`);
-// The button shows only while the row is hovered.
-const showAll = () => page.getByRole("button", { name: "全部", exact: true }).click();
-const showCurrent = () => page.getByRole("button", { name: "当前卡片", exact: true }).click();
-const unfold = (title) =>
-  row(title).getByRole("button", { name: `展开「${title}」`, exact: true }).click();
-const openRowMenu = async (title) => {
-  await row(title).hover();
-  await row(title).getByRole("button", { name: /^管理/ }).click();
-};
-const enter = (title) => canvas().getByRole("button", { name: `进入「${title}」`, exact: true });
-const box = (title) => node(title).boundingBox();
-const settle = () => page.waitForTimeout(450);
-
-async function shot(label) {
-  if (process.env.HERON_UI_SHOTS) {
-    await settle();
-    await page.screenshot({ path: `${process.env.HERON_UI_SHOTS}/${label}.png` });
-  }
-}
-
-async function openAt(title, options) {
-  await app.post("/api/knowledge/sample");
-  page = await app.openTab("knowledge", options);
-  await goTo(title);
-  await settle();
-}
-
-async function goTo(title) {
-  const search = page.getByLabel("搜索名称或别名");
-  await search.fill(title);
-  await row(title).locator(".side-row-main").first().click();
-  await heading(title).waitFor();
-  await search.fill("");
-}
-
-async function cardBody(title) {
-  const { cards } = await app.get("/api/knowledge/graph");
-  const { id } = cards.find((c) => c.title === title);
-  return (await app.get(`/api/knowledge/cards/${id}/body`)).body;
-}
+useApp();
 
 test("an empty graph offers the sample, which can be removed again", async () => {
-  page = await app.openTab("knowledge");
+  await openPage();
   await page.getByRole("button", { name: "载入示例卡片" }).click();
   await heading("主族元素").waitFor();
 
@@ -271,7 +239,7 @@ test("the outline of all cards follows the map and tells places of a shared card
 });
 
 test("hundreds of cards stay a short list", async () => {
-  page = await app.openTab("knowledge");
+  await openPage();
   const place = (body) => app.post("/api/knowledge/placements", body);
   const { card_id: top } = await app.post("/api/knowledge/cards", { title: "大主题" });
   const idOf = ({ cards }, title) => cards.find((c) => c.title === title).id;
@@ -419,270 +387,4 @@ test("several texts stay open together until the whole map is shown", async () =
   await settle();
   assert.equal(await page.locator(".kg-reader").count(), 0);
   assert.equal(await cardBody("氮族的氧化态"), "还在写");
-});
-
-test("a card is dragged by its menu button and stays there", async () => {
-  await openAt("氮族");
-  await name("元素").click();
-  await page.getByRole("button", { name: "看全图" }).click();
-  await settle();
-  const handle = (title) => canvas().getByRole("button", { name: `管理「${title}」`, exact: true });
-  const grab = async (title) => {
-    const at = await handle(title).boundingBox();
-    const x = at.x + at.width / 2;
-    const y = at.y + at.height / 2;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    return { x, y };
-  };
-  const near = (a, b) => Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2;
-
-  const [before, sibling] = [await box("磷"), await box("氮")];
-  let at = await grab("磷");
-  // Held still, it becomes a drag and no menu.
-  await page.locator(".kg-trash").waitFor();
-  await page.mouse.move(at.x + 60, at.y + 210, { steps: 6 });
-  await shot("15-drag");
-  await page.mouse.up();
-  await page.locator(".kg-trash").waitFor({ state: "detached" });
-  assert.equal(await page.getByRole("menu").count(), 0);
-  const target = { x: before.x + 60, y: before.y + 210 };
-  assert.ok(near(await box("磷"), target), "the card is where it was dropped");
-  assert.ok(near(await box("氮"), sibling), "its siblings did not move");
-
-  // A branch takes its cards along, and on the other side they grow the other way.
-  at = await grab("元素");
-  const center = await box("氮族");
-  await page.mouse.move(center.x + center.width + 330, center.y - 160, { steps: 6 });
-  await page.mouse.up();
-  await settle();
-  assert.ok((await box("砷")).x > (await box("元素")).x);
-  const offset = async () => {
-    const [a, b] = [await box("元素"), await box("氮族")];
-    return { x: (a.x - b.x) / b.width, y: (a.y - b.y) / b.height };
-  };
-  const placed = await offset();
-  await page.reload();
-  await page.locator('[data-rail-tab-id="knowledge"]').click();
-  await node("元素").waitFor();
-  await settle();
-  const again = await offset();
-  assert.ok(Math.abs(placed.x - again.x) < 0.02 && Math.abs(placed.y - again.y) < 0.05);
-
-  await page.getByRole("button", { name: "恢复自动排布" }).click();
-  await settle();
-  assert.ok((await box("元素")).x < (await box("氮族")).x);
-  assert.equal(await page.getByRole("button", { name: "恢复自动排布" }).count(), 0);
-  // A short press still opens the menu.
-  await handle("元素").click();
-  await page.getByRole("menu").waitFor();
-});
-
-test("the bin asks before it removes a shared card", async () => {
-  await openAt("氯");
-  await name("经典化合物").click();
-  await settle();
-  const drop = async (title) => {
-    const at = await canvas().getByRole("button", { name: `管理「${title}」`, exact: true }).boundingBox();
-    await page.mouse.move(at.x + 5, at.y + at.height / 2);
-    await page.mouse.down();
-    await page.locator(".kg-trash").waitFor();
-    const bin = await page.locator(".kg-trash").boundingBox();
-    await page.mouse.move(bin.x + 40, bin.y + 40, { steps: 6 });
-    await shot("16-trash");
-    await page.mouse.up();
-  };
-  const dialog = page.getByRole("dialog");
-  const before = await box("PCl₅");
-  await drop("PCl₅");
-  await dialog.getByText("它现在还出现在").waitFor();
-  await shot("17-trash-dialog");
-  await dialog.getByRole("button", { name: "取消" }).click();
-  await settle();
-  assert.ok(Math.abs((await box("PCl₅")).x - before.x) < 2, "cancelling puts it back");
-
-  await drop("PCl₅");
-  await dialog.getByRole("button", { name: "只从这里移出" }).click();
-  await node("PCl₅").waitFor({ state: "detached" });
-  const { cards } = await app.get("/api/knowledge/graph");
-  const id = cards.find((c) => c.title === "PCl₅").id;
-  assert.ok(cards.find((c) => c.title === "磷").branches.some((b) => b.card_ids.includes(id)));
-
-  await drop("经典化合物");
-  await dialog.getByText("删除分支「经典化合物」").waitFor();
-  await page.keyboard.press("Escape");
-});
-
-test("a card above can be taken out without deleting either card", async () => {
-  await openAt("氮族");
-  const linked = async () => {
-    const { cards } = await app.get("/api/knowledge/graph");
-    const id = cards.find((c) => c.title === "氮族").id;
-    const upper = cards.find((c) => c.title === "主族元素");
-    return upper.branches.some((b) => b.card_ids.includes(id));
-  };
-  const menu = () => canvas().getByRole("button", { name: "管理「主族元素」", exact: true });
-  const at = await menu().boundingBox();
-  await page.mouse.move(at.x + 5, at.y + at.height / 2);
-  await page.mouse.down();
-  await page.locator(".kg-trash").waitFor();
-  const bin = await page.locator(".kg-trash").boundingBox();
-  await page.mouse.move(bin.x + 40, bin.y + 40, { steps: 6 });
-  await page.mouse.up();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByText("「氮族」不再放在「主族元素」的「族」里").waitFor();
-  await shot("20-trash-upper");
-  assert.equal(await linked(), true);
-  await dialog.getByRole("button", { name: "取消" }).click();
-
-  await menu().click();
-  await page.getByRole("menuitem", { name: "从这里移出「氮族」" }).click();
-  await node("主族元素").waitFor({ state: "detached" });
-  assert.equal(await linked(), false);
-  await heading("氮族").waitFor();
-  await showAll();
-  await row("主族元素").waitFor();
-});
-
-test("with auto zoom off nothing changes the zoom, also after a restart", async () => {
-  await openAt("氮族");
-  const toggle = page.getByRole("switch", { name: /自动缩放/ });
-  assert.equal(await toggle.getAttribute("aria-checked"), "true");
-  await toggle.click();
-  await name("特性").click();
-  await settle();
-  const before = await box("氮族的氧化态");
-  const root = await box("氮族");
-  await name("氮族的氧化态").click();
-  await reader("氮族的氧化态").waitFor();
-  await settle();
-  assert.ok(Math.abs((await box("氮族")).width - root.width) < 1, "opening text kept the zoom");
-  const frame = await reader("氮族的氧化态").boundingBox();
-  const area = await canvas().boundingBox();
-  assert.ok(frame.x >= area.x && frame.x + frame.width <= area.x + area.width);
-  await shot("10-no-zoom-reader");
-  await page.keyboard.press("Escape");
-  await settle();
-  const closed = await box("氮族的氧化态");
-  assert.ok(Math.abs(closed.x - before.x) < 2 && Math.abs(closed.y - before.y) < 2);
-
-  await page.reload();
-  await page.locator('[data-rail-tab-id="knowledge"]').click();
-  await heading("氮族").waitFor();
-  assert.equal(await toggle.getAttribute("aria-checked"), "false");
-});
-
-test("closing text brings back the view from before it was opened", async () => {
-  await openAt("氮族");
-  await name("特性").click();
-  await settle();
-  const before = await box("氮族");
-  await name("氮族的氧化态").click();
-  await reader("氮族的氧化态").waitFor();
-  await settle();
-  await page.keyboard.press("Escape");
-  await settle();
-  const after = await box("氮族");
-  assert.ok(Math.abs(after.x - before.x) < 2 && Math.abs(after.width - before.width) < 1);
-});
-
-test("the arrow expands a card in place and the clicked node does not jump", async () => {
-  await openAt("氮族");
-  await name("元素").click();
-  await settle();
-  const before = await node("磷").boundingBox();
-  await canvas().getByRole("button", { name: "展开「磷」" }).click();
-  await settle();
-  const after = await node("磷").boundingBox();
-  await heading("氮族").waitFor();
-  assert.equal(await node("经典化合物").count(), 1);
-  // A card without text of its own does the same when its name is clicked.
-  await name("氮").click();
-  await node("经典化合物").nth(1).waitFor();
-  await heading("氮族").waitFor();
-  await name("氮").click();
-  await node("经典化合物").nth(1).waitFor({ state: "detached" });
-  await settle();
-  assert.ok(Math.abs(before.y - after.y) < 3, `moved from ${before.y} to ${after.y}`);
-  const area = await canvas().boundingBox();
-  const branch = await node("经典化合物").boundingBox();
-  assert.ok(branch.x >= area.x && branch.x + branch.width <= area.x + area.width, "new nodes are visible");
-  await shot("5-inline");
-
-  await canvas().getByRole("button", { name: "收起「磷」" }).click();
-  await node("经典化合物").waitFor({ state: "detached" });
-});
-
-test("dragging pans without clicking, and the wheel zooms", async () => {
-  await openAt("氮族");
-  const start = await node("元素").boundingBox();
-  const x = start.x + start.width / 2;
-  const y = start.y + start.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 90, y + 60, { steps: 5 });
-  await page.mouse.up();
-  await settle();
-  const moved = await node("元素").boundingBox();
-  assert.ok(Math.abs(moved.x - start.x - 90) < 2 && Math.abs(moved.y - start.y - 60) < 2);
-  assert.equal(await node("磷").count(), 0, "the drag did not expand the branch");
-
-  await page.mouse.wheel(0, -100);
-  await settle();
-  assert.ok((await node("元素").boundingBox()).width > moved.width * 1.1);
-});
-
-test("text is edited inside the map and saved without a button", async () => {
-  await openAt("磷");
-  await name("特性").click();
-  await name("磷的同素异形体").click();
-  const frame = reader("磷的同素异形体");
-  await frame.getByRole("tab", { name: "编辑" }).click();
-  await shot("6-editor");
-  await frame.getByRole("textbox").fill("第一次修改");
-  await frame.getByRole("tab", { name: "阅读" }).click();
-  await frame.getByText("第一次修改").waitFor();
-
-  // Closing right after typing keeps the text too.
-  await frame.getByRole("tab", { name: "编辑" }).click();
-  await frame.getByRole("textbox").fill("**第二次修改**");
-  await page.keyboard.press("Escape");
-  await frame.waitFor({ state: "detached" });
-  await name("磷的同素异形体").click();
-  await frame.locator("strong", { hasText: "第二次修改" }).waitFor();
-  assert.equal(await cardBody("磷的同素异形体"), "**第二次修改**");
-});
-
-test("text that could not be saved is still there when the card is reopened", async () => {
-  await openAt("氯");
-  await name("特性").click();
-  await name("氯气的性质").click();
-  const frame = reader("氯气的性质");
-  await frame.getByRole("tab", { name: "编辑" }).click();
-  const isSave = (route) => route.request().method() === "PUT";
-  await page.route("**/api/knowledge/cards/*/body", (route) =>
-    isSave(route) ? route.abort() : route.continue()
-  );
-  await frame.getByRole("textbox").fill("没存上的文字");
-  await page.keyboard.press("Escape");
-  await page.locator(".status-inline--error").waitFor();
-  await page.unroute("**/api/knowledge/cards/*/body");
-
-  await name("氯气的性质").click();
-  await frame.getByText("没存上的文字").waitFor();
-  await page.waitForTimeout(1200);
-  assert.equal(await cardBody("氯气的性质"), "没存上的文字");
-});
-
-test("the same cards work for calculus, at night and in a narrow window", async () => {
-  await openAt("微积分", { settings: { theme: "night" }, viewport: { width: 820, height: 640 } });
-  await name("核心概念").click();
-  await canvas().getByRole("button", { name: "展开「导数」" }).click();
-  await page.locator('[data-kg-node="联系"]').waitFor();
-  await shot("7-calculus");
-  await enter("导数").click();
-  await heading("导数").waitFor();
-  await name("导数").click();
-  await reader("导数").locator(".katex-display").waitFor();
-  await shot("8-night-reader");
 });
