@@ -22,6 +22,7 @@
 | 开发/修改**真题题库**（官网下载、切题、搜索） | `modules/past_papers/README.md` | 其它 `modules/*` |
 | 开发/修改**视频笔记**（转写、AI 整理、页面） | `modules/video_notes/README.md` | 其它 `modules/*` |
 | 开发/修改**知识图谱**（卡片、导图、从教材映射） | `modules/knowledge/README.md`（底层权衡见 `decisions/ADR-011`、`ADR-012`；规划见 `roadmap/M4-*`） | 其它 `modules/*` |
+| 让模块核对转写、识别或 AI 清洗过的文字，或修改这套核对 | `frameworks/text_check.md` | 其它模块的业务代码 |
 | **新建模块**，或让模块用上某个框架 | `NEW_MODULE.md` → `ui_design.md` | 其它模块的业务代码 |
 | 了解项目当前状态、已知坑点、待办或近期变更 | `project_state.md` → `changelog/UNRELEASED.md`（历史版本：`changelog/CHANGELOG.md` 索引 → 按需读取 `releases/<version>.md`） | 业务代码 |
 | 修改数据库表、磁盘目录布局、工作区/考纲新建改名删除归档或新增业务模块 | `DATA_SCHEMA.md` → 对应模块文档 + `project_architecture.md` | 无关前端样式 |
@@ -39,6 +40,7 @@
 | `project_architecture.md` | 框架层静态架构、跨模块契约与构建命令 | ≤ 220 行 |
 | `project_state.md` | 版本基线、每个模块的现状与待办、跨模块坑点 | ≤ 120 行 |
 | `NEW_MODULE.md` | 新建模块的步骤、可用框架对照表与禁止事项 | ≤ 100 行 |
+| `frameworks/<name>.md` | 单个框架：什么时候用、要提供什么、例子与坑 | ≤ 60 行 |
 | `MAINTENANCE.md` | 文档更新规则与任务收尾步骤 | ≤ 100 行 |
 | `SWARM.md` | 何时直接做、何时调用 subagent 或 Swarm，以及怎样交代和收口 | ≤ 80 行 |
 | `RELEASE.md` | 发版、Changelog 归档、桌面打包与 GitHub Release | ≤ 120 行 |
