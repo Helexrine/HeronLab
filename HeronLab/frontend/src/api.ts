@@ -213,7 +213,7 @@ export interface VideoRunRequest {
   allow_upload: boolean;
 }
 
-export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli";
+export type OCRProviderType = "mineru_local" | "vlm_api" | "custom_http" | "local_cli" | "paddle_vl";
 
 export interface OCRProfile {
   id: string;
@@ -640,6 +640,8 @@ export interface TextbookToolSettings {
   chapter_concurrency: number;
   mapping_profile_id: string;
   default_preset_id: string;
+  item_profile_id: string;
+  item_prompt: string;
 }
 
 export interface ExtractionPreset {
@@ -1247,6 +1249,134 @@ export interface ArchivePurgeResult {
   deleted_sessions_count: number;
 }
 
+export interface BookSection {
+  key: string;
+  code: string;
+  title: string;
+  level: number;
+  page_start: number;
+  page_end: number;
+  has_text: boolean;
+  item_count: number;
+  pending: number;
+}
+
+export interface MaterialItem {
+  id: string;
+  kind: string;
+  text: string;
+  page: number;
+  flagged: boolean;
+}
+
+export interface Correction {
+  id: string;
+  from: string;
+  to: string;
+  page: number;
+  confident: boolean;
+  reason: string;
+  decision: "" | "accept" | "keep" | "custom";
+  custom: string;
+}
+
+export interface SectionItems {
+  key: string;
+  code: string;
+  title: string;
+  page_start: number;
+  page_end: number;
+  items: MaterialItem[];
+  corrections: Correction[];
+}
+
+export interface PageImageData {
+  page: number;
+  image: string;
+  boxes: [number, number, number, number][];
+}
+
+export interface RunItem extends MaterialItem {
+  n: number;
+  workspace_id: string;
+  book: string;
+  short: string;
+}
+
+export interface RunCard {
+  cid: string;
+  title: string;
+  aliases: string[];
+  parent: string;
+  existing_id: string;
+  existing_title: string;
+  as_new: boolean;
+  covers: string;
+  ns: number[];
+  include: boolean;
+  card_id: string;
+}
+
+export interface RunCardView extends RunCard {
+  body: string;
+  draft: null | {
+    md: string;
+    model: string;
+    written: "" | "replace" | "append" | "keep";
+    rendered: string;
+    unused: RunItem[];
+    unsupported: string[];
+  };
+}
+
+export interface ItemHome {
+  cids: string[];
+  confident: boolean;
+  approved: boolean;
+  reason: string;
+  dropped: boolean;
+}
+
+export interface Duplicate {
+  id: string;
+  ns: number[];
+  type: "same" | "differs";
+  confident: boolean;
+  note: string;
+  status: "" | "approved" | "rejected";
+}
+
+export interface MappingRun {
+  id: string;
+  sections: { workspace_id: string; book: string; key: string; code: string; title: string; count: number }[];
+  chat: { role: "ai" | "user"; text: string; cards?: RunCard[]; applied?: boolean | null }[];
+  confirmed: boolean;
+  assigned: boolean;
+  assignments: Record<string, ItemHome>;
+  duplicates: Duplicate[];
+  items: RunItem[];
+  missing: number;
+  cards: RunCardView[];
+}
+
+export interface MappingRunSummary {
+  id: string;
+  created_at: string;
+  sections: string[];
+  confirmed: boolean;
+}
+
+export interface MappingSettings {
+  settings: Record<string, string>;
+  defaults: Record<"card" | "assign" | "draft", string>;
+}
+
+const TEXTBOOK_WS = "/api/modules/textbook/workspaces";
+const MAPPING_API = "/api/knowledge/mapping";
+const sectionUrl = (ws: string, key: string) =>
+  `${TEXTBOOK_WS}/${encodeURIComponent(ws)}/sections/${encodeURIComponent(key)}`;
+const runUrl = (id: string) => `${MAPPING_API}/runs/${encodeURIComponent(id)}`;
+
 import { hostBridge } from "./api/hostBridge";
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -1792,6 +1922,57 @@ export const api = {
       { method: "DELETE" }
     ),
 
+  // Sections and items of a textbook
+  listSections: (ws: string) => req<BookSection[]>(`${TEXTBOOK_WS}/${encodeURIComponent(ws)}/sections`),
+  extractSections: (ws: string, keys: string[]) =>
+    req<JobRecord>(`${TEXTBOOK_WS}/${encodeURIComponent(ws)}/sections/extract`, jsonBody("POST", { keys })),
+  getSectionItems: (ws: string, key: string) => req<SectionItems>(`${sectionUrl(ws, key)}/items`),
+  decideCorrection: (ws: string, key: string, id: string, decision: string, custom = "") =>
+    req<SectionItems>(
+      `${sectionUrl(ws, key)}/corrections/${encodeURIComponent(id)}`,
+      jsonBody("POST", { decision, custom })
+    ),
+  acceptConfident: (ws: string, key: string) =>
+    req<SectionItems>(`${sectionUrl(ws, key)}/accept-confident`, { method: "POST" }),
+  getPageImage: (ws: string, page: number, find = "") =>
+    req<PageImageData>(
+      `${TEXTBOOK_WS}/${encodeURIComponent(ws)}/pages/${page}/image?find=${encodeURIComponent(find)}`
+    ),
+  getDefaultItemPrompt: () => req<{ default: string }>("/api/modules/textbook/item-prompt"),
+
+  // Mapping textbook items onto knowledge cards
+  getMappingSettings: () => req<MappingSettings>(`${MAPPING_API}/settings`),
+  saveMappingSettings: (patch: Record<string, string>) =>
+    req<MappingSettings>(`${MAPPING_API}/settings`, jsonBody("PUT", patch)),
+  listMappingRuns: () => req<MappingRunSummary[]>(`${MAPPING_API}/runs`),
+  createMappingRun: (sections: { workspace_id: string; key: string }[]) =>
+    req<{ run_id: string }>(`${MAPPING_API}/runs`, jsonBody("POST", { sections })),
+  getMappingRun: (id: string) => req<MappingRun>(runUrl(id)),
+  deleteMappingRun: (id: string) => req<{ deleted: boolean }>(runUrl(id), { method: "DELETE" }),
+  proposeRunCards: (id: string) => req<JobRecord>(`${runUrl(id)}/cards/propose`, { method: "POST" }),
+  saveRunCards: (id: string, cards: RunCard[]) =>
+    req<MappingRun>(`${runUrl(id)}/cards`, jsonBody("PUT", { cards })),
+  sendRunChat: (id: string, message: string) =>
+    req<JobRecord>(`${runUrl(id)}/chat`, jsonBody("POST", { message })),
+  decideRunChat: (id: string, index: number, apply: boolean) =>
+    req<MappingRun>(`${runUrl(id)}/chat/${index}`, jsonBody("POST", { apply })),
+  confirmRunCards: (id: string) => req<{ run: MappingRun }>(`${runUrl(id)}/confirm`, { method: "POST" }),
+  assignRunItems: (id: string) => req<JobRecord>(`${runUrl(id)}/assign`, { method: "POST" }),
+  changeRunHomes: (
+    id: string,
+    body: { action: "approve" | "remove" | "set" | "drop" | "restore"; numbers: number[]; cids?: string[]; cid?: string }
+  ) => req<MappingRun>(`${runUrl(id)}/homes`, jsonBody("POST", body)),
+  addRunCard: (id: string, title: string, numbers: number[]) =>
+    req<MappingRun>(`${runUrl(id)}/new-card`, jsonBody("POST", { title, numbers })),
+  changeRunDuplicates: (id: string, ids: string[], action: "approve" | "reject" | "same" | "differs") =>
+    req<MappingRun>(`${runUrl(id)}/duplicates`, jsonBody("POST", { ids, action })),
+  writeRunDraft: (id: string, cid: string, feedback = "") =>
+    req<JobRecord>(`${runUrl(id)}/drafts/${cid}`, jsonBody("POST", { feedback })),
+  editRunDraft: (id: string, cid: string, markdown: string) =>
+    req<MappingRun>(`${runUrl(id)}/drafts/${cid}`, jsonBody("PUT", { markdown })),
+  decideRunDraft: (id: string, cid: string, mode: "replace" | "append" | "keep") =>
+    req<MappingRun>(`${runUrl(id)}/drafts/${cid}/write`, jsonBody("POST", { mode })),
+
   // Jobs
   listJobs: (workspaceId?: string) =>
     req<JobRecord[]>(
@@ -2145,29 +2326,67 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getWorkspace: (id: string) => req<any>(`/api/modules/textbook/workspaces/${id}`),
-  uploadBook: (id: string, file: File, pageOffset: number, ocrProfileId: string) => {
+  uploadBook: (id: string, file: File, pageOffset: number, ocrProfileId: string, onDemand = false) => {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("page_offset", String(pageOffset));
     fd.append("ocr_profile_id", ocrProfileId);
+    fd.append("on_demand", String(onDemand));
     return req<JobRecord>(`/api/modules/textbook/workspaces/${id}/book/upload`, {
       method: "POST",
       body: fd,
     });
   },
-  importLocalBook: (id: string, filePath: string, pageOffset: number, ocrProfileId: string) =>
+  importLocalBook: (id: string, filePath: string, pageOffset: number, ocrProfileId: string, onDemand = false) =>
     req<JobRecord>(`/api/modules/textbook/workspaces/${id}/book/import-local`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file_path: filePath, page_offset: pageOffset, ocr_profile_id: ocrProfileId }),
+      body: JSON.stringify({
+        file_path: filePath,
+        page_offset: pageOffset,
+        ocr_profile_id: ocrProfileId,
+        on_demand: onDemand,
+      }),
     }),
-  sliceToc: (id: string, chapters: any[], triggerCoarseMapping: boolean) =>
+  findContents: (id: string, ocrProfileId: string) =>
+    req<JobRecord>(
+      `/api/modules/textbook/workspaces/${id}/book/find-contents`,
+      jsonBody("POST", { ocr_profile_id: ocrProfileId })
+    ),
+  readContents: (id: string, firstPage: number, lastPage: number, ocrProfileId: string) =>
+    req<JobRecord>(
+      `/api/modules/textbook/workspaces/${id}/book/read-contents`,
+      jsonBody("POST", { first_page: firstPage, last_page: lastPage, ocr_profile_id: ocrProfileId })
+    ),
+  getPdfPageImage: (id: string, page: number) =>
+    req<{ image: string }>(`/api/modules/textbook/workspaces/${id}/book/pdf-pages/${page}/image`),
+  recognizeChapters: (
+    id: string,
+    chapters: any[],
+    chapterNos: string[],
+    ocrProfileId: string,
+    pageOffset: number
+  ) =>
+    req<JobRecord>(
+      `/api/modules/textbook/workspaces/${id}/book/recognize`,
+      jsonBody("POST", {
+        chapters,
+        chapter_nos: chapterNos,
+        ocr_profile_id: ocrProfileId,
+        page_offset: pageOffset,
+      })
+    ),
+  sliceToc: (id: string, chapters: any[], triggerCoarseMapping: boolean, pageOffset?: number) =>
     req<{ chapters: any[]; mapping_job?: JobRecord }>(
       `/api/modules/textbook/workspaces/${id}/book/slice-toc`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chapters, trigger_coarse_mapping: triggerCoarseMapping }),
+        body: JSON.stringify({
+          chapters,
+          trigger_coarse_mapping: triggerCoarseMapping,
+          page_offset: pageOffset,
+        }),
       }
     ),
   refineChapters: (

@@ -1143,6 +1143,13 @@ input[type="checkbox"]:checked::before {
   background: var(--color-accent);
 }
 
+input[type="checkbox"]:indeterminate::before {
+  content: "";
+  width: 9px;
+  height: 3px;
+  background: var(--color-accent);
+}
+
 input[type="checkbox"]:hover {
   border-color: var(--color-accent);
 }

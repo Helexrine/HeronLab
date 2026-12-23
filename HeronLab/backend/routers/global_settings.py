@@ -22,7 +22,7 @@ from backend.core.storage_migrator import migrate_data_root, migrate_obsidian_va
 
 router = APIRouter(prefix="/api/global", tags=["global"])
 
-OCR_PROVIDER_TYPES = {"mineru_local", "vlm_api", "custom_http", "local_cli"}
+OCR_PROVIDER_TYPES = {"mineru_local", "vlm_api", "custom_http", "local_cli", "paddle_vl"}
 
 
 class OCRProfilePayload(BaseModel):

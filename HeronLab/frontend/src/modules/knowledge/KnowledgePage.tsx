@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type KnowledgeCard, type KnowledgeGraph } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
+import { useMappingText } from "../../components/mappingText";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
 import { CardOutline } from "./CardOutline";
 import { KnowledgeMap, type OpenCard } from "./KnowledgeMap";
+import { MappingStart } from "./mapping/MappingStart";
+import { MappingView } from "./mapping/MappingView";
 import { listedBy, type MapNode, type Pin } from "./mapLayout";
 import type { CardDrop } from "./useCardDrag";
 import "./knowledge.css";
@@ -51,8 +54,13 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   reloadToken,
   settings,
   onUpdateSettings,
+  initialWorkspaceId,
+  onConsumeInitialWorkspace,
 }) => {
   const { t } = useI18n();
+  const mt = useMappingText();
+  const [startingMapping, setStartingMapping] = useState(false);
+  const [runId, setRunId] = useState("");
   const [cards, setCards] = useState<KnowledgeCard[] | null>(null);
   const [positions, setPositions] = useState<KnowledgeGraph["positions"]>({});
   const [place, setPlace] = useState<Place | null>(null);
@@ -83,6 +91,13 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   useEffect(() => {
     void reload();
   }, [reload, reloadToken]);
+
+  // Other pages ask for the mapping dialog by jumping here with "mapping".
+  useEffect(() => {
+    if (initialWorkspaceId !== "mapping") return;
+    setStartingMapping(true);
+    onConsumeInitialWorkspace?.();
+  }, [initialWorkspaceId, onConsumeInitialWorkspace]);
 
   const closeAll = useCallback(() => {
     openRequestRef.current += 1;
@@ -351,6 +366,20 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       : []),
   ];
 
+  if (runId) {
+    return (
+      <MappingView
+        runId={runId}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onClose={() => {
+          setRunId("");
+          void reload();
+        }}
+      />
+    );
+  }
+
   return (
     <>
       {place && center && (
@@ -380,6 +409,11 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
             previousTitle
               ? { label: t("knowledge.backTo", { title: previousTitle }), onClick: goBack }
               : undefined
+          }
+          actions={
+            <button type="button" onClick={() => setStartingMapping(true)}>
+              {mt("fromBooks")}
+            </button>
           }
           menuItems={center ? menuItems : []}
           msg={msg}
@@ -432,6 +466,16 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               </button>
             </div>
           </div>
+        )}
+        {startingMapping && (
+          <MappingStart
+            onClose={() => setStartingMapping(false)}
+            onOpen={(id) => {
+              closeAll();
+              setStartingMapping(false);
+              setRunId(id);
+            }}
+          />
         )}
         {dialog && (
           <CardDialogs

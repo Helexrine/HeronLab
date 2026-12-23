@@ -4,13 +4,14 @@ import { useI18n } from "../i18n";
 import { ConfirmModal } from "./ConfirmModal";
 import { CustomSelect } from "./CustomSelect";
 
-const TYPES: OCRProviderType[] = ["mineru_local", "vlm_api", "custom_http", "local_cli"];
+const TYPES: OCRProviderType[] = ["mineru_local", "vlm_api", "custom_http", "local_cli", "paddle_vl"];
 
 const DEFAULT_CONFIG: Record<OCRProviderType, Record<string, any>> = {
   mineru_local: { exe: "", host: "127.0.0.1", port: 8765, tier: "standard", ocr_mode: "auto" },
   vlm_api: { llm_profile_id: "", dpi: 180 },
   custom_http: { endpoint_url: "", api_key: "", model: "", request_format: "multipart_pdf", timeout: 600 },
   local_cli: { command: "", timeout: 3600 },
+  paddle_vl: { root: "D:/Tools/paddleocr-vl" },
 };
 
 interface Draft {
@@ -261,6 +262,13 @@ export const OcrProfilesPanel: React.FC<{ onStatus: (msg: string) => void }> = (
               </label>
             </div>
           </>
+        )}
+
+        {draft.provider_type === "paddle_vl" && (
+          <label className="field">
+            {t("settings.ocr.paddleRoot")}
+            <input type="text" value={cfg.root ?? ""} onChange={(e) => setCfg("root", e.target.value)} />
+          </label>
         )}
 
         {draft.provider_type === "local_cli" && (

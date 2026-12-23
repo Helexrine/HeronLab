@@ -6,7 +6,7 @@ import { speechSummary } from "../../components/SpeechPanel";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
 import { errorText } from "./messages";
-import { useNoteModels } from "./noteModels";
+import { useNoteModels } from "../../components/textModels";
 import "./videoNotes.css";
 
 const VideoNotesSettingsForm: React.FC<{

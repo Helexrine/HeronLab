@@ -1,0 +1,231 @@
+"""Mapping textbook items onto knowledge cards: runs, approvals, drafts and settings."""
+from __future__ import annotations
+
+from functools import partial
+from typing import Any, Awaitable, Callable, Literal
+
+from fastapi import APIRouter
+from pydantic import BaseModel, Field
+
+from backend.core import kg_ai, kg_runs
+from backend.core.db import get_db
+from backend.core.jobs import JobRecord, job_manager
+from backend.core.text_models import TextClient
+from backend.routers.knowledge import _http_errors
+
+router = APIRouter(prefix="/api/knowledge/mapping", tags=["knowledge"])
+
+
+class SectionRef(BaseModel):
+    workspace_id: str
+    key: str
+
+
+class NewRun(BaseModel):
+    sections: list[SectionRef] = Field(..., min_length=1)
+
+
+class CardList(BaseModel):
+    cards: list[dict[str, Any]]
+
+
+class ChatMessage(BaseModel):
+    message: str = Field(..., min_length=1)
+
+
+class ChatDecision(BaseModel):
+    apply: bool
+
+
+class HomeChange(BaseModel):
+    action: Literal["approve", "remove", "set", "drop", "restore"]
+    numbers: list[int]
+    cids: list[str] = []
+    cid: str = ""
+
+
+class NewCardForItems(BaseModel):
+    title: str = Field(..., min_length=1)
+    numbers: list[int]
+
+
+class DuplicateChange(BaseModel):
+    ids: list[str]
+    action: Literal["approve", "reject", "same", "differs"]
+
+
+class DraftRequest(BaseModel):
+    feedback: str = ""
+
+
+class DraftText(BaseModel):
+    markdown: str
+
+
+class DraftWrite(BaseModel):
+    mode: Literal["replace", "append", "keep"]
+
+
+def _start(kind: str, run_id: str, title: str, work: Callable[[], Awaitable[None]]) -> dict[str, Any]:
+    """Run a model step in the background; one step per run at a time."""
+    for job in job_manager.list_jobs(workspace_id=run_id):
+        if job["status"] in ("queued", "running", "cancelling"):
+            with _http_errors():
+                raise ValueError("上一步还在进行中。")
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        job_manager.log(job, title, stage=kind, indeterminate=True)
+        await work()
+        return {"run_id": run_id}
+
+    return job_manager.submit(kind, run_id, title, _run).to_dict()
+
+
+def _view(run_id: str) -> dict[str, Any]:
+    with _http_errors():
+        return kg_runs.view(get_db(), run_id)
+
+
+@router.get("/settings")
+def get_settings() -> dict[str, Any]:
+    return {"settings": kg_ai.get_settings(get_db()), "defaults": kg_ai.DEFAULT_PROMPTS}
+
+
+@router.put("/settings")
+def save_settings(payload: dict[str, str]) -> dict[str, Any]:
+    kg_ai.save_settings(get_db(), payload)
+    return get_settings()
+
+
+@router.get("/runs")
+def list_runs() -> list[dict[str, Any]]:
+    return kg_runs.list_runs(get_db())
+
+
+@router.post("/runs")
+async def create_run(payload: NewRun) -> dict[str, Any]:
+    db = get_db()
+    with _http_errors():
+        kg_ai.model_for(db, "card")
+        run = kg_runs.create_run(db, [s.model_dump() for s in payload.sections])
+    job = _start("kg_cards", run["id"], "AI 列卡片清单", partial(kg_ai.propose_cards, db, TextClient(db), run["id"]))
+    return {"run_id": run["id"], "job": job}
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: str) -> dict[str, Any]:
+    return _view(run_id)
+
+
+@router.delete("/runs/{run_id}")
+def delete_run(run_id: str) -> dict[str, bool]:
+    kg_runs.delete_run(get_db(), run_id)
+    return {"deleted": True}
+
+
+@router.post("/runs/{run_id}/cards/propose")
+async def propose_again(run_id: str) -> dict[str, Any]:
+    db = get_db()
+    with _http_errors():
+        kg_ai.model_for(db, "card")
+        kg_runs.get_run(db, run_id)
+    return _start("kg_cards", run_id, "AI 列卡片清单", partial(kg_ai.propose_cards, db, TextClient(db), run_id))
+
+
+@router.put("/runs/{run_id}/cards")
+def save_cards(run_id: str, payload: CardList) -> dict[str, Any]:
+    with _http_errors():
+        kg_runs.save_cards(get_db(), run_id, payload.cards)
+    return _view(run_id)
+
+
+@router.post("/runs/{run_id}/chat")
+async def chat(run_id: str, payload: ChatMessage) -> dict[str, Any]:
+    db = get_db()
+    with _http_errors():
+        kg_ai.model_for(db, "card")
+        kg_runs.get_run(db, run_id)
+    work = partial(kg_ai.discuss_cards, db, TextClient(db), run_id, payload.message.strip())
+    return _start("kg_chat", run_id, "和 AI 商量颗粒度", work)
+
+
+@router.post("/runs/{run_id}/chat/{index}")
+def decide_chat(run_id: str, index: int, payload: ChatDecision) -> dict[str, Any]:
+    def change(run: dict[str, Any]) -> None:
+        if run["confirmed"] or not 0 <= index < len(run["chat"]) or not run["chat"][index].get("cards"):
+            raise ValueError("This suggestion can no longer be applied.")
+        entry = run["chat"][index]
+        entry["applied"] = payload.apply
+        if payload.apply:
+            run["cards"] = entry["cards"]
+
+    with _http_errors():
+        kg_runs.update_run(get_db(), run_id, change)
+    return _view(run_id)
+
+
+@router.post("/runs/{run_id}/confirm")
+async def confirm(run_id: str) -> dict[str, Any]:
+    db = get_db()
+    with _http_errors():
+        kg_ai.model_for(db, "assign")
+        kg_runs.confirm_cards(db, run_id)
+    job = _start("kg_assign", run_id, "AI 归属与查重", partial(kg_ai.assign_items, db, TextClient(db), run_id))
+    return {"run": _view(run_id), "job": job}
+
+
+@router.post("/runs/{run_id}/assign")
+async def assign_again(run_id: str) -> dict[str, Any]:
+    """Ask again after a failed attempt."""
+    db = get_db()
+    with _http_errors():
+        kg_ai.model_for(db, "assign")
+        run = kg_runs.get_run(db, run_id)
+        if not run["confirmed"] or run["assigned"]:
+            raise ValueError("There is nothing to assign.")
+    return _start("kg_assign", run_id, "AI 归属与查重", partial(kg_ai.assign_items, db, TextClient(db), run_id))
+
+
+@router.post("/runs/{run_id}/homes")
+def change_homes(run_id: str, payload: HomeChange) -> dict[str, Any]:
+    with _http_errors():
+        kg_runs.change_homes(get_db(), run_id, **payload.model_dump())
+    return _view(run_id)
+
+
+@router.post("/runs/{run_id}/new-card")
+def new_card(run_id: str, payload: NewCardForItems) -> dict[str, Any]:
+    with _http_errors():
+        kg_runs.add_card_for_items(get_db(), run_id, payload.title, payload.numbers)
+    return _view(run_id)
+
+
+@router.post("/runs/{run_id}/duplicates")
+def change_duplicates(run_id: str, payload: DuplicateChange) -> dict[str, Any]:
+    with _http_errors():
+        kg_runs.change_duplicates(get_db(), run_id, payload.ids, payload.action)
+    return _view(run_id)
+
+
+@router.post("/runs/{run_id}/drafts/{cid}")
+async def write_draft_with_model(run_id: str, cid: str, payload: DraftRequest) -> dict[str, Any]:
+    db = get_db()
+    with _http_errors():
+        kg_ai.model_for(db, "draft")
+        kg_runs.get_run(db, run_id)
+    work = partial(kg_ai.write_card, db, TextClient(db), run_id, cid, payload.feedback)
+    return _start("kg_draft", run_id, "AI 写短文", work)
+
+
+@router.put("/runs/{run_id}/drafts/{cid}")
+def edit_draft(run_id: str, cid: str, payload: DraftText) -> dict[str, Any]:
+    with _http_errors():
+        kg_runs.save_draft(get_db(), run_id, cid, payload.markdown)
+    return _view(run_id)
+
+
+@router.post("/runs/{run_id}/drafts/{cid}/write")
+def write_draft(run_id: str, cid: str, payload: DraftWrite) -> dict[str, Any]:
+    with _http_errors():
+        kg_runs.write_draft(get_db(), run_id, cid, payload.mode)
+    return _view(run_id)
