@@ -993,6 +993,8 @@ export interface QuizDeckSummary {
   status: string;
   dimensions?: QuizDimensionSpec[];
   item_count: number;
+  /** Any item has a picture or a chemical structure. */
+  has_visual?: boolean;
   enrolled_count?: number;
   active_review_count?: number;
   due_count?: number;

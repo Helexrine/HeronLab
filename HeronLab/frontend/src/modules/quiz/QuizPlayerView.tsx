@@ -33,6 +33,7 @@ import {
   resolveDimensionLabel,
   resolveItemPrompt,
 } from "./utils/quizI18n";
+import { getDeckKind, QUIZ_KIND_LABEL_KEYS } from "./utils/quizKind";
 
 export type QuizPlayerMode = "quiz" | "anki" | "retired";
 
@@ -806,7 +807,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     <div className="quiz-player-shell">
       <PageHeader
         title={localizedDeckTitle}
-        meta={[activeDeck.question_type]}
+        meta={[t(QUIZ_KIND_LABEL_KEYS[getDeckKind(activeDeck)])]}
         back={{ label: t("quiz.player.backToHub"), onClick: onBack }}
         actions={
           <>
