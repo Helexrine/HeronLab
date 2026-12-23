@@ -1,0 +1,2847 @@
+{
+ "note": "Written by the code from before the syllabus used materials and mapping review.",
+ "files": {
+  "Inorganic Chemistry": {
+   "parsed/toc.json": "{\"chapters\": [{\"chapter_no\": \"1\", \"title\": \"Bonding\", \"start_page\": 1, \"end_page\": 30, \"sections\": [\"1.1 Ionic\", \"1.2 Covalent\"]}, {\"chapter_no\": \"2\", \"title\": \"Group 15\", \"start_page\": 31, \"end_page\": 60, \"sections\": [\"2.1 Ammonia\"]}, {\"chapter_no\": \"3\", \"title\": \"Group 16\", \"start_page\": 61, \"end_page\": 90, \"sections\": []}]}",
+   "parsed/kp/ch01.json": "{\"version\": 1, \"source_version\": \"v1\", \"title\": \"Bonding\", \"knowledge_points\": [{\"id\": \"KP-A-1.1\", \"title\": \"Ionic bonding\", \"pages\": [\"3\", \"4\"], \"section\": \"1.1\", \"core_statement\": \"Ionic bonding statement.\", \"source_id\": \"tbkp-a-1-1\", \"source_version\": \"v1\"}, {\"id\": \"KP-A-1.2\", \"title\": \"Covalent bonding\", \"pages\": [\"12\"], \"section\": \"1.1\", \"core_statement\": \"Covalent bonding statement.\"}]}",
+   "parsed/kp/ch02.json": "{\"version\": 2, \"title\": \"Group 15\", \"knowledge_points\": [{\"id\": \"KP-A-2.1\", \"title\": \"Ammonia is a base\", \"pages\": [\"33\"], \"section\": \"1.1\", \"core_statement\": \"Ammonia is a base statement.\"}, {\"id\": \"KP-A-2.2\", \"title\": \"Haber process\", \"pages\": [\"35\", \"36\"], \"section\": \"1.1\", \"core_statement\": \"Haber process statement.\"}]}",
+   "state.json": "{\"chapters\": {\"1\": {\"status\": \"done\", \"version\": 1, \"output_rel_path\": \"chapters/ch01/Chapter01_Refinement.md\", \"title\": \"Bonding\"}, \"2\": {\"status\": \"done\", \"version\": 2, \"output_rel_path\": \"chapters/ch02/Chapter02_Refinement.md\", \"title\": \"Group 15\"}}}"
+  },
+  "Physical Chemistry": {
+   "parsed/toc.json": "{\"chapters\": [{\"chapter_no\": \"4\", \"title\": \"Energetics\", \"start_page\": 100, \"end_page\": 140, \"sections\": [\"4.1 Enthalpy\"]}, {\"chapter_no\": \"5\", \"title\": \"Equilibria\", \"start_page\": 141, \"end_page\": 180, \"sections\": []}]}",
+   "parsed/kp/ch04.json": "{\"version\": 1, \"title\": \"Energetics\", \"knowledge_points\": [{\"id\": \"KP-B-4.1\", \"title\": \"Lattice enthalpy\", \"pages\": [\"104\"], \"section\": \"1.1\", \"core_statement\": \"Lattice enthalpy statement.\"}, {\"id\": \"KP-B-4.2\", \"title\": \"Hess law\", \"pages\": [\"110\"], \"section\": \"1.1\", \"core_statement\": \"Hess law statement.\"}]}",
+   "state.json": "{\"chapters\": {\"4\": {\"status\": \"done\", \"version\": 1, \"output_rel_path\": \"chapters/ch04/Chapter04_Refinement.md\", \"title\": \"Energetics\"}}}"
+  }
+ },
+ "tables": {
+  "workspaces": [
+   {
+    "id": "ws-dc4abe32",
+    "module_type": "textbook",
+    "slug": "inorganic-a",
+    "title": "Inorganic Chemistry",
+    "subject": "Chemistry",
+    "workspace_path": "",
+    "output_path": "",
+    "status": "created",
+    "meta_json": "{}",
+    "folder_id": "",
+    "sort_order": 0,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "ws-03ebc0cb",
+    "module_type": "textbook",
+    "slug": "physical-b",
+    "title": "Physical Chemistry",
+    "subject": "Chemistry",
+    "workspace_path": "",
+    "output_path": "",
+    "status": "created",
+    "meta_json": "{}",
+    "folder_id": "",
+    "sort_order": 0,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   }
+  ],
+  "syllabi": [
+   {
+    "id": "syl-86d358a9",
+    "title": "Edexcel Chemistry",
+    "subject": "Chemistry",
+    "source_file": "",
+    "status": "ready",
+    "point_count": 5,
+    "folder_id": "",
+    "sort_order": 0,
+    "exam_board": "Edexcel",
+    "spec_code": "9CH0",
+    "spec_version": "",
+    "route_rules_json": "{}",
+    "schema_version": 2,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "syl-eff79646",
+    "title": "AQA Chemistry",
+    "subject": "Chemistry",
+    "source_file": "",
+    "status": "ready",
+    "point_count": 2,
+    "folder_id": "",
+    "sort_order": 0,
+    "exam_board": "Edexcel",
+    "spec_code": "9CH0",
+    "spec_version": "",
+    "route_rules_json": "{}",
+    "schema_version": 2,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   }
+  ],
+  "syllabus_parts": [
+   {
+    "id": "sp-f7691673",
+    "syllabus_id": "syl-86d358a9",
+    "part_code": "P1",
+    "title": "Inorganic",
+    "paper_codes_json": "[]",
+    "requirement": "compulsory",
+    "option_group": "",
+    "requires_part_ids_json": "[]",
+    "page_ranges_json": "[]",
+    "extract_status": "pending",
+    "extract_warnings_json": "[]",
+    "sort_order": 0,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "sp-7fe70687",
+    "syllabus_id": "syl-86d358a9",
+    "part_code": "P2",
+    "title": "Physical",
+    "paper_codes_json": "[]",
+    "requirement": "compulsory",
+    "option_group": "",
+    "requires_part_ids_json": "[]",
+    "page_ranges_json": "[]",
+    "extract_status": "pending",
+    "extract_warnings_json": "[]",
+    "sort_order": 1,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "sp-ae8bbf3a",
+    "syllabus_id": "syl-eff79646",
+    "part_code": "U1",
+    "title": "Unit 1",
+    "paper_codes_json": "[]",
+    "requirement": "compulsory",
+    "option_group": "",
+    "requires_part_ids_json": "[]",
+    "page_ranges_json": "[]",
+    "extract_status": "pending",
+    "extract_warnings_json": "[]",
+    "sort_order": 0,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   }
+  ],
+  "syllabus_library_points": [
+   {
+    "point_id": "spt-245a4568",
+    "syllabus_id": "syl-86d358a9",
+    "part_id": "sp-f7691673",
+    "topic_code": "1",
+    "topic_title": "Topic 1",
+    "code": "1.1",
+    "parent_code": "",
+    "title": "Ionic bonding",
+    "description": "Ionic bonding.",
+    "guidance": "",
+    "pdf_pages_json": "[]",
+    "sort_order": 0,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "point_id": "spt-88789ee5",
+    "syllabus_id": "syl-86d358a9",
+    "part_id": "sp-f7691673",
+    "topic_code": "1",
+    "topic_title": "Topic 1",
+    "code": "1.2",
+    "parent_code": "",
+    "title": "Covalent bonding",
+    "description": "Covalent bonding.",
+    "guidance": "",
+    "pdf_pages_json": "[]",
+    "sort_order": 1,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "point_id": "spt-635580be",
+    "syllabus_id": "syl-86d358a9",
+    "part_id": "sp-f7691673",
+    "topic_code": "2",
+    "topic_title": "Topic 2",
+    "code": "2.1",
+    "parent_code": "",
+    "title": "Nitrogen compounds",
+    "description": "Nitrogen compounds.",
+    "guidance": "",
+    "pdf_pages_json": "[]",
+    "sort_order": 2,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "point_id": "spt-c5374726",
+    "syllabus_id": "syl-86d358a9",
+    "part_id": "sp-7fe70687",
+    "topic_code": "3",
+    "topic_title": "Topic 3",
+    "code": "3.1",
+    "parent_code": "",
+    "title": "Lattice energy",
+    "description": "Lattice energy.",
+    "guidance": "",
+    "pdf_pages_json": "[]",
+    "sort_order": 0,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "point_id": "spt-a238af17",
+    "syllabus_id": "syl-86d358a9",
+    "part_id": "sp-7fe70687",
+    "topic_code": "3",
+    "topic_title": "Topic 3",
+    "code": "3.2",
+    "parent_code": "",
+    "title": "Entropy",
+    "description": "Entropy.",
+    "guidance": "",
+    "pdf_pages_json": "[]",
+    "sort_order": 1,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "point_id": "spt-69b015ac",
+    "syllabus_id": "syl-eff79646",
+    "part_id": "sp-ae8bbf3a",
+    "topic_code": "1",
+    "topic_title": "Topic 1",
+    "code": "1.1",
+    "parent_code": "",
+    "title": "Bonding",
+    "description": "Bonding.",
+    "guidance": "",
+    "pdf_pages_json": "[]",
+    "sort_order": 0,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "point_id": "spt-aa0dfbc2",
+    "syllabus_id": "syl-eff79646",
+    "part_id": "sp-ae8bbf3a",
+    "topic_code": "1",
+    "topic_title": "Topic 1",
+    "code": "1.2",
+    "parent_code": "",
+    "title": "Industrial chemistry",
+    "description": "Industrial chemistry.",
+    "guidance": "",
+    "pdf_pages_json": "[]",
+    "sort_order": 1,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   }
+  ],
+  "syllabus_routes": [
+   {
+    "id": "srt-3acffebc",
+    "syllabus_id": "syl-86d358a9",
+    "name": "All",
+    "part_ids_json": "[\"sp-f7691673\", \"sp-7fe70687\"]",
+    "is_active": 1,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "srt-ebabdb5d",
+    "syllabus_id": "syl-eff79646",
+    "name": "All",
+    "part_ids_json": "[\"sp-ae8bbf3a\"]",
+    "is_active": 1,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   }
+  ],
+  "llm_profiles": [
+   {
+    "id": "llm-fe26ff29",
+    "name": "m",
+    "base_url": "http://127.0.0.1:9/v1",
+    "api_key": "sk",
+    "model": "m",
+    "max_concurrency": 4,
+    "agent_max_steps": null,
+    "reasoning_effort": "",
+    "supports_vision": 0,
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   }
+  ],
+  "knowledge_mappings": [
+   {
+    "id": "km-67760450b2df",
+    "source_type": "textbook_toc",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbtoc-ws-dc4abe32-1",
+    "source_version": "",
+    "source_chapter_no": "1",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-245a4568",
+    "match_level": "coarse",
+    "role": "primary",
+    "status": "suggested",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"section_label\": \"§1.1 Ionic; §1.2 Covalent\", \"note\": \"n1; n2\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-f0c56768e810",
+    "source_type": "textbook_toc",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbtoc-ws-dc4abe32-2",
+    "source_version": "",
+    "source_chapter_no": "2",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-635580be",
+    "match_level": "coarse",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"2\", \"chapter_title\": \"Group 15\", \"section_label\": \"§2.1 Ammonia\", \"note\": \"n3\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-ef9a0fc443f5",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbkp-a-1-1",
+    "source_version": "v1",
+    "source_chapter_no": "1",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-245a4568",
+    "match_level": "refined",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"kp_id\": \"KP-A-1.1\", \"kp_title\": \"Ionic bonding\", \"pages\": [\"3\", \"4\"], \"pages_str\": \"pp. 3–4\", \"obsidian_link\": \"[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]\", \"note\": \"r1\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-4e3a62944c43",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbkp-ws-dc4abe32-1-KP-A-1.2",
+    "source_version": "v1",
+    "source_chapter_no": "1",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-88789ee5",
+    "match_level": "refined",
+    "role": "primary",
+    "status": "rejected",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"kp_id\": \"KP-A-1.2\", \"kp_title\": \"Covalent bonding\", \"pages\": [\"12\"], \"pages_str\": \"p. 12\", \"obsidian_link\": \"[[Chapter01_Refinement#Covalent bonding|Covalent bonding]]\", \"note\": \"r2\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-b59ba639ea51",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbkp-a-1-1",
+    "source_version": "v1",
+    "source_chapter_no": "1",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-c5374726",
+    "match_level": "refined",
+    "role": "secondary",
+    "status": "suggested",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"kp_id\": \"KP-A-1.1\", \"kp_title\": \"Ionic bonding\", \"pages\": [\"3\", \"4\"], \"pages_str\": \"pp. 3–4\", \"obsidian_link\": \"[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]\", \"note\": \"r3\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-d0efc4710789",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.1",
+    "source_version": "v2",
+    "source_chapter_no": "2",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-635580be",
+    "match_level": "refined",
+    "role": "primary",
+    "status": "stale",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"2\", \"chapter_title\": \"Group 15\", \"kp_id\": \"KP-A-2.1\", \"kp_title\": \"Ammonia is a base\", \"pages\": [\"33\"], \"pages_str\": \"p. 33\", \"obsidian_link\": \"[[Chapter02_Refinement#Ammonia is a base|Ammonia is a base]]\", \"note\": \"r4\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-bc5f33e84884",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+    "source_version": "v2",
+    "source_chapter_no": "2",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-635580be",
+    "match_level": "refined",
+    "role": "example",
+    "status": "stale",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"2\", \"chapter_title\": \"Group 15\", \"kp_id\": \"KP-A-2.2\", \"kp_title\": \"Haber process\", \"pages\": [\"35\", \"36\"], \"pages_str\": \"pp. 35–36\", \"obsidian_link\": \"[[Chapter02_Refinement#Haber process|Haber process]]\", \"note\": \"r5\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-624f8990614c",
+    "source_type": "textbook_toc",
+    "source_workspace_id": "ws-03ebc0cb",
+    "source_id": "tbtoc-ws-03ebc0cb-4",
+    "source_version": "",
+    "source_chapter_no": "4",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-c5374726",
+    "match_level": "coarse",
+    "role": "primary",
+    "status": "rejected",
+    "evidence_json": "{\"workspace_title\": \"Physical Chemistry\", \"book_code\": \"PHYSICAL-B\", \"chapter_no\": \"4\", \"chapter_title\": \"Energetics\", \"section_label\": \"§4.1 Enthalpy\", \"note\": \"n4\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-74866d083a98",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-03ebc0cb",
+    "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+    "source_version": "v1",
+    "source_chapter_no": "4",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-c5374726",
+    "match_level": "refined",
+    "role": "primary",
+    "status": "suggested",
+    "evidence_json": "{\"workspace_title\": \"Physical Chemistry\", \"book_code\": \"PHYSICAL-B\", \"chapter_no\": \"4\", \"chapter_title\": \"Energetics\", \"kp_id\": \"KP-B-4.1\", \"kp_title\": \"Lattice enthalpy\", \"pages\": [\"104\"], \"pages_str\": \"p. 104\", \"obsidian_link\": \"[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]\", \"note\": \"r6\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-90a3ed2fd76d",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-03ebc0cb",
+    "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+    "source_version": "v1",
+    "source_chapter_no": "4",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-86d358a9",
+    "target_id": "spt-245a4568",
+    "match_level": "refined",
+    "role": "secondary",
+    "status": "suggested",
+    "evidence_json": "{\"workspace_title\": \"Physical Chemistry\", \"book_code\": \"PHYSICAL-B\", \"chapter_no\": \"4\", \"chapter_title\": \"Energetics\", \"kp_id\": \"KP-B-4.1\", \"kp_title\": \"Lattice enthalpy\", \"pages\": [\"104\"], \"pages_str\": \"p. 104\", \"obsidian_link\": \"[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]\", \"note\": \"r7\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-ddae0f662d2a",
+    "source_type": "textbook_toc",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbtoc-ws-dc4abe32-1",
+    "source_version": "",
+    "source_chapter_no": "1",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-eff79646",
+    "target_id": "spt-69b015ac",
+    "match_level": "coarse",
+    "role": "primary",
+    "status": "suggested",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"section_label\": \"§1\", \"note\": \"m1\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-021074fe504d",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbkp-a-1-1",
+    "source_version": "v1",
+    "source_chapter_no": "1",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-eff79646",
+    "target_id": "spt-69b015ac",
+    "match_level": "refined",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"kp_id\": \"KP-A-1.1\", \"kp_title\": \"Ionic bonding\", \"pages\": [\"3\", \"4\"], \"pages_str\": \"pp. 3–4\", \"obsidian_link\": \"[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]\", \"note\": \"m2\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   },
+   {
+    "id": "km-e1f33276db33",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-dc4abe32",
+    "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+    "source_version": "v2",
+    "source_chapter_no": "2",
+    "target_type": "syllabus_point",
+    "target_scope_id": "syl-eff79646",
+    "target_id": "spt-aa0dfbc2",
+    "match_level": "refined",
+    "role": "primary",
+    "status": "stale",
+    "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"2\", \"chapter_title\": \"Group 15\", \"kp_id\": \"KP-A-2.2\", \"kp_title\": \"Haber process\", \"pages\": [\"35\", \"36\"], \"pages_str\": \"pp. 35–36\", \"obsidian_link\": \"[[Chapter02_Refinement#Haber process|Haber process]]\", \"note\": \"m3\"}",
+    "created_at": "2026-12-23T21:12:05+00:00",
+    "updated_at": "2026-12-23T21:12:05+00:00"
+   }
+  ]
+ },
+ "answers": {
+  "one": {
+   "Coarse Map (Inorganic Chemistry)": {
+    "matches": [
+     {
+      "point_id": "spt-245a4568",
+      "chapter_no": "1",
+      "section_label": "§1.1 Ionic",
+      "role": "primary",
+      "note": "n1"
+     },
+     {
+      "point_id": "spt-245a4568",
+      "chapter_no": "1",
+      "section_label": "§1.2 Covalent",
+      "role": "primary",
+      "note": "n2"
+     },
+     {
+      "point_id": "spt-635580be",
+      "chapter_no": "2",
+      "section_label": "§2.1 Ammonia",
+      "role": "primary",
+      "note": "n3"
+     }
+    ]
+   },
+   "Refine Map (Inorganic Chemistry Ch.1)": {
+    "alignments": [
+     {
+      "point_id": "spt-245a4568",
+      "kp_id": "KP-A-1.1",
+      "role": "primary",
+      "note": "r1"
+     },
+     {
+      "point_id": "spt-88789ee5",
+      "kp_id": "KP-A-1.2",
+      "role": "primary",
+      "note": "r2"
+     },
+     {
+      "point_id": "spt-c5374726",
+      "kp_id": "KP-A-1.1",
+      "role": "secondary",
+      "note": "r3"
+     }
+    ]
+   },
+   "Refine Map (Inorganic Chemistry Ch.2)": {
+    "alignments": [
+     {
+      "point_id": "spt-635580be",
+      "kp_id": "KP-A-2.1",
+      "role": "primary",
+      "note": "r4"
+     },
+     {
+      "point_id": "spt-635580be",
+      "kp_id": "KP-A-2.2",
+      "role": "example",
+      "note": "r5"
+     }
+    ]
+   },
+   "Coarse Map (Physical Chemistry)": {
+    "matches": [
+     {
+      "point_id": "spt-c5374726",
+      "chapter_no": "4",
+      "section_label": "§4.1 Enthalpy",
+      "role": "primary",
+      "note": "n4"
+     }
+    ]
+   },
+   "Refine Map (Physical Chemistry Ch.4)": {
+    "alignments": [
+     {
+      "point_id": "spt-c5374726",
+      "kp_id": "KP-B-4.1",
+      "role": "primary",
+      "note": "r6"
+     },
+     {
+      "point_id": "spt-245a4568",
+      "kp_id": "KP-B-4.1",
+      "role": "secondary",
+      "note": "r7"
+     }
+    ]
+   }
+  },
+  "two": {
+   "Coarse Map (Inorganic Chemistry)": {
+    "matches": [
+     {
+      "point_id": "spt-69b015ac",
+      "chapter_no": "1",
+      "section_label": "§1",
+      "role": "primary",
+      "note": "m1"
+     }
+    ]
+   },
+   "Refine Map (Inorganic Chemistry Ch.1)": {
+    "alignments": [
+     {
+      "point_id": "spt-69b015ac",
+      "kp_id": "KP-A-1.1",
+      "role": "primary",
+      "note": "m2"
+     }
+    ]
+   },
+   "Refine Map (Inorganic Chemistry Ch.2)": {
+    "alignments": [
+     {
+      "point_id": "spt-aa0dfbc2",
+      "kp_id": "KP-A-2.2",
+      "role": "primary",
+      "note": "m3"
+     }
+    ]
+   },
+   "Coarse Map (Physical Chemistry)": {
+    "matches": []
+   },
+   "Refine Map (Physical Chemistry Ch.4)": {
+    "alignments": []
+   }
+  }
+ },
+ "mapped": [
+  {
+   "id": "km-ef9a0fc443f5",
+   "source_type": "textbook_kp",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbkp-a-1-1",
+   "source_version": "v1",
+   "source_chapter_no": "1",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-245a4568",
+   "match_level": "refined",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"kp_id\": \"KP-A-1.1\", \"kp_title\": \"Ionic bonding\", \"pages\": [\"3\", \"4\"], \"pages_str\": \"pp. 3–4\", \"obsidian_link\": \"[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]\", \"note\": \"r1\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-021074fe504d",
+   "source_type": "textbook_kp",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbkp-a-1-1",
+   "source_version": "v1",
+   "source_chapter_no": "1",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-eff79646",
+   "target_id": "spt-69b015ac",
+   "match_level": "refined",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"kp_id\": \"KP-A-1.1\", \"kp_title\": \"Ionic bonding\", \"pages\": [\"3\", \"4\"], \"pages_str\": \"pp. 3–4\", \"obsidian_link\": \"[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]\", \"note\": \"m2\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-b59ba639ea51",
+   "source_type": "textbook_kp",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbkp-a-1-1",
+   "source_version": "v1",
+   "source_chapter_no": "1",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-c5374726",
+   "match_level": "refined",
+   "role": "secondary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"kp_id\": \"KP-A-1.1\", \"kp_title\": \"Ionic bonding\", \"pages\": [\"3\", \"4\"], \"pages_str\": \"pp. 3–4\", \"obsidian_link\": \"[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]\", \"note\": \"r3\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-90a3ed2fd76d",
+   "source_type": "textbook_kp",
+   "source_workspace_id": "ws-03ebc0cb",
+   "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+   "source_version": "v1",
+   "source_chapter_no": "4",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-245a4568",
+   "match_level": "refined",
+   "role": "secondary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Physical Chemistry\", \"book_code\": \"PHYSICAL-B\", \"chapter_no\": \"4\", \"chapter_title\": \"Energetics\", \"kp_id\": \"KP-B-4.1\", \"kp_title\": \"Lattice enthalpy\", \"pages\": [\"104\"], \"pages_str\": \"p. 104\", \"obsidian_link\": \"[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]\", \"note\": \"r7\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-74866d083a98",
+   "source_type": "textbook_kp",
+   "source_workspace_id": "ws-03ebc0cb",
+   "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+   "source_version": "v1",
+   "source_chapter_no": "4",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-c5374726",
+   "match_level": "refined",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Physical Chemistry\", \"book_code\": \"PHYSICAL-B\", \"chapter_no\": \"4\", \"chapter_title\": \"Energetics\", \"kp_id\": \"KP-B-4.1\", \"kp_title\": \"Lattice enthalpy\", \"pages\": [\"104\"], \"pages_str\": \"p. 104\", \"obsidian_link\": \"[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]\", \"note\": \"r6\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-4e3a62944c43",
+   "source_type": "textbook_kp",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbkp-ws-dc4abe32-1-KP-A-1.2",
+   "source_version": "v1",
+   "source_chapter_no": "1",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-88789ee5",
+   "match_level": "refined",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"kp_id\": \"KP-A-1.2\", \"kp_title\": \"Covalent bonding\", \"pages\": [\"12\"], \"pages_str\": \"p. 12\", \"obsidian_link\": \"[[Chapter01_Refinement#Covalent bonding|Covalent bonding]]\", \"note\": \"r2\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-d0efc4710789",
+   "source_type": "textbook_kp",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.1",
+   "source_version": "v2",
+   "source_chapter_no": "2",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-635580be",
+   "match_level": "refined",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"2\", \"chapter_title\": \"Group 15\", \"kp_id\": \"KP-A-2.1\", \"kp_title\": \"Ammonia is a base\", \"pages\": [\"33\"], \"pages_str\": \"p. 33\", \"obsidian_link\": \"[[Chapter02_Refinement#Ammonia is a base|Ammonia is a base]]\", \"note\": \"r4\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-bc5f33e84884",
+   "source_type": "textbook_kp",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+   "source_version": "v2",
+   "source_chapter_no": "2",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-635580be",
+   "match_level": "refined",
+   "role": "example",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"2\", \"chapter_title\": \"Group 15\", \"kp_id\": \"KP-A-2.2\", \"kp_title\": \"Haber process\", \"pages\": [\"35\", \"36\"], \"pages_str\": \"pp. 35–36\", \"obsidian_link\": \"[[Chapter02_Refinement#Haber process|Haber process]]\", \"note\": \"r5\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-e1f33276db33",
+   "source_type": "textbook_kp",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+   "source_version": "v2",
+   "source_chapter_no": "2",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-eff79646",
+   "target_id": "spt-aa0dfbc2",
+   "match_level": "refined",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"2\", \"chapter_title\": \"Group 15\", \"kp_id\": \"KP-A-2.2\", \"kp_title\": \"Haber process\", \"pages\": [\"35\", \"36\"], \"pages_str\": \"pp. 35–36\", \"obsidian_link\": \"[[Chapter02_Refinement#Haber process|Haber process]]\", \"note\": \"m3\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-624f8990614c",
+   "source_type": "textbook_toc",
+   "source_workspace_id": "ws-03ebc0cb",
+   "source_id": "tbtoc-ws-03ebc0cb-4",
+   "source_version": "",
+   "source_chapter_no": "4",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-c5374726",
+   "match_level": "coarse",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Physical Chemistry\", \"book_code\": \"PHYSICAL-B\", \"chapter_no\": \"4\", \"chapter_title\": \"Energetics\", \"section_label\": \"§4.1 Enthalpy\", \"note\": \"n4\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-67760450b2df",
+   "source_type": "textbook_toc",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbtoc-ws-dc4abe32-1",
+   "source_version": "",
+   "source_chapter_no": "1",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-245a4568",
+   "match_level": "coarse",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"section_label\": \"§1.1 Ionic; §1.2 Covalent\", \"note\": \"n1; n2\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-ddae0f662d2a",
+   "source_type": "textbook_toc",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbtoc-ws-dc4abe32-1",
+   "source_version": "",
+   "source_chapter_no": "1",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-eff79646",
+   "target_id": "spt-69b015ac",
+   "match_level": "coarse",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"1\", \"chapter_title\": \"Bonding\", \"section_label\": \"§1\", \"note\": \"m1\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  },
+  {
+   "id": "km-f0c56768e810",
+   "source_type": "textbook_toc",
+   "source_workspace_id": "ws-dc4abe32",
+   "source_id": "tbtoc-ws-dc4abe32-2",
+   "source_version": "",
+   "source_chapter_no": "2",
+   "target_type": "syllabus_point",
+   "target_scope_id": "syl-86d358a9",
+   "target_id": "spt-635580be",
+   "match_level": "coarse",
+   "role": "primary",
+   "status": "suggested",
+   "evidence_json": "{\"workspace_title\": \"Inorganic Chemistry\", \"book_code\": \"INORGANIC-A\", \"chapter_no\": \"2\", \"chapter_title\": \"Group 15\", \"section_label\": \"§2.1 Ammonia\", \"note\": \"n3\"}",
+   "created_at": "2026-12-23T21:12:05+00:00",
+   "updated_at": "2026-12-23T21:12:05+00:00"
+  }
+ ],
+ "expected": {
+  "one": {
+   "syllabus_id": "syl-86d358a9",
+   "coverage": {
+    "syllabus_id": "syl-86d358a9",
+    "books": [
+     {
+      "id": "ws-dc4abe32",
+      "title": "Inorganic Chemistry",
+      "slug": "inorganic-a"
+     },
+     {
+      "id": "ws-03ebc0cb",
+      "title": "Physical Chemistry",
+      "slug": "physical-b"
+     }
+    ],
+    "total": 5,
+    "covered": 3,
+    "refined": 3,
+    "coarse": 0,
+    "uncovered": 2,
+    "stale_count": 2,
+    "status_counts": {
+     "suggested": 4,
+     "confirmed": 2,
+     "stale": 2,
+     "rejected": 2
+    },
+    "route_id": "srt-3acffebc",
+    "route_name": "All",
+    "route_validation": {
+     "valid": true,
+     "warnings": [],
+     "selected_part_ids": [
+      "sp-f7691673",
+      "sp-7fe70687"
+     ],
+     "missing_compulsory": [],
+     "missing_prerequisites": [],
+     "optional_count": 0,
+     "is_over_selected": false,
+     "allow_extra_optional": true
+    },
+    "parts": [
+     {
+      "id": "sp-f7691673",
+      "part_code": "P1",
+      "title": "Inorganic",
+      "paper_codes": [],
+      "requirement": "compulsory",
+      "option_group": "",
+      "extract_status": "pending",
+      "total": 3,
+      "covered": 2,
+      "refined": 2,
+      "coarse": 0,
+      "uncovered": 1,
+      "stale_count": 2,
+      "status_counts": {
+       "suggested": 2,
+       "confirmed": 2,
+       "stale": 2,
+       "rejected": 1
+      },
+      "points": [
+       {
+        "point_id": "spt-245a4568",
+        "part_id": "sp-f7691673",
+        "part_code": "P1",
+        "topic_code": "1",
+        "topic_title": "Topic 1",
+        "code": "1.1",
+        "parent_code": "",
+        "title": "Ionic bonding",
+        "description": "Ionic bonding.",
+        "guidance": "",
+        "pdf_pages": [],
+        "status": "refined",
+        "covered_by": [
+         {
+          "mapping_id": "km-ef9a0fc443f5",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-a-1-1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "confirmed",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "kp_id": "KP-A-1.1",
+           "kp_title": "Ionic bonding",
+           "pages": [
+            "3",
+            "4"
+           ],
+           "pages_str": "pp. 3–4",
+           "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+           "note": "r1"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-67760450b2df",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_toc",
+          "source_id": "tbtoc-ws-dc4abe32-1",
+          "source_version": "",
+          "match_level": "coarse",
+          "level": "coarse",
+          "role": "primary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "section_label": "§1.1 Ionic; §1.2 Covalent",
+           "note": "n1; n2"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 0
+         },
+         {
+          "mapping_id": "km-90a3ed2fd76d",
+          "workspace_id": "ws-03ebc0cb",
+          "book_title": "Physical Chemistry",
+          "slug": "physical-b",
+          "chapter_no": "4",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "secondary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Physical Chemistry",
+           "book_code": "PHYSICAL-B",
+           "chapter_no": "4",
+           "chapter_title": "Energetics",
+           "kp_id": "KP-B-4.1",
+           "kp_title": "Lattice enthalpy",
+           "pages": [
+            "104"
+           ],
+           "pages_str": "p. 104",
+           "obsidian_link": "[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]",
+           "note": "r7"
+          },
+          "chapters": [
+           "4"
+          ],
+          "kp_count": 1
+         }
+        ],
+        "books_evidence": [
+         {
+          "mapping_id": "km-ef9a0fc443f5",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-a-1-1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "confirmed",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "kp_id": "KP-A-1.1",
+           "kp_title": "Ionic bonding",
+           "pages": [
+            "3",
+            "4"
+           ],
+           "pages_str": "pp. 3–4",
+           "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+           "note": "r1"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-67760450b2df",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_toc",
+          "source_id": "tbtoc-ws-dc4abe32-1",
+          "source_version": "",
+          "match_level": "coarse",
+          "level": "coarse",
+          "role": "primary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "section_label": "§1.1 Ionic; §1.2 Covalent",
+           "note": "n1; n2"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 0
+         },
+         {
+          "mapping_id": "km-90a3ed2fd76d",
+          "workspace_id": "ws-03ebc0cb",
+          "book_title": "Physical Chemistry",
+          "slug": "physical-b",
+          "chapter_no": "4",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "secondary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Physical Chemistry",
+           "book_code": "PHYSICAL-B",
+           "chapter_no": "4",
+           "chapter_title": "Energetics",
+           "kp_id": "KP-B-4.1",
+           "kp_title": "Lattice enthalpy",
+           "pages": [
+            "104"
+           ],
+           "pages_str": "p. 104",
+           "obsidian_link": "[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]",
+           "note": "r7"
+          },
+          "chapters": [
+           "4"
+          ],
+          "kp_count": 1
+         }
+        ],
+        "stale_count": 0,
+        "status_counts": {
+         "suggested": 2,
+         "confirmed": 1,
+         "stale": 0,
+         "rejected": 0
+        }
+       },
+       {
+        "point_id": "spt-88789ee5",
+        "part_id": "sp-f7691673",
+        "part_code": "P1",
+        "topic_code": "1",
+        "topic_title": "Topic 1",
+        "code": "1.2",
+        "parent_code": "",
+        "title": "Covalent bonding",
+        "description": "Covalent bonding.",
+        "guidance": "",
+        "pdf_pages": [],
+        "status": "uncovered",
+        "covered_by": [],
+        "books_evidence": [
+         {
+          "mapping_id": "km-4e3a62944c43",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-dc4abe32-1-KP-A-1.2",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "rejected",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "kp_id": "KP-A-1.2",
+           "kp_title": "Covalent bonding",
+           "pages": [
+            "12"
+           ],
+           "pages_str": "p. 12",
+           "obsidian_link": "[[Chapter01_Refinement#Covalent bonding|Covalent bonding]]",
+           "note": "r2"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 1
+         }
+        ],
+        "stale_count": 0,
+        "status_counts": {
+         "suggested": 0,
+         "confirmed": 0,
+         "stale": 0,
+         "rejected": 1
+        }
+       },
+       {
+        "point_id": "spt-635580be",
+        "part_id": "sp-f7691673",
+        "part_code": "P1",
+        "topic_code": "2",
+        "topic_title": "Topic 2",
+        "code": "2.1",
+        "parent_code": "",
+        "title": "Nitrogen compounds",
+        "description": "Nitrogen compounds.",
+        "guidance": "",
+        "pdf_pages": [],
+        "status": "refined",
+        "covered_by": [
+         {
+          "mapping_id": "km-bc5f33e84884",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "2",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+          "source_version": "v2",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "example",
+          "status": "stale",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "2",
+           "chapter_title": "Group 15",
+           "kp_id": "KP-A-2.2",
+           "kp_title": "Haber process",
+           "pages": [
+            "35",
+            "36"
+           ],
+           "pages_str": "pp. 35–36",
+           "obsidian_link": "[[Chapter02_Refinement#Haber process|Haber process]]",
+           "note": "r5"
+          },
+          "chapters": [
+           "2"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-d0efc4710789",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "2",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.1",
+          "source_version": "v2",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "stale",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "2",
+           "chapter_title": "Group 15",
+           "kp_id": "KP-A-2.1",
+           "kp_title": "Ammonia is a base",
+           "pages": [
+            "33"
+           ],
+           "pages_str": "p. 33",
+           "obsidian_link": "[[Chapter02_Refinement#Ammonia is a base|Ammonia is a base]]",
+           "note": "r4"
+          },
+          "chapters": [
+           "2"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-f0c56768e810",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "2",
+          "source_type": "textbook_toc",
+          "source_id": "tbtoc-ws-dc4abe32-2",
+          "source_version": "",
+          "match_level": "coarse",
+          "level": "coarse",
+          "role": "primary",
+          "status": "confirmed",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "2",
+           "chapter_title": "Group 15",
+           "section_label": "§2.1 Ammonia",
+           "note": "n3"
+          },
+          "chapters": [
+           "2"
+          ],
+          "kp_count": 0
+         }
+        ],
+        "books_evidence": [
+         {
+          "mapping_id": "km-bc5f33e84884",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "2",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+          "source_version": "v2",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "example",
+          "status": "stale",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "2",
+           "chapter_title": "Group 15",
+           "kp_id": "KP-A-2.2",
+           "kp_title": "Haber process",
+           "pages": [
+            "35",
+            "36"
+           ],
+           "pages_str": "pp. 35–36",
+           "obsidian_link": "[[Chapter02_Refinement#Haber process|Haber process]]",
+           "note": "r5"
+          },
+          "chapters": [
+           "2"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-d0efc4710789",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "2",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.1",
+          "source_version": "v2",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "stale",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "2",
+           "chapter_title": "Group 15",
+           "kp_id": "KP-A-2.1",
+           "kp_title": "Ammonia is a base",
+           "pages": [
+            "33"
+           ],
+           "pages_str": "p. 33",
+           "obsidian_link": "[[Chapter02_Refinement#Ammonia is a base|Ammonia is a base]]",
+           "note": "r4"
+          },
+          "chapters": [
+           "2"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-f0c56768e810",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "2",
+          "source_type": "textbook_toc",
+          "source_id": "tbtoc-ws-dc4abe32-2",
+          "source_version": "",
+          "match_level": "coarse",
+          "level": "coarse",
+          "role": "primary",
+          "status": "confirmed",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "2",
+           "chapter_title": "Group 15",
+           "section_label": "§2.1 Ammonia",
+           "note": "n3"
+          },
+          "chapters": [
+           "2"
+          ],
+          "kp_count": 0
+         }
+        ],
+        "stale_count": 2,
+        "status_counts": {
+         "suggested": 0,
+         "confirmed": 1,
+         "stale": 2,
+         "rejected": 0
+        }
+       }
+      ]
+     },
+     {
+      "id": "sp-7fe70687",
+      "part_code": "P2",
+      "title": "Physical",
+      "paper_codes": [],
+      "requirement": "compulsory",
+      "option_group": "",
+      "extract_status": "pending",
+      "total": 2,
+      "covered": 1,
+      "refined": 1,
+      "coarse": 0,
+      "uncovered": 1,
+      "stale_count": 0,
+      "status_counts": {
+       "suggested": 2,
+       "confirmed": 0,
+       "stale": 0,
+       "rejected": 1
+      },
+      "points": [
+       {
+        "point_id": "spt-c5374726",
+        "part_id": "sp-7fe70687",
+        "part_code": "P2",
+        "topic_code": "3",
+        "topic_title": "Topic 3",
+        "code": "3.1",
+        "parent_code": "",
+        "title": "Lattice energy",
+        "description": "Lattice energy.",
+        "guidance": "",
+        "pdf_pages": [],
+        "status": "refined",
+        "covered_by": [
+         {
+          "mapping_id": "km-b59ba639ea51",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-a-1-1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "secondary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "kp_id": "KP-A-1.1",
+           "kp_title": "Ionic bonding",
+           "pages": [
+            "3",
+            "4"
+           ],
+           "pages_str": "pp. 3–4",
+           "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+           "note": "r3"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-74866d083a98",
+          "workspace_id": "ws-03ebc0cb",
+          "book_title": "Physical Chemistry",
+          "slug": "physical-b",
+          "chapter_no": "4",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Physical Chemistry",
+           "book_code": "PHYSICAL-B",
+           "chapter_no": "4",
+           "chapter_title": "Energetics",
+           "kp_id": "KP-B-4.1",
+           "kp_title": "Lattice enthalpy",
+           "pages": [
+            "104"
+           ],
+           "pages_str": "p. 104",
+           "obsidian_link": "[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]",
+           "note": "r6"
+          },
+          "chapters": [
+           "4"
+          ],
+          "kp_count": 1
+         }
+        ],
+        "books_evidence": [
+         {
+          "mapping_id": "km-b59ba639ea51",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-a-1-1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "secondary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "kp_id": "KP-A-1.1",
+           "kp_title": "Ionic bonding",
+           "pages": [
+            "3",
+            "4"
+           ],
+           "pages_str": "pp. 3–4",
+           "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+           "note": "r3"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-74866d083a98",
+          "workspace_id": "ws-03ebc0cb",
+          "book_title": "Physical Chemistry",
+          "slug": "physical-b",
+          "chapter_no": "4",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Physical Chemistry",
+           "book_code": "PHYSICAL-B",
+           "chapter_no": "4",
+           "chapter_title": "Energetics",
+           "kp_id": "KP-B-4.1",
+           "kp_title": "Lattice enthalpy",
+           "pages": [
+            "104"
+           ],
+           "pages_str": "p. 104",
+           "obsidian_link": "[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]",
+           "note": "r6"
+          },
+          "chapters": [
+           "4"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-624f8990614c",
+          "workspace_id": "ws-03ebc0cb",
+          "book_title": "Physical Chemistry",
+          "slug": "physical-b",
+          "chapter_no": "4",
+          "source_type": "textbook_toc",
+          "source_id": "tbtoc-ws-03ebc0cb-4",
+          "source_version": "",
+          "match_level": "coarse",
+          "level": "coarse",
+          "role": "primary",
+          "status": "rejected",
+          "evidence": {
+           "workspace_title": "Physical Chemistry",
+           "book_code": "PHYSICAL-B",
+           "chapter_no": "4",
+           "chapter_title": "Energetics",
+           "section_label": "§4.1 Enthalpy",
+           "note": "n4"
+          },
+          "chapters": [
+           "4"
+          ],
+          "kp_count": 0
+         }
+        ],
+        "stale_count": 0,
+        "status_counts": {
+         "suggested": 2,
+         "confirmed": 0,
+         "stale": 0,
+         "rejected": 1
+        }
+       },
+       {
+        "point_id": "spt-a238af17",
+        "part_id": "sp-7fe70687",
+        "part_code": "P2",
+        "topic_code": "3",
+        "topic_title": "Topic 3",
+        "code": "3.2",
+        "parent_code": "",
+        "title": "Entropy",
+        "description": "Entropy.",
+        "guidance": "",
+        "pdf_pages": [],
+        "status": "uncovered",
+        "covered_by": [],
+        "books_evidence": [],
+        "stale_count": 0,
+        "status_counts": {
+         "suggested": 0,
+         "confirmed": 0,
+         "stale": 0,
+         "rejected": 0
+        }
+       }
+      ]
+     }
+    ],
+    "points": [
+     {
+      "point_id": "spt-245a4568",
+      "part_id": "sp-f7691673",
+      "part_code": "P1",
+      "topic_code": "1",
+      "topic_title": "Topic 1",
+      "code": "1.1",
+      "parent_code": "",
+      "title": "Ionic bonding",
+      "description": "Ionic bonding.",
+      "guidance": "",
+      "pdf_pages": [],
+      "status": "refined",
+      "covered_by": [
+       {
+        "mapping_id": "km-ef9a0fc443f5",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-a-1-1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "confirmed",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "kp_id": "KP-A-1.1",
+         "kp_title": "Ionic bonding",
+         "pages": [
+          "3",
+          "4"
+         ],
+         "pages_str": "pp. 3–4",
+         "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+         "note": "r1"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-67760450b2df",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_toc",
+        "source_id": "tbtoc-ws-dc4abe32-1",
+        "source_version": "",
+        "match_level": "coarse",
+        "level": "coarse",
+        "role": "primary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "section_label": "§1.1 Ionic; §1.2 Covalent",
+         "note": "n1; n2"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 0
+       },
+       {
+        "mapping_id": "km-90a3ed2fd76d",
+        "workspace_id": "ws-03ebc0cb",
+        "book_title": "Physical Chemistry",
+        "slug": "physical-b",
+        "chapter_no": "4",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "secondary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Physical Chemistry",
+         "book_code": "PHYSICAL-B",
+         "chapter_no": "4",
+         "chapter_title": "Energetics",
+         "kp_id": "KP-B-4.1",
+         "kp_title": "Lattice enthalpy",
+         "pages": [
+          "104"
+         ],
+         "pages_str": "p. 104",
+         "obsidian_link": "[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]",
+         "note": "r7"
+        },
+        "chapters": [
+         "4"
+        ],
+        "kp_count": 1
+       }
+      ],
+      "books_evidence": [
+       {
+        "mapping_id": "km-ef9a0fc443f5",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-a-1-1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "confirmed",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "kp_id": "KP-A-1.1",
+         "kp_title": "Ionic bonding",
+         "pages": [
+          "3",
+          "4"
+         ],
+         "pages_str": "pp. 3–4",
+         "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+         "note": "r1"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-67760450b2df",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_toc",
+        "source_id": "tbtoc-ws-dc4abe32-1",
+        "source_version": "",
+        "match_level": "coarse",
+        "level": "coarse",
+        "role": "primary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "section_label": "§1.1 Ionic; §1.2 Covalent",
+         "note": "n1; n2"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 0
+       },
+       {
+        "mapping_id": "km-90a3ed2fd76d",
+        "workspace_id": "ws-03ebc0cb",
+        "book_title": "Physical Chemistry",
+        "slug": "physical-b",
+        "chapter_no": "4",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "secondary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Physical Chemistry",
+         "book_code": "PHYSICAL-B",
+         "chapter_no": "4",
+         "chapter_title": "Energetics",
+         "kp_id": "KP-B-4.1",
+         "kp_title": "Lattice enthalpy",
+         "pages": [
+          "104"
+         ],
+         "pages_str": "p. 104",
+         "obsidian_link": "[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]",
+         "note": "r7"
+        },
+        "chapters": [
+         "4"
+        ],
+        "kp_count": 1
+       }
+      ],
+      "stale_count": 0,
+      "status_counts": {
+       "suggested": 2,
+       "confirmed": 1,
+       "stale": 0,
+       "rejected": 0
+      }
+     },
+     {
+      "point_id": "spt-88789ee5",
+      "part_id": "sp-f7691673",
+      "part_code": "P1",
+      "topic_code": "1",
+      "topic_title": "Topic 1",
+      "code": "1.2",
+      "parent_code": "",
+      "title": "Covalent bonding",
+      "description": "Covalent bonding.",
+      "guidance": "",
+      "pdf_pages": [],
+      "status": "uncovered",
+      "covered_by": [],
+      "books_evidence": [
+       {
+        "mapping_id": "km-4e3a62944c43",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-dc4abe32-1-KP-A-1.2",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "rejected",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "kp_id": "KP-A-1.2",
+         "kp_title": "Covalent bonding",
+         "pages": [
+          "12"
+         ],
+         "pages_str": "p. 12",
+         "obsidian_link": "[[Chapter01_Refinement#Covalent bonding|Covalent bonding]]",
+         "note": "r2"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 1
+       }
+      ],
+      "stale_count": 0,
+      "status_counts": {
+       "suggested": 0,
+       "confirmed": 0,
+       "stale": 0,
+       "rejected": 1
+      }
+     },
+     {
+      "point_id": "spt-635580be",
+      "part_id": "sp-f7691673",
+      "part_code": "P1",
+      "topic_code": "2",
+      "topic_title": "Topic 2",
+      "code": "2.1",
+      "parent_code": "",
+      "title": "Nitrogen compounds",
+      "description": "Nitrogen compounds.",
+      "guidance": "",
+      "pdf_pages": [],
+      "status": "refined",
+      "covered_by": [
+       {
+        "mapping_id": "km-bc5f33e84884",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "2",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+        "source_version": "v2",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "example",
+        "status": "stale",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "2",
+         "chapter_title": "Group 15",
+         "kp_id": "KP-A-2.2",
+         "kp_title": "Haber process",
+         "pages": [
+          "35",
+          "36"
+         ],
+         "pages_str": "pp. 35–36",
+         "obsidian_link": "[[Chapter02_Refinement#Haber process|Haber process]]",
+         "note": "r5"
+        },
+        "chapters": [
+         "2"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-d0efc4710789",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "2",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.1",
+        "source_version": "v2",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "stale",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "2",
+         "chapter_title": "Group 15",
+         "kp_id": "KP-A-2.1",
+         "kp_title": "Ammonia is a base",
+         "pages": [
+          "33"
+         ],
+         "pages_str": "p. 33",
+         "obsidian_link": "[[Chapter02_Refinement#Ammonia is a base|Ammonia is a base]]",
+         "note": "r4"
+        },
+        "chapters": [
+         "2"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-f0c56768e810",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "2",
+        "source_type": "textbook_toc",
+        "source_id": "tbtoc-ws-dc4abe32-2",
+        "source_version": "",
+        "match_level": "coarse",
+        "level": "coarse",
+        "role": "primary",
+        "status": "confirmed",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "2",
+         "chapter_title": "Group 15",
+         "section_label": "§2.1 Ammonia",
+         "note": "n3"
+        },
+        "chapters": [
+         "2"
+        ],
+        "kp_count": 0
+       }
+      ],
+      "books_evidence": [
+       {
+        "mapping_id": "km-bc5f33e84884",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "2",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+        "source_version": "v2",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "example",
+        "status": "stale",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "2",
+         "chapter_title": "Group 15",
+         "kp_id": "KP-A-2.2",
+         "kp_title": "Haber process",
+         "pages": [
+          "35",
+          "36"
+         ],
+         "pages_str": "pp. 35–36",
+         "obsidian_link": "[[Chapter02_Refinement#Haber process|Haber process]]",
+         "note": "r5"
+        },
+        "chapters": [
+         "2"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-d0efc4710789",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "2",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.1",
+        "source_version": "v2",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "stale",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "2",
+         "chapter_title": "Group 15",
+         "kp_id": "KP-A-2.1",
+         "kp_title": "Ammonia is a base",
+         "pages": [
+          "33"
+         ],
+         "pages_str": "p. 33",
+         "obsidian_link": "[[Chapter02_Refinement#Ammonia is a base|Ammonia is a base]]",
+         "note": "r4"
+        },
+        "chapters": [
+         "2"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-f0c56768e810",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "2",
+        "source_type": "textbook_toc",
+        "source_id": "tbtoc-ws-dc4abe32-2",
+        "source_version": "",
+        "match_level": "coarse",
+        "level": "coarse",
+        "role": "primary",
+        "status": "confirmed",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "2",
+         "chapter_title": "Group 15",
+         "section_label": "§2.1 Ammonia",
+         "note": "n3"
+        },
+        "chapters": [
+         "2"
+        ],
+        "kp_count": 0
+       }
+      ],
+      "stale_count": 2,
+      "status_counts": {
+       "suggested": 0,
+       "confirmed": 1,
+       "stale": 2,
+       "rejected": 0
+      }
+     },
+     {
+      "point_id": "spt-c5374726",
+      "part_id": "sp-7fe70687",
+      "part_code": "P2",
+      "topic_code": "3",
+      "topic_title": "Topic 3",
+      "code": "3.1",
+      "parent_code": "",
+      "title": "Lattice energy",
+      "description": "Lattice energy.",
+      "guidance": "",
+      "pdf_pages": [],
+      "status": "refined",
+      "covered_by": [
+       {
+        "mapping_id": "km-b59ba639ea51",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-a-1-1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "secondary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "kp_id": "KP-A-1.1",
+         "kp_title": "Ionic bonding",
+         "pages": [
+          "3",
+          "4"
+         ],
+         "pages_str": "pp. 3–4",
+         "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+         "note": "r3"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-74866d083a98",
+        "workspace_id": "ws-03ebc0cb",
+        "book_title": "Physical Chemistry",
+        "slug": "physical-b",
+        "chapter_no": "4",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Physical Chemistry",
+         "book_code": "PHYSICAL-B",
+         "chapter_no": "4",
+         "chapter_title": "Energetics",
+         "kp_id": "KP-B-4.1",
+         "kp_title": "Lattice enthalpy",
+         "pages": [
+          "104"
+         ],
+         "pages_str": "p. 104",
+         "obsidian_link": "[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]",
+         "note": "r6"
+        },
+        "chapters": [
+         "4"
+        ],
+        "kp_count": 1
+       }
+      ],
+      "books_evidence": [
+       {
+        "mapping_id": "km-b59ba639ea51",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-a-1-1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "secondary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "kp_id": "KP-A-1.1",
+         "kp_title": "Ionic bonding",
+         "pages": [
+          "3",
+          "4"
+         ],
+         "pages_str": "pp. 3–4",
+         "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+         "note": "r3"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-74866d083a98",
+        "workspace_id": "ws-03ebc0cb",
+        "book_title": "Physical Chemistry",
+        "slug": "physical-b",
+        "chapter_no": "4",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-03ebc0cb-4-KP-B-4.1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Physical Chemistry",
+         "book_code": "PHYSICAL-B",
+         "chapter_no": "4",
+         "chapter_title": "Energetics",
+         "kp_id": "KP-B-4.1",
+         "kp_title": "Lattice enthalpy",
+         "pages": [
+          "104"
+         ],
+         "pages_str": "p. 104",
+         "obsidian_link": "[[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]]",
+         "note": "r6"
+        },
+        "chapters": [
+         "4"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-624f8990614c",
+        "workspace_id": "ws-03ebc0cb",
+        "book_title": "Physical Chemistry",
+        "slug": "physical-b",
+        "chapter_no": "4",
+        "source_type": "textbook_toc",
+        "source_id": "tbtoc-ws-03ebc0cb-4",
+        "source_version": "",
+        "match_level": "coarse",
+        "level": "coarse",
+        "role": "primary",
+        "status": "rejected",
+        "evidence": {
+         "workspace_title": "Physical Chemistry",
+         "book_code": "PHYSICAL-B",
+         "chapter_no": "4",
+         "chapter_title": "Energetics",
+         "section_label": "§4.1 Enthalpy",
+         "note": "n4"
+        },
+        "chapters": [
+         "4"
+        ],
+        "kp_count": 0
+       }
+      ],
+      "stale_count": 0,
+      "status_counts": {
+       "suggested": 2,
+       "confirmed": 0,
+       "stale": 0,
+       "rejected": 1
+      }
+     },
+     {
+      "point_id": "spt-a238af17",
+      "part_id": "sp-7fe70687",
+      "part_code": "P2",
+      "topic_code": "3",
+      "topic_title": "Topic 3",
+      "code": "3.2",
+      "parent_code": "",
+      "title": "Entropy",
+      "description": "Entropy.",
+      "guidance": "",
+      "pdf_pages": [],
+      "status": "uncovered",
+      "covered_by": [],
+      "books_evidence": [],
+      "stale_count": 0,
+      "status_counts": {
+       "suggested": 0,
+       "confirmed": 0,
+       "stale": 0,
+       "rejected": 0
+      }
+     }
+    ]
+   },
+   "outline": "---\nheron_managed: true\nheron_doc_id: \"doc-sylmap-syl-86d358a9\"\nmodule: \"syllabus_map\"\nsubject: \"Chemistry\"\nsyllabus_id: \"syl-86d358a9\"\nroute_id: \"srt-3acffebc\"\n---\n\n# Syllabus Mapping Outline: Edexcel Chemistry\n\n> **Route:** All\n\n## P1 — Inorganic\n\n### [P1:1.1] Ionic bonding\n*Ionic bonding.*\n\n1. `[refined · confirmed · primary]` **Inorganic Chemistry** Ch.1: [[Chapter01_Refinement#Ionic bonding|Ionic bonding]] (pp. 3–4) — r1\n2. `[refined · suggested · secondary]` **Physical Chemistry** Ch.4: [[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]] (p. 104) — r7\n3. `[coarse · suggested · primary]` **Inorganic Chemistry**: Chapter 1 · §1.1 Ionic; §1.2 Covalent — n1; n2\n\n### [P1:2.1] Nitrogen compounds\n*Nitrogen compounds.*\n\n1. `[refined · stale · primary]` **Inorganic Chemistry** Ch.2: [[Chapter02_Refinement#Ammonia is a base|Ammonia is a base]] (p. 33) — r4\n2. `[refined · stale · example]` **Inorganic Chemistry** Ch.2: [[Chapter02_Refinement#Haber process|Haber process]] (pp. 35–36) — r5\n3. `[coarse · confirmed · primary]` **Inorganic Chemistry**: Chapter 2 · §2.1 Ammonia — n3\n\n## P2 — Physical\n\n### [P2:3.1] Lattice energy\n*Lattice energy.*\n\n1. `[refined · suggested · secondary]` **Inorganic Chemistry** Ch.1: [[Chapter01_Refinement#Ionic bonding|Ionic bonding]] (pp. 3–4) — r3\n2. `[refined · suggested · primary]` **Physical Chemistry** Ch.4: [[Chapter04_Refinement#Lattice enthalpy|Lattice enthalpy]] (p. 104) — r6\n\n## Uncovered Syllabus Points\n\n1. **[P1:1.2] Covalent bonding** — Covalent bonding.\n2. **[P2:3.2] Entropy** — Entropy.\n",
+   "outline_confirmed": "---\nheron_managed: true\nheron_doc_id: \"doc-sylmap-syl-86d358a9\"\nmodule: \"syllabus_map\"\nsubject: \"Chemistry\"\nsyllabus_id: \"syl-86d358a9\"\nroute_id: \"srt-3acffebc\"\n---\n\n# Syllabus Mapping Outline: Edexcel Chemistry\n\n> **Route:** All\n\n## P1 — Inorganic\n\n### [P1:1.1] Ionic bonding\n*Ionic bonding.*\n\n1. `[refined · confirmed · primary]` **Inorganic Chemistry** Ch.1: [[Chapter01_Refinement#Ionic bonding|Ionic bonding]] (pp. 3–4) — r1\n\n### [P1:2.1] Nitrogen compounds\n*Nitrogen compounds.*\n\n1. `[coarse · confirmed · primary]` **Inorganic Chemistry**: Chapter 2 · §2.1 Ammonia — n3\n\n## P2 — Physical\n\n## Uncovered Syllabus Points\n\n1. **[P1:1.2] Covalent bonding** — Covalent bonding.\n2. **[P2:3.1] Lattice energy** — Lattice energy.\n3. **[P2:3.2] Entropy** — Entropy.\n"
+  },
+  "two": {
+   "syllabus_id": "syl-eff79646",
+   "coverage": {
+    "syllabus_id": "syl-eff79646",
+    "books": [
+     {
+      "id": "ws-dc4abe32",
+      "title": "Inorganic Chemistry",
+      "slug": "inorganic-a"
+     }
+    ],
+    "total": 2,
+    "covered": 2,
+    "refined": 2,
+    "coarse": 0,
+    "uncovered": 0,
+    "stale_count": 1,
+    "status_counts": {
+     "suggested": 1,
+     "confirmed": 1,
+     "stale": 1,
+     "rejected": 0
+    },
+    "route_id": "srt-ebabdb5d",
+    "route_name": "All",
+    "route_validation": {
+     "valid": true,
+     "warnings": [],
+     "selected_part_ids": [
+      "sp-ae8bbf3a"
+     ],
+     "missing_compulsory": [],
+     "missing_prerequisites": [],
+     "optional_count": 0,
+     "is_over_selected": false,
+     "allow_extra_optional": true
+    },
+    "parts": [
+     {
+      "id": "sp-ae8bbf3a",
+      "part_code": "U1",
+      "title": "Unit 1",
+      "paper_codes": [],
+      "requirement": "compulsory",
+      "option_group": "",
+      "extract_status": "pending",
+      "total": 2,
+      "covered": 2,
+      "refined": 2,
+      "coarse": 0,
+      "uncovered": 0,
+      "stale_count": 1,
+      "status_counts": {
+       "suggested": 1,
+       "confirmed": 1,
+       "stale": 1,
+       "rejected": 0
+      },
+      "points": [
+       {
+        "point_id": "spt-69b015ac",
+        "part_id": "sp-ae8bbf3a",
+        "part_code": "U1",
+        "topic_code": "1",
+        "topic_title": "Topic 1",
+        "code": "1.1",
+        "parent_code": "",
+        "title": "Bonding",
+        "description": "Bonding.",
+        "guidance": "",
+        "pdf_pages": [],
+        "status": "refined",
+        "covered_by": [
+         {
+          "mapping_id": "km-021074fe504d",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-a-1-1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "confirmed",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "kp_id": "KP-A-1.1",
+           "kp_title": "Ionic bonding",
+           "pages": [
+            "3",
+            "4"
+           ],
+           "pages_str": "pp. 3–4",
+           "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+           "note": "m2"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-ddae0f662d2a",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_toc",
+          "source_id": "tbtoc-ws-dc4abe32-1",
+          "source_version": "",
+          "match_level": "coarse",
+          "level": "coarse",
+          "role": "primary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "section_label": "§1",
+           "note": "m1"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 0
+         }
+        ],
+        "books_evidence": [
+         {
+          "mapping_id": "km-021074fe504d",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-a-1-1",
+          "source_version": "v1",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "confirmed",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "kp_id": "KP-A-1.1",
+           "kp_title": "Ionic bonding",
+           "pages": [
+            "3",
+            "4"
+           ],
+           "pages_str": "pp. 3–4",
+           "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+           "note": "m2"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 1
+         },
+         {
+          "mapping_id": "km-ddae0f662d2a",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "1",
+          "source_type": "textbook_toc",
+          "source_id": "tbtoc-ws-dc4abe32-1",
+          "source_version": "",
+          "match_level": "coarse",
+          "level": "coarse",
+          "role": "primary",
+          "status": "suggested",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "1",
+           "chapter_title": "Bonding",
+           "section_label": "§1",
+           "note": "m1"
+          },
+          "chapters": [
+           "1"
+          ],
+          "kp_count": 0
+         }
+        ],
+        "stale_count": 0,
+        "status_counts": {
+         "suggested": 1,
+         "confirmed": 1,
+         "stale": 0,
+         "rejected": 0
+        }
+       },
+       {
+        "point_id": "spt-aa0dfbc2",
+        "part_id": "sp-ae8bbf3a",
+        "part_code": "U1",
+        "topic_code": "1",
+        "topic_title": "Topic 1",
+        "code": "1.2",
+        "parent_code": "",
+        "title": "Industrial chemistry",
+        "description": "Industrial chemistry.",
+        "guidance": "",
+        "pdf_pages": [],
+        "status": "refined",
+        "covered_by": [
+         {
+          "mapping_id": "km-e1f33276db33",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "2",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+          "source_version": "v2",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "stale",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "2",
+           "chapter_title": "Group 15",
+           "kp_id": "KP-A-2.2",
+           "kp_title": "Haber process",
+           "pages": [
+            "35",
+            "36"
+           ],
+           "pages_str": "pp. 35–36",
+           "obsidian_link": "[[Chapter02_Refinement#Haber process|Haber process]]",
+           "note": "m3"
+          },
+          "chapters": [
+           "2"
+          ],
+          "kp_count": 1
+         }
+        ],
+        "books_evidence": [
+         {
+          "mapping_id": "km-e1f33276db33",
+          "workspace_id": "ws-dc4abe32",
+          "book_title": "Inorganic Chemistry",
+          "slug": "inorganic-a",
+          "chapter_no": "2",
+          "source_type": "textbook_kp",
+          "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+          "source_version": "v2",
+          "match_level": "refined",
+          "level": "refined",
+          "role": "primary",
+          "status": "stale",
+          "evidence": {
+           "workspace_title": "Inorganic Chemistry",
+           "book_code": "INORGANIC-A",
+           "chapter_no": "2",
+           "chapter_title": "Group 15",
+           "kp_id": "KP-A-2.2",
+           "kp_title": "Haber process",
+           "pages": [
+            "35",
+            "36"
+           ],
+           "pages_str": "pp. 35–36",
+           "obsidian_link": "[[Chapter02_Refinement#Haber process|Haber process]]",
+           "note": "m3"
+          },
+          "chapters": [
+           "2"
+          ],
+          "kp_count": 1
+         }
+        ],
+        "stale_count": 1,
+        "status_counts": {
+         "suggested": 0,
+         "confirmed": 0,
+         "stale": 1,
+         "rejected": 0
+        }
+       }
+      ]
+     }
+    ],
+    "points": [
+     {
+      "point_id": "spt-69b015ac",
+      "part_id": "sp-ae8bbf3a",
+      "part_code": "U1",
+      "topic_code": "1",
+      "topic_title": "Topic 1",
+      "code": "1.1",
+      "parent_code": "",
+      "title": "Bonding",
+      "description": "Bonding.",
+      "guidance": "",
+      "pdf_pages": [],
+      "status": "refined",
+      "covered_by": [
+       {
+        "mapping_id": "km-021074fe504d",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-a-1-1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "confirmed",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "kp_id": "KP-A-1.1",
+         "kp_title": "Ionic bonding",
+         "pages": [
+          "3",
+          "4"
+         ],
+         "pages_str": "pp. 3–4",
+         "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+         "note": "m2"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-ddae0f662d2a",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_toc",
+        "source_id": "tbtoc-ws-dc4abe32-1",
+        "source_version": "",
+        "match_level": "coarse",
+        "level": "coarse",
+        "role": "primary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "section_label": "§1",
+         "note": "m1"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 0
+       }
+      ],
+      "books_evidence": [
+       {
+        "mapping_id": "km-021074fe504d",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-a-1-1",
+        "source_version": "v1",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "confirmed",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "kp_id": "KP-A-1.1",
+         "kp_title": "Ionic bonding",
+         "pages": [
+          "3",
+          "4"
+         ],
+         "pages_str": "pp. 3–4",
+         "obsidian_link": "[[Chapter01_Refinement#Ionic bonding|Ionic bonding]]",
+         "note": "m2"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 1
+       },
+       {
+        "mapping_id": "km-ddae0f662d2a",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "1",
+        "source_type": "textbook_toc",
+        "source_id": "tbtoc-ws-dc4abe32-1",
+        "source_version": "",
+        "match_level": "coarse",
+        "level": "coarse",
+        "role": "primary",
+        "status": "suggested",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "1",
+         "chapter_title": "Bonding",
+         "section_label": "§1",
+         "note": "m1"
+        },
+        "chapters": [
+         "1"
+        ],
+        "kp_count": 0
+       }
+      ],
+      "stale_count": 0,
+      "status_counts": {
+       "suggested": 1,
+       "confirmed": 1,
+       "stale": 0,
+       "rejected": 0
+      }
+     },
+     {
+      "point_id": "spt-aa0dfbc2",
+      "part_id": "sp-ae8bbf3a",
+      "part_code": "U1",
+      "topic_code": "1",
+      "topic_title": "Topic 1",
+      "code": "1.2",
+      "parent_code": "",
+      "title": "Industrial chemistry",
+      "description": "Industrial chemistry.",
+      "guidance": "",
+      "pdf_pages": [],
+      "status": "refined",
+      "covered_by": [
+       {
+        "mapping_id": "km-e1f33276db33",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "2",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+        "source_version": "v2",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "stale",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "2",
+         "chapter_title": "Group 15",
+         "kp_id": "KP-A-2.2",
+         "kp_title": "Haber process",
+         "pages": [
+          "35",
+          "36"
+         ],
+         "pages_str": "pp. 35–36",
+         "obsidian_link": "[[Chapter02_Refinement#Haber process|Haber process]]",
+         "note": "m3"
+        },
+        "chapters": [
+         "2"
+        ],
+        "kp_count": 1
+       }
+      ],
+      "books_evidence": [
+       {
+        "mapping_id": "km-e1f33276db33",
+        "workspace_id": "ws-dc4abe32",
+        "book_title": "Inorganic Chemistry",
+        "slug": "inorganic-a",
+        "chapter_no": "2",
+        "source_type": "textbook_kp",
+        "source_id": "tbkp-ws-dc4abe32-2-KP-A-2.2",
+        "source_version": "v2",
+        "match_level": "refined",
+        "level": "refined",
+        "role": "primary",
+        "status": "stale",
+        "evidence": {
+         "workspace_title": "Inorganic Chemistry",
+         "book_code": "INORGANIC-A",
+         "chapter_no": "2",
+         "chapter_title": "Group 15",
+         "kp_id": "KP-A-2.2",
+         "kp_title": "Haber process",
+         "pages": [
+          "35",
+          "36"
+         ],
+         "pages_str": "pp. 35–36",
+         "obsidian_link": "[[Chapter02_Refinement#Haber process|Haber process]]",
+         "note": "m3"
+        },
+        "chapters": [
+         "2"
+        ],
+        "kp_count": 1
+       }
+      ],
+      "stale_count": 1,
+      "status_counts": {
+       "suggested": 0,
+       "confirmed": 0,
+       "stale": 1,
+       "rejected": 0
+      }
+     }
+    ]
+   },
+   "outline": "---\nheron_managed: true\nheron_doc_id: \"doc-sylmap-syl-eff79646\"\nmodule: \"syllabus_map\"\nsubject: \"Chemistry\"\nsyllabus_id: \"syl-eff79646\"\nroute_id: \"srt-ebabdb5d\"\n---\n\n# Syllabus Mapping Outline: AQA Chemistry\n\n> **Route:** All\n\n## U1 — Unit 1\n\n### [1.1] Bonding\n*Bonding.*\n\n1. `[refined · confirmed · primary]` **Inorganic Chemistry** Ch.1: [[Chapter01_Refinement#Ionic bonding|Ionic bonding]] (pp. 3–4) — m2\n2. `[coarse · suggested · primary]` **Inorganic Chemistry**: Chapter 1 · §1 — m1\n\n### [1.2] Industrial chemistry\n*Industrial chemistry.*\n\n1. `[refined · stale · primary]` **Inorganic Chemistry** Ch.2: [[Chapter02_Refinement#Haber process|Haber process]] (pp. 35–36) — m3\n\n## Uncovered Syllabus Points\n\n*All syllabus points in scope have at least one matching textbook reference.*\n",
+   "outline_confirmed": "---\nheron_managed: true\nheron_doc_id: \"doc-sylmap-syl-eff79646\"\nmodule: \"syllabus_map\"\nsubject: \"Chemistry\"\nsyllabus_id: \"syl-eff79646\"\nroute_id: \"srt-ebabdb5d\"\n---\n\n# Syllabus Mapping Outline: AQA Chemistry\n\n> **Route:** All\n\n## U1 — Unit 1\n\n### [1.1] Bonding\n*Bonding.*\n\n1. `[refined · confirmed · primary]` **Inorganic Chemistry** Ch.1: [[Chapter01_Refinement#Ionic bonding|Ionic bonding]] (pp. 3–4) — m2\n\n## Uncovered Syllabus Points\n\n1. **[1.2] Industrial chemistry** — Industrial chemistry.\n"
+  }
+ }
+}
