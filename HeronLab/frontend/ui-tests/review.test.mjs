@@ -63,10 +63,16 @@ test("a card and a question go through one round, with undo", async () => {
   await page.getByRole("button", { name: "开始复习（2）" }).click();
 
   // The order is mixed, so handle whichever comes first.
+  const names = ["Ammonia", "Capital of France"];
   const answered = new Set();
   while (answered.size < 2) {
-    await page.locator(".rv-card-face h2").waitFor();
-    const title = await page.locator(".rv-card-face h2").innerText();
+    // The page moves on a moment after a rating is saved, and a face first shows "…"
+    // while it loads, so wait for a name that has not been answered yet.
+    let title = "";
+    await until(async () => {
+      title = await page.locator(".rv-card-face h2").innerText();
+      return names.includes(title) && !answered.has(title);
+    }, "the next item is shown");
     if (title === "Ammonia") {
       assert.equal(await page.getByText("A weak base with a lone pair.").count(), 0);
       await page.keyboard.press("Space");
