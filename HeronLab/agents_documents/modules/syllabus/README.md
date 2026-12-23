@@ -12,7 +12,7 @@
 | 接口 | `router.py`、`schemas.py` |
 | 考纲增删改、归档、路线、覆盖率、考点迁移 | `library.py` |
 | Part 识别与考点提取 | `parser.py`、`preprocessor.py`、`prompts.py` |
-| 教材映射、重算与大纲发布 | `mapper.py`（读写都经 `backend/core/mapping_store.py`） |
+| 教材映射、重算与大纲发布 | `mapper.py`（读写都经 `backend/core/mapping_store.py`；还没有改用 `frameworks/mapping_review.md`，manifest 只声明了目标类型） |
 | 模块设置 | `settings.py` |
 | 页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx`；映射弹窗 `SyllabusMappingModal.tsx`，覆盖证据 `SyllabusCoverageEvidenceTable.tsx` |
 | 测试 | `tests/test_syllabus_*.py` |

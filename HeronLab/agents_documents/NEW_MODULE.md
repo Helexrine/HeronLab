@@ -1,6 +1,6 @@
 # 新建模块指南（NEW_MODULE）
 
-> 从零加一个业务模块要做的事，以及现成的框架怎么用。能照抄的例子是 `tests/example_module/`：它跟着测试运行，不会过期，也不进安装包。设计原因见 `decisions/ADR-005`、`ADR-012`。
+> 从零加一个业务模块要做的事，以及现成的框架怎么用。能照抄的例子是 `tests/example_module/`：它跟着测试运行，不会过期，也不进安装包。设计原因见 `decisions/ADR-005`、`ADR-012`、`ADR-014`。
 
 ## 1. 步骤
 
@@ -37,6 +37,8 @@
 | 把扫描件或 PDF 变成文字 | `ocr` | `run_ocr_with_profile(...)`，识别方案由用户在设置里选 | `backend/modules/syllabus/router.py` |
 | 把成稿同步到 Obsidian | `publish` | 写好工作区的 `output/manifest.json`，再调用 `publish_workspace_output(...)`（`ADR-002`） | `backend/modules/textbook/mapper.py` |
 | 让用户核对转写、识别或 AI 改过的文字 | `text_check` | 存疑用 `text_check.new_doubt` 建，页面用 `TextDoubtList`、`MarkedText`；说明见 `frameworks/text_check.md` | `backend/modules/video_notes/notes/` |
+| 让别的模块映射我的内容，或接收别人的材料 | `materials` | manifest 的 `materials` 或 `mapping_target`，页面用 `MapToButtons`、`MapFromButton`、`MaterialPicker`；说明见 `frameworks/materials.md` | `backend/modules/textbook/materials.py`、`tests/example_module/materials.py` |
+| AI 提议材料归到哪里，用户批准后才算数 | `mapping_review` | 后端用 `mapping_review.py`，页面用 `MappingReview`；说明见 `frameworks/mapping_review.md` | `backend/modules/knowledge/runs.py` |
 | 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |
 
 ### 不用声明、直接可用的
@@ -46,19 +48,18 @@
 | 向模型要一段文字或 JSON | `backend/core/text_models.py` 的 `TextClient` |
 | 语音识别 | `backend/core/speech.py`、`speech_api.py` |
 | 记录“材料的某一条对应某个目标” | `backend/core/mapping_store.py`（`ADR-007`） |
-| 读取教材的小节和条目 | `backend/core/material_items.py` |
 | 右侧对话 | `supports_agent_dock=True`，加 manifest 的 `agent` |
 | 导航角标和提醒条 | manifest 的 `get_attention`，加前端的 `attention` |
 | 模块管理里的设置页 | 前端的 `settingsComponent`，manifest 的 `has_module_settings=True` |
 | 首页用网格而不是目录栏 | `navigationMode: "grid"` 与 `GridNavigator` |
 | 可拖动的分栏面板 | `SnapBoard`（`ADR-003`） |
 
-**还没有抽成框架**：材料接口、映射审核、导图、复习排期。它们目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
+**还没有抽成框架**：导图、复习排期。它们目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
 
 ## 3. 不能做的事
 
 1. **不导入别的模块**。两个模块都要用的代码放进 `backend/core/` 或 `frontend/src/components/`。
-2. **不在代码里写别的模块名**，框架代码也不写任何业务模块名。现有的例外是教材页的“去知识图谱映射”按钮和教材浏览页跳到考纲的链接；确实要跳转时，先用 `isTabVisible` 判断目标有没有打开。
+2. **不在代码里写别的模块名**，框架代码也不写任何业务模块名。要映射就用材料接口生成按钮；其它跳转从 `mapping_target` 等声明里找目标，并用 `isTabVisible` 判断它有没有打开。
 3. **不直接读写别的模块的表**，只用 `backend/core/` 提供的读写函数。
 4. **不假设别的模块存在**。任何一个模块被拿掉，应用都必须能启动。
 
