@@ -164,6 +164,19 @@ test("every decision on a doubtful word changes the text and can be taken back",
   await button("撤回", entry("半圆叫")).click();
   await page.getByText("没把握（1，待核对 1）").waitFor();
   assert.equal(await mark("半圆叫").getAttribute("title"), "可能是“半圆角”");
+
+  // Ticked entries are decided together, and stay ticked so that this can be undone at once.
+  assert.ok(await button("采用所选（0）", review()).isDisabled());
+  await page.getByLabel("选择“半圆叫”").check();
+  await button("采用所选（1）", review()).click();
+  await page.getByText("然后那个半圆角的事情").waitFor();
+  await shot("musing-ticked");
+  await button("撤回所选（1）", review()).click();
+  await page.getByText("然后那个半圆叫的事情").waitFor();
+  await page.getByText("已选 1 条").click();
+  await page.getByText("已选 3 条").waitFor();
+  await button("撤回所选（2）", review()).click();
+  await button("撤回所选（0）", review()).waitFor();
 });
 
 test("study notes have a summary, sections and the full text", async () => {

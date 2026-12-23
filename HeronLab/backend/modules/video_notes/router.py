@@ -41,6 +41,11 @@ class DoubtDecision(BaseModel):
     custom: str = ""
 
 
+class DoubtsDecision(BaseModel):
+    ids: list[str]
+    decision: str  # accept, or empty to take the decisions back
+
+
 def _require(workspace_id: str) -> dict[str, Any]:
     ws = get_db().get_workspace(workspace_id)
     if not ws or ws["module_type"] != MODULE_ID:
@@ -155,6 +160,18 @@ def api_decide_doubt(
     store = _store(workspace_id)
     try:
         notes = store.decide(template_id, version, doubt_id, payload.decision, payload.custom)
+    except NotesError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _with_markdown(store, notes)
+
+
+@router.post(_VERSION + "/decide-doubts")
+def api_decide_doubts(
+    workspace_id: str, template_id: str, version: int, payload: DoubtsDecision
+) -> dict[str, Any]:
+    store = _store(workspace_id)
+    try:
+        notes = store.decide_many(template_id, version, payload.ids, payload.decision)
     except NotesError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return _with_markdown(store, notes)

@@ -49,6 +49,7 @@ export const ItemTextCheck: React.FC<{ item: RunItem; onChanged: () => Promise<v
             setPage(pageOf(d));
           }}
           onDecide={(d, decision, custom) => void decide([d], decision, custom)}
+          onDecideMany={(chosen, decision) => void decide(chosen, decision)}
           onAcceptConfident={() => void decide(item.doubts.filter((d) => d.confident && !d.decision), "accept")}
           renderSource={(d) => (pageOf(d) > 0 ? mt("pageNo", { page: pageOf(d) }) : "")}
           confidentIsDone

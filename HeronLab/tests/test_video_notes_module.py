@@ -119,6 +119,10 @@ def test_from_link_to_notes_that_can_be_edited(env) -> None:
     client.post(f"{url}/doubts/{doubt['id']}", json={"decision": ""})
     accepted = client.post(f"{url}/accept-confident").json()
     assert "进了监狱" in accepted["markdown"] and accepted["doubts"][0]["decision"] == "accept"
+    undone = client.post(f"{url}/decide-doubts", json={"ids": [doubt["id"]], "decision": ""}).json()
+    assert undone["doubts"][0]["decision"] == ""
+    refused = client.post(f"{url}/decide-doubts", json={"ids": ["c099"], "decision": "accept"})
+    assert refused.status_code == 409
     assert client.post(f"{url}/doubts/u001", json={"decision": "keep"}).status_code == 409
     assert client.get(f"{API}/workspaces/{ws['id']}/notes/lecture").status_code == 404
 
