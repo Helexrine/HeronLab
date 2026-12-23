@@ -30,6 +30,9 @@ interface SyllabusMapViewProps {
   syllabusId: string;
   data: SyllabusMapData;
   viewSwitch: React.ReactNode;
+  /** Whether the map has the whole page to itself. */
+  full: boolean;
+  onToggleFull: () => void;
   map: ReturnType<typeof useSyllabusMapPlace>;
   busyMappingId: string;
   onPreviewPage: (page: number) => void;
@@ -49,6 +52,8 @@ export const SyllabusMapView: React.FC<SyllabusMapViewProps> = ({
   syllabusId,
   data,
   viewSwitch,
+  full,
+  onToggleFull,
   map,
   busyMappingId,
   onPreviewPage,
@@ -106,11 +111,14 @@ export const SyllabusMapView: React.FC<SyllabusMapViewProps> = ({
         )}
         {place.center !== SYLLABUS_ROOT && center && <h3>{center.title}</h3>}
         <span className="muted">{summary}</span>
+        <button type="button" className="syl-map-full-btn" onClick={onToggleFull}>
+          {t(full ? "syllabus.map.exitFull" : "syllabus.map.full")}
+        </button>
       </div>
       <div className="syl-map-canvas">
         <ItemMap
-          // Another syllabus or route is another map.
-          key={`${syllabusId}/${place.routeId}`}
+          // Another syllabus or route is another map; a canvas of another size is fitted again.
+          key={`${syllabusId}/${place.routeId}/${full}`}
           items={byId}
           centerId={place.center}
           expanded={place.expanded}

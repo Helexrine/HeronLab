@@ -132,6 +132,27 @@ test("a heading in the centre does nothing when clicked, and nothing can be chan
   assert.deepEqual(await gap(), apart);
 });
 
+test("full screen leaves the map the whole page, and keeps the place and the open point", async () => {
+  await openTopic();
+  const canvas = page.locator(".kg-canvas");
+  const small = await canvas.boundingBox();
+  await name("7.2 Functions").click();
+  const panel = page.getByRole("region", { name: "7.2 Functions" });
+  await panel.waitFor();
+  await button("全屏阅读").click();
+  await panel.waitFor();
+  const large = await canvas.boundingBox();
+  assert.ok(large.height > small.height + 80 && large.width >= small.width, JSON.stringify([small, large]));
+  assert.ok(large.y + large.height <= 900, "the map ends inside the window");
+  assert.equal(await page.getByRole("tab", { name: "考点" }).isVisible(), false);
+  assert.equal(await page.getByRole("button", { name: "管理路线" }).isVisible(), false);
+  await row("7.1 First principles").waitFor();
+
+  await button("退出全屏").click();
+  await page.getByRole("tab", { name: "考点" }).waitFor();
+  await panel.waitFor();
+});
+
 test("the list is still there, and the choice is remembered", async () => {
   await openTopic();
   await button("列表").click();
