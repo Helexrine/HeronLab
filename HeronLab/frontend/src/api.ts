@@ -2542,7 +2542,11 @@ export const api = {
       jsonBody("PATCH", { title, aliases })
     ),
   deleteKnowledgeCard: (cardId: string) =>
-    req<KnowledgeGraph>(`/api/knowledge/cards/${encodeURIComponent(cardId)}`, { method: "DELETE" }),
+    req<KnowledgeGraph & { undo_token: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}`, {
+      method: "DELETE",
+    }),
+  restoreKnowledgeCard: (undoToken: string) =>
+    req<KnowledgeGraph>("/api/knowledge/cards/restore", jsonBody("POST", { undo_token: undoToken })),
   mergeKnowledgeCard: (cardId: string, into: string) =>
     req<KnowledgeGraph>(
       `/api/knowledge/cards/${encodeURIComponent(cardId)}/merge`,

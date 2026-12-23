@@ -55,6 +55,10 @@ class MergeTarget(BaseModel):
     into: str
 
 
+class RestoreCard(BaseModel):
+    undo_token: str
+
+
 class ReviewChange(BaseModel):
     action: Literal["add", "pause"]
 
@@ -65,7 +69,7 @@ def _http_errors() -> Iterator[None]:
         yield
     except knowledge_store.NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except knowledge_store.NameTakenError as exc:
+    except (knowledge_store.NameTakenError, knowledge_store.RestoreBlockedError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -126,7 +130,14 @@ def rename_card(card_id: str, payload: CardNames) -> dict[str, Any]:
 @router.delete("/cards/{card_id}")
 def delete_card(card_id: str) -> dict[str, Any]:
     with _http_errors():
-        knowledge_store.delete_card(get_db(), card_id)
+        token = knowledge_store.delete_card(get_db(), card_id)
+    return {**get_graph(), "undo_token": token}
+
+
+@router.post("/cards/restore")
+def restore_card(payload: RestoreCard) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.restore_card(get_db(), payload.undo_token)
     return get_graph()
 
 

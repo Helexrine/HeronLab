@@ -6,6 +6,7 @@ import { ModalDialog } from "../../components/ModalDialog";
 import { RenameModal } from "../../components/RenameModal";
 import { useI18n } from "../../i18n";
 import { findByName, searchCards } from "./cardNames";
+import { deleteCardWithUndo } from "./knowledgeUndo";
 import { isAbove, listedBy } from "./mapLayout";
 
 /** That one card is listed below another, in one or more of its branches. */
@@ -125,7 +126,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
                 <button
                   type="button"
                   className="danger-solid"
-                  onClick={() => void confirm(() => api.deleteKnowledgeCard(card.id), true)}
+                  onClick={() => void confirm(() => deleteCardWithUndo(t, card.id), true)}
                 >
                   {t("knowledge.deleteCard")}
                 </button>
@@ -166,7 +167,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
           message={failure || effects}
           confirmLabel={t("common.delete")}
           onCancel={onClose}
-          onConfirm={() => void confirm(() => api.deleteKnowledgeCard(card.id), true)}
+          onConfirm={() => void confirm(() => deleteCardWithUndo(t, card.id), true)}
         />
       );
     }

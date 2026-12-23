@@ -6,6 +6,7 @@ import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
+import { onCardRestored } from "./knowledgeUndo";
 import { CardOutline } from "./CardOutline";
 import { KnowledgeMap, type OpenCard } from "./KnowledgeMap";
 import { MappingStart } from "./mapping/MappingStart";
@@ -92,6 +93,8 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   useEffect(() => {
     void reload();
   }, [reload, reloadToken]);
+
+  useEffect(() => onCardRestored(() => void reload()), [reload]);
 
   // Other pages ask for the mapping dialog by jumping here with "mapping".
   useEffect(() => {

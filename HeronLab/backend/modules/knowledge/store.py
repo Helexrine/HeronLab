@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 import unicodedata
 import uuid
+from collections import OrderedDict
 from typing import Any, Iterable
 
 from backend.core import mapping_store, review
@@ -24,6 +25,10 @@ REVIEW_ID = "knowledge"
 
 class NameTakenError(ValueError):
     """A title or alias already belongs to another card."""
+
+
+class RestoreBlockedError(ValueError):
+    """A deleted card cannot come back as it was; the message is a code for the interface."""
 
 
 class NotFoundError(LookupError):
@@ -496,13 +501,109 @@ def merge_cards(db: HeronDB, source_id: str, target_id: str) -> None:
     mapping_store.migrate_target(db, "kg_entry", source_id, target_id)
 
 
-def delete_card(db: HeronDB, card_id: str) -> None:
-    """Delete a card everywhere it is listed; the cards in its branches stay."""
+# Just-deleted cards, kept in memory so that the delete can be undone.
+_DELETED_CARDS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_DELETED_CARDS_LIMIT = 100
+
+# Everything ``_delete_rows`` removes, in the order it has to come back.
+_CARD_ROWS = (
+    ("kg_cards", "id = :id"),
+    ("kg_card_names", "card_id = :id ORDER BY rowid"),
+    ("kg_branches", "card_id = :id"),
+    (
+        "kg_branch_items",
+        "card_id = :id OR branch_id IN (SELECT id FROM kg_branches WHERE card_id = :id)",
+    ),
+    ("kg_positions", "center_id = :id OR INSTR(node_key, :id) > 0"),
+)
+
+
+def delete_card(db: HeronDB, card_id: str) -> str:
+    """Delete a card everywhere it is listed; the cards in its branches stay.
+
+    Returns a token with which ``restore_card`` brings the card back, its places,
+    mappings and review schedule included, for as long as the app keeps running.
+    """
     with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         _get_row(conn, "kg_cards", card_id)
+        saved = {
+            "rows": {
+                table: [
+                    dict(r)
+                    for r in conn.execute(f"SELECT * FROM {table} WHERE {where}", {"id": card_id})
+                ]
+                for table, where in _CARD_ROWS
+            },
+            "review": review.snapshot(db, REVIEW_ID, [card_id], conn=conn),
+            "mappings": mapping_store.snapshot_by_target(conn, "kg_entry", card_id),
+        }
         _delete_rows(conn, card_id)
         review.remove(db, REVIEW_ID, [card_id], conn=conn)
-    mapping_store.delete_by_target(db, "kg_entry", target_ids=[card_id])
+        mapping_store.delete_by_target(db, "kg_entry", target_ids=[card_id], conn=conn)
+    token = uuid.uuid4().hex
+    _DELETED_CARDS[token] = saved
+    while len(_DELETED_CARDS) > _DELETED_CARDS_LIMIT:
+        _DELETED_CARDS.popitem(last=False)
+    return token
+
+
+def _insert_row(conn: sqlite3.Connection, table: str, row: dict[str, Any], verb: str = "INSERT") -> None:
+    conn.execute(
+        f"{verb} INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+        tuple(row.values()),
+    )
+
+
+def restore_card(db: HeronDB, undo_token: str) -> str:
+    """Bring a deleted card back as it was, or not at all.
+
+    A branch or a listed card that has been deleted since is left out, because
+    there is nothing to put the card back into.
+    """
+    saved = _DELETED_CARDS.get(undo_token)
+    if saved is None:
+        raise NotFoundError("Nothing left to undo for this card")
+    rows = saved["rows"]
+    card_id = str(rows["kg_cards"][0]["id"])
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for name in rows["kg_card_names"]:
+            if _find_id(conn, name["name"]) is not None:
+                raise RestoreBlockedError(f"name_taken:{name['name']}")
+        for table in ("kg_cards", "kg_card_names", "kg_branches"):
+            for row in rows[table]:
+                _insert_row(conn, table, row)
+        children = []
+        for item in rows["kg_branch_items"]:
+            branch = conn.execute(
+                "SELECT card_id, kind FROM kg_branches WHERE id = ?", (item["branch_id"],)
+            ).fetchone()
+            listed = conn.execute(
+                "SELECT 1 FROM kg_cards WHERE id = ?", (item["card_id"],)
+            ).fetchone()
+            if branch is None or listed is None:
+                continue
+            place = (item["branch_id"], item["sort_order"])
+            if conn.execute(
+                "SELECT 1 FROM kg_branch_items WHERE branch_id = ? AND sort_order = ?", place
+            ).fetchone():
+                conn.execute(
+                    "UPDATE kg_branch_items SET sort_order = sort_order + 1"
+                    " WHERE branch_id = ? AND sort_order >= ?",
+                    place,
+                )
+            _insert_row(conn, "kg_branch_items", item, "INSERT OR IGNORE")
+            if branch["kind"] == "child":
+                children.append((item["card_id"], branch["card_id"]))
+        if any(_is_above(conn, child, owner) for child, owner in children):
+            raise RestoreBlockedError("rearranged")
+        for row in rows["kg_positions"]:
+            _insert_row(conn, "kg_positions", row, "INSERT OR IGNORE")
+        review.restore(db, saved["review"], conn=conn)
+        mapping_store.restore_rows(conn, saved["mappings"])
+    _DELETED_CARDS.pop(undo_token, None)
+    return card_id
 
 
 def _delete_rows(conn: sqlite3.Connection, card_id: str) -> None:

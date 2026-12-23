@@ -477,6 +477,7 @@ def delete_by_target(
     *,
     target_scope_id: str | None = None,
     target_ids: Iterable[str] | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> int:
     """Delete mappings referencing a target (single point, point list, or entire scope)."""
     valid_tt = _validate_enum(target_type, VALID_TARGET_TYPES, "target_type")
@@ -507,9 +508,32 @@ def delete_by_target(
         raise ValueError("delete_by_target requires target_id, target_ids, or target_scope_id")
 
     sql = f"DELETE FROM knowledge_mappings WHERE {' AND '.join(clauses)}"
-    with db.connect() as conn:
-        cur = conn.execute(sql, params)
-        return int(cur.rowcount)
+    if conn is not None:
+        return int(conn.execute(sql, params).rowcount)
+    with db.connect() as own:
+        return int(own.execute(sql, params).rowcount)
+
+
+def snapshot_by_target(
+    conn: sqlite3.Connection, target_type: str, target_id: str
+) -> list[dict[str, Any]]:
+    """The stored rows of one target, for ``restore_rows`` to put back after a delete."""
+    valid_tt = _validate_enum(target_type, VALID_TARGET_TYPES, "target_type")
+    rows = conn.execute(
+        "SELECT * FROM knowledge_mappings WHERE target_type = ? AND target_id = ?",
+        (valid_tt, _require_non_empty(target_id, "target_id")),
+    )
+    return [dict(row) for row in rows]
+
+
+def restore_rows(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> None:
+    """Put back what ``snapshot_by_target`` returned; a newer mapping of the same pair wins."""
+    for row in rows:
+        conn.execute(
+            f"INSERT OR IGNORE INTO knowledge_mappings ({', '.join(row)})"
+            f" VALUES ({', '.join('?' for _ in row)})",
+            tuple(row.values()),
+        )
 
 
 def delete_by_source(
