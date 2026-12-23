@@ -22,6 +22,15 @@
 2. 更新 `agents_documents/project_state.md` 中的“当前发布基线”。
 3. 运行测试；涉及界面或打包配置时按需做构建验证。
 
+   ```powershell
+   # 首次或依赖变化后安装开发依赖（含并行运行测试用的 pytest-xdist）
+   .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+   # 后端测试：装了 pytest-xdist 就自动并行（最多 8 进程），加 `-n 0` 串行
+   .\.venv\Scripts\python.exe -m pytest
+   # 界面测试：需要先构建前端
+   cd frontend; npm run build; npm run test:ui; cd ..
+   ```
+
 ## 3. Changelog 归档（发版必经）
 
 日常开发只写 `agents_documents/changelog/UNRELEASED.md`。发版前确认条目完整，在 `HeronLab/` 下执行：
