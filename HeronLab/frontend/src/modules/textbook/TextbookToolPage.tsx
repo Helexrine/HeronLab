@@ -16,6 +16,8 @@ import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
+import { ItemReview } from "./ItemReview";
+import { SectionItemsPanel } from "./SectionItemsPanel";
 import { TextbookBrowseView } from "./TextbookBrowseView";
 import { TextbookHeaderBar } from "./TextbookHeaderBar";
 import { TextbookSettingsModal } from "./TextbookSettingsPanel";
@@ -35,6 +37,7 @@ const TEXTBOOK_DEFAULT_ROWS: SnapRow[] = [
   { type: "full", id: "stepB" },
   { type: "full", id: "stepB2" },
   { type: "full", id: "stepC" },
+  { type: "full", id: "stepD" },
 ];
 
 export const TextbookToolPage: React.FC<HeronModuleProps> = ({
@@ -49,6 +52,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 }) => {
   const { t, lang } = useI18n();
   const [showSettings, setShowSettings] = useState(false);
+  const [reviewKey, setReviewKey] = useState("");
+  const showError = useCallback((message: string) => setMsg(`Error: ${message}`), []);
   const [workspaces, setWorkspaces] = useState<any[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [activeId, setActiveId] = useState<string>("");
@@ -87,6 +92,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   // Isolate status banner per workspace and auto-dismiss non-error messages
   useEffect(() => {
     setMsg("");
+    setReviewKey("");
   }, [activeId]);
 
   useEffect(() => {
@@ -778,8 +784,23 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           </div>
         ),
       },
+      {
+        id: "stepD",
+        render: () => (
+          <SectionItemsPanel
+            workspaceId={activeId}
+            jobs={jobs}
+            onStarted={() => void reloadJobs()}
+            onReview={setReviewKey}
+            onNavigateTab={onNavigateTab}
+            onError={showError}
+          />
+        ),
+      },
     ];
   }, [
+    onNavigateTab,
+    showError,
     detail,
     tocDraft,
     pageOffset,
@@ -847,6 +868,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
       {!detail ? (
         <div className="panel muted">{t("textbook.selectPrompt")}</div>
+      ) : reviewKey ? (
+        <ItemReview workspaceId={activeId} sectionKey={reviewKey} onClose={() => setReviewKey("")} />
       ) : mode === "browse" ? (
         <TextbookBrowseView
           workspaceId={activeId}

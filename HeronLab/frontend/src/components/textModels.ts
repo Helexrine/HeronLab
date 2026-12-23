@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, type ChatEngineStatus, type LLMProfile } from "../../api";
-import type { CustomSelectOption } from "../../components/CustomSelect";
-import { CLAUDE_CODE_ENGINE_ID } from "../../components/framework/EngineOptions";
-import { useI18n } from "../../i18n";
+import { api, type ChatEngineStatus, type LLMProfile } from "../api";
+import type { CustomSelectOption } from "./CustomSelect";
+import { CLAUDE_CODE_ENGINE_ID } from "./framework/EngineOptions";
+import { useI18n } from "../i18n";
 
 const UNUSABLE: string[] = ["not_installed", "outdated", "signed_out", "error"];
 
