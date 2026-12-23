@@ -208,6 +208,13 @@ export const QuestionView: React.FC<{
                 onTranscribe={transcribe}
               />
             )}
+            {!draft && question.markdown && mode !== "page" && (
+              <p className="muted">
+                {question.parts
+                  .map((part) => `${part.label} ${t("papers.marks", { marks: part.marks })}`.trim())
+                  .join(" · ")}
+              </p>
+            )}
           </div>
 
           {draft ? (

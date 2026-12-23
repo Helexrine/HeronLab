@@ -395,3 +395,43 @@ def test_finished_questions_are_kept_when_transcribing_stops(env, monkeypatch: p
 
     assert store.get_question(db, "9ma0-2023-06-p01-q1")["markdown"] == "one"
     assert client.get(f"{api}/papers").json()["papers"][0]["unrecognised_count"] == 1
+
+
+def test_merged_table_cells_keep_their_columns() -> None:
+    table = ocr_providers.html_table_to_gfm(
+        "<table><tr><td>Q</td><td>Scheme</td><td>Marks</td></tr>"
+        "<tr><td rowspan='2'>1</td><td>$|x|$ and a|b</td><td>M1</td></tr>"
+        "<tr><td>second</td><td>A1</td></tr></table>"
+    )
+
+    assert table.splitlines()[2:] == ["| 1 | $\\vert{}x\\vert{}$ and a\\|b | M1 |", "|  | second | A1 |"]
+
+
+def test_paddle_figures_are_kept_and_lost_pages_are_named(env, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _downloads = env
+    profile = {"id": "paddle", "name": "PaddleOCR-VL", "provider_type": "paddle_vl", "config": {}}
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: profile)
+    python = folder / "python.exe"
+    python.write_bytes(b"")
+    monkeypatch.setattr(ocr_providers, "paddle_python", lambda _root: python)
+
+    async def recognize(_python, _script, _root, src_path: Path, out: Path, _say, _on_page):
+        with pymupdf.open(str(src_path)) as doc:
+            count = doc.page_count
+        figure = {"label": "image", "bbox": [10, 10, 200, 100], "content": ""}
+        pages = [
+            {"width": 1000, "height": 1000, "markdown": f"text {n}", "blocks": [figure] if n == 1 else []}
+            for n in range(1, count + 1)
+        ]
+        if count == 3:  # question 1: the second page of its scheme comes back as a bare table head
+            pages[2]["markdown"] = "<table><tr><td>Question</td><td>Scheme</td></tr></table>"
+        (out / "paddle_pages.json").write_text(json.dumps(pages), encoding="utf-8")
+
+    monkeypatch.setattr(ocr_providers.paddle_service, "recognize", recognize)
+    _import_one(client)
+
+    first = store.get_question(db, "9ma0-2023-06-p01-q1")
+    assert first["markdown"] == "text 1\n\n![](fig-q01-1.png)"
+    assert first["ms_markdown"] == "text 2\n\n（这一页没有识别出来，请看原页）"
+    paper = service.paper_dir(db, store.get_paper(db, "9ma0-2023-06-p01"))
+    assert (paper / "fig-q01-1.png").is_file() and not (paper / "ocr").exists()

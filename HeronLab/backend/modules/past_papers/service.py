@@ -161,6 +161,39 @@ def keep_figures(text: str, ocr_dir: Path, folder: Path, prefix: str) -> str:
     return _HTML_IMAGE_RE.sub(html_image, _MD_IMAGE_RE.sub(markdown_image, text))
 
 
+def _crop_figures(folder: Path, name: str, out: Path, page: int) -> str:
+    """Markdown for the pictures PaddleOCR-VL found but left out of its text."""
+    try:
+        layout = json.loads((out / "paddle_layout.json").read_text(encoding="utf-8"))[str(page)]
+    except (OSError, ValueError, KeyError):
+        return ""
+    boxes = [b["bbox"] for b in layout["blocks"] if b.get("label") in ("image", "chart")]
+    if not boxes:
+        return ""
+    pixels = pymupdf.Pixmap(str(folder / name)).width
+    links = []
+    with pymupdf.open(str(folder / name)) as doc:
+        sheet = doc[0]
+        to_points = sheet.rect.width / layout["width"]
+        for index, box in enumerate(boxes, 1):
+            clip = pymupdf.Rect(*(value * to_points for value in box))
+            figure = f"fig-{Path(name).stem}-{index}.png"
+            scale = pixels / sheet.rect.width
+            sheet.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip).save(str(folder / figure))
+            links.append(f"![]({figure})")
+    return "\n\n".join(links)
+
+
+def _page_text(text: str, out: Path, folder: Path, name: str, page: int) -> str:
+    """One image's transcription, with its pictures; says so when the engine returned only a table head."""
+    text = keep_figures(text, out, folder, Path(name).stem)
+    figures = _crop_figures(folder, name, out, page)
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not figures and len(lines) <= 2 and all(line.startswith("|") for line in lines):
+        return ""
+    return "\n\n".join(part for part in (text, figures) if part)
+
+
 async def _transcribe(folder: Path, images: list[str], profile: dict[str, Any], report: Report) -> list[str]:
     """Markdown for every image of one question.
 
@@ -181,12 +214,12 @@ async def _transcribe(folder: Path, images: list[str], profile: dict[str, Any], 
         markdown, out = await run(images, "batch")
         pages = split_pages(markdown)
         if sorted(pages) == list(range(1, len(images) + 1)):
-            return [keep_figures(pages[n], out, folder, Path(name).stem) for n, name in enumerate(images, 1)]
+            return [_page_text(pages[n], out, folder, name, n) for n, name in enumerate(images, 1)]
     texts = []
     for name in images:
         markdown, out = await run([name], Path(name).stem)
         text = "\n\n".join(page for page in split_pages(markdown).values() if page)
-        texts.append(keep_figures(text, out, folder, Path(name).stem))
+        texts.append(_page_text(text, out, folder, name, 1))
     return texts
 
 
@@ -223,21 +256,27 @@ async def recognise(
         return 0
 
     done = 0
-    for index, (qid, sides) in enumerate(todo):
-        def step(message: str, *_args: Any, **_kwargs: Any) -> None:
-            report(
-                f"转写第 {index + 1}/{len(todo)} 题 · {message}", None, "recognizing",
-                current=index, total=len(todo), unit="questions",
-            )
+    try:
+        for index, (qid, sides) in enumerate(todo):
+            def step(message: str, *_args: Any, **_kwargs: Any) -> None:
+                report(
+                    f"转写第 {index + 1}/{len(todo)} 题 · {message}", None, "recognizing",
+                    current=index, total=len(todo), unit="questions",
+                )
 
-        step("开始")
-        texts = iter(await _transcribe(folder, [name for _, names in sides for name in names], profile, step))
-        stored = False
-        for column, names in sides:
-            if joined := "\n\n".join(t for t in [next(texts) for _ in names] if t):
-                store.set_transcript(db, qid, column, joined)
-                stored = True
-        done += stored
+            step("开始")
+            texts = iter(await _transcribe(folder, [name for _, names in sides for name in names], profile, step))
+            stored = False
+            for column, names in sides:
+                pages = [next(texts) for _ in names]
+                if any(pages):  # a lost page is named, so it is not mistaken for a complete text
+                    joined = "\n\n".join(page or "（这一页没有识别出来，请看原页）" for page in pages)
+                    store.set_transcript(db, qid, column, joined)
+                    stored = True
+            done += stored
+    finally:
+        # The page PDFs are large and only needed while the engine runs.
+        shutil.rmtree(folder / "ocr", ignore_errors=True)
     if not done:
         raise RuntimeError(f"{profile.get('name', 'OCR')} 没有返回任何文字")
     return done
