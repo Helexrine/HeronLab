@@ -38,6 +38,7 @@
 | 隔几天再看或再答一次 | `review` | 声明 `ReviewSource`，前端提供 `reviewFace`，见 `frameworks/review.md` | `backend/modules/knowledge/manifest.py` |
 | 把扫描件或 PDF 变成文字 | `ocr` | `run_ocr_with_profile(...)`，识别方案由用户在设置里选 | `backend/modules/syllabus/router.py` |
 | 把成稿同步到 Obsidian | `publish` | 写好工作区的 `output/manifest.json`，再调用 `publish_workspace_output(...)`（`ADR-002`） | `backend/modules/textbook/mapper.py` |
+| 把内容画成可缩放的导图，左侧配大纲 | `map` | 把条目转成 `MapItem`，交给 `ItemMap` 和 `ItemOutline`；见 `frameworks/map.md` | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
 | 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |
 
 ### 不用声明、直接可用的
@@ -55,7 +56,7 @@
 | 可拖动的分栏面板 | `SnapBoard`（`ADR-003`） |
 | 做完可以撤销的提示 | `components/framework/undo.ts` 的 `offerUndo` |
 
-**还没有抽成框架**：材料接口、文字核对、映射审核、导图。它们目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
+**还没有抽成框架**：材料接口、文字核对、映射审核。它们目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
 
 ## 3. 不能做的事
 

@@ -16,9 +16,8 @@
 | 一次映射的状态、审核、草稿与出处检查 | `runs.py`；接口在 `mapping_router.py`（`/api/knowledge/mapping/*`） |
 | 提示词、模型调用、映射设置 | `ai.py` |
 | 页面：当前卡片、展开状态、返回历史 | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
-| 画布交互 | `KnowledgeMap.tsx`；布局 `mapLayout.ts` 与缩放定位 `viewport.ts` 是纯函数 |
-| 左侧大纲 | `CardOutline.tsx`；分组在 `outlineData.ts`，拖动在 `useCardDrag.ts` |
-| 增删改的弹窗和菜单、短文阅读与编辑 | `CardDialogs.tsx`、`CardMenu.tsx`、`CardReader.tsx` |
+| 导图和大纲（画布、布局、分组、拖动、节点菜单） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目在 `cardItems.ts` |
+| 增删改的弹窗、短文阅读与编辑 | `CardDialogs.tsx`、`CardReader.tsx` |
 | 「从教材映射」的各步界面 | `mapping/` |
 | 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs` |
 

@@ -28,6 +28,7 @@ FRAMEWORKS: dict[str, str | None] = {
     "ocr": "backend.core.ocr_providers",
     "publish": "backend.core.vault_publisher",
     "directory": None,
+    "map": None,
     "review": "backend.core.review",
 }
 

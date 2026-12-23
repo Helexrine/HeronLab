@@ -6,12 +6,9 @@ import React, {
   useRef,
   useState,
 } from "react";
-import type { KnowledgeCard } from "../../api";
-import { useI18n } from "../../i18n";
-import { ReviewMark } from "./ReviewMark";
-import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
-import { CardMenu } from "./CardMenu";
-import { CardReader } from "./CardReader";
+import { useI18n } from "../../../i18n";
+import type { PageHeaderMenuItem } from "../PageHeader";
+import { ItemMenu } from "./ItemMenu";
 import {
   boundsOf,
   layoutMap,
@@ -27,7 +24,9 @@ import {
   type Side,
   subtreeOf,
 } from "./mapLayout";
+import type { MapItem, MapLabels } from "./types";
 import { centerRect, fitRect, keepInPlace, reveal, type Viewport, zoomAt } from "./viewport";
+import "./map.css";
 
 const DRAG_THRESHOLD = 5;
 const OVERVIEW_SCALE = 1.1;
@@ -41,93 +40,96 @@ const CARETS: Record<Side, string> = {
   up: "4,16 20,16 12,5",
 };
 const OPPOSITE: Record<Side, Side> = { right: "left", left: "right", down: "up", up: "down" };
+const NO_OPEN: OpenItem[] = [];
+const NO_PINS: Readonly<Record<string, Pin>> = {};
 
-export interface OpenCard {
+/** An item whose content is open at one place of the map. */
+export interface OpenItem {
   key: string;
-  cardId: string;
-  body: string;
-  draft?: string;
+  id: string;
 }
 
-interface KnowledgeMapProps {
-  cards: Map<string, KnowledgeCard>;
+interface ItemMapProps {
+  items: Map<string, MapItem>;
   centerId: string;
   expanded: Set<string>;
-  openCards: OpenCard[];
-  menuFor: (node: MapNode) => PageHeaderMenuItem[];
-  /** Where nodes were dragged on this map. */
-  pins: Readonly<Record<string, Pin>>;
-  onPin: (key: string, pin: Pin) => void;
-  onResetPins: () => void;
-  onTrash: (node: MapNode) => void;
+  labels: Pick<MapLabels, "linkedFrom">;
+  /** Prefix of what is remembered on this computer. */
+  storageKey: string;
   onToggle: (key: string) => void;
-  onEnter: (cardId: string) => void;
-  onOpen: (key: string, cardId: string) => void;
-  onClose: (key: string) => void;
-  onCloseAll: () => void;
-  onSaving: (cardId: string, done: Promise<void>) => void;
-  onSaved: (cardId: string, body: string) => void;
-  onSaveFailed: (cardId: string, body: string, message: string) => void;
-  /** Extra buttons for the bar of an open card. */
-  readerTools?: (card: KnowledgeCard) => React.ReactNode;
+  onEnter: (id: string) => void;
+  /** Without it, clicking an item enters it. */
+  renderOpen?: (
+    node: MapNode,
+    actions: { onHeight: (height: number) => void; onClose: () => void }
+  ) => React.ReactNode;
+  openItems?: OpenItem[];
+  onOpen?: (key: string, id: string) => void;
+  onClose?: (key: string) => void;
+  onCloseAll?: () => void;
+  /** Without it, nodes have no menu button. */
+  menuFor?: (node: MapNode) => PageHeaderMenuItem[];
+  /** Where nodes were dragged on this map; nodes can be dragged by their menu button with `onPin`. */
+  pins?: Readonly<Record<string, Pin>>;
+  onPin?: (key: string, pin: Pin) => void;
+  onResetPins?: () => void;
+  onTrash?: (node: MapNode) => void;
 }
 
 /** What the view should do once the next layout is known. */
 type NextMove = { kind: "start" } | { kind: "fit" } | { kind: "back"; view: Viewport } | { kind: "keep"; key: string };
 
-const AUTO_ZOOM_KEY = "heron.knowledge.autoZoom.v1";
-
-function readAutoZoom(): boolean {
+function readAutoZoom(key: string): boolean {
   try {
-    return window.localStorage.getItem(AUTO_ZOOM_KEY) !== "off";
+    return window.localStorage.getItem(key) !== "off";
   } catch {
     return true;
   }
 }
 
-export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
-  cards,
+export const ItemMap: React.FC<ItemMapProps> = ({
+  items,
   centerId,
   expanded,
-  openCards,
-  menuFor,
-  pins,
-  onPin,
-  onResetPins,
-  onTrash,
+  labels,
+  storageKey,
   onToggle,
   onEnter,
+  renderOpen,
+  openItems = NO_OPEN,
   onOpen,
   onClose,
   onCloseAll,
-  onSaving,
-  onSaved,
-  onSaveFailed,
-  readerTools,
+  menuFor,
+  pins = NO_PINS,
+  onPin,
+  onResetPins,
+  onTrash,
 }) => {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<Viewport>({ x: 0, y: 0, scale: 1 });
   const [dragging, setDragging] = useState(false);
   const [readerHeights, setReaderHeights] = useState<ReadonlyMap<string, number>>(new Map());
-  const [autoZoom, setAutoZoom] = useState(readAutoZoom);
+  const autoZoomKey = `${storageKey}.autoZoom.v1`;
+  const [autoZoom, setAutoZoom] = useState(() => readAutoZoom(autoZoomKey));
   const autoZoomRef = useRef(autoZoom);
   const nextMoveRef = useRef<NextMove | null>({ kind: "start" });
   const shownRef = useRef<{ layout: MapLayout; openKeys: Set<string> } | null>(null);
-  /** The view from before the card opened last, for going back to when it is closed. */
+  /** The view from before the item opened last, for going back to when it is closed. */
   const beforeOpenRef = useRef<{ key: string; view: Viewport } | null>(null);
 
   const readers = useMemo(
-    () => new Map(openCards.map(({ key }) => [key, readerHeights.get(key) ?? NODE_HEIGHT])),
-    [openCards, readerHeights]
+    () => new Map(openItems.map(({ key }) => [key, readerHeights.get(key) ?? NODE_HEIGHT])),
+    [openItems, readerHeights]
   );
-  const parents = useMemo(() => listedBy(cards.values(), "child"), [cards]);
+  const parents = useMemo(() => listedBy(items.values(), "child"), [items]);
   const [held, setHeld] = useState<{ key: string; pin: Pin; overTrash: boolean } | null>(null);
   const trashRef = useRef<HTMLDivElement | null>(null);
   const shownPins = useMemo(() => (held ? { ...pins, [held.key]: held.pin } : pins), [pins, held]);
   const layout = useMemo(
-    () => layoutMap(cards, centerId, expanded, readers, shownPins, t("knowledge.linkedFrom")),
-    [cards, centerId, expanded, readers, shownPins, t]
+    () => layoutMap(items, centerId, expanded, readers, shownPins, labels.linkedFrom),
+    [items, centerId, expanded, readers, shownPins, labels.linkedFrom]
   );
 
   const canvasSize = () => ({
@@ -163,7 +165,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
       return;
     }
     const before = (key: string) => shown?.layout.nodes.get(key);
-    // The card that was just opened, or whose text just changed its height.
+    // The item that was just opened, or whose text just changed its height.
     const changed =
       [...openKeys].find((key) => !shown?.openKeys.has(key)) ??
       [...openKeys].find((key) => before(key)?.height !== layout.nodes.get(key)?.height);
@@ -192,9 +194,9 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     onToggle(key);
   };
 
-  const open = (key: string, cardId: string) => {
+  const open = (key: string, id: string) => {
     beforeOpenRef.current = { key, view };
-    onOpen(key, cardId);
+    onOpen?.(key, id);
   };
 
   const close = (key: string) => {
@@ -203,10 +205,10 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     nextMoveRef.current =
       earlier?.key === key ? { kind: "back", view: earlier.view } : { kind: "keep", key };
     beforeOpenRef.current = null;
-    onClose(key);
+    onClose?.(key);
   };
 
-  /** A move made by the user, which closing a card must not undo. */
+  /** A move made by the user, which closing an item must not undo. */
   const moveView = (change: (view: Viewport) => Viewport) => {
     beforeOpenRef.current = null;
     setView(change);
@@ -215,9 +217,9 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   const fitAll = () => {
     if (!layout) return;
     beforeOpenRef.current = null;
-    if (openCards.length > 0) {
+    if (openItems.length > 0) {
       nextMoveRef.current = { kind: "fit" };
-      onCloseAll();
+      onCloseAll?.();
     } else {
       setView(fitRect(boundsOf(layout.nodes.values()), canvasSize(), OVERVIEW_SCALE));
     }
@@ -228,7 +230,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     autoZoomRef.current = next;
     setAutoZoom(next);
     try {
-      window.localStorage.setItem(AUTO_ZOOM_KEY, next ? "on" : "off");
+      window.localStorage.setItem(autoZoomKey, next ? "on" : "off");
     } catch {
       // ignore storage errors
     }
@@ -267,7 +269,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
       if (!moved) {
         if (Math.hypot(ev.clientX - clientX, ev.clientY - clientY) < DRAG_THRESHOLD) return;
         moved = true;
-        // From here on the canvas owns the pointer, so releasing it over a card is no click.
+        // From here on the canvas owns the pointer, so releasing it over an item is no click.
         el.setPointerCapture(pointerId);
         setDragging(true);
       }
@@ -331,8 +333,8 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== start.pointerId) return;
       finish();
-      if (current.overTrash) onTrash(node);
-      else if (moved) onPin(node.key, current.pin);
+      if (current.overTrash) onTrash?.(node);
+      else if (moved) onPin?.(node.key, current.pin);
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") finish();
@@ -353,9 +355,13 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   const nodes = [...layout.nodes.values()];
 
   const activate = (node: MapNode) => {
-    // A card without text opens what it does have; the centre can always be written in.
-    const hasText = node.card?.has_body || node.key === ROOT_KEY || !node.expandable;
-    if (node.card && hasText) open(node.key, node.card.id);
+    if (node.item && !renderOpen && node.key !== ROOT_KEY) {
+      onEnter(node.item.id);
+      return;
+    }
+    // An item without content opens what it does have; the centre and ends can always be opened.
+    const opens = node.item?.hasBody || node.key === ROOT_KEY || !node.expandable;
+    if (node.item && opens && renderOpen) open(node.key, node.item.id);
     else toggle(node.key);
   };
 
@@ -365,30 +371,20 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
       transform: `translate(${node.x}px, ${node.y}px)`,
       width: node.width,
     };
-    const openCard = openCards.find((c) => c.key === node.key);
-    if (openCard) {
+    if (renderOpen && openItems.some((c) => c.key === node.key)) {
       return (
         <div key={node.key} className="kg-node kg-node--open" style={style}>
-          <CardReader
-            key={openCard.key + openCard.cardId}
-            cardId={openCard.cardId}
-            title={node.title}
-            savedBody={openCard.body}
-            draft={openCard.draft}
-            tools={node.card && readerTools?.(node.card)}
-            onEnter={isRoot ? undefined : () => onEnter(openCard.cardId)}
-            onClose={() => close(node.key)}
-            onHeightChange={(height) => setReaderHeight(node.key, height)}
-            onSaving={(done) => onSaving(openCard.cardId, done)}
-            onSaved={(body) => onSaved(openCard.cardId, body)}
-            onSaveFailed={(body, message) => onSaveFailed(openCard.cardId, body, message)}
-          />
+          {renderOpen(node, {
+            onHeight: (height) => setReaderHeight(node.key, height),
+            onClose: () => close(node.key),
+          })}
         </div>
       );
     }
     const ownerId = node.branch?.ownerId;
-    const owners = (node.card && parents.get(node.card.id)) || [];
-    // Only where the card is listed as one below; a related card is not at home here anyway.
+    const owners = (node.item && parents.get(node.item.id)) || [];
+    const badge = node.item?.badge;
+    // Only where the item is listed as one below; a related one is not at home here anyway.
     const elsewhere = owners.some((c) => c.id === ownerId) ? owners.filter((c) => c.id !== ownerId) : [];
     const caret = (
       <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
@@ -398,14 +394,16 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
     return (
       <div
         key={node.key}
-        className={`kg-node ${node.card ? "kg-node--card" : "kg-node--branch"} ${
+        className={`kg-node ${node.item ? "kg-node--card" : "kg-node--branch"} ${
           isRoot ? "kg-node--root" : ""
-        } ${node.isParent ? "kg-node--parent" : ""} ${node.key === held?.key ? "is-held" : ""}`}
+        } ${node.isParent ? "kg-node--parent" : ""} ${node.key === held?.key ? "is-held" : ""} ${
+          badge ? `kg-node--${badge.tone}` : ""
+        }`}
         style={{ ...style, height: node.height }}
         data-kg-node={node.title}
         data-kg-key={node.key}
       >
-        {node.card && node.expandable && !isRoot && (
+        {node.item && node.expandable && !isRoot && (
           <button
             type="button"
             className="kg-node-caret"
@@ -413,11 +411,11 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
             aria-label={t(
               node.isParent
                 ? node.expanded
-                  ? "knowledge.collapseParents"
-                  : "knowledge.expandParents"
+                  ? "map.collapseParents"
+                  : "map.expandParents"
                 : node.expanded
-                  ? "knowledge.collapse"
-                  : "knowledge.expand",
+                  ? "map.collapse"
+                  : "map.expand",
               { title: node.title }
             )}
             onClick={() => toggle(node.key)}
@@ -429,18 +427,23 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
           type="button"
           className="kg-node-name"
           title={node.title}
-          aria-expanded={node.card ? undefined : node.expanded}
+          aria-expanded={node.item ? undefined : node.expanded}
           onClick={() => activate(node)}
         >
-          {!node.card && caret}
+          {!node.item && caret}
           <span className="kg-node-text">
             <span className="kg-node-title">{node.title}</span>
-            {elsewhere.length > 0 && (
-              <small>{t("knowledge.alsoIn", { places: elsewhere.map((c) => c.title).join("、") })}</small>
+            {(badge || elsewhere.length > 0) && (
+              <small>
+                {badge && <span className="kg-node-badge">{badge.text}</span>}
+                {badge && elsewhere.length > 0 && " · "}
+                {elsewhere.length > 0 &&
+                  t("map.alsoIn", { places: elsewhere.map((c) => c.title).join("、") })}
+              </small>
             )}
           </span>
-          {node.card?.review === "active" && <ReviewMark />}
-          {node.card?.has_body && (isRoot || node.expandable) && (
+          {node.item?.mark}
+          {node.item?.hasBody && (isRoot || node.expandable) && (
             <svg
               className="kg-node-text-mark"
               viewBox="0 0 16 16"
@@ -454,25 +457,25 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
             </svg>
           )}
         </button>
-        {node.card && !isRoot && (
+        {node.item && !isRoot && (
           <button
             type="button"
             className="kg-node-enter"
-            aria-label={t("knowledge.enterCard", { title: node.title })}
-            title={t("knowledge.enterCard", { title: node.title })}
-            onClick={() => node.card && onEnter(node.card.id)}
+            aria-label={t("map.enter", { title: node.title })}
+            title={t("map.enter", { title: node.title })}
+            onClick={() => node.item && onEnter(node.item.id)}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" fill="none" strokeWidth="1.8" aria-hidden="true">
               <path d="M6 3h7v7M13 3 4 12" />
             </svg>
           </button>
         )}
-        {(node.card || node.branch) && (
-          <CardMenu
+        {menuFor && (node.item || node.branch) && (
+          <ItemMenu
             className="kg-node-menu"
-            label={t("knowledge.manage", { title: node.title })}
+            label={t("map.manage", { title: node.title })}
             items={menuFor(node)}
-            onDrag={isRoot ? undefined : (start) => startNodeDrag(node, start)}
+            onDrag={isRoot || !onPin ? undefined : (start) => startNodeDrag(node, start)}
             // Whatever is changed from the menu, this node stays where it is.
             onOpen={() => {
               nextMoveRef.current = { kind: "keep", key: node.key };
@@ -488,7 +491,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
       ref={canvasRef}
       className={`kg-canvas ${dragging ? "is-dragging" : ""} ${held ? "is-arranging" : ""}`}
       onPointerDown={startPan}
-      // Tabbing to a card outside the canvas must not scroll it; the view moves instead.
+      // Tabbing to an item outside the canvas must not scroll it; the view moves instead.
       onScroll={(e) => {
         e.currentTarget.scrollLeft = 0;
         e.currentTarget.scrollTop = 0;
@@ -523,33 +526,33 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
           type="button"
           role="switch"
           aria-checked={autoZoom}
-          title={t("knowledge.autoZoomHint")}
+          title={t("map.autoZoomHint")}
           onClick={changeAutoZoom}
         >
           <span className="kg-switch" aria-hidden="true" />
-          {t("knowledge.autoZoom")}
+          {t("map.autoZoom")}
         </button>
-        <button type="button" aria-label={t("knowledge.zoomOut")} onClick={() => zoomFromCenter(1 / BUTTON_ZOOM)}>
+        <button type="button" aria-label={t("map.zoomOut")} onClick={() => zoomFromCenter(1 / BUTTON_ZOOM)}>
           −
         </button>
-        <button type="button" aria-label={t("knowledge.zoomIn")} onClick={() => zoomFromCenter(BUTTON_ZOOM)}>
+        <button type="button" aria-label={t("map.zoomIn")} onClick={() => zoomFromCenter(BUTTON_ZOOM)}>
           +
         </button>
         <button type="button" onClick={fitAll}>
-          {t("knowledge.fitAll")}
+          {t("map.fitAll")}
         </button>
-        {Object.keys(pins).length > 0 && (
+        {onResetPins && Object.keys(pins).length > 0 && (
           <button type="button" onClick={onResetPins}>
-            {t("knowledge.resetPins")}
+            {t("map.resetPins")}
           </button>
         )}
       </div>
-      {held && (
+      {held && onTrash && (
         <div ref={trashRef} className={`kg-trash ${held.overTrash ? "is-over" : ""}`}>
           <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             <path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />
           </svg>
-          {t("knowledge.trash")}
+          {t("map.trash")}
         </div>
       )}
     </div>
