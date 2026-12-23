@@ -129,7 +129,7 @@ function DoubtRow<T extends TextDoubt>({
       <div className="doubt-hint">
         {renderSource(doubt)}
         {doubt.reason && ` · ${doubt.reason}`}
-        {!doubt.to && ` ${t("doubt.noSuggestion")}`}
+        {!doubt.to && ` · ${t("doubt.noSuggestion")}`}
       </div>
       {history ? (
         <div className="doubt-hint">{t("doubt.history")}</div>

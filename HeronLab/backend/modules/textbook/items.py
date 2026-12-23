@@ -136,7 +136,7 @@ def _unreported(
                 continue
             words = item["text"][start:end]
             if words not in found:
-                reason = "原文里找不到，可能是 AI 改动的。"
+                reason = "原文里找不到，可能是 AI 改动的"
                 for doubt in doubts:
                     if not doubt["places"] and not text_check.unstated(words, f"{source}\n{doubt['to']}"):
                         reason = f"原文是“{doubt['from']}”，条目里已被 AI 改写。{doubt['reason']}"
