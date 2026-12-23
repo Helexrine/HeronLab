@@ -36,7 +36,7 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Heron Learning Toolbox", version="0.7.8-rc2", lifespan=lifespan)
+    app = FastAPI(title="Heron Learning Toolbox", version="0.8.0-rc1", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(ALLOWED_ORIGINS),
