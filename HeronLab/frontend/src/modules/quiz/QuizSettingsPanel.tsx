@@ -14,19 +14,9 @@ import {
 const SHORTCUT_FIELDS: Array<{
   key: keyof QuizShortcutSettings;
   labelKey:
-    | "quiz.settings.shortcut.ankiReveal"
-    | "quiz.settings.shortcut.ankiRateAgain"
-    | "quiz.settings.shortcut.ankiRateHard"
-    | "quiz.settings.shortcut.ankiRateGood"
-    | "quiz.settings.shortcut.ankiRateEasy"
     | "quiz.settings.shortcut.sequentialReveal"
     | "quiz.settings.shortcut.sequentialNext";
 }> = [
-  { key: "ankiReveal", labelKey: "quiz.settings.shortcut.ankiReveal" },
-  { key: "ankiRateAgain", labelKey: "quiz.settings.shortcut.ankiRateAgain" },
-  { key: "ankiRateHard", labelKey: "quiz.settings.shortcut.ankiRateHard" },
-  { key: "ankiRateGood", labelKey: "quiz.settings.shortcut.ankiRateGood" },
-  { key: "ankiRateEasy", labelKey: "quiz.settings.shortcut.ankiRateEasy" },
   { key: "sequentialReveal", labelKey: "quiz.settings.shortcut.sequentialReveal" },
   { key: "sequentialNext", labelKey: "quiz.settings.shortcut.sequentialNext" },
 ];
@@ -52,8 +42,6 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
         default_visual_play_mode: cfg.default_visual_play_mode || "sequential_card",
         sequential_max_retries: cfg.sequential_max_retries ?? 3,
         allow_fuzzy_spelling: cfg.allow_fuzzy_spelling ?? true,
-        anki_default_view: cfg.anki_default_view || "card",
-        anki_reminder_enabled: cfg.anki_reminder_enabled ?? true,
       });
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -110,8 +98,6 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
         default_visual_play_mode: updated.default_visual_play_mode || "sequential_card",
         sequential_max_retries: updated.sequential_max_retries ?? retries,
         allow_fuzzy_spelling: updated.allow_fuzzy_spelling ?? true,
-        anki_default_view: updated.anki_default_view || "card",
-        anki_reminder_enabled: updated.anki_reminder_enabled ?? true,
       });
       window.dispatchEvent(new Event("heron:settings-updated"));
       setMsg(t("quiz.settings.saved"));
@@ -193,23 +179,6 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
         </div>
       </label>
 
-      <label className="quiz-settings-option">
-        <input
-          type="checkbox"
-          checked={settings.anki_reminder_enabled ?? true}
-          onChange={(e) =>
-            setSettings({
-              ...settings,
-              anki_reminder_enabled: e.target.checked,
-            })
-          }
-        />
-        <div className="quiz-settings-option-text">
-          <strong>{t("quiz.settings.ankiReminderEnabled")}</strong>
-          <span className="muted">{t("quiz.settings.ankiReminderEnabledHint")}</span>
-        </div>
-      </label>
-
       <div className="quiz-settings-option" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
         <div className="quiz-settings-option-text">
           <strong>{t("quiz.settings.sequentialMaxRetries")}</strong>
@@ -257,29 +226,6 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
               { value: "sequential_card", label: t("quiz.player.styleCard") },
               { value: "visual_grid_match", label: t("quiz.player.styleVisualGrid") },
               { value: "visual_grid_recall", label: t("quiz.player.styleVisualGridRecall") },
-            ]}
-          />
-        </div>
-      </div>
-
-      <div className="quiz-settings-option" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-        <div className="quiz-settings-option-text">
-          <strong>{t("quiz.settings.ankiDefaultView")}</strong>
-          <span className="muted">{t("quiz.settings.ankiDefaultViewHint")}</span>
-        </div>
-        <div style={{ maxWidth: 280 }}>
-          <CustomSelect
-            value={settings.anki_default_view || "card"}
-            onChange={(val) =>
-              setSettings({
-                ...settings,
-                anki_default_view: val === "list" ? "list" : "card",
-              })
-            }
-            ariaLabel={t("quiz.settings.ankiDefaultView")}
-            options={[
-              { value: "card", label: t("quiz.settings.ankiViewCard") },
-              { value: "list", label: t("quiz.settings.ankiViewList") },
             ]}
           />
         </div>

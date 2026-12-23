@@ -9,7 +9,11 @@ import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
 import { KnowledgePage } from "./modules/knowledge/KnowledgePage";
 import { QuizSettingsPanel } from "./modules/quiz/QuizSettingsPanel";
+import { QuizReviewFace } from "./modules/quiz/QuizReviewFace";
 import { QuizToolPage } from "./modules/quiz/QuizToolPage";
+import { KnowledgeReviewFace } from "./modules/knowledge/KnowledgeReviewFace";
+import { ReviewPage } from "./modules/review/ReviewPage";
+import { ReviewSettingsPanel } from "./modules/review/ReviewSettingsPanel";
 import { SessionManagerPage } from "./modules/sessions/SessionManagerPage";
 import { SyllabusSettingsPanel } from "./modules/syllabus/SyllabusSettingsPanel";
 import { SyllabusToolPage } from "./modules/syllabus/SyllabusToolPage";
@@ -36,6 +40,7 @@ export type HeronTabIcon =
   | "video"
   | "quiz"
   | "knowledge"
+  | "review"
   | "sessions"
   | "modules";
 
@@ -58,6 +63,19 @@ export interface HeronModuleProps {
   onConsumeInitialSession?: () => void;
   /** The chat in view, which needs no notice when it finishes. */
   onActiveSessionChange?: (sessionId: string | null) => void;
+  /** Some module that is switched on hosts review, so items can be added to it. */
+  reviewAvailable?: boolean;
+}
+
+/** How one of a module's items is shown while reviewing (``frameworks/review.md``). */
+export interface ReviewFaceProps {
+  itemId: string;
+  revealed: boolean;
+  onReveal: () => void;
+  /** After an answer, the rating to preselect: 1 forgot, 2 unsure, 3 remembered. */
+  onSuggest: (rating: 1 | 2 | 3) => void;
+  /** ``card``: one item to a screen. ``row``: a compact row of a list. */
+  layout: "card" | "row";
 }
 
 export interface HeronModuleSettingsProps {
@@ -84,6 +102,10 @@ export interface HeronTabModule {
   workspaceContainerClass?: string;
   component: React.FC<HeronModuleProps>;
   settingsComponent?: React.FC<HeronModuleSettingsProps>;
+  /** For modules whose items can be reviewed. */
+  reviewFace?: React.FC<ReviewFaceProps>;
+  /** This module is a place where review happens. */
+  hostsReview?: boolean;
 }
 
 // Pluggable frontend module registry: future modules register here.
@@ -129,12 +151,25 @@ export const HERON_TABS: HeronTabModule[] = [
     navigationMode: "grid",
     usesAgentDock: true,
     togglable: true,
-    attention: {
-      textKey: "notice.ankiDueReminder",
-      actionKey: "notice.ankiGoReview",
-    },
     component: QuizToolPage,
     settingsComponent: QuizSettingsPanel,
+    reviewFace: QuizReviewFace,
+  },
+  {
+    id: "review",
+    labelKey: "tab.review",
+    icon: "review",
+    role: "tool",
+    navigationMode: "none",
+    usesAgentDock: false,
+    togglable: true,
+    attention: {
+      textKey: "notice.reviewDue",
+      actionKey: "notice.reviewGo",
+    },
+    component: ReviewPage,
+    settingsComponent: ReviewSettingsPanel,
+    hostsReview: true,
   },
   {
     id: "knowledge",
@@ -146,6 +181,7 @@ export const HERON_TABS: HeronTabModule[] = [
     togglable: true,
     workspaceContainerClass: "container--knowledge",
     component: KnowledgePage,
+    reviewFace: KnowledgeReviewFace,
   },
   {
     id: "sessions",

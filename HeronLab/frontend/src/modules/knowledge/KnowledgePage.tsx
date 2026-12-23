@@ -56,6 +56,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   onUpdateSettings,
   initialWorkspaceId,
   onConsumeInitialWorkspace,
+  reviewAvailable = false,
 }) => {
   const { t } = useI18n();
   const mt = useMappingText();
@@ -133,6 +134,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     },
     [closeAll]
   );
+
+  // "item:<id>" comes from another page asking to see one card.
+  useEffect(() => {
+    if (!initialWorkspaceId?.startsWith("item:") || !cards || !place) return;
+    const cardId = initialWorkspaceId.slice("item:".length);
+    if (byId.has(cardId)) goTo({ cardId, expanded: new Set() });
+    onConsumeInitialWorkspace?.();
+  }, [initialWorkspaceId, cards, place, byId, goTo, onConsumeInitialWorkspace]);
 
   // Keep a valid centre card after loading, and after cards were removed.
   useEffect(() => {
@@ -269,6 +278,45 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     }
   };
 
+  const setReview = async (card: KnowledgeCard, action: "add" | "pause") => {
+    try {
+      // A text still being typed decides whether the card can be added.
+      await Promise.all(savingRef.current.values());
+      await change(() => api.setKnowledgeCardReview(card.id, action));
+      window.dispatchEvent(
+        new CustomEvent("heron:workspace-mutated", { detail: { moduleType: "knowledge" } })
+      );
+    } catch (err) {
+      showError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const reviewItem = (card: KnowledgeCard): PageHeaderMenuItem => {
+    const on = card.review === "active";
+    return {
+      id: "review",
+      label: t(on ? "knowledge.review.pause" : "knowledge.review.add"),
+      disabled: !on && !card.has_body,
+      title: !on && !card.has_body ? t("knowledge.review.needText") : undefined,
+      onSelect: () => void setReview(card, on ? "pause" : "add"),
+    };
+  };
+
+  const readerTools = (card: KnowledgeCard) => {
+    const item = reviewItem(card);
+    return (
+      <button
+        type="button"
+        className="kg-reader-btn"
+        disabled={item.disabled}
+        title={item.title}
+        onClick={item.onSelect}
+      >
+        {item.label}
+      </button>
+    );
+  };
+
   const cardMenu = (
     card: KnowledgeCard,
     node?: NodePlace
@@ -283,6 +331,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         label: t("knowledge.addCard"),
         onSelect: () => setDialog({ type: "add", card, onAdded: nodeKey ? showAdded(nodeKey) : undefined }),
       },
+      ...(reviewAvailable ? [reviewItem(card)] : []),
       { id: "names", label: t("knowledge.names"), onSelect: () => setDialog({ type: "names", card }) },
       ...(branch
         ? [
@@ -425,6 +474,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               centerId={place.cardId}
               expanded={place.expanded}
               openCards={openCards}
+              readerTools={reviewAvailable ? readerTools : undefined}
               menuFor={nodeMenu}
               pins={positions[place.cardId] || NO_PINS}
               onPin={(key, offset) => void pin(place.cardId, key, offset)}

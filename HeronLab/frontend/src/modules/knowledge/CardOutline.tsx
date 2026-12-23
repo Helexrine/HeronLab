@@ -12,6 +12,7 @@ import { useI18n } from "../../i18n";
 import { CardMenu, PopupMenu } from "./CardMenu";
 import { searchCards, similarCards } from "./cardNames";
 import { listedBy } from "./mapLayout";
+import { ReviewMark } from "./ReviewMark";
 import {
   belowOf,
   childIds,
@@ -191,9 +192,12 @@ export const CardOutline: React.FC<CardOutlineProps> = ({
         tooltip={tooltip(card)}
         meta={meta}
         end={
-          below > 0 && (
-            <span className="side-row-time">{t("knowledge.belowCount", { count: below })}</span>
-          )
+          <>
+            {card.review === "active" && <ReviewMark />}
+            {below > 0 && (
+              <span className="side-row-time">{t("knowledge.belowCount", { count: below })}</span>
+            )}
+          </>
         }
         selected={selected}
         onPress={(e) => start(e, card, place)}

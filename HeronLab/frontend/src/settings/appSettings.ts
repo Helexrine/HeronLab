@@ -18,22 +18,27 @@ export interface FontSettings {
   mono: FontRoleConfig;
 }
 
+/** Keys used while reviewing: show the answer, then forgot / unsure / remembered. */
+export interface ReviewShortcutSettings {
+  reveal: string;
+  again: string;
+  hard: string;
+  good: string;
+}
+
+export const DEFAULT_REVIEW_SHORTCUTS: ReviewShortcutSettings = {
+  reveal: "Space",
+  again: "1",
+  hard: "2",
+  good: "3",
+};
+
 export interface QuizShortcutSettings {
-  ankiReveal: string;
-  ankiRateAgain: string;
-  ankiRateHard: string;
-  ankiRateGood: string;
-  ankiRateEasy: string;
   sequentialReveal: string;
   sequentialNext: string;
 }
 
 export const DEFAULT_QUIZ_SHORTCUTS: QuizShortcutSettings = {
-  ankiReveal: "Space",
-  ankiRateAgain: "1",
-  ankiRateHard: "2",
-  ankiRateGood: "3",
-  ankiRateEasy: "4",
   sequentialReveal: "Space",
   sequentialNext: "Enter",
 };
@@ -57,6 +62,7 @@ export interface AppSettings {
   agentCommandPolicy: AgentCommandPolicySetting;
   hiddenModules: string[];
   quizShortcuts: QuizShortcutSettings;
+  reviewShortcuts: ReviewShortcutSettings;
 }
 
 export interface FontPresetOption {
@@ -132,6 +138,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   agentCommandPolicy: "ask",
   hiddenModules: [],
   quizShortcuts: { ...DEFAULT_QUIZ_SHORTCUTS },
+  reviewShortcuts: { ...DEFAULT_REVIEW_SHORTCUTS },
 };
 
 const SETTINGS_STORAGE_KEY = "heron.appSettings.v1";
@@ -170,13 +177,22 @@ function normalizeShortcutValue(raw: unknown, fallback: string): string {
 export function normalizeQuizShortcuts(raw: unknown): QuizShortcutSettings {
   const obj = raw && typeof raw === "object" ? (raw as Partial<QuizShortcutSettings>) : {};
   return {
-    ankiReveal: normalizeShortcutValue(obj.ankiReveal, DEFAULT_QUIZ_SHORTCUTS.ankiReveal),
-    ankiRateAgain: normalizeShortcutValue(obj.ankiRateAgain, DEFAULT_QUIZ_SHORTCUTS.ankiRateAgain),
-    ankiRateHard: normalizeShortcutValue(obj.ankiRateHard, DEFAULT_QUIZ_SHORTCUTS.ankiRateHard),
-    ankiRateGood: normalizeShortcutValue(obj.ankiRateGood, DEFAULT_QUIZ_SHORTCUTS.ankiRateGood),
-    ankiRateEasy: normalizeShortcutValue(obj.ankiRateEasy, DEFAULT_QUIZ_SHORTCUTS.ankiRateEasy),
     sequentialReveal: normalizeShortcutValue(obj.sequentialReveal, DEFAULT_QUIZ_SHORTCUTS.sequentialReveal),
     sequentialNext: normalizeShortcutValue(obj.sequentialNext, DEFAULT_QUIZ_SHORTCUTS.sequentialNext),
+  };
+}
+
+/** ``saved`` is the whole stored settings object, so that keys bound before the move survive. */
+function normalizeReviewShortcuts(saved: Record<string, unknown>): ReviewShortcutSettings {
+  const own = saved.reviewShortcuts as Partial<ReviewShortcutSettings> | undefined;
+  const old = saved.quizShortcuts as Record<string, unknown> | undefined;
+  const pick = (key: keyof ReviewShortcutSettings, oldKey: string) =>
+    normalizeShortcutValue(own?.[key] ?? old?.[oldKey], DEFAULT_REVIEW_SHORTCUTS[key]);
+  return {
+    reveal: pick("reveal", "ankiReveal"),
+    again: pick("again", "ankiRateAgain"),
+    hard: pick("hard", "ankiRateHard"),
+    good: pick("good", "ankiRateGood"),
   };
 }
 
@@ -293,6 +309,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     agentCommandPolicy,
     hiddenModules,
     quizShortcuts: normalizeQuizShortcuts(obj.quizShortcuts),
+    reviewShortcuts: normalizeReviewShortcuts(obj as Record<string, unknown>),
   };
 }
 
@@ -328,6 +345,7 @@ export function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
     quizShortcuts: patch.quizShortcuts
       ? { ...current.quizShortcuts, ...patch.quizShortcuts }
       : current.quizShortcuts,
+    reviewShortcuts: patch.reviewShortcuts ?? current.reviewShortcuts,
   });
 
   try {

@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import type { KnowledgeCard } from "../../api";
 import { useI18n } from "../../i18n";
+import { ReviewMark } from "./ReviewMark";
 import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
 import { CardMenu } from "./CardMenu";
 import { CardReader } from "./CardReader";
@@ -67,6 +68,8 @@ interface KnowledgeMapProps {
   onSaving: (cardId: string, done: Promise<void>) => void;
   onSaved: (cardId: string, body: string) => void;
   onSaveFailed: (cardId: string, body: string, message: string) => void;
+  /** Extra buttons for the bar of an open card. */
+  readerTools?: (card: KnowledgeCard) => React.ReactNode;
 }
 
 /** What the view should do once the next layout is known. */
@@ -100,6 +103,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
   onSaving,
   onSaved,
   onSaveFailed,
+  readerTools,
 }) => {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -371,6 +375,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
             title={node.title}
             savedBody={openCard.body}
             draft={openCard.draft}
+            tools={node.card && readerTools?.(node.card)}
             onEnter={isRoot ? undefined : () => onEnter(openCard.cardId)}
             onClose={() => close(node.key)}
             onHeightChange={(height) => setReaderHeight(node.key, height)}
@@ -434,6 +439,7 @@ export const KnowledgeMap: React.FC<KnowledgeMapProps> = ({
               <small>{t("knowledge.alsoIn", { places: elsewhere.map((c) => c.title).join("、") })}</small>
             )}
           </span>
+          {node.card?.review === "active" && <ReviewMark />}
           {node.card?.has_body && (isRoot || node.expandable) && (
             <svg
               className="kg-node-text-mark"

@@ -4,7 +4,6 @@ import {
   type QuizAnswerCheckResult,
   type QuizDeckSummary,
   type QuizItemRecord,
-  type QuizReviewQueueEntry,
 } from "../../../api";
 import { hostBridge } from "../../../api/hostBridge";
 import { useI18n } from "../../../i18n";
@@ -16,42 +15,30 @@ import {
 
 export interface SvgMapPlayerProps {
   deck: QuizDeckSummary;
-  mode: "quiz" | "anki";
+  /** "review" only shows the map with one item's region marked. */
+  mode: "quiz" | "review";
   items: QuizItemRecord[];
-  enrolledItemIds: Set<string>;
-  // Anki props (used when mode === "anki")
-  currentDueEntry?: QuizReviewQueueEntry | null;
-  ankiRevealed?: boolean;
-  ankiBusy?: boolean;
-  onRevealAnki?: () => void;
-  onRateAnki?: (rating: number) => void;
-  onRetireAnki?: () => void;
-  // Shared callbacks
+  /** The item whose region is marked in review mode. */
+  highlightItemId?: string;
+  enrolledItemIds?: Set<string>;
+  enrollBusy?: boolean;
   defaultShuffle?: boolean;
   autoAdvanceOnLocateCorrect?: boolean;
-  onEnrollItem: (itemId: string) => void;
-  onOpenCard: (cardId: string) => void;
-  onRecordAttempt: (
+  /** Left out when nothing can be added to review. */
+  onEnrollItem?: (itemId: string) => void;
+  onOpenCard?: (cardId: string) => void;
+  onRecordAttempt?: (
     score: number,
     total: number,
     durationSec: number,
     detail: Record<string, unknown>
   ) => Promise<void>;
-  onItemsChanged: () => void;
+  onItemsChanged?: () => void;
   onUnlockCard?: (unlocked: boolean) => void;
 }
 
 type QuizSubMode = "type_to_fill" | "click_to_locate";
 type RegionVisualState = "default" | "matched" | "target" | "wrong" | "missed";
-type RatingKey = "again" | "hard" | "good" | "easy";
-
-const RATING_OPTIONS: Array<{ key: RatingKey; rating: number; shortcut: number }> = [
-  { key: "again", rating: 1, shortcut: 1 },
-  { key: "hard", rating: 2, shortcut: 2 },
-  { key: "good", rating: 3, shortcut: 3 },
-  { key: "easy", rating: 4, shortcut: 4 },
-];
-
 const SHAPE_SELECTOR = "path, polygon, polyline, rect, circle, ellipse";
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 16;
@@ -151,7 +138,7 @@ const SCOPED_MAP_CSS = `
   pointer-events: all;
   cursor: pointer;
 }
-.heron-svg-map-canvas svg[data-heron-view="anki"] .quiz-map-micro-hit[data-heron-state="target"] {
+.heron-svg-map-canvas svg[data-heron-view="review"] .quiz-map-micro-hit[data-heron-state="target"] {
   opacity: 0.9;
   pointer-events: none;
 }
@@ -216,23 +203,20 @@ function applyStateToElement(el: Element, state: RegionVisualState, clickable: b
   }
 }
 
+const NO_ITEMS: Set<string> = new Set();
+
 export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   deck,
   mode,
   items,
-  enrolledItemIds,
-  currentDueEntry = null,
-  ankiRevealed = false,
-  ankiBusy = false,
-  onRevealAnki,
-  onRateAnki,
-  onRetireAnki,
+  highlightItemId = "",
+  enrolledItemIds = NO_ITEMS,
+  enrollBusy = false,
   defaultShuffle,
   autoAdvanceOnLocateCorrect,
   onEnrollItem,
   onOpenCard,
   onRecordAttempt,
-  onItemsChanged: _onItemsChanged,
   onUnlockCard,
 }) => {
   const { t } = useI18n();
@@ -492,10 +476,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   // Notify parent about anti-spoiler lock state
   useEffect(() => {
     if (!onUnlockCard) return;
-    if (mode === "anki") {
-      onUnlockCard(Boolean(currentDueEntry && ankiRevealed));
-      return;
-    }
+    if (mode === "review") return;
     if (subMode === "type_to_fill") {
       const selectedRevealed =
         Boolean(selectedItemId) &&
@@ -507,8 +488,6 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   }, [
     mode,
     subMode,
-    currentDueEntry,
-    ankiRevealed,
     selectedItemId,
     matchedIds,
     missedIds,
@@ -560,12 +539,9 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
       }
     };
 
-    if (mode === "anki") {
-      if (currentDueEntry) {
-        for (const rid of getItemRegionIds(currentDueEntry.item)) {
-          setRegionState(rid, "target");
-        }
-      }
+    if (mode === "review") {
+      const marked = itemsById.get(highlightItemId);
+      if (marked) getItemRegionIds(marked).forEach((r) => setRegionState(r, "target"));
     } else if (subMode === "type_to_fill") {
       for (const item of items) {
         const rids = getItemRegionIds(item);
@@ -609,7 +585,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     });
 
     const isClickableRegion = (rid: string): boolean => {
-      if (mode === "anki") return false;
+      if (mode === "review") return false;
       if (subMode === "click_to_locate") return !locateFinished && locateResult === null;
       const matchedList = regionLookup.lower.get(rid.toLowerCase())?.items || [];
       return matchedList.some((it) => matchedIds.has(it.id) || missedIds.has(it.id) || gaveUp);
@@ -617,9 +593,6 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
 
     const allKnownIds = new Set<string>(regionLookup.exact.keys());
     if (locateClickedRegion) allKnownIds.add(locateClickedRegion);
-    if (currentDueEntry) {
-      for (const rid of getItemRegionIds(currentDueEntry.item)) allKnownIds.add(rid);
-    }
 
     for (const rid of allKnownIds) {
       const state = regionStates.get(rid.toLowerCase()) || "default";
@@ -710,7 +683,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     missedIds,
     gaveUp,
     selectedItemId,
-    currentDueEntry,
+    highlightItemId,
     locateCorrectIds,
     locateWrongIds,
     locateResult,
@@ -730,7 +703,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
           : 0.1;
       setElapsedSec(Math.floor(duration));
       try {
-        await onRecordAttempt(score, total, duration, detail);
+        await onRecordAttempt?.(score, total, duration, detail);
       } catch {
         // Non-blocking: UI keeps summary visible
       }
@@ -985,7 +958,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     const clickedId = resolveClickedRegionId(e.target);
     if (!clickedId) return;
 
-    if (mode === "anki") return;
+    if (mode === "review") return;
 
     if (subMode === "type_to_fill") {
       const matchedItems = regionLookup.lower.get(clickedId.toLowerCase())?.items || [];
@@ -1157,15 +1130,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
             </span>
           </div>
         ) : (
-          <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <span className="badge">{tr("quiz.map.ankiRegionRecall", "Region Recall")}</span>
-            {currentDueEntry && (
-              <span className="muted" style={{ fontSize: 12.5 }}>
-                {currentDueEntry.item.section_title || deck.title} ·{" "}
-                {currentDueEntry.review_card.state} · reps {currentDueEntry.review_card.reps}
-              </span>
-            )}
-          </div>
+          <span />
         )}
 
         <div className="quiz-map-zoom-bar">
@@ -1296,7 +1261,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
               </strong>{" "}
               ({items.length > 0 ? Math.round((matchedIds.size / items.length) * 100) : 0}%) ·{" "}
               {formatDuration(elapsedSec)} ·{" "}
-              {tr("quiz.map.clickToInspectHint", "Click any region on the map to view its card or add to Anki.")}
+              {tr("quiz.map.clickToInspectHint", "Click any region on the map to view its card or add it to review.")}
             </div>
           )}
         </div>
@@ -1408,7 +1373,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                       )}
                     </span>
                     <div className="row" style={{ gap: 6 }}>
-                      {currentLocateItem.card_id && (
+                      {onOpenCard && currentLocateItem.card_id && (
                         <button
                           type="button"
                           className="quiz-compact-btn"
@@ -1418,17 +1383,17 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                           {tr("quiz.card.viewCard", "View Country Card")}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="quiz-compact-btn"
-                        disabled={enrolledItemIds.has(currentLocateItem.id)}
-                        style={{ boxShadow: "none", transform: "none" }}
-                        onClick={() => onEnrollItem(currentLocateItem.id)}
-                      >
-                        {enrolledItemIds.has(currentLocateItem.id)
-                          ? tr("quiz.anki.inQueue", "In Anki")
-                          : tr("quiz.anki.addOne", "Add to Anki")}
-                      </button>
+                      {onEnrollItem && (
+                        <button
+                          type="button"
+                          className="quiz-compact-btn"
+                          disabled={enrollBusy || enrolledItemIds.has(currentLocateItem.id)}
+                          style={{ boxShadow: "none", transform: "none" }}
+                          onClick={() => onEnrollItem(currentLocateItem.id)}
+                        >
+                          {t(enrolledItemIds.has(currentLocateItem.id) ? "quiz.review.added" : "quiz.review.add")}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1523,7 +1488,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                 )}
             </div>
             <div className="row" style={{ gap: 6 }}>
-              {selectedItem.card_id && (
+              {onOpenCard && selectedItem.card_id && (
                 <button
                   type="button"
                   className="quiz-compact-btn"
@@ -1533,17 +1498,17 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                   {tr("quiz.card.viewCard", "View Country Card")}
                 </button>
               )}
-              <button
-                type="button"
-                className="quiz-compact-btn"
-                disabled={enrolledItemIds.has(selectedItem.id)}
-                style={{ boxShadow: "none", transform: "none" }}
-                onClick={() => onEnrollItem(selectedItem.id)}
-              >
-                {enrolledItemIds.has(selectedItem.id)
-                  ? tr("quiz.anki.inQueue", "In Anki")
-                  : tr("quiz.anki.addOne", "Add to Anki")}
-              </button>
+              {onEnrollItem && (
+                <button
+                  type="button"
+                  className="quiz-compact-btn"
+                  disabled={enrollBusy || enrolledItemIds.has(selectedItem.id)}
+                  style={{ boxShadow: "none", transform: "none" }}
+                  onClick={() => onEnrollItem(selectedItem.id)}
+                >
+                  {t(enrolledItemIds.has(selectedItem.id) ? "quiz.review.added" : "quiz.review.add")}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1593,7 +1558,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
                         if (!isRevealed) return;
                         setSelectedItemId(item.id);
                         onUnlockCard?.(true);
-                        if (item.card_id) onOpenCard(item.card_id);
+                        if (item.card_id) onOpenCard?.(item.card_id);
                       }}
                     >
                       <span className="quiz-map-answer-idx">{slotNo}.</span>
@@ -1610,102 +1575,6 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
               </div>
             </div>
           ))}
-        </div>
-      )}
-
-      {/* Anki Mode Answer & Rating Panel */}
-      {mode === "anki" && currentDueEntry && (
-        <div className="quiz-question-card" style={{ padding: 14 }}>
-          <div
-            className="row"
-            style={{ justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}
-          >
-            <div style={{ fontWeight: 600 }}>
-              {tr("quiz.map.identifyRegion", "Identify the highlighted region on the map.")}
-            </div>
-            {onRetireAnki && (
-              <button
-                type="button"
-                className="quiz-compact-btn"
-                disabled={ankiBusy}
-                style={{ boxShadow: "none", transform: "none" }}
-                onClick={() => onRetireAnki()}
-              >
-                {tr("quiz.anki.retireBtn", "Retire")}
-              </button>
-            )}
-          </div>
-
-          {!ankiRevealed ? (
-            <div style={{ marginTop: 8 }}>
-              <button
-                type="button"
-                className="primary"
-                disabled={ankiBusy}
-                onClick={() => onRevealAnki?.()}
-                style={{ height: 36, boxSizing: "border-box", margin: 0, boxShadow: "none" }}
-              >
-                {tr("quiz.anki.revealBtn", "Reveal Answer")} (Space)
-              </button>
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 8 }}>
-              <div className="quiz-anki-answer-box">
-                <div style={{ fontSize: 20, fontWeight: 700 }}>
-                  {currentDueEntry.item.answer_canonical}
-                </div>
-                {currentDueEntry.item.aliases.length > 0 && (
-                  <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                    {tr("quiz.player.aliasesLabel", "Aliases")}:{" "}
-                    {currentDueEntry.item.aliases.join(", ")}
-                  </div>
-                )}
-                {typeof currentDueEntry.item.payload?.explanation === "string" &&
-                  currentDueEntry.item.payload.explanation && (
-                    <div style={{ fontSize: 13, marginTop: 6 }}>
-                      {currentDueEntry.item.payload.explanation}
-                    </div>
-                  )}
-              </div>
-
-              {currentDueEntry.item.card_id && (
-                <div>
-                  <button
-                    type="button"
-                    className="quiz-compact-btn"
-                    style={{ boxShadow: "none", transform: "none" }}
-                    onClick={() => onOpenCard(currentDueEntry.item.card_id)}
-                  >
-                    {tr("quiz.card.viewCard", "View Country Card")}
-                  </button>
-                </div>
-              )}
-
-              <div className="quiz-fsrs-rating-bar">
-                {RATING_OPTIONS.map(({ key, rating, shortcut }) => {
-                  const preview =
-                    currentDueEntry.rating_previews[key] ||
-                    currentDueEntry.rating_previews[String(rating)];
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      disabled={ankiBusy}
-                      className={`quiz-fsrs-btn quiz-fsrs-btn--${key}`}
-                      onClick={() => onRateAnki?.(rating)}
-                    >
-                      <span style={{ fontWeight: 600 }}>
-                        {tr(`quiz.anki.rate.${key}`, key.toUpperCase())} ({shortcut})
-                      </span>
-                      <span className="muted" style={{ fontSize: 12 }}>
-                        {preview?.interval_label ?? ""}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>

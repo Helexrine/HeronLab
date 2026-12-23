@@ -12,8 +12,9 @@ export interface VisualGridSummaryProps {
   activeDimensionKey?: string;
   elapsedSec: number;
   enrolledItemIds: Set<string>;
-  ankiBusy: boolean;
-  onEnrollItems: (itemIds: string[]) => void;
+  enrollBusy: boolean;
+  /** Left out when nothing can be added to review. */
+  onEnrollItems?: (itemIds: string[]) => void;
   onOpenCard: (cardId: string) => void;
   onRestart: () => void;
   getItemLabel: (item: QuizItemRecord, dimensionKey?: string) => string;
@@ -35,7 +36,7 @@ export const VisualGridSummary: React.FC<VisualGridSummaryProps> = ({
   activeDimensionKey,
   elapsedSec,
   enrolledItemIds,
-  ankiBusy,
+  enrollBusy,
   onEnrollItems,
   onOpenCard,
   onRestart,
@@ -71,14 +72,14 @@ export const VisualGridSummary: React.FC<VisualGridSummaryProps> = ({
           </div>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          {missedItems.length > 0 && (
+          {onEnrollItems && missedItems.length > 0 && (
             <button
               type="button"
               className="quiz-compact-btn"
-              disabled={ankiBusy}
+              disabled={enrollBusy}
               onClick={() => onEnrollItems(missedItems.map((it) => it.id))}
             >
-              {t("quiz.anki.enqueueAllWrong")} ({missedItems.length})
+              {t("quiz.review.addWrong")} ({missedItems.length})
             </button>
           )}
           <button
@@ -141,14 +142,16 @@ export const VisualGridSummary: React.FC<VisualGridSummaryProps> = ({
                       {t("quiz.card.viewCard")}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="quiz-compact-btn"
-                    disabled={ankiBusy || isEnrolled}
-                    onClick={() => onEnrollItems([item.id])}
-                  >
-                    {isEnrolled ? t("quiz.anki.inQueue") : t("quiz.anki.addOne")}
-                  </button>
+                  {onEnrollItems && (
+                    <button
+                      type="button"
+                      className="quiz-compact-btn"
+                      disabled={enrollBusy || isEnrolled}
+                      onClick={() => onEnrollItems([item.id])}
+                    >
+                      {isEnrolled ? t("quiz.review.added") : t("quiz.review.add")}
+                    </button>
+                  )}
                 </div>
               </div>
             );

@@ -13,11 +13,12 @@ export interface VisualGridMatchPlayerProps {
   activeDimensionLabel?: string;
   elapsedSec: number;
   enrolledItemIds: Set<string>;
-  ankiBusy: boolean;
+  enrollBusy: boolean;
   onFirstAnswer: () => void;
   onResetRound: () => void;
   onToggleShuffle: () => void;
-  onEnrollItems: (itemIds: string[]) => void;
+  /** Left out when nothing can be added to review. */
+  onEnrollItems?: (itemIds: string[]) => void;
   onOpenCard: (cardId: string) => void;
   onRecordAttempt: (
     score: number,
@@ -74,7 +75,7 @@ export const VisualGridMatchPlayer: React.FC<VisualGridMatchPlayerProps> = ({
   activeDimensionLabel,
   elapsedSec,
   enrolledItemIds,
-  ankiBusy,
+  enrollBusy,
   onFirstAnswer,
   onResetRound,
   onToggleShuffle,
@@ -249,7 +250,7 @@ export const VisualGridMatchPlayer: React.FC<VisualGridMatchPlayerProps> = ({
         activeDimensionKey={activeDimensionKey}
         elapsedSec={elapsedSec}
         enrolledItemIds={enrolledItemIds}
-        ankiBusy={ankiBusy}
+        enrollBusy={enrollBusy}
         onEnrollItems={onEnrollItems}
         onOpenCard={onOpenCard}
         onRestart={() => initRound(shuffle, assetItems)}

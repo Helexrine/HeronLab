@@ -76,6 +76,8 @@ export const PopupMenu: React.FC<PopupMenuProps> = ({ anchor, items, onClose }) 
             type="button"
             role="menuitem"
             className={`more-menu-item ${item.danger ? "more-menu-item--danger" : ""}`}
+            disabled={item.disabled}
+            title={item.title}
             onClick={() => {
               onClose();
               item.onSelect();
