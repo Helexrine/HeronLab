@@ -269,8 +269,10 @@ def test_paid_engine_transcribes_only_when_asked(env, monkeypatch: pytest.Monkey
     async def ocr(_profile, src_path: Path, _out, _offset, _report):
         with pymupdf.open(str(src_path)) as doc:
             asked.append(doc.page_count)
-        # Question by question: its image, then its mark scheme pages (two for the first).
-        return _anchored("$x^2$ widgets", "scheme one", "continued", "zygote", "scheme two"), {}
+        # One request per question: its image, then its mark scheme pages (two for the first).
+        if len(asked) == 1:
+            return _anchored("$x^2$ widgets", "scheme one", "continued"), {}
+        return _anchored("zygote", "scheme two"), {}
 
     monkeypatch.setattr(service, "run_ocr_with_profile", ocr)
     api = "/api/modules/past_papers"
@@ -283,7 +285,7 @@ def test_paid_engine_transcribes_only_when_asked(env, monkeypatch: pytest.Monkey
     url = f"{api}/papers/9ma0-2023-06-p01/recognise"
     job = client.post(url, json={"profile_id": "paid"}).json()["job"]
     assert _finish(client, job["id"])["result"]["recognised"] == 2
-    assert asked == [5]
+    assert asked == [3, 2]
     first = store.get_question(db, "9ma0-2023-06-p01-q1")
     assert (first["markdown"], first["ms_markdown"]) == ("$x^2$ widgets", "scheme one\n\ncontinued")
     assert client.get(f"{api}/papers").json()["papers"][0]["unrecognised_count"] == 0
@@ -300,7 +302,7 @@ def test_paid_engine_transcribes_only_when_asked(env, monkeypatch: pytest.Monkey
     assert store.get_question(db, qid)["ocr_markdown"] == "$x^2$ widgets"
     # The whole paper again does nothing; the proofreading stays.
     job = client.post(url, json={"profile_id": "paid"}).json()["job"]
-    assert _finish(client, job["id"])["status"] == "done" and asked == [5]
+    assert _finish(client, job["id"])["status"] == "done" and asked == [3, 2]
     assert store.get_question(db, qid)["markdown"] == "corrected"
 
 
@@ -322,8 +324,8 @@ def test_local_engine_transcribes_on_download_page_by_page(env, monkeypatch: pyt
     api = "/api/modules/past_papers"
     _import_one(client)
 
-    # The batch could not be told apart, so every image was sent alone.
-    assert asked == [5, 1, 1, 1, 1, 1]
+    # Each question's batch could not be told apart, so every image was sent alone.
+    assert asked == [3, 1, 1, 1, 2, 1, 1]
     markdown = store.get_question(db, "9ma0-2023-06-p01-q1")["markdown"]
     assert markdown == "text ![](fig-q01-a.png) （图见原页）"
     assert client.get(f"{api}/papers/9ma0-2023-06-p01/files/fig-q01-a.png").status_code == 200
@@ -366,7 +368,30 @@ def test_paddle_engine_goes_through_the_core_ocr_entry(env, folder: Path, monkey
     monkeypatch.setattr(ocr_providers.paddle_service, "recognize", recognize)
     _import_one(client)
 
-    # One run of the model for the whole paper, split back into questions and schemes.
-    assert asked == [5]
+    # One request per question, split back into the question and its scheme.
+    assert asked == [3, 2]
     second = store.get_question(db, "9ma0-2023-06-p01-q2")
-    assert (second["markdown"], second["ms_markdown"]) == ("page 4 $x^4$", "page 5 $x^5$")
+    assert (second["markdown"], second["ms_markdown"]) == ("page 1 $x^1$", "page 2 $x^2$")
+
+
+def test_finished_questions_are_kept_when_transcribing_stops(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _downloads = env
+    profile = {"id": "paid", "name": "Fake OCR", "provider_type": "vlm_api", "config": {}}
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: profile)
+    monkeypatch.setattr(db, "get_ocr_profile", lambda _id: profile)
+    calls: list[int] = []
+
+    async def ocr(_profile, _src, _out, _offset, _report):
+        calls.append(1)
+        if len(calls) > 1:
+            raise RuntimeError("engine stopped")
+        return _anchored("one", "scheme", "more"), {}
+
+    monkeypatch.setattr(service, "run_ocr_with_profile", ocr)
+    api = "/api/modules/past_papers"
+    _import_one(client)
+    job = client.post(f"{api}/papers/9ma0-2023-06-p01/recognise", json={}).json()["job"]
+    assert _finish(client, job["id"])["status"] == "failed"
+
+    assert store.get_question(db, "9ma0-2023-06-p01-q1")["markdown"] == "one"
+    assert client.get(f"{api}/papers").json()["papers"][0]["unrecognised_count"] == 1

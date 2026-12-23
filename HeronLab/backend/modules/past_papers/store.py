@@ -197,7 +197,9 @@ def update_question(
 ) -> None:
     with db.connect() as conn:
         conn.execute(
-            """UPDATE question_groups SET stem = ?, markdown = ?, ms_markdown = ?, reviewed = ?, warnings_json = ?
+            # An empty text is a form opened before transcribing finished, not a wish to delete it.
+            """UPDATE question_groups SET stem = ?, markdown = COALESCE(NULLIF(?, ''), markdown),
+               ms_markdown = COALESCE(NULLIF(?, ''), ms_markdown), reviewed = ?, warnings_json = ?
                WHERE id = ?""",
             (stem, markdown, ms_markdown, int(reviewed), json.dumps(warnings, ensure_ascii=False), group_id),
         )

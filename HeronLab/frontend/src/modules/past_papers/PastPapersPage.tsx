@@ -81,6 +81,12 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
     <JobBanner jobs={ownJobs} onCancelled={() => void reloadJobs()} />
   ) : undefined;
 
+  // Questions are stored one by one while a job runs; show each as it arrives.
+  const jobStep = ownJobs.find(isActiveJob)?.progress_current;
+  useEffect(() => {
+    if (jobStep) setRevision((n) => n + 1);
+  }, [jobStep]);
+
   const flaggedCount = papers?.reduce((sum, p) => sum + p.flagged_count, 0) ?? 0;
   const questionCount = papers?.reduce((sum, p) => sum + p.question_count, 0) ?? 0;
   const seriesList = [...new Set(papers?.map((p) => p.series) ?? [])];

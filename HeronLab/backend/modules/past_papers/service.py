@@ -6,7 +6,7 @@ import json
 import re
 import shutil
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 import pymupdf
@@ -161,12 +161,10 @@ def keep_figures(text: str, ocr_dir: Path, folder: Path, prefix: str) -> str:
     return _HTML_IMAGE_RE.sub(html_image, _MD_IMAGE_RE.sub(markdown_image, text))
 
 
-async def _transcribe(
-    folder: Path, images: list[str], profile: dict[str, Any], report: Report
-) -> AsyncIterator[tuple[int, str]]:
-    """Yield (index, markdown) for every image.
+async def _transcribe(folder: Path, images: list[str], profile: dict[str, Any], report: Report) -> list[str]:
+    """Markdown for every image of one question.
 
-    All images go to the engine as one document. Engines that do not keep the
+    The images go to the engine as one document. Engines that do not keep the
     pages apart (some command lines and HTTP services) are then asked one image
     at a time.
     """
@@ -183,14 +181,23 @@ async def _transcribe(
         markdown, out = await run(images, "batch")
         pages = split_pages(markdown)
         if sorted(pages) == list(range(1, len(images) + 1)):
-            for index, name in enumerate(images):
-                yield index, keep_figures(pages[index + 1], out, folder, Path(name).stem)
-            return
-    for index, name in enumerate(images):
-        report(f"转写 {index + 1}/{len(images)}", None, "recognizing", current=index + 1, total=len(images), unit="pages")
+            return [keep_figures(pages[n], out, folder, Path(name).stem) for n, name in enumerate(images, 1)]
+    texts = []
+    for name in images:
         markdown, out = await run([name], Path(name).stem)
         text = "\n\n".join(page for page in split_pages(markdown).values() if page)
-        yield index, keep_figures(text, out, folder, Path(name).stem)
+        texts.append(keep_figures(text, out, folder, Path(name).stem))
+    return texts
+
+
+def _missing_sides(folder: Path, question: dict[str, Any], redo: bool) -> list[tuple[str, list[str]]]:
+    """(column, images) for the sides of a question that need transcribing."""
+    sides = []
+    for column, names in (("markdown", [question["image"]]), ("ms_markdown", question["ms_images"])):
+        names = [name for name in names if name and (folder / name).is_file()]
+        if names and (redo or not question[column]):
+            sides.append((column, names))
+    return sides
 
 
 async def recognise(
@@ -198,39 +205,39 @@ async def recognise(
 ) -> int:
     """Transcribe questions and mark schemes (formulas become LaTeX); returns the questions filled in.
 
-    For a whole paper only what has no text yet is done, so proofreading is kept.
-    Naming one question redoes it.
+    One question is sent and stored at a time, so stopping half way keeps the
+    finished ones. For a whole paper only what has no text yet is done, so
+    proofreading is kept. Naming one question redoes it.
     """
     paper = store.get_paper(db, pid)
     if not paper:
         raise ValueError("没有这套卷子")
     folder = paper_dir(db, paper)
-    images: list[str] = []
-    targets: list[tuple[str, str, int]] = []  # question, column, number of images
+    todo: list[tuple[str, list[tuple[str, list[str]]]]] = []
     for qid in [question_id] if question_id else store.question_ids(db, pid):
         question = store.get_question(db, qid)
-        if not question or question["paper_id"] != pid:
-            continue
-        for column, names in (("markdown", [question["image"]]), ("ms_markdown", question["ms_images"])):
-            names = [name for name in names if name and (folder / name).is_file()]
-            if names and (question_id or not question[column]):
-                targets.append((qid, column, len(names)))
-                images.extend(names)
-    if not images:
+        if question and question["paper_id"] == pid:
+            if sides := _missing_sides(folder, question, bool(question_id)):
+                todo.append((qid, sides))
+    if not todo:
         return 0
 
-    owners = [(qid, column) for qid, column, count in targets for _ in range(count)]
-    texts: dict[tuple[str, str], list[str]] = {}
-    remaining = {(qid, column): count for qid, column, count in targets}
-    done: set[str] = set()
-    async for index, text in _transcribe(folder, images, profile, report):
-        key = owners[index]
-        texts.setdefault(key, []).append(text)
-        remaining[key] -= 1
-        # Stored as soon as it is complete, so stopping half way keeps the finished part.
-        if not remaining[key] and (joined := "\n\n".join(t for t in texts[key] if t)):
-            store.set_transcript(db, key[0], key[1], joined)
-            done.add(key[0])
+    done = 0
+    for index, (qid, sides) in enumerate(todo):
+        def step(message: str, *_args: Any, **_kwargs: Any) -> None:
+            report(
+                f"转写第 {index + 1}/{len(todo)} 题 · {message}", None, "recognizing",
+                current=index, total=len(todo), unit="questions",
+            )
+
+        step("开始")
+        texts = iter(await _transcribe(folder, [name for _, names in sides for name in names], profile, step))
+        stored = False
+        for column, names in sides:
+            if joined := "\n\n".join(t for t in [next(texts) for _ in names] if t):
+                store.set_transcript(db, qid, column, joined)
+                stored = True
+        done += stored
     if not done:
         raise RuntimeError(f"{profile.get('name', 'OCR')} 没有返回任何文字")
-    return len(done)
+    return done
