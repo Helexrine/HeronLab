@@ -223,6 +223,8 @@ CREATE TABLE IF NOT EXISTS question_papers (
     UNIQUE(spec, series, paper_code)
 );
 
+-- text_check_json: doubts found by checking a text, and the user's decisions, per side of the question.
+-- Keep comments off the line before a table's last column: some SQLite versions cannot drop it then.
 CREATE TABLE IF NOT EXISTS question_groups (
     id TEXT PRIMARY KEY,
     paper_id TEXT NOT NULL,
@@ -239,7 +241,6 @@ CREATE TABLE IF NOT EXISTS question_groups (
     ms_images_json TEXT NOT NULL DEFAULT '[]',
     warnings_json TEXT NOT NULL DEFAULT '[]',
     reviewed INTEGER NOT NULL DEFAULT 0,
-    -- Doubts found by checking a text, and the user's decisions, per side of the question.
     text_check_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_question_groups_paper ON question_groups(paper_id, number);
