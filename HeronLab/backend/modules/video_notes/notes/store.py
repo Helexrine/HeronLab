@@ -1,34 +1,32 @@
-"""Versions of the notes of one video, with their unclear words and corrections."""
+"""Versions of the notes of one video, with the doubts about their words."""
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+from backend.core import text_check
 
 from ..files import read_json, write_atomic, write_json
 from .contract import NotesError
 from .templates import TEMPLATES
+from .upgrade import SCHEMA_VERSION, upgrade
 
 _lock = threading.RLock()  # requests may arrive on several threads
 
 
-def _block(notes: dict[str, Any], block_id: str) -> dict[str, Any]:
-    return next(b for s in notes["sections"] for b in s["blocks"] if b["id"] == block_id)
+def view(notes: dict[str, Any]) -> dict[str, Any]:
+    """The notes with their blocks as they read now, and ``marks`` where the doubts stand in them."""
 
+    def block(b: dict[str, Any]) -> dict[str, Any]:
+        text, marks = text_check.shown(b["id"], b["text"], notes["doubts"])
+        return {**b, "text": text, "marks": marks}
 
-def _replace(notes: dict[str, Any], block_id: str, at: int, old: str, new: str) -> None:
-    """Exchange words and keep the recorded places of all later corrections in the block right."""
-    block = _block(notes, block_id)
-    end = at + len(old)
-    if at < 0 or block["text"][at:end] != old:
-        raise NotesError("The original words are no longer in this paragraph.")
-    block["text"] = block["text"][:at] + new + block["text"][end:]
-    for correction in notes["corrections"]:
-        for place in correction["places"]:
-            if place["block"] == block_id and place["at"] >= end:
-                place["at"] += len(new) - len(old)
+    return {**notes, "sections": [{**s, "blocks": [block(b) for b in s["blocks"]]} for s in notes["sections"]]}
 
 
 class NotesStore:
@@ -60,7 +58,7 @@ class NotesStore:
             notes = read_json(self.path(template_id, version)) if version else None
         if notes is None:
             raise NotesError("These notes do not exist.")
-        return notes
+        return upgrade(notes)  # an old file is only changed once the user decides something
 
     def add(self, template_id: str, notes: dict[str, Any]) -> dict[str, Any]:
         with _lock:
@@ -68,7 +66,7 @@ class NotesStore:
             entry = index.setdefault(template_id, {"active": 0, "versions": []})
             version = max((v["version"] for v in entry["versions"]), default=0) + 1
             created = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            notes = {"schema_version": 1, "template": template_id, "version": version,
+            notes = {"schema_version": SCHEMA_VERSION, "template": template_id, "version": version,
                      "created_at": created, **notes}
             self._write(notes)
             entry["versions"].append(
@@ -89,44 +87,43 @@ class NotesStore:
             self._write_index(index)
         return notes
 
-    def resolve(
-        self, template_id: str, version: int, unclear_id: str, replacement: str | None = None
+    def decide(
+        self, template_id: str, version: int, doubt_id: str, decision: str, custom: str = ""
     ) -> dict[str, Any]:
-        """Settle one unclear item: keep the text as it is, or put ``replacement`` in its place."""
+        """Settle one doubt, or take the decision back with an empty one."""
+
+        def change(doubts: list[text_check.Doubt]) -> None:
+            doubt = text_check.decide(doubts, doubt_id, decision, custom)
+            if not doubt["places"] and decision in ("accept", "custom"):
+                raise ValueError("The original words are no longer in this paragraph.")
+
+        return self._change(template_id, version, change)
+
+    def accept_confident(self, template_id: str, version: int) -> dict[str, Any]:
+        return self._change(template_id, version, text_check.accept_confident)
+
+    def _change(
+        self, template_id: str, version: int, change: Callable[[list[text_check.Doubt]], Any]
+    ) -> dict[str, Any]:
         with _lock:
             notes = self.load(template_id, version)
-            item = next((u for u in notes["unclear"] if u["id"] == unclear_id), None)
-            if item is None:
-                raise NotesError("This item does not exist.")
-            if item["status"] != "open":
-                raise NotesError("This item has already been settled.")
-            if replacement is not None:
-                replacement = replacement.strip()
-                if not replacement:
-                    raise NotesError("The replacement is empty.")
-                at = _block(notes, item["block"])["text"].find(item["text"])
-                _replace(notes, item["block"], at, item["text"], replacement)
-                item["replacement"] = replacement
-            item["status"] = "settled"
+            try:
+                change(notes["doubts"])
+            except (LookupError, ValueError) as exc:
+                raise NotesError(str(exc.args[0])) from exc
+            self._keep_old_file(template_id, version)
             self._write(notes)
         return notes
 
-    def set_correction(
-        self, template_id: str, version: int, correction_id: str, applied: bool
-    ) -> dict[str, Any]:
-        """Put the words of the transcript back everywhere, or the corrected ones again."""
-        with _lock:
-            notes = self.load(template_id, version)
-            item = next((c for c in notes["corrections"] if c["id"] == correction_id), None)
-            if item is None:
-                raise NotesError("This item does not exist.")
-            if applied != (item["status"] == "applied"):
-                old, new = (item["from"], item["to"]) if applied else (item["to"], item["from"])
-                for place in item["places"]:
-                    _replace(notes, place["block"], place["at"], old, new)
-                item["status"] = "applied" if applied else "reverted"
-                self._write(notes)
-        return notes
+    def _keep_old_file(self, template_id: str, version: int) -> None:
+        """Earlier versions of the program cannot read the present format; this copy lets one go back."""
+        path = self.path(template_id, version)
+        if (read_json(path) or {}).get("schema_version", 1) >= SCHEMA_VERSION:
+            return
+        copy = self.path(template_id, version, "v1.json")
+        temp = copy.with_name(copy.name + ".tmp")
+        shutil.copyfile(path, temp)
+        os.replace(temp, copy)
 
     def _write(self, notes: dict[str, Any]) -> None:
         template_id, version = notes["template"], notes["version"]

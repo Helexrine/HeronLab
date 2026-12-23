@@ -1,5 +1,7 @@
 // Typed API client for Heron backend.
 
+import type { TextMark } from "./components/framework/MarkedText";
+import type { DoubtDecision, TextDoubt } from "./components/framework/TextDoubtList";
 export interface StorageSettings {
   data_root: string;
   obsidian_vault_path: string;
@@ -107,7 +109,14 @@ export interface VideoNotesBlock {
   id: string;
   start: number;
   end: number;
+  /** As it reads with the present decisions; `marks` are the doubts in it. */
   text: string;
+  marks: TextMark[];
+}
+
+export interface VideoDoubt extends TextDoubt {
+  start: number;
+  places: { block: string; start: number }[];
 }
 
 export interface VideoNotes {
@@ -132,23 +141,7 @@ export interface VideoNotes {
     blocks: VideoNotesBlock[];
   }[];
   dropped: { start: number; kind: "sponsor" | "other"; reason: string; facts: string }[];
-  unclear: {
-    id: string;
-    block: string;
-    start: number;
-    text: string;
-    guess: string;
-    reason: string;
-    status: "open" | "settled";
-  }[];
-  corrections: {
-    id: string;
-    from: string;
-    to: string;
-    status: "applied" | "reverted";
-    /** `at` counts characters as Python does, that is by code point. */
-    places: { block: string; at: number; start: number }[];
-  }[];
+  doubts: VideoDoubt[];
   markdown: string;
   markdown_path: string;
 }
@@ -1270,15 +1263,8 @@ export interface MaterialItem {
   flagged: boolean;
 }
 
-export interface Correction {
-  id: string;
-  from: string;
-  to: string;
+export interface Correction extends TextDoubt {
   page: number;
-  confident: boolean;
-  reason: string;
-  decision: "" | "accept" | "keep" | "custom";
-  custom: string;
 }
 
 export interface SectionItems {
@@ -1928,7 +1914,7 @@ export const api = {
   extractSections: (ws: string, keys: string[]) =>
     req<JobRecord>(`${TEXTBOOK_WS}/${encodeURIComponent(ws)}/sections/extract`, jsonBody("POST", { keys })),
   getSectionItems: (ws: string, key: string) => req<SectionItems>(`${sectionUrl(ws, key)}/items`),
-  decideCorrection: (ws: string, key: string, id: string, decision: string, custom = "") =>
+  decideCorrection: (ws: string, key: string, id: string, decision: DoubtDecision, custom = "") =>
     req<SectionItems>(
       `${sectionUrl(ws, key)}/corrections/${encodeURIComponent(id)}`,
       jsonBody("POST", { decision, custom })
@@ -2453,29 +2439,21 @@ export const api = {
     req<VideoNotes>(`${VIDEO_API}/workspaces/${id}/notes/${template}?version=${version}`),
   activateVideoNotes: (id: string, template: string, version: number) =>
     req<VideoNotes>(`${videoNotesUrl(id, template, version)}/activate`, { method: "POST" }),
-  /** Without a replacement the words are kept as they are. */
-  settleUnclearWords: (
+  /** An empty decision takes the earlier one back. */
+  decideVideoDoubt: (
     id: string,
     template: string,
     version: number,
-    itemId: string,
-    replacement: string | null
+    doubtId: string,
+    decision: DoubtDecision,
+    custom = ""
   ) =>
     req<VideoNotes>(
-      `${videoNotesUrl(id, template, version)}/unclear/${itemId}`,
-      jsonBody("POST", { replacement })
+      `${videoNotesUrl(id, template, version)}/doubts/${doubtId}`,
+      jsonBody("POST", { decision, custom })
     ),
-  setVideoCorrection: (
-    id: string,
-    template: string,
-    version: number,
-    itemId: string,
-    applied: boolean
-  ) =>
-    req<VideoNotes>(
-      `${videoNotesUrl(id, template, version)}/corrections/${itemId}`,
-      jsonBody("POST", { applied })
-    ),
+  acceptConfidentVideoDoubts: (id: string, template: string, version: number) =>
+    req<VideoNotes>(`${videoNotesUrl(id, template, version)}/accept-confident`, { method: "POST" }),
 
   // Reasoning Traces
   listReasoning: (limit = 30) => req<ReasoningTrace[]>(`/api/jobs/reasoning?limit=${limit}`),

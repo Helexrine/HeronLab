@@ -29,6 +29,7 @@ FRAMEWORKS: dict[str, str | None] = {
     "ocr": "backend.core.ocr_providers",
     "publish": "backend.core.vault_publisher",
     "directory": None,
+    "text_check": "backend.core.text_check",
     "materials": "backend.core.materials",
     "mapping_review": "backend.core.mapping_review",
 }

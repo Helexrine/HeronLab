@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from backend.core import mapping_store, material_items
+from backend.core import mapping_store, material_items, text_check
 from backend.core.db import HeronDB
 
 CHUNK_CHARS = 9000
@@ -20,16 +20,17 @@ DEFAULT_ITEM_PROMPT = """You turn one section of a textbook into a list of self-
 - Do not say which topic or card an item belongs to."""
 
 # Fixed here, so that editing the prompt cannot break the answer or the check of the text.
-_FORMAT = """
+_FORMAT = f"""
 Answer with JSON only:
-{"items": [{"kind": "fact|reaction|data|definition|method|example|other", "text": "...", "page": 514}],
- "suspects": [{"from": "109 s-1", "to": "10^{9} s^{-1}", "page": 514, "confident": true, "reason": "..."}]}
+{{"items": [{{"kind": "fact|reaction|data|definition|method|example|other", "text": "...", "page": 514}}],
+ "suspects": [{{"from": "109 s-1", "to": "10^{{9}} s^{{-1}}", "page": 514, "confident": true, "reason": "..."}}]}}
 
 `page` is the number of the [page N] marker the statement stands under.
 The text comes from character recognition and may be misread, for example a lost superscript (10^9 read
 as 109), a lost charge, or l read as 1. Copy the text into `items` exactly as it is given, errors
-included, and report each suspected error in `suspects`: `from` is copied from the text and long
-enough to be found, `to` is what it should be, `confident` is true only if the context leaves no doubt.
+included, and report each suspected error in `suspects`: `from` is long enough to be found, `to` is what
+it should be, `confident` is true only for a certain correction.
+{text_check.GUIDE}
 Write `reason` in Chinese."""
 
 
@@ -72,6 +73,81 @@ def _page(value: Any, section: dict[str, Any]) -> int:
     return min(max(page, section["page_start"]), section["page_end"])
 
 
+def _doubts(
+    section: dict[str, Any], items: list[dict[str, Any]], suspects: list[dict[str, Any]]
+) -> list[text_check.Doubt]:
+    """Errors the model reported, with all their places, and facts it changed without saying so.
+
+    Words the model already corrected in an item are put back there, so that the change can be refused.
+    """
+    doubts: list[text_check.Doubt] = []
+    for raw in suspects:
+        old, new = str(raw.get("from") or ""), str(raw.get("to") or "")
+        # Only a doubt about words that really are in the book can be settled.
+        if not old.strip() or not new.strip() or old == new or old not in section["text"]:
+            continue
+        if any(d["from"] == old and d["to"] == new for d in doubts):
+            continue
+        doubts.append(text_check.new_doubt(
+            "", old, new, reason=str(raw.get("reason") or "").strip(),
+            confident=raw.get("confident") is True, page=_page(raw.get("page"), section),
+        ))
+    for doubt in sorted(doubts, key=lambda d: -len(d["to"])):
+        old, new = doubt["from"], doubt["to"]
+        # What the book never says was written by the model, wherever it stands.
+        added = not text_check.find_folded(new, section["text"])
+        reported_only = not any(old in i["text"] for i in items)
+        for item in items:
+            text, spans = item["text"], []
+            if added:
+                spans = text_check.find_folded(new, text)
+            elif reported_only and item["page"] == doubt["page"]:
+                spans = [(at, at + len(new)) for at in text_check.replaced_at(old, new, section["text"], text)]
+            item["text"], _ = text_check.put_back(text, [(start, text[start:end], old) for start, end in spans])
+    for doubt in doubts:  # only now, because putting words back moves the others
+        doubt["places"] = [
+            {"block": i["id"], "at": at} for i in items for at in text_check.occurrences(doubt["from"], i["text"])
+        ]
+    doubts = text_check.drop_overlaps(doubts)
+    doubts += _unreported(section, items, doubts)
+    for number, doubt in enumerate(doubts, start=1):
+        doubt["id"] = f"c{number}"
+        doubt["item_ids"] = list(dict.fromkeys(p["block"] for p in doubt["places"]))
+    return doubts
+
+
+def _unreported(
+    section: dict[str, Any], items: list[dict[str, Any]], doubts: list[text_check.Doubt]
+) -> list[text_check.Doubt]:
+    """Numbers, units and formulas of the items that the section does not have.
+
+    A reported error that stands in no item, because the model wrote it differently there, is taken
+    out of ``doubts`` and explained here, where it can be settled.
+    """
+    source = f"{section['code']} {section['title']}\n" + re.sub(r"\[page -?\d+\]", " ", section["text"])
+    found: dict[str, text_check.Doubt] = {}
+    explained: list[text_check.Doubt] = []
+    for item in items:
+        taken = [
+            (p["at"], p["at"] + len(d["from"])) for d in doubts for p in d["places"] if p["block"] == item["id"]
+        ]
+        for start, end in text_check.unstated(item["text"], source):
+            if any(start < stop and at < end for at, stop in taken):
+                continue
+            words = item["text"][start:end]
+            if words not in found:
+                reason = "原文里找不到，可能是 AI 改动的。"
+                for doubt in doubts:
+                    if not doubt["places"] and not text_check.unstated(words, f"{source}\n{doubt['to']}"):
+                        reason = f"原文是“{doubt['from']}”，条目里已被 AI 改写。{doubt['reason']}"
+                        explained.append(doubt)
+                        break
+                found[words] = text_check.new_doubt("", words, reason=reason, page=item["page"])
+            found[words]["places"].append({"block": item["id"], "at": start})
+    doubts[:] = [d for d in doubts if not any(d is e for e in explained)]
+    return list(found.values())
+
+
 def build(
     section: dict[str, Any], answers: list[dict[str, Any]], workspace_id: str, version: int
 ) -> dict[str, Any]:
@@ -97,34 +173,7 @@ def build(
     if not items:
         raise ValueError(f"No items were found in the section '{section['title']}'.")
 
-    corrections: list[dict[str, Any]] = []
-    for raw in suspects:
-        old, new = str(raw.get("from") or ""), str(raw.get("to") or "")
-        # Only a doubt about words that really are in the book can be settled.
-        if not old.strip() or not new.strip() or old == new or old not in section["text"]:
-            continue
-        if any(c["from"] == old and c["to"] == new for c in corrections):
-            continue
-        page = _page(raw.get("page"), section)
-        holders = [i for i in items if old in i["text"]]
-        if not holders:
-            # The model already fixed it in the item: put the book's words back, so it can be refused.
-            holders = [i for i in items if new in i["text"] and i["page"] == page]
-            for item in holders:
-                item["text"] = item["text"].replace(new, old, 1)
-        corrections.append(
-            {
-                "id": f"c{len(corrections) + 1}",
-                "from": old,
-                "to": new,
-                "page": page,
-                "confident": raw.get("confident") is True,
-                "reason": str(raw.get("reason") or "").strip(),
-                "decision": "",
-                "custom": "",
-                "item_ids": [i["id"] for i in holders],
-            }
-        )
+    corrections = _doubts(section, items, suspects)
     return {
         "key": section["key"],
         "code": section["code"],
