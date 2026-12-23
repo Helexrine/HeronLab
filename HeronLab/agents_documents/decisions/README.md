@@ -17,6 +17,7 @@
 | [ADR-010](ADR-010-pluggable-chat-engines.md) | 对话引擎可替换，Claude Code 以官方程序方式接入 | Accepted | `backend/core/chat_engines/`, `agent_run_manager.py`, `chat_sessions` |
 | [ADR-011](ADR-011-knowledge-cards.md) | 知识图谱采用独立卡片模型（`ADR-009` 留给模块分开安装方案） | Accepted，第 1、17 条被 ADR-012 取代 | `backend/modules/knowledge/`, `frontend/src/modules/knowledge/` |
 | [ADR-012](ADR-012-knowledge-module-and-framework-declarations.md) | 知识图谱改为普通模块，模块声明所用框架 | Accepted | `backend/core/module_registry.py`, `backend/modules/*/manifest.py`, `tests/test_module_contract.py` |
+| [ADR-014](ADR-014-materials-and-mapping-review.md) | 材料接口与映射审核框架 | Accepted | `backend/core/{materials,materials_api,mapping_review}.py`, `frontend/src/components/framework/{materials,mapping}/` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

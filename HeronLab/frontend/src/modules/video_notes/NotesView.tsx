@@ -35,6 +35,7 @@ export interface NotesViewProps {
   url: string;
   busy: boolean;
   onDecide: (doubt: VideoDoubt, decision: DoubtDecision, custom?: string) => void;
+  onDecideMany: (doubts: VideoDoubt[], decision: "accept" | "") => void;
   onAcceptConfident: () => void;
 }
 
@@ -44,6 +45,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   url,
   busy,
   onDecide,
+  onDecideMany,
   onAcceptConfident,
 }) => {
   const { t } = useI18n();
@@ -110,6 +112,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           focused={focused}
           onFocus={(doubt) => showInText(doubt.id)}
           onDecide={onDecide}
+          onDecideMany={onDecideMany}
           onAcceptConfident={onAcceptConfident}
           confidentIsDone
           confidentHint={isLecture ? t("video.review.fullTextOnly") : undefined}

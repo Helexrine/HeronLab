@@ -9,6 +9,7 @@
 .map-box { border: var(--border-width) solid var(--color-border); padding: 10px 12px; margin-bottom: 8px; min-width: 0; }
 .map-box.is-selected, tr.is-selected td { background: var(--bg-select-selected); }
 tr.is-selected .md-inline { background: none; }
+.map-cols { --doubt-bar-top: -14px; }
 .map-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .map-bad { background: var(--color-danger-bg); color: var(--color-danger-text); outline: 2px solid var(--color-danger-text); }
 .md-prose a[href^="#src/"] { font-size: 11px; font-weight: 700; border: 1px solid var(--color-border); padding: 0 4px; text-decoration: none; white-space: nowrap; color: inherit; }

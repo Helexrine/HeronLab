@@ -443,6 +443,13 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
                       )
                     )
                   }
+                  onDecideMany={(doubts, decision) =>
+                    void saveNotes(
+                      api.decideVideoDoubts(
+                        activeId, notes.template, notes.version, doubts.map((d) => d.id), decision
+                      )
+                    )
+                  }
                   onAcceptConfident={() =>
                     void saveNotes(
                       api.acceptConfidentVideoDoubts(activeId, notes.template, notes.version)

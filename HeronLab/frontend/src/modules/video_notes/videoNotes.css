@@ -189,6 +189,8 @@ a.vn-time:hover {
 }
 
 .workspace--narrow .vn-review {
+  --doubt-bar-top: -14px;
+  overflow-y: visible;
   padding: 16px 0 0;
   border-left: none;
   border-top: 1px solid var(--color-row-divider);

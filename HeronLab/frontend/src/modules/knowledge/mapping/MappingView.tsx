@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, type JobRecord, type MappingRun } from "../../../api";
 import { MappingReview } from "../../../components/framework/mapping/MappingReview";
 import { TargetSidebar } from "../../../components/framework/mapping/TargetSidebar";
@@ -31,13 +31,26 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
   const [error, setError] = useState("");
   const [showSettings, setShowSettings] = useState(false);
 
+  // Answers can overtake each other: one asked for earlier never replaces a later one.
+  const asked = useRef(0);
+  const shown = useRef(0);
+  const receive = useCallback(async (request: Promise<MappingRun>): Promise<MappingRun> => {
+    const turn = ++asked.current;
+    const next = await request;
+    if (turn > shown.current) {
+      shown.current = turn;
+      setRun(next);
+    }
+    return next;
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      setRun(await api.getMappingRun(runId));
+      await receive(api.getMappingRun(runId));
     } catch (e) {
       setError(text(e));
     }
-  }, [runId]);
+  }, [runId, receive]);
 
   const onFinished = useCallback(
     (job: JobRecord) => {
@@ -59,8 +72,7 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
 
   const act = async (action: () => Promise<MappingRun>): Promise<MappingRun | undefined> => {
     try {
-      const next = await action();
-      setRun(next);
+      const next = await receive(action());
       setError("");
       return next;
     } catch (e) {

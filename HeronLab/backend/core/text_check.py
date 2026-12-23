@@ -67,6 +67,26 @@ def decide(doubts: list[Doubt], doubt_id: str, decision: str, custom: str = "") 
     return doubt
 
 
+def decide_many(doubts: list[Doubt], ids: list[str], decision: str) -> int:
+    """Accept the chosen suggestions together, or with an empty decision take their decisions back.
+
+    Those it cannot apply to, because nothing is suggested or their place is lost, stay as they are.
+    """
+    if decision not in ("", "accept"):
+        raise ValueError(f"Not possible for several at once: {decision}")
+    by_id = {d["id"]: d for d in doubts}
+    if missing := [i for i in ids if i not in by_id]:
+        raise LookupError(f"Doubt not found: {missing[0]}")
+    chosen = [by_id[i] for i in ids]
+    changed = [
+        d for d in chosen
+        if not d.get("history") and d.get("decision") != decision and (d["to"] or not decision)
+    ]
+    for doubt in changed:
+        doubt["decision"], doubt["custom"] = decision, ""
+    return len(changed)
+
+
 def accept_confident(doubts: list[Doubt]) -> int:
     """Accept every certain suggestion that is still undecided."""
     chosen = [d for d in doubts if d.get("confident") and d["to"] and not d.get("decision")]

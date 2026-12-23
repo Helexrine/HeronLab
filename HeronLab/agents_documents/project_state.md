@@ -15,7 +15,7 @@
 | 会话管理 | 可用；以会话列表查找、整理和继续会话 | 0 | — | `modules/sessions/README.md` |
 | Memory Quiz | 可用 | 0 | — | `modules/quiz/README.md` |
 | 视频笔记 | 转写、整理与核对页面已完成；尚无 Obsidian 发布与 Agent 工具 | 3 | — | `modules/video_notes/README.md` |
-| 知识图谱 | 导图、大纲、卡片管理与从教材映射已完成；尚未用真实教材和模型试用 | 见 M4 | 从教材映射；在模块管理里开关 | `modules/knowledge/README.md`、`roadmap/M4-*` |
+| 知识图谱 | 导图、大纲、卡片管理与从材料映射已完成；尚未用真实教材和模型试用 | 见 M4 | 从材料映射，含审核时核对文字；在模块管理里开关 | `modules/knowledge/README.md`、`roadmap/M4-*` |
 | 综合题库（`past_papers`） | 未开始，只预留了目录和表 | 见 M5 | — | `roadmap/M5-*` |
 
 「现状」只写一句话；做过什么见 `changelog/UNRELEASED.md`，还没合并的工作见 GitHub 上打开的 PR。
@@ -43,4 +43,5 @@
 - Obsidian 发布契约：工作区 `output/manifest.json` 结构与 `heron_managed: true` 标记（`backend/core/vault_publisher.py`）
 - 全局 API 响应与设置结构：`frontend/src/api.ts` 与 `frontend/src/settings/appSettings.ts`
 - 桌面文件选择契约：Tauri command `pick_file(title, extensions, initial_dir)` 与 `hostBridge.pickFile()`（返回本地路径）
+- 材料与映射审核契约：`backend/core/materials.py`、`mapping_review.py`（`ADR-014`）
 - 共享映射层契约：`knowledge_mappings` 表与 `backend/core/mapping_store.py`（`ADR-007`）
