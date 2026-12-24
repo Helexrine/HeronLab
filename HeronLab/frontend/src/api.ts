@@ -865,6 +865,22 @@ export interface ReviewQueueItem {
   intervals: Record<string, number>;
 }
 
+export interface ReviewItemRow {
+  module_id: string;
+  item_id: string;
+  title: string;
+  group_id: string;
+  group_title: string;
+  status: "active" | "paused";
+  due_at: string | null;
+  /** Review days from today, below zero when overdue; null for a new item. */
+  due_in: number | null;
+  reps: number;
+  lapses: number;
+}
+
+export type ReviewBatchAction = "pause" | "resume" | "remove" | "due_today";
+
 export interface ReviewQueue {
   items: ReviewQueueItem[];
   done: number;
@@ -2809,6 +2825,15 @@ export const api = {
   }) => req<MaterialItemDetail>(`${MATERIALS_API}/item-detail?${new URLSearchParams(query)}`),
   getReviewOverview: (modules: string[]) =>
     req<ReviewOverview>(`/api/modules/review/overview?${reviewQuery(modules)}`),
+  getReviewItems: (modules: string[]) =>
+    req<{ items: ReviewItemRow[] }>(`/api/modules/review/items?${reviewQuery(modules)}`),
+  batchReview: (action: ReviewBatchAction, items: { module_id: string; item_id: string }[]) =>
+    req<{ changed: number; undo: unknown }>(
+      "/api/modules/review/batch",
+      jsonBody("POST", { action, items })
+    ),
+  undoReviewBatch: (undo: unknown) =>
+    req<{ undone: boolean }>("/api/modules/review/batch/undo", jsonBody("POST", undo)),
   getReviewQueue: (modules: string[], only?: { module: string; group: string }) =>
     req<ReviewQueue>(
       `/api/modules/review/queue?${reviewQuery(modules)}` +
