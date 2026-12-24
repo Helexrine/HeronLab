@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "template": "musing",
+  "version": 1,
+  "created_at": "2026-12-23T19:49:50+00:00",
+  "template_name": "随想稿",
+  "model": "m",
+  "feedback": "",
+  "transcript_hash": "ee472f02744518db",
+  "transcript_source": "asr",
+  "language": "zh",
+  "warnings": [],
+  "sections": [
+    {
+      "id": "s001",
+      "title": "维度",
+      "blocks": [
+        {
+          "id": "b0001",
+          "refs": [
+            "p0001"
+          ],
+          "start": 0.0,
+          "end": 65.0,
+          "text": "😀 弦理论说有十一维空间，十一维很抽象。这个十一维是对的。"
+        },
+        {
+          "id": "b0002",
+          "refs": [
+            "p0002"
+          ],
+          "start": 70.0,
+          "end": 135.0,
+          "text": "他后来进了监狱，讲得好抽象。监狱很远。"
+        }
+      ],
+      "start": 0.0,
+      "end": 135.0
+    },
+    {
+      "id": "s002",
+      "title": "角度",
+      "blocks": [
+        {
+          "id": "b0003",
+          "refs": [
+            "p0003"
+          ],
+          "start": 140.0,
+          "end": 205.0,
+          "text": "然后那个半圆叫的事情，半圆叫不对。"
+        },
+        {
+          "id": "b0004",
+          "refs": [
+            "p0004"
+          ],
+          "start": 210.0,
+          "end": 275.0,
+          "text": "用了弧度和圆心叫，差不多就这样。"
+        },
+        {
+          "id": "b0005",
+          "refs": [
+            "p0005"
+          ],
+          "start": 280.0,
+          "end": 345.0,
+          "text": "最后的词是糊涂账，还有两遍两遍。"
+        }
+      ],
+      "start": 140.0,
+      "end": 345.0
+    }
+  ],
+  "dropped": [],
+  "unclear": [
+    {
+      "id": "u001",
+      "block": "b0003",
+      "start": 140.0,
+      "text": "半圆叫",
+      "guess": "半圆角",
+      "reason": "读不通",
+      "status": "open"
+    },
+    {
+      "id": "u002",
+      "block": "b0004",
+      "start": 210.0,
+      "text": "圆心叫",
+      "guess": "圆心角",
+      "reason": "同音",
+      "status": "open"
+    },
+    {
+      "id": "u003",
+      "block": "b0005",
+      "start": 280.0,
+      "text": "糊涂账",
+      "guess": "",
+      "reason": "",
+      "status": "open"
+    },
+    {
+      "id": "u004",
+      "block": "b0005",
+      "start": 280.0,
+      "text": "两遍",
+      "guess": "两边",
+      "reason": "可能",
+      "status": "open"
+    },
+    {
+      "id": "u005",
+      "block": "b0001",
+      "start": 0.0,
+      "text": "抽象",
+      "guess": "",
+      "reason": "没听清",
+      "status": "open"
+    },
+    {
+      "id": "u006",
+      "block": "b0002",
+      "start": 70.0,
+      "text": "监狱很",
+      "guess": "监狱还",
+      "reason": "与改动重叠",
+      "status": "open"
+    }
+  ],
+  "corrections": [
+    {
+      "id": "c001",
+      "from": "十一位",
+      "to": "十一维",
+      "places": [
+        {
+          "block": "b0001",
+          "at": 7,
+          "start": 0.0
+        },
+        {
+          "block": "b0001",
+          "at": 13,
+          "start": 0.0
+        }
+      ],
+      "status": "applied"
+    },
+    {
+      "id": "c002",
+      "from": "了监域",
+      "to": "了监狱",
+      "places": [
+        {
+          "block": "b0002",
+          "at": 4,
+          "start": 70.0
+        }
+      ],
+      "status": "applied"
+    },
+    {
+      "id": "c003",
+      "from": "监域",
+      "to": "监狱",
+      "places": [
+        {
+          "block": "b0002",
+          "at": 14,
+          "start": 70.0
+        }
+      ],
+      "status": "applied"
+    },
+    {
+      "id": "c004",
+      "from": "狐度",
+      "to": "弧度",
+      "places": [
+        {
+          "block": "b0004",
+          "at": 2,
+          "start": 210.0
+        }
+      ],
+      "status": "applied"
+    }
+  ]
+}

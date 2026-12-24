@@ -30,6 +30,7 @@ const FRAMEWORK_LABEL_KEYS: Record<string, TranslationKey> = {
   publish: "modules.framework.publish",
   directory: "modules.framework.directory",
   map: "modules.framework.map",
+  text_check: "modules.framework.text_check",
 };
 
 function formatDateTime(raw: string): string {

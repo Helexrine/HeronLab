@@ -3,6 +3,7 @@ import type { QuizDeckSummary } from "../../api";
 import { useI18n } from "../../i18n";
 import type { QuizPlayerMode } from "./QuizPlayerView";
 import { resolveDeckDescription, resolveDeckTitle } from "./utils/quizI18n";
+import { getDeckKind, QUIZ_KIND_LABEL_KEYS } from "./utils/quizKind";
 
 type OpenDeck = (deckId: string, mode: QuizPlayerMode) => void;
 
@@ -116,7 +117,7 @@ export const QuizOverviewPanel: React.FC<{
     <section className="panel quiz-side-panel">
       <div className="panel-header-bar">
         <h3>{resolveDeckTitle(selected, lang)}</h3>
-        <span className="badge">{selected.question_type}</span>
+        <span className="badge">{t(QUIZ_KIND_LABEL_KEYS[getDeckKind(selected)])}</span>
       </div>
       <div className="quiz-side-panel-body">
         {description && <div className="muted">{description}</div>}

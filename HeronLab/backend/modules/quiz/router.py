@@ -38,6 +38,9 @@ VALID_VISUAL_PLAY_MODES = (
     "visual_grid_recall",
 )
 
+# A deck may also default to filling in the whole list, which is for text only.
+VALID_DECK_PLAY_MODES = (*VALID_VISUAL_PLAY_MODES, "list_fill")
+
 VALID_ANKI_VIEWS = ("card", "list")
 
 DEFAULT_QUIZ_SETTINGS: dict[str, Any] = {
@@ -211,6 +214,7 @@ def api_list_decks() -> list[dict[str, Any]]:
     for deck in decks:
         stats = stats_map.get(deck["id"], {})
         deck["item_count"] = stats.get("item_count", 0)
+        deck["has_visual"] = stats.get("has_visual", False)
         deck["enrolled_count"] = stats.get("enrolled_count", 0)
         deck["active_review_count"] = stats.get("active_review_count", 0)
         deck["due_count"] = stats.get("due_count", 0)
@@ -243,6 +247,7 @@ def api_create_deck(payload: CreateDeckPayload) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     deck["item_count"] = 0
+    deck["has_visual"] = False
     deck["enrolled_count"] = 0
     deck["active_review_count"] = 0
     deck["due_count"] = 0
@@ -278,6 +283,7 @@ def api_get_deck(deck_id: str) -> dict[str, Any]:
     stats = get_deck_stats_map(db, [deck_id]).get(deck_id, {})
     deck["workspace_exists"] = deck_dir is not None
     deck["item_count"] = stats.get("item_count", count_deck_items(db, deck_id))
+    deck["has_visual"] = stats.get("has_visual", False)
     deck["enrolled_count"] = stats.get("enrolled_count", 0)
     deck["active_review_count"] = stats.get("active_review_count", 0)
     deck["due_count"] = stats.get("due_count", 0)
@@ -293,7 +299,7 @@ def api_update_deck(deck_id: str, payload: UpdateDeckPayload) -> dict[str, Any]:
     db = get_db()
     if payload.meta and "default_play_mode" in payload.meta:
         pm = payload.meta.get("default_play_mode")
-        if pm is not None and pm != "" and pm not in VALID_VISUAL_PLAY_MODES:
+        if pm is not None and pm != "" and pm not in VALID_DECK_PLAY_MODES:
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid default_play_mode: {pm}",
@@ -315,6 +321,7 @@ def api_update_deck(deck_id: str, payload: UpdateDeckPayload) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     stats = get_deck_stats_map(db, [deck_id]).get(deck_id, {})
     deck["item_count"] = stats.get("item_count", count_deck_items(db, deck_id))
+    deck["has_visual"] = stats.get("has_visual", False)
     deck["enrolled_count"] = stats.get("enrolled_count", 0)
     deck["active_review_count"] = stats.get("active_review_count", 0)
     deck["due_count"] = stats.get("due_count", 0)

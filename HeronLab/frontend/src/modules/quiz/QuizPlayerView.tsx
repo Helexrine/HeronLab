@@ -15,6 +15,7 @@ import {
   loadAppSettings,
   type QuizShortcutSettings,
 } from "../../settings/appSettings";
+import { retireWithUndo } from "./quizUndo";
 import { SideCardDrawer } from "./SideCardDrawer";
 import { AnkiCardView } from "./components/AnkiCardView";
 import { AnkiListView } from "./components/AnkiListView";
@@ -23,6 +24,7 @@ import {
   getAvailablePlayModes,
   resolveInitialPlayMode,
 } from "./modes/registry";
+import { ListFillPlayer } from "./plugins/ListFillPlayer";
 import { SvgMapPlayer } from "./plugins/SvgMapPlayer";
 import { TextRecallPlayer } from "./plugins/TextRecallPlayer";
 import { VisualGridMatchPlayer } from "./plugins/VisualGridMatchPlayer";
@@ -33,8 +35,9 @@ import {
   resolveDimensionLabel,
   resolveItemPrompt,
 } from "./utils/quizI18n";
+import { getDeckKind, QUIZ_KIND_LABEL_KEYS } from "./utils/quizKind";
 
-export type QuizPlayerMode = "quiz" | "anki" | "retired";
+export type QuizPlayerMode = "quiz" | "anki" | "manage" | "retired";
 
 interface QuizPlayerViewProps {
   deck: QuizDeckSummary;
@@ -139,7 +142,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const [queueData, setQueueData] = useState<QuizReviewQueueResponse | null>(null);
   const [ankiRevealed, setAnkiRevealed] = useState(false);
   const [ankiBusy, setAnkiBusy] = useState(false);
-  const [ankiViewMode, setAnkiViewMode] = useState<"card" | "list" | "manage">("card");
+  const [ankiViewMode, setAnkiViewMode] = useState<"card" | "list">("card");
 
   // Keep quiz shortcuts in sync with global AppSettings updates
   useEffect(() => {
@@ -173,6 +176,12 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     setTimerRunning(false);
     setElapsedSec(0);
   }, []);
+
+  // A new round of the list also forgets which card it had opened.
+  const resetRound = useCallback(() => {
+    resetTimer();
+    setGridCardUnlocked(false);
+  }, [resetTimer]);
 
   const stopTimer = useCallback(() => {
     if (roundStartRef.current !== null) {
@@ -376,14 +385,14 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         if (gridRecallFinished) return false;
         return !gridCardUnlocked;
       }
-      if (playStyle === "visual_grid_match") {
+      // These only offer a card for an answer that is already on screen.
+      if (playStyle === "visual_grid_match" || playStyle === "list_fill") {
         return !gridCardUnlocked;
       }
       if (roundFinished) return false;
       return currentResult === null;
     }
     if (mode === "anki") {
-      if (ankiViewMode === "manage") return false;
       if (!currentDueEntry) return false;
       if (!isMapDeck && ankiViewMode === "list") return !listCardUnlocked;
       return !ankiRevealed;
@@ -685,23 +694,33 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     onDeckStatsChanged();
   }, [loadDeckItems, loadReviewQueue, onDeckStatsChanged]);
 
-  const handleRetireAnki = async (itemId: string) => {
+  const lastRetireRef = useRef(0);
+
+  const handleRetireItems = async (itemIds: string[]) => {
+    if (itemIds.length === 0) return;
     setAnkiBusy(true);
     setErrorMsg("");
+    setFeedbackMsg("");
+    let failure = "";
     try {
-      await api.retireQuizReview(itemId);
-      setEnrolledItemIds((prev) => {
-        const next = new Set(prev);
-        next.delete(itemId);
-        return next;
-      });
-      await loadReviewQueue();
-      onDeckStatsChanged();
+      await retireWithUndo(t, deck.id, itemIds);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAnkiBusy(false);
+      failure = err instanceof Error ? err.message : String(err);
     }
+    // Read back what really moved, in case only some of it did.
+    await loadDeckItems(true);
+    await loadReviewQueue();
+    if (failure) setErrorMsg(failure);
+    onDeckStatsChanged();
+    setAnkiBusy(false);
+  };
+
+  // Retiring brings the next card under the same button, so a double click
+  // would otherwise take two cards out.
+  const handleRetireAnki = (itemId: string) => {
+    if (Date.now() - lastRetireRef.current < 600) return;
+    lastRetireRef.current = Date.now();
+    void handleRetireItems([itemId]);
   };
 
   const handleRestoreRetired = async (itemId: string) => {
@@ -710,32 +729,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     try {
       await api.restoreQuizReview(itemId);
       setEnrolledItemIds((prev) => new Set(prev).add(itemId));
-      await loadReviewQueue();
-      onDeckStatsChanged();
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAnkiBusy(false);
-    }
-  };
-
-  const handleRetireItems = async (itemIds: string[]) => {
-    if (itemIds.length === 0) return;
-    setAnkiBusy(true);
-    setErrorMsg("");
-    setFeedbackMsg("");
-    try {
-      for (const id of itemIds) {
-        await api.retireQuizReview(id);
-      }
-      setEnrolledItemIds((prev) => {
-        const next = new Set(prev);
-        for (const id of itemIds) next.delete(id);
-        return next;
-      });
-      setFeedbackMsg(
-        t("quiz.anki.retiredMsg", { count: itemIds.length })
-      );
       await loadReviewQueue();
       onDeckStatsChanged();
     } catch (err: unknown) {
@@ -806,7 +799,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     <div className="quiz-player-shell">
       <PageHeader
         title={localizedDeckTitle}
-        meta={[activeDeck.question_type]}
+        meta={[t(QUIZ_KIND_LABEL_KEYS[getDeckKind(activeDeck)])]}
         back={{ label: t("quiz.player.backToHub"), onClick: onBack }}
         actions={
           <>
@@ -831,6 +824,16 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
               </button>
               <button
                 type="button"
+                className={mode === "manage" ? "active" : ""}
+                onClick={() => {
+                  setMode("manage");
+                  void loadReviewQueue();
+                }}
+              >
+                {t("quiz.anki.viewManage")}
+              </button>
+              <button
+                type="button"
                 className={mode === "retired" ? "active" : ""}
                 onClick={() => {
                   setMode("retired");
@@ -850,7 +853,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
 
       <div className="panel quiz-player-body">
       {/* Multi-dimension switcher & declarative PlayMode segmented bar */}
-      {(mode === "quiz" || mode === "anki") &&
+      {mode !== "retired" &&
         !isMapDeck &&
         (dimensions.length > 0 || (mode === "quiz" && hasMultiplePlayModes)) && (
           <div className="quiz-dimension-bar">
@@ -914,6 +917,22 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 onRecordAttempt={handleRecordMapAttempt}
                 onItemsChanged={handleMapItemsChanged}
                 onUnlockCard={setMapCardUnlocked}
+              />
+            ) : playStyle === "list_fill" && hasMultiplePlayModes ? (
+              <ListFillPlayer
+                deckId={deck.id}
+                items={items}
+                shuffle={shuffleOrder}
+                activeDimensionKey={activeDimensionKey || undefined}
+                elapsedSec={elapsedSec}
+                enrolledItemIds={enrolledItemIds}
+                ankiBusy={ankiBusy}
+                onFirstAnswer={startTimerIfNeeded}
+                onResetRound={resetRound}
+                onToggleShuffle={() => setShuffleOrder((v) => !v)}
+                onEnrollItems={(ids) => void handleEnqueueItems(ids)}
+                onOpenCard={handleOpenCard}
+                onRecordAttempt={handleRecordGridAttempt}
               />
             ) : playStyle === "visual_grid_match" && hasMultiplePlayModes ? (
               <VisualGridMatchPlayer
@@ -1184,40 +1203,10 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       {t("quiz.settings.ankiViewList")}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className={ankiViewMode === "manage" ? "active" : ""}
-                    onClick={() => {
-                      setAnkiViewMode("manage");
-                      void loadReviewQueue();
-                    }}
-                  >
-                    {t("quiz.anki.viewManage")}
-                  </button>
                 </div>
               </div>
 
-              {ankiViewMode === "manage" ? (
-                <AnkiManagerView
-                  deck={
-                    activeDeck.dimensions && activeDeck.dimensions.length > 0
-                      ? activeDeck
-                      : { ...activeDeck, dimensions }
-                  }
-                  items={items}
-                  queueData={queueData}
-                  busy={ankiBusy}
-                  activeDimensionKey={activeDimensionKey || undefined}
-                  activeDimensionLabel={localizedActiveDimensionLabel}
-                  onEnqueueItems={(ids, reactivate) =>
-                    void handleEnqueueItems(ids, reactivate)
-                  }
-                  onRetireItems={(ids) => void handleRetireItems(ids)}
-                  onRestoreItems={(ids) => void handleRestoreItems(ids)}
-                  onItemsChanged={handleMapItemsChanged}
-                  onOpenCard={handleOpenCard}
-                />
-              ) : !stats || stats.active_count === 0 ? (
+              {!stats || stats.active_count === 0 ? (
                 <div
                   style={{
                     display: "flex",
@@ -1262,7 +1251,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                   onRateAnki={(rating) =>
                     void handleRateAnki(rating as 1 | 2 | 3 | 4)
                   }
-                  onRetireAnki={() => void handleRetireAnki(currentDueEntry.item.id)}
+                  onRetireAnki={() => handleRetireAnki(currentDueEntry.item.id)}
                   onEnrollItem={(itemId) => void handleEnqueueItems([itemId])}
                   onOpenCard={handleOpenCard}
                   onRecordAttempt={handleRecordMapAttempt}
@@ -1278,7 +1267,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                   activeDimensionKey={activeDimensionKey || undefined}
                   activeDimensionLabel={localizedActiveDimensionLabel}
                   onRateItem={(itemId, rating) => void handleRateAnki(rating, itemId)}
-                  onRetireItem={(itemId) => void handleRetireAnki(itemId)}
+                  onRetireItem={(itemId) => handleRetireAnki(itemId)}
                   onOpenCard={handleOpenCard}
                 />
               ) : (
@@ -1292,11 +1281,31 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                   activeDimensionLabel={localizedActiveDimensionLabel}
                   onReveal={() => setAnkiRevealed(true)}
                   onRate={(rating) => void handleRateAnki(rating)}
-                  onRetire={(itemId) => void handleRetireAnki(itemId)}
+                  onRetire={(itemId) => handleRetireAnki(itemId)}
                   onOpenCard={handleOpenCard}
                 />
               )}
             </div>
+          ) : mode === "manage" ? (
+            <AnkiManagerView
+              deck={
+                activeDeck.dimensions && activeDeck.dimensions.length > 0
+                  ? activeDeck
+                  : { ...activeDeck, dimensions }
+              }
+              items={items}
+              queueData={queueData}
+              busy={ankiBusy}
+              activeDimensionKey={activeDimensionKey || undefined}
+              activeDimensionLabel={localizedActiveDimensionLabel}
+              onEnqueueItems={(ids, reactivate) =>
+                void handleEnqueueItems(ids, reactivate)
+              }
+              onRetireItems={(ids) => void handleRetireItems(ids)}
+              onRestoreItems={(ids) => void handleRestoreItems(ids)}
+              onItemsChanged={handleMapItemsChanged}
+              onOpenCard={handleOpenCard}
+            />
           ) : (
             /* Retired management tab */
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

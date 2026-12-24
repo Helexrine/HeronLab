@@ -1,0 +1,120 @@
+{
+ "key": "0123456789",
+ "code": "1.2",
+ "title": "Rates",
+ "page_start": 7,
+ "page_end": 7,
+ "version": 1,
+ "items": [
+  {
+   "id": "tbitem-ws-0123456789-v1-1",
+   "kind": "data",
+   "text": "The rate is 109 s-1 at 25 K, and again 109 s-1 at 30 K.",
+   "page": 7
+  },
+  {
+   "id": "tbitem-ws-0123456789-v1-2",
+   "kind": "reaction",
+   "text": "NH4 + OH forms.",
+   "page": 7
+  },
+  {
+   "id": "tbitem-ws-0123456789-v1-3",
+   "kind": "fact",
+   "text": "C1 is a gas; C1 is green.",
+   "page": 7
+  },
+  {
+   "id": "tbitem-ws-0123456789-v1-4",
+   "kind": "data",
+   "text": "Boils at 2397 K. 😀",
+   "page": 7
+  },
+  {
+   "id": "tbitem-ws-0123456789-v1-5",
+   "kind": "fact",
+   "text": "The 0-H bond is short. The 0-H bond is polar.",
+   "page": 7
+  }
+ ],
+ "corrections": [
+  {
+   "id": "c1",
+   "from": "109 s-1",
+   "to": "10^9 s-1",
+   "page": 7,
+   "confident": true,
+   "reason": "上标",
+   "decision": "accept",
+   "custom": "",
+   "item_ids": [
+    "tbitem-ws-0123456789-v1-1"
+   ]
+  },
+  {
+   "id": "c2",
+   "from": "NH4",
+   "to": "NH4+",
+   "page": 7,
+   "confident": true,
+   "reason": "电荷",
+   "decision": "accept",
+   "custom": "",
+   "item_ids": [
+    "tbitem-ws-0123456789-v1-2"
+   ]
+  },
+  {
+   "id": "c3",
+   "from": "NH4 + OH",
+   "to": "NH4+ + OH-",
+   "page": 7,
+   "confident": false,
+   "reason": "电荷，与上一条重叠",
+   "decision": "",
+   "custom": "",
+   "item_ids": [
+    "tbitem-ws-0123456789-v1-2"
+   ]
+  },
+  {
+   "id": "c4",
+   "from": "C1",
+   "to": "Cl",
+   "page": 7,
+   "confident": false,
+   "reason": "l 与 1",
+   "decision": "",
+   "custom": "",
+   "item_ids": [
+    "tbitem-ws-0123456789-v1-3"
+   ]
+  },
+  {
+   "id": "c5",
+   "from": "2397 K",
+   "to": "239.7 K",
+   "page": 7,
+   "confident": true,
+   "reason": "小数点",
+   "decision": "accept",
+   "custom": "",
+   "item_ids": [
+    "tbitem-ws-0123456789-v1-4"
+   ]
+  },
+  {
+   "id": "c6",
+   "from": "0-H",
+   "to": "O-H",
+   "page": 7,
+   "confident": false,
+   "reason": "O 与 0",
+   "decision": "",
+   "custom": "",
+   "item_ids": [
+    "tbitem-ws-0123456789-v1-5"
+   ]
+  }
+ ]
+}

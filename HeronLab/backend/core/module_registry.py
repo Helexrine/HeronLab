@@ -29,6 +29,7 @@ FRAMEWORKS: dict[str, str | None] = {
     "publish": "backend.core.vault_publisher",
     "directory": None,
     "map": None,
+    "text_check": "backend.core.text_check",
 }
 
 

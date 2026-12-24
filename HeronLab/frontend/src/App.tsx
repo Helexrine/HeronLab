@@ -6,6 +6,7 @@ import heronWordmark from "./assets/brand/heron-wordmark.svg";
 import { AgentDockPanel } from "./components/framework/AgentDockPanel";
 import { DirectorySidebar } from "./components/framework/DirectorySidebar";
 import { GlobalNoticeBar } from "./components/framework/GlobalNoticeBar";
+import { UndoToastHost } from "./components/framework/UndoToastHost";
 import { LeftModuleRail } from "./components/framework/LeftModuleRail";
 import {
   ModuleAttentionBar,
@@ -46,6 +47,14 @@ const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
         <rect x="4" y="4" width="16" height="16" />
         <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2" />
         <circle cx="11.5" cy="17" r="0.8" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (icon === "bank") {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+        <path d="M5 3h10l4 4v14H5z" />
+        <path d="M9 11h6M9 15h6M9 7h3" />
       </svg>
     );
   }
@@ -494,6 +503,8 @@ const AppContent: React.FC<{
           />
         )}
       </div>
+
+      <UndoToastHost />
 
       <SettingsModal
         open={settingsOpen}

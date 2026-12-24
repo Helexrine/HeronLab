@@ -325,7 +325,9 @@ def test_deck_editor_create_edit_delete_and_match_input(map_test_env) -> None:
 
     del_res = client.delete(f"/api/modules/quiz/decks/{deck_id}/items/{item_id}")
     assert del_res.status_code == 200
-    assert del_res.json() == {"deleted": True, "item_id": item_id, "deck_id": deck_id}
+    body = del_res.json()
+    assert body.pop("undo_token")
+    assert body == {"deleted": True, "item_id": item_id, "deck_id": deck_id}
     assert list_deck_items(db, deck_id) == []
     with db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM review_cards WHERE item_id = ?", (item_id,)).fetchone()[0] == 0

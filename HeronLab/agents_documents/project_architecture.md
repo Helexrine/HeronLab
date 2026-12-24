@@ -18,8 +18,9 @@
 | 模块 | 职责 |
 | --- | --- |
 | `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,syllabus,quiz,past_papers,video_notes,external}`、`assets/quiz`、`presets/`、`folders/` 骨架；禁止磁盘根目录。 |
-| `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 31 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
+| `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 35 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
 | `mapping_store.py` | 跨模块共享映射仓储（`ADR-007`）：统一收口 `knowledge_mappings` 的 `upsert_mappings`、`get_mapping`、`list_by_target`、`list_by_source`、`update_status`、`mark_chapter_mappings_stale`、`delete_by_target`、`delete_by_source`、`migrate_target` 与 `summarize_source_references`。 |
+| `text_check.py` | 文字核对：存疑的统一格式、决定与显示文字、AI 没说的改动；只处理内存数据（`frameworks/text_check.md`）。 |
 | `material_items.py` | 教材小节、条目与识别存疑的读写契约：教材模块写入，知识图谱读取。 |
 | `paddle_service.py` & `paddle_vl_worker.py` | 全应用共用一个常驻的 PaddleOCR 工作进程：模型只加载一次，串行处理，闲置自动结束，取消、出错或退出时一起结束。脚本由用户的 PaddleOCR 环境里的 Python 运行，不导入任何 HeronLab 代码，打包时作为数据文件带上。 |
 | `module_registry.py` | 模块契约 `ModuleManifest` 与注册表。各模块在 `backend/modules/<id>/manifest.py` 自我声明（`role`、所用框架 `uses`、`api_prefix`、能力标志、工作区列表、目录解析器、归档/恢复处理器、存储路径改写），内置清单只列在 `backend/modules/builtin.py`；`agent`（`ModuleAgentCapability`：工作区摘要、预设目标、工具定义与执行）和 `get_attention`（`ModuleAttention`：待办数量与是否提醒）同样由模块声明，框架代码不得出现业务模块名（详见 `decisions/ADR-005`、`ADR-008`）。 |
@@ -55,7 +56,7 @@
 - **双模式导航**：`LeftModuleRail.tsx`（左侧竖栏）与 `TopModuleBar.tsx`（顶部横栏），由 `settings.navLayout` 切换；顶栏 `.topbar-inner` 全宽贴合窗口，顶部功能条悬停非当前标签时同时保留当前标签并展开悬停目标，并支持与左侧功能栏共享顺序持久化的长按拖拽排序。
 - **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏；外框（标题栏、折叠、悬停临时展开、点击锁定、拖动调宽）在 `SidebarFrame.tsx`，知识图谱的大纲与会话管理也用它，宽度与折叠状态全局共用。这两处的列表共用 `SidebarGroup.tsx`（分组标题）、`SidebarRow.tsx`（列表行）、`SidebarViewSwitch.tsx`（视图切换）、`useListPrefs.ts`（记住视图与折叠）和 `SidebarList.css`。
 - **功能区导航模式**：模块用 `navigationMode` 声明 `directory`（左侧目录栏）、`grid`（页面内网格 `GridNavigator.tsx`）或 `none`；两种视图共用 `NavigationRegistration` 数据与 `useFolderBoard.ts` 的文件夹增删改、排序和拖拽逻辑。
-- **统一页面外壳**：`PageHeader.tsx`（返回、标题、重命名、刷新、常用操作、`⋯` 低频菜单、反馈）、`JobBanner.tsx`（任务进度与停止）、`ModuleAttention.tsx`（导航角标与顶部提醒条，数据来自 `/attention`）。
+- **统一页面外壳**：`PageHeader.tsx`（返回、标题、重命名、刷新、常用操作、`⋯` 低频菜单、反馈）、`JobBanner.tsx`（任务进度与停止）、`UndoToastHost.tsx`（撤销提示，配 `undo.ts`，在 `App.tsx` 挂载一次）、`ModuleAttention.tsx`（导航角标与顶部提醒条，数据来自 `/attention`）。
 - **右侧 LLM 交互坞（`AgentDockPanel.tsx` + `HarnessChatView.tsx` + `SessionCardStrip.tsx`）**：绑定当前 `activeWorkspace`，提供多会话卡片条、模型与对话引擎选择（`EngineOptions.tsx`）、SSE 流式对话、工具调用与命令审批卡片；对话栏 Token 用量来自后端实时采集与消息持久化。
 - **可拖拽重组面板（`SnapBoard.tsx`）**：基于 `full` / `split` 行模型与指针拖拽（左/右/中/上下边吸附）；`split` 的每一列可上下叠放多个面板，列宽与上下高度由 `SnapSplitter.tsx` 分隔条调整，含叠放列的行铺满页面剩余高度、各面板独立滚动；布局计算在 `snapLayout.ts`，结果按 `boardId` 持久化在 `localStorage`（前缀 `heron.snapBoard.v1.`，详见 `decisions/ADR-003`）。
 - **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。
