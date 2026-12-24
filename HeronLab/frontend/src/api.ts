@@ -1576,6 +1576,8 @@ export interface RunCardView extends RunCard {
     rendered: string;
     unused: RunItem[];
     unsupported: string[];
+    /** Items on the card that the draft was not written from; 0 while the card has no text. */
+    outside: number;
   };
 }
 

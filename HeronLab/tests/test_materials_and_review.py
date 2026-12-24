@@ -229,6 +229,35 @@ def test_a_draft_is_checked_against_the_text_as_it_reads_now(db: HeronDB, tmp_pa
     assert rows(db)[0]["status"] == "confirmed"  # checking a text does not make its mapping stale
 
 
+@pytest.mark.parametrize(
+    ("source", "draft", "flagged"),
+    [
+        ("The rate constant is 10^9 s-1.", "It is 109 s-1.", True),
+        ("The enthalpy is −46 kJ.", "The enthalpy is 46 kJ.", True),
+        ("NH4+ forms in water.", "NH4− forms in water.", True),
+        ("The rate constant is $10^{9}$ s-1.", "It is 10⁹ s-1.", False),
+    ],
+)
+def test_a_lost_power_or_sign_is_flagged(source: str, draft: str, flagged: bool) -> None:
+    assert bool(kg_runs.unsupported(draft, [{"text": source}])) is flagged
+
+
+def test_a_draft_says_what_replacing_the_text_would_lose(db: HeronDB, tmp_path: Path) -> None:
+    workspace = book(db, tmp_path, "Housecroft")
+    key = extract(db, workspace)
+    first = start(db, workspace, key)
+    kg_runs.change_homes(db, first, "approve", [1], [])
+    other = book(db, tmp_path, "Greenwood")
+    second = start(db, other, extract(db, other))
+    kg_runs.change_homes(db, second, "approve", [2], [])
+    card = next(c for c in kg_runs.get_run(db, second)["cards"] if c["cid"] == "k1")["card_id"]
+    kg_runs.save_draft(db, second, "k1", "New text [#2].")
+    draft = lambda: kg_runs.view(db, second)["cards"][0]["draft"]  # noqa: E731
+    assert draft()["outside"] == 0  # nothing to lose while the card has no text
+    knowledge_store.save_card_body(db, card, "Old text")
+    assert draft()["outside"] == 1
+
+
 # ---- separate runs and scopes ----
 def test_runs_that_share_an_item_do_not_undo_each_other(db: HeronDB, tmp_path: Path) -> None:
     workspace = book(db, tmp_path, "Housecroft")

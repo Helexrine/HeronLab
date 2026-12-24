@@ -10,7 +10,7 @@ import re
 import uuid
 from typing import Any
 
-from backend.core import mapping_review, text_check
+from backend.core import mapping_review, mapping_store, text_check
 from backend.core.db import HeronDB
 from backend.core.mapping_review import resolve_items
 
@@ -372,12 +372,21 @@ def unsupported(markdown: str, items: list[dict[str, Any]]) -> list[str]:
     """Numbers and formulas in a draft that none of its items contains."""
     body = _MARK.sub(" ", markdown)
     body = re.sub(r"(?m)^\s*(?:#{1,6}\s*)?\d+[.)]\s", " ", body)  # list and heading numbers
-    numbers, formulas = text_check.facts(body)
-    known_numbers, known_formulas = text_check.facts("\n".join(i["text"] for i in items))
-    return sorted(numbers - known_numbers) + sorted(formulas - known_formulas)
+    spans = text_check.unstated(body, "\n".join(i["text"] for i in items))
+    return list(dict.fromkeys(body[start:end] for start, end in spans))
 
 
-def draft_view(db: HeronDB, run: dict[str, Any], cid: str) -> dict[str, Any] | None:
+def material_outside(db: HeronDB, card_id: str, items: list[dict[str, Any]]) -> int:
+    """How many confirmed items of a card a draft written from ``items`` does not know."""
+    rows = mapping_store.list_by_target(
+        db, target_type=TARGETS.target_type, target_id=card_id, statuses=["confirmed"]
+    )
+    return len({r["source_id"] for r in rows} - {i["id"] for i in items})
+
+
+def draft_view(
+    db: HeronDB, run: dict[str, Any], cid: str, card_id: str = "", body: str = ""
+) -> dict[str, Any] | None:
     draft = run["drafts"].get(cid)
     if not draft:
         return None
@@ -393,6 +402,8 @@ def draft_view(db: HeronDB, run: dict[str, Any], cid: str) -> dict[str, Any] | N
         "rendered": render_citations(draft["md"], by_number),
         "unused": [i for i in mine if i["n"] not in cited],
         "unsupported": unsupported(draft["md"], mine),
+        # What replacing the card's text could lose.
+        "outside": material_outside(db, card_id, mine) if card_id and body.strip() else 0,
     }
 
 
@@ -488,7 +499,8 @@ def view(db: HeronDB, run_id: str) -> dict[str, Any]:
         body = knowledge_store.get_card_body(db, card["card_id"]) if card["card_id"] else None
         if body is None and card["existing_id"]:
             body = knowledge_store.get_card_body(db, card["existing_id"])
-        cards.append({**card, "body": body or "", "draft": draft_view(db, run, card["cid"])})
+        draft = draft_view(db, run, card["cid"], card["card_id"], body or "")
+        cards.append({**card, "body": body or "", "draft": draft})
     return {
         **{k: run[k] for k in ("id", "sections", "chat", "confirmed", "assignments", "duplicates", "assigned")},
         "items": [items[n] for n in sorted(items)],

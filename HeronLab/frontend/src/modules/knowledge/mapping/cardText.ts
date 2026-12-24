@@ -118,6 +118,10 @@ const TEXT = {
   confirmTitle: ["请确认", "Please confirm"],
   confirmRewrite: ["重写会覆盖现在的 {count} 张草稿，不能恢复。", "Rewriting replaces {count} draft(s); this cannot be undone."],
   confirmRewriteEdited: ["其中你手改过：{names}", "Edited by you: {names}"],
+  confirmReplaceOutside: [
+    "这张卡片还有 {count} 条别处映射来的材料，这份草稿没有用到。替换后，短文里它们的内容会丢掉。",
+    "This card has {count} item(s) mapped elsewhere that the draft does not use. Replacing may lose what the text says about them.",
+  ],
   confirmUnsupported: [
     "{count} 张草稿有找不到出处的地方，仍要写入图谱？",
     "{count} draft(s) have unsupported statements. Write them to the graph anyway?",
