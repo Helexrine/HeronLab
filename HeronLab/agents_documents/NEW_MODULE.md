@@ -51,6 +51,7 @@
 | 向模型要一段文字或 JSON | `backend/core/text_models.py` 的 `TextClient` |
 | 语音识别 | `backend/core/speech.py`、`speech_api.py` |
 | 记录“材料的某一条对应某个目标” | `backend/core/mapping_store.py`（`ADR-007`） |
+| 让外部 AI 经 MCP 推送数据 | `backend/core/mcp.py`；例子 `backend/modules/past_papers/mcp_service.py` |
 | 右侧对话 | `supports_agent_dock=True`，加 manifest 的 `agent` |
 | 导航角标和提醒条 | manifest 的 `get_attention`，加前端的 `attention` |
 | 模块管理里的设置页 | 前端的 `settingsComponent`，manifest 的 `has_module_settings=True` |

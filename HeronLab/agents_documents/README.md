@@ -20,7 +20,7 @@
 | 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` | `modules/textbook`, `modules/syllabus` |
 | 开发/修改**Memory Quiz**（消费核心、私有小卡、FSRS-5、受控 MCP 与生产适配器） | `modules/quiz/README.md`（底层权衡见 `decisions/ADR-008`） | `modules/textbook`, `modules/syllabus`, `modules/sessions` |
 | 开发/修改**复习**（排期、复习页、让模块的内容能复习） | `modules/review/README.md` → `frameworks/review.md`（底层权衡见 `decisions/ADR-013`） | 来源模块的其它代码 |
-| 开发/修改**真题题库**（官网下载、切题、搜索） | `modules/past_papers/README.md` | 其它 `modules/*` |
+| 开发/修改**题库**（来源与导入、切题、搜索） | `modules/past_papers/README.md` | 其它 `modules/*` |
 | 开发/修改**视频笔记**（转写、AI 整理、页面） | `modules/video_notes/README.md` | 其它 `modules/*` |
 | 开发/修改**知识图谱**（卡片、导图、从材料映射） | `modules/knowledge/README.md`（底层权衡见 `decisions/ADR-011`、`ADR-012`；规划见 `roadmap/M4-*`） | 其它 `modules/*` |
 | 让模块核对转写、识别或 AI 清洗过的文字，或修改这套核对 | `frameworks/text_check.md` | 其它模块的业务代码 |
@@ -64,7 +64,7 @@
 - `modules/textbook/` — 教材解构工作台（`backend/modules/textbook` + `frontend/src/modules/textbook`）
 - `modules/syllabus/` — 全局考纲库与考纲解析（`backend/modules/syllabus` + `frontend/src/modules/syllabus`）
 - `modules/video_notes/` — 视频转写与 AI 整理（`backend/modules/video_notes`、`frontend/src/modules/video_notes`）
-- `modules/past_papers/` — Edexcel 真题题库（`backend/modules/past_papers` + `frontend/src/modules/past_papers`）
+- `modules/past_papers/` — 题库（`backend/modules/past_papers` + `frontend/src/modules/past_papers`）
 - `modules/sessions/` — 跨工作区会话管理与工作区/文件夹两级 `Agents.md` 编辑器（`frontend/src/modules/sessions` + `/api/agent/*`）
 - `modules/quiz/` — 独立 Memory Quiz 消费端模块（`backend/modules/quiz` + `frontend/src/modules/quiz`）
 - `modules/knowledge/` — 知识卡片、导图与从材料映射（`backend/modules/knowledge` + `frontend/src/modules/knowledge`）

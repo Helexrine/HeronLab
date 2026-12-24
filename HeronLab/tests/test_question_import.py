@@ -1,0 +1,247 @@
+"""Question bank: the import format, its checks, and the MCP tools that hand in questions.
+
+Every question here is invented.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.core.db import HeronDB, reset_db_singleton
+from backend.main import create_app
+from backend.modules.past_papers import importers, ingestion, mcp_service, store
+from backend.modules.past_papers.payload import QuestionSetPayload
+
+ROOT = Path(__file__).resolve().parents[1]
+TMP_ROOT = ROOT / "tests" / ".test_tmp"
+PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 16).decode()
+
+
+def _set(**changes) -> dict:
+    """Two questions from an invented workbook, as an outside AI would send them."""
+    payload = {
+        "schema_version": 1,
+        "collection": {"id": "made-up-workbook", "title": "Made-up Workbook", "kind": "exercise"},
+        "set": {"title": "Chapter 12"},
+        "questions": [
+            {
+                "label": "12.1", "markdown": "Name the salt in $\\ce{NaCl}$.\n\n![](flask.png)",
+                "answer": {"markdown": "Sodium chloride"},
+            },
+            {
+                "label": "12.2", "marks": 3, "markdown": "Balance the equation.",
+                "parts": [{"label": "(a)", "marks": 1, "text": "left"}, {"label": "(b)", "marks": 2, "text": "right"}],
+            },
+        ],
+        "assets": [{"name": "flask.png", "content_base64": PNG}],
+    }
+    payload.update(changes)
+    return payload
+
+
+@pytest.fixture
+def folder(request: pytest.FixtureRequest):
+    path = TMP_ROOT / request.node.name.split("[")[0]
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+@pytest.fixture
+def env(folder: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("HERON_DATA_ROOT", str(folder / "data"))
+    monkeypatch.setenv("HERON_POINTER_DIR", str(folder / "pointer"))
+    db = HeronDB(db_path=folder / "data" / "heron.db")
+    reset_db_singleton(db)
+    with TestClient(create_app()) as client:
+        yield client, db
+    reset_db_singleton(None)
+
+
+def _call(client: TestClient, tool: str, payload: dict) -> dict:
+    message = {
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {"payload": payload}}
+    }
+    return client.post("/api/mcp/questions", json=message).json()["result"]
+
+
+def _files(db: HeronDB) -> list[str]:
+    base = db.get_data_root() / "workspaces" / "past_papers"
+    return sorted(str(p.relative_to(base)) for p in base.rglob("*") if p.is_file()) if base.exists() else []
+
+
+def test_pushed_set_is_stored_and_shown(env) -> None:
+    client, db = env
+    checked = _call(client, "question_validate", _set())
+    assert checked["isError"] is False
+    assert checked["structuredContent"]["already_stored"] is False
+    assert store.list_papers(db) == [] and _files(db) == []
+
+    added = _call(client, "question_add_set", _set())["structuredContent"]
+    assert (added["questions"], added["answers"], added["warnings"]) == (2, 1, [])
+
+    [paper] = client.get("/api/modules/past_papers/papers").json()["papers"]
+    assert paper["title"] == "Chapter 12" and paper["collection_title"] == "Made-up Workbook"
+    assert paper["source_type"] == "mcp" and paper["unrecognised_count"] == 0
+    first, second = client.get("/api/modules/past_papers/questions").json()["questions"]
+    assert (first["label"], first["marks"], second["label"], second["marks"]) == ("12.1", 0, "12.2", 3)
+    detail = client.get(f"/api/modules/past_papers/questions/{first['id']}").json()
+    assert detail["ms_markdown"] == "Sodium chloride" and detail["kind"] == "exercise"
+    assert "![](fig-flask.png)" in detail["markdown"]
+    image = client.get(f"/api/modules/past_papers/papers/{paper['id']}/files/fig-flask.png")
+    assert image.status_code == 200
+    found = client.get("/api/modules/past_papers/questions", params={"q": "chloride"}).json()["questions"]
+    assert [q["id"] for q in found] == [first["id"]]
+
+
+def test_a_stored_set_is_never_overwritten(env) -> None:
+    client, db = env
+    _call(client, "question_add_set", _set())
+    before = store.get_question(db, store.question_ids(db, store.list_papers(db)[0]["id"])[0])
+
+    changed = _set()
+    changed["questions"][0]["markdown"] = "Something else ![](flask.png)"
+    result = _call(client, "question_add_set", changed)
+
+    assert result["isError"] is True and result["structuredContent"]["error"] == "ALREADY_STORED"
+    assert store.get_question(db, before["id"]) == before
+
+
+def _bad(change) -> dict:
+    payload = _set()
+    change(payload)
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("change", "path"),
+    [
+        (lambda p: p["questions"].clear(), "questions"),
+        (lambda p: p["set"].clear(), "set.title"),
+        (lambda p: p["questions"][1].update(markdown=""), "questions.1"),
+        (lambda p: p["questions"][1].update(answer={}), "questions.1.answer"),
+        (lambda p: p["questions"][1].update(difficulty="hard"), "questions.1.difficulty"),
+        (lambda p: p["collection"].update(id="../up"), "collection.id"),
+        (lambda p: p["assets"][0].update(name="../up.png"), "assets.0.name"),
+        (lambda p: p["assets"][0].update(content_base64=base64.b64encode(b"<svg>").decode()), "assets.0.content_base64"),
+        (lambda p: p["assets"].append({"name": "FLASK.png", "content_base64": PNG}), "assets.1.name"),
+        (lambda p: p["questions"][1].update(markdown="![](https://example.com/a.png)"), "questions.1.markdown"),
+        (lambda p: p["questions"][1].update(markdown="<img src='other.png'>"), "questions.1.markdown"),
+        (lambda p: p["questions"][1].update(image="other.png"), "questions.1.image"),
+    ],
+)
+def test_what_cannot_be_stored_is_named_and_leaves_nothing(env, change, path: str) -> None:
+    client, db = env
+    for tool in ("question_validate", "question_add_set"):
+        result = _call(client, tool, _bad(change))
+        assert result["isError"] is True
+        assert path in [issue["path"] for issue in result["structuredContent"]["details"]["issues"]]
+    assert store.list_papers(db) == [] and _files(db) == []
+
+
+def test_a_failure_while_storing_leaves_nothing(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, db = env
+
+    def broken(*_args) -> None:
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr(store, "_index", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        ingestion.ingest_pushed(db, _set(), "mcp")
+    monkeypatch.undo()
+
+    assert store.list_papers(db) == [] and _files(db) == []
+    with db.connect() as conn:
+        for table in ("question_collections", "question_groups", "question_parts"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+
+def test_self_check_names_what_does_not_add_up() -> None:
+    def question(label: str, marks: int, answered: int | None = None) -> dict:
+        answer = {"markdown": "x", "marks": answered} if answered else None
+        return {"label": label, "marks": marks, "markdown": "x", "answer": answer}
+
+    payload = QuestionSetPayload.model_validate({
+        "collection": {"id": "made-up", "title": "Made up", "kind": "past_paper"},
+        "set": {"series": "2023-06", "paper_code": "01", "expected_questions": 4, "expected_marks": 10},
+        "questions": [question("1", 2, 2), question("3", 3, 4), question("3", 4)],
+    })
+    ingestion.self_check(payload)
+
+    assert payload.set.warnings == ["封面写着 4 题，实际切出 3 题", "整卷应为 10 分，各题合计 9 分"]
+    first, second, third = (q.warnings for q in payload.questions)
+    assert first == []
+    assert second == ["题号不连续：这里应该是第 2 题", "评分标准写 4 分，试卷写 3 分"]
+    assert third == ["题号重复：3", "没有找到这一题的评分标准"]
+    assert ingestion.numbers(payload.questions) == [1, 2, 3]
+
+
+def test_tools_only_add_and_their_schema_is_complete(env) -> None:
+    client, _ = env
+    tools = client.get("/api/mcp/questions/tools").json()["tools"]
+    assert [tool["name"] for tool in tools] == ["question_validate", "question_add_set"]
+    schema = tools[0]["inputSchema"]
+
+    def references(node):
+        if isinstance(node, dict):
+            yield from ([node["$ref"]] if isinstance(node.get("$ref"), str) else [])
+            node = list(node.values())
+        if isinstance(node, list):
+            for child in node:
+                yield from references(child)
+
+    found = set(references(schema))
+    assert found
+    for ref in found:
+        target = schema
+        for key in ref.removeprefix("#/").split("/"):
+            target = target[key]
+        assert target["type"] == "object"
+
+
+def test_stdio_script_stores_a_set(folder: Path) -> None:
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+         "params": {"name": "question_add_set", "arguments": {"payload": _set()}}},
+    ]
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "heron_questions_mcp_stdio.py")],
+        input="\n".join(map(json.dumps, messages)) + "\n", capture_output=True, encoding="utf-8", timeout=60,
+        env={**os.environ, "HERON_DATA_ROOT": str(folder / "data"), "HERON_POINTER_DIR": str(folder / "pointer")},
+    )
+    hello, added = map(json.loads, done.stdout.splitlines())
+    assert hello["result"]["serverInfo"]["name"] == mcp_service.SERVER.name
+    assert added["result"]["structuredContent"]["questions"] == 2
+    [paper] = store.list_papers(HeronDB(db_path=folder / "data" / "heron.db"))
+    assert paper["title"] == "Chapter 12"
+
+
+def test_a_database_from_before_collections_is_upgraded(folder: Path) -> None:
+    path = folder / "heron.db"
+    db = HeronDB(db_path=path)
+    ingestion.ingest(db, QuestionSetPayload.model_validate({
+        "collection": importers.collections()[0].model_dump(), "set": {"series": "2023-06", "paper_code": "01"},
+        "questions": [{"label": "1", "marks": 2, "markdown": "Invented."}],
+    }), "edexcel")
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE question_collections")
+        for table, column in (("question_papers", "title"), ("question_papers", "source_type"), ("question_groups", "label")):
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+
+    db = HeronDB(db_path=path)
+    for _ in range(2):  # doing it again changes nothing
+        store.ensure_collections(db, importers.collections())
+    [paper] = store.list_papers(db)
+    assert paper["id"] == "9ma0-2023-06-p01" and paper["collection_title"] == "Edexcel 9MA0"
+    assert store.get_question(db, "9ma0-2023-06-p01-q1")["label"] == "1"

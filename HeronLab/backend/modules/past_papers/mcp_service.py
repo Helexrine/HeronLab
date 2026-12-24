@@ -1,0 +1,57 @@
+"""MCP tools that let an outside AI hand in questions. They only add: nothing can be read, changed or deleted."""
+from __future__ import annotations
+
+from typing import Any
+
+from backend.core.db import HeronDB
+from backend.core.mcp import McpServer, McpToolError, handle_jsonrpc
+
+from . import ingestion, store
+from .payload import QuestionSetPayload
+
+SOURCE_TYPE = "mcp"
+
+
+def tools() -> list[dict[str, Any]]:
+    schema = {
+        "type": "object",
+        "properties": {"payload": QuestionSetPayload.model_json_schema(ref_template="#/properties/payload/$defs/{model}")},
+        "required": ["payload"],
+        "additionalProperties": False,
+    }
+    return [
+        {
+            "name": "question_validate",
+            "description": "Check a set of questions without storing it. Lists every problem and everything that "
+                           "does not add up, such as missing numbers or marks.",
+            "inputSchema": schema,
+        },
+        {
+            "name": "question_add_set",
+            "description": "Store a set of questions, e.g. one paper or one chapter. Refused if the set is already "
+                           "there. Copy the questions as printed; leave out marks or answers the source does not have.",
+            "inputSchema": schema,
+        },
+    ]
+
+
+def call_tool(db: HeronDB, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    raw = arguments.get("payload")
+    try:
+        if name == "question_validate":
+            payload, _ = ingestion.parse(raw)
+            exists = store.get_paper(db, payload.set_id) is not None
+            ingestion.self_check(payload)
+            return {"valid": True, "already_stored": exists, **ingestion.summary(payload)}
+        return ingestion.ingest_pushed(db, raw, SOURCE_TYPE)
+    except ingestion.PayloadError as exc:
+        raise McpToolError("VALIDATION_ERROR", str(exc), {"issues": exc.issues}) from exc
+    except ingestion.DuplicateSetError as exc:
+        raise McpToolError("ALREADY_STORED", f"The set {exc} is already stored and was not changed.") from exc
+
+
+SERVER = McpServer("heron-questions-mcp", "1.0.0", tools)
+
+
+def handle(db: HeronDB, message: Any) -> dict[str, Any] | None:
+    return handle_jsonrpc(SERVER, message, lambda name, arguments: call_tool(db, name, arguments))

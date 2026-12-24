@@ -5,7 +5,7 @@ import { MarkdownBody } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 import type { CheckTarget } from "./CheckDialog";
 import { PaperImage } from "./PaperImage";
-import { paperShortName, seriesName } from "./names";
+import { setName } from "./names";
 import { usePref } from "./usePref";
 
 /** One line of the transcription; a formula cut off at the end is left out. */
@@ -30,6 +30,7 @@ export const QuestionList: React.FC<{
 }> = ({ papers, questions, images, cannotTranscribe, onOpen, onTranscribe, busy, onCheck }) => {
   const { t } = useI18n();
   const [closed, setClosed] = usePref<string[]>("closedPapers", []);
+  const mixed = new Set(papers.map((p) => p.spec)).size > 1;
 
   return (
     <>
@@ -37,7 +38,7 @@ export const QuestionList: React.FC<{
         const own = questions.filter((q) => q.paper_id === paper.id);
         if (own.length === 0) return null;
         const open = !closed.includes(paper.id);
-        const name = `${seriesName(paper.series, t)} · ${paperShortName(paper.paper_code)}`;
+        const name = (mixed ? `${paper.collection_title} · ` : "") + setName(paper, t);
         return (
           <section key={paper.id} className="pp-group">
             <div className="pp-group-head">
@@ -53,6 +54,7 @@ export const QuestionList: React.FC<{
                 <strong>{name}</strong>
                 <span className="muted">{t("papers.count", { count: own.length })}</span>
               </button>
+              {paper.source_type === "mcp" && <span className="pp-tag">{t("papers.pushed")}</span>}
               {paper.unrecognised_count > 0 && (
                 <>
                   <span className="muted">
@@ -94,10 +96,12 @@ export const QuestionList: React.FC<{
                     <button type="button" className="pp-row" onClick={() => onOpen(q.id)}>
                       <span className="pp-row-head">
                         <strong className="pp-number">
-                          {t("papers.question", { number: q.number })}
+                          {t("papers.question", { number: q.label })}
                         </strong>
-                        <span className="pp-marks">{t("papers.marks", { marks: q.marks })}</span>
-                        {!images && (
+                        {q.marks > 0 && (
+                          <span className="pp-marks">{t("papers.marks", { marks: q.marks })}</span>
+                        )}
+                        {!(images && q.image) && (
                           <span className="pp-preview">
                             {q.markdown ? (
                               <MarkdownBody markdown={previewOf(q.markdown)} />
@@ -121,10 +125,10 @@ export const QuestionList: React.FC<{
                           </span>
                         )}
                       </span>
-                      {images && (
+                      {images && q.image && (
                         <PaperImage
                           paperId={q.paper_id}
-                          name={`q${String(q.number).padStart(2, "0")}.png`}
+                          name={q.image}
                           alt={q.preview}
                           className="pp-thumb"
                         />

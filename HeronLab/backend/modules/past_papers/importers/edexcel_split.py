@@ -4,14 +4,13 @@ No model is involved. The boundaries come from text the papers always print:
 "(Total for Question N is M marks)", the part labels "(a)", "(i)" and the mark
 counts "(3)" at the right margin. Each question is kept as an image of the
 original page, so formulas and diagrams look exactly as printed; the extracted
-text is only for searching. Anything that does not add up becomes a warning.
+text is only for searching. Whether numbers and marks add up is checked by ``ingestion.py``.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import pymupdf
 
@@ -20,7 +19,7 @@ import pymupdf
 CONTENT_LEFT, CONTENT_RIGHT = 36.0, 568.0
 CONTENT_TOP, CONTENT_BOTTOM = 32.0, 795.0
 CROP_LEFT, CROP_RIGHT = 38.0, 558.0
-RENDER_DPI = 150
+RENDER_DPI = 150  # keep equal to service.PAGE_DPI
 
 _TOTAL_RE = re.compile(r"\(\s*Total\s+for\s+Question\s+(\d+)\s+is\s+(\d+)\s+marks?\s*\)", re.I)
 _PAPER_TOTAL_RE = re.compile(r"TOTAL\s+FOR\s+(?:THE\s+)?(?:PAPER|SECTION\s+\w+)\s+IS\s+(\d+)\s+MARKS", re.I)
@@ -65,8 +64,9 @@ class Question:
 @dataclass
 class QuestionPaper:
     questions: list[Question]
-    total_marks: int
-    warnings: list[str] = field(default_factory=list)
+    # As printed on the cover or at the end; None when not found.
+    stated_count: int | None
+    stated_marks: int | None
 
 
 @dataclass
@@ -196,7 +196,6 @@ def split_question_paper(pdf_path: Path, out_dir: Path) -> QuestionPaper:
     out_dir.mkdir(parents=True, exist_ok=True)
     doc = pymupdf.open(str(pdf_path))
     try:
-        warnings: list[str] = []
         graphics: dict[int, list[pymupdf.Rect]] = {}
         raw: list[tuple[int, int, list[Line]]] = []
         current: list[Line] = []
@@ -235,10 +234,8 @@ def split_question_paper(pdf_path: Path, out_dir: Path) -> QuestionPaper:
             cover_total = int(match.group(1))
 
         questions: list[Question] = []
-        for index, (number, marks, lines) in enumerate(raw, start=1):
+        for number, marks, lines in raw:
             question = Question(number=number, marks=marks, stem="")
-            if number != index:
-                question.warnings.append(f"题号不连续：这里应该是第 {index} 题")
             # A diagram may start a page before any text; the pages come from the text lines.
             if not lines:
                 question.warnings.append("没有识别到题目内容")
@@ -265,29 +262,15 @@ def split_question_paper(pdf_path: Path, out_dir: Path) -> QuestionPaper:
                 question.warnings.append("没有识别到分值")
                 question.parts.append(Part(label="", marks=marks, text=question.stem))
                 question.stem = ""
-            question.warnings.extend(check_marks(marks, [p.marks for p in question.parts]))
             questions.append(question)
 
-        total = sum(q.marks for q in questions)
-        stated = paper_total or cover_total
-        if not questions:
-            warnings.append("没有识别到任何题目")
-        if expected_count and expected_count != len(questions):
-            warnings.append(f"封面写着 {expected_count} 题，实际切出 {len(questions)} 题")
-        if stated and stated != total:
-            warnings.append(f"整卷应为 {stated} 分，各题合计 {total} 分")
-        return QuestionPaper(questions=questions, total_marks=total, warnings=warnings)
+        return QuestionPaper(questions, expected_count or None, paper_total or cover_total or None)
     finally:
         doc.close()
 
 
-def check_marks(total: int, parts: list[int]) -> list[str]:
-    if sum(parts) == total:
-        return []
-    return [f"小问分值合计 {sum(parts)}，题目总分是 {total}"]
-
-
 _MS_LABEL_RE = re.compile(r"^(\d{1,2})\s*(?:\(\s*[a-h]\s*\)|[a-h]\b|$)")
+_MS_NUMBERED_HEADER_RE = re.compile(r"^Qu(?:estion)?\.?\s*(\d{1,2})\b")  # statistics papers: "Qu 3"
 _MS_TOTAL_RE = re.compile(r"\(\s*(\d{1,2})\s+marks?\s*\)")
 _MS_END_RE = re.compile(r"Registered company number", re.I)
 
@@ -302,8 +285,13 @@ def _ms_header_label(page: pymupdf.Page) -> tuple[bool, int]:
                 words.append((raw["bbox"][0], raw["bbox"][1], text))
     words.sort(key=lambda w: (w[1], w[0]))
     for x, y, text in words:
-        if text != "Question" or not any(t == "Scheme" and abs(y2 - y) < 6 for _, y2, t in words):
+        numbered = _MS_NUMBERED_HEADER_RE.match(text)
+        if text != "Question" and not numbered:
             continue
+        if not any(t == "Scheme" and abs(y2 - y) < 6 for _, y2, t in words):
+            continue
+        if numbered:
+            return True, int(numbered.group(1))
         for x2, y2, label in words:
             if y < y2 < y + 150 and abs(x2 - x) < 45 and (match := _MS_LABEL_RE.match(label)):
                 return True, int(match.group(1))
@@ -359,23 +347,3 @@ def split_mark_scheme(pdf_path: Path, out_dir: Path, question_count: int) -> Mar
         return result
     finally:
         doc.close()
-
-
-def mark_scheme_warnings(question: Question, scheme: MarkScheme) -> list[str]:
-    if question.number not in scheme.images:
-        return ["没有找到这一题的评分标准"]
-    stated = scheme.marks.get(question.number)
-    if stated is not None and stated != question.marks:
-        return [f"评分标准写 {stated} 分，试卷写 {question.marks} 分"]
-    return []
-
-
-def question_as_dict(question: Question) -> dict[str, Any]:
-    return {
-        "number": question.number,
-        "marks": question.marks,
-        "stem": question.stem,
-        "image": question.image,
-        "warnings": question.warnings,
-        "parts": [vars(part).copy() for part in question.parts],
-    }

@@ -19,6 +19,7 @@
 | [ADR-012](ADR-012-knowledge-module-and-framework-declarations.md) | 知识图谱改为普通模块，模块声明所用框架 | Accepted | `backend/core/module_registry.py`, `backend/modules/*/manifest.py`, `tests/test_module_contract.py` |
 | [ADR-013](ADR-013-review-module.md) | 复习从测验拆出成独立模块，排期做成框架（取代 ADR-008 的复习归属） | Accepted | `backend/core/review.py`, `backend/modules/{review,quiz,knowledge}/` |
 | [ADR-014](ADR-014-materials-and-mapping-review.md) | 材料接口与映射审核框架 | Accepted | `backend/core/{materials,materials_api,mapping_review}.py`, `frontend/src/components/framework/{materials,mapping}/` |
+| [ADR-015](ADR-015-question-import-interface.md) | 题库的统一导入接口：一种格式、一个入口、可插的导入模块、只能新增的 MCP | Accepted | `backend/modules/past_papers/*`, `backend/core/mcp.py` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

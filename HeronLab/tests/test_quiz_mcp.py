@@ -17,9 +17,9 @@ import pytest
 from fastapi import FastAPI
 
 from backend.core.db import HeronDB, reset_db_singleton
+from backend.core.mcp import PROTOCOL_VERSION as MCP_PROTOCOL_VERSION
 from backend.modules.quiz import mcp_router
 from backend.modules.quiz.mcp_service import (
-    MCP_PROTOCOL_VERSION,
     execute_quiz_mcp_tool,
     get_quiz_mcp_tools,
     get_quiz_openai_tools,

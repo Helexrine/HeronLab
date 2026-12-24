@@ -21,7 +21,8 @@ from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.llm_client import LLMClient
 from backend.core.text_models import TextClient
 from backend.main import create_app
-from backend.modules.past_papers import check, router, service, source, split, store
+from backend.modules.past_papers import check, ingestion, router, service, store
+from backend.modules.past_papers.importers import edexcel as source, edexcel_split as split
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 B = "https://qualifications.pearson.com/content/dam/pdf/A-Level/Mathematics/2017/Exam-materials/"
@@ -102,7 +103,7 @@ def env(folder: Path, monkeypatch: pytest.MonkeyPatch):
         return files[url]
 
     monkeypatch.setattr(source.shared_client, "download_pdf", download)
-    monkeypatch.setattr(service.source.shared_client, "list_documents", lambda: [{"url": QP_URL}, {"url": MS_URL}])
+    monkeypatch.setattr(source.shared_client, "list_documents", lambda: [{"url": QP_URL}, {"url": MS_URL}])
     with TestClient(create_app(), base_url="http://127.0.0.1") as client:
         yield client, db, downloads
     reset_db_singleton(None)
@@ -114,7 +115,7 @@ def test_split_finds_questions_parts_and_marks(folder: Path) -> None:
 
     paper = split.split_question_paper(folder / "qp.pdf", folder)
 
-    assert paper.warnings == [] and paper.total_marks == 8
+    assert (paper.stated_count, paper.stated_marks) == (2, 8)
     first, second = paper.questions
     assert [(p.label, p.marks) for p in first.parts] == [("(a)", 2), ("(b)", 3)]
     assert "widgets" in first.stem and "third widget" in first.parts[1].text
@@ -127,19 +128,29 @@ def test_split_finds_questions_parts_and_marks(folder: Path) -> None:
     scheme = split.split_mark_scheme(folder / "ms.pdf", folder, 2)
     assert scheme.images == {1: ["ms01-1.png", "ms01-2.png"], 2: ["ms02-1.png"]}
     assert scheme.marks == {1: 5, 2: 3}
-    assert split.mark_scheme_warnings(first, scheme) == []
 
 
-def test_split_flags_marks_that_do_not_add_up(folder: Path) -> None:
-    (folder / "qp.pdf").write_bytes(_question_paper(second_total=4))
+def test_marks_that_do_not_add_up_are_flagged(folder: Path) -> None:
+    (folder / "paper.pdf").write_bytes(_question_paper(second_total=4))
     (folder / "ms.pdf").write_bytes(_mark_scheme())
+    entry = {"series": "2023-06", "paper_code": "01", "paper_name": "", "qp_url": QP_URL, "ms_url": MS_URL}
 
-    paper = split.split_question_paper(folder / "qp.pdf", folder)
+    payload = source.EdexcelImporter().produce("9ma0", entry, folder)
+    ingestion.self_check(payload)
+
+    assert payload.set.warnings == ["整卷应为 8 分，各题合计 9 分"]
+    assert payload.questions[0].warnings == []
+    assert payload.questions[1].warnings == ["小问分值合计 3，题目总分是 4", "评分标准写 3 分，试卷写 4 分"]
+
+
+def test_statistics_mark_scheme_headers_carry_the_number(folder: Path) -> None:
+    def page(number: int) -> list[tuple[float, float, str]]:
+        return [(59, 58, f"Qu {number}"), (260, 58, "Scheme"), (473, 58, "Marks"), (75, 80, "(a) made up"),
+                (471, 80, "B1"), (300, 100, f"({number + 2} marks)")]
+
+    (folder / "ms.pdf").write_bytes(_pdf([page(1), page(2)]))
     scheme = split.split_mark_scheme(folder / "ms.pdf", folder, 2)
-
-    assert any("合计 9" in w for w in paper.warnings)
-    assert any("题目总分是 4" in w for w in paper.questions[1].warnings)
-    assert split.mark_scheme_warnings(paper.questions[1], scheme) == ["评分标准写 3 分，试卷写 4 分"]
+    assert scheme.marks == {1: 3, 2: 4}
 
 
 def test_list_pairs_public_files_and_drops_locked_ones() -> None:
@@ -213,9 +224,9 @@ def test_download_search_and_proofread(env, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(db, "get_default_ocr_profile", lambda: None)
     api = "/api/modules/past_papers"
 
-    listed = client.post(f"{api}/catalog/refresh").json()["papers"]
+    listed = client.post(f"{api}/catalog/9ma0/refresh").json()["papers"]
     assert [(p["series"], p["paper_id"]) for p in listed] == [("2023-06", "")]
-    body = {"series": "2023-06", "paper_code": "01"}
+    body = {"collection": "9ma0", "series": "2023-06", "paper_code": "01"}
     job = _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
     assert job["status"] == "done", job["error"]
 
@@ -256,8 +267,8 @@ def _anchored(*pages: str) -> str:
 
 def _import_one(client: TestClient) -> None:
     api = "/api/modules/past_papers"
-    client.post(f"{api}/catalog/refresh")
-    body = {"series": "2023-06", "paper_code": "01"}
+    client.post(f"{api}/catalog/9ma0/refresh")
+    body = {"collection": "9ma0", "series": "2023-06", "paper_code": "01"}
     job = _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
     assert job["status"] == "done", job["error"]
 
@@ -674,10 +685,10 @@ def test_checking_a_paper_keeps_what_is_done_and_resumes(checked) -> None:
     assert (paper["unchecked_count"], paper["check_calls"]) == (1, 2)
     model.answers, model.asked = {**answers, "Sketch": RuntimeError("model is busy")}, []
     result = _check(client)["result"]
-    assert result["failed"] == [2] and "第 2 题" in result["note"] and len(model.asked) == 1
+    assert result["failed"] == ["2"] and "第 2 题" in result["note"] and len(model.asked) == 1
 
     model.answers, model.asked = {"Sketch": "not a list"}, []
-    assert _check(client)["result"]["failed"] == [2]
+    assert _check(client)["result"]["failed"] == ["2"]
     assert len(model.asked) == 2 and "rejected" in model.asked[1]  # asked once more
 
     model.answers, model.asked = answers, []
@@ -732,7 +743,7 @@ def test_checking_again_keeps_the_old_result_until_the_new_one_is_there(checked)
     answers = model.answers
     model.answers = {"gadgct": RuntimeError("busy"), "sprockct": RuntimeError("busy")}
     job = client.post(url, json={**body, "discard": True}).json()["job"]
-    assert _finish(client, job["id"])["result"]["failed"] == [1]
+    assert _finish(client, job["id"])["result"]["failed"] == ["1"]
     assert "sides" in store.get_question(db, Q1)["markdown"]
 
     # Asked about the transcription, not about the text with the suggestions built in.

@@ -11,7 +11,7 @@ import { CatalogDialog } from "./CatalogDialog";
 import { CheckDialog, type CheckTarget } from "./CheckDialog";
 import { QuestionList } from "./QuestionList";
 import { QuestionView } from "./QuestionView";
-import { paperShortName, seriesName } from "./names";
+import { paperShortName, seriesName, setName } from "./names";
 import { usePref } from "./usePref";
 import "./pastPapers.css";
 
@@ -108,8 +108,8 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
   const flaggedCount = papers?.reduce((sum, p) => sum + p.flagged_count, 0) ?? 0;
   const questionCount = papers?.reduce((sum, p) => sum + p.question_count, 0) ?? 0;
   const doubtfulCount = papers?.reduce((sum, p) => sum + p.doubtful_count, 0) ?? 0;
-  const seriesList = [...new Set(papers?.map((p) => p.series) ?? [])];
-  const codeList = [...new Set(papers?.map((p) => p.paper_code) ?? [])].sort();
+  const seriesList = [...new Set(papers?.map((p) => p.series).filter(Boolean) ?? [])];
+  const codeList = [...new Set(papers?.filter((p) => p.series).map((p) => p.paper_code) ?? [])].sort();
   // A remembered engine that has since been removed falls back to the default one.
   const engine = engines.some((e) => e.id === chosenEngine) ? chosenEngine : defaultEngine;
   const busy = ownJobs.some(isActiveJob);
@@ -257,7 +257,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
               ?.filter((p) => p.warnings.length > 0)
               .map((p) => (
                 <div key={p.id} className="status-inline status-inline--error">
-                  {`${seriesName(p.series, t)} ${paperShortName(p.paper_code)}：${p.warnings.join("；")}`}
+                  {`${setName(p, t)}：${p.warnings.join("；")}`}
                 </div>
               ))}
 
