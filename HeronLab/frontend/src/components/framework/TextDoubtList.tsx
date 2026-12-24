@@ -69,7 +69,7 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
   const tickable = doubts.filter((d) => !d.history);
   const chosen = tickable.filter((d) => ticked.has(d.id));
   const toAccept = chosen.filter((d) => d.to && (d.decision !== "accept" || d.auto));
-  const toKeep = chosen.filter((d) => d.decision !== "keep" || d.auto);
+  const toKeep = chosen.filter((d) => !d.decision); // never over what is already decided
   const toUndo = chosen.filter((d) => d.decision);
   const noSuggestion = chosen.filter((d) => !d.to).length;
   const alreadyAccepted = chosen.filter((d) => d.to && d.decision === "accept" && !d.auto).length;

@@ -1523,6 +1523,7 @@ export interface RunCardView extends RunCard {
     model: string;
     written: "" | "replace" | "append" | "keep";
     read?: boolean;
+    edited?: boolean;
     rendered: string;
     unused: RunItem[];
     unsupported: string[];

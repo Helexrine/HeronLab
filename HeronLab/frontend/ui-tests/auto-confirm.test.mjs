@@ -170,10 +170,7 @@ test("cards: certain text, homes and repeats need nobody, the rest waits", async
   await doubt.getByText(/改到了数字/).waitFor();
   await shot("7-知识卡片-数字改动仍待核对");
   await button("采用", doubt).click();
-  await button("按规则处理已有的（1）").waitFor();
-  await button("按规则处理已有的（1）").scrollIntoViewIfNeeded();
-  await shot("8-按规则处理已有的");
-  await button("按规则处理已有的（1）").click();
+  // Its text settled, the item needs no second approval.
   await badges("自动确认").nth(3).waitFor();
   await button("收起").click();
 

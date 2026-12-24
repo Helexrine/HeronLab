@@ -272,6 +272,10 @@ def confirm_by_rule(db: HeronDB, run_id: str) -> None:
     update_run(db, run_id, lambda run: mapping_review.confirm_by_rule(db, run, TARGETS))
 
 
+def confirm_settled(db: HeronDB, run_id: str) -> None:
+    update_run(db, run_id, lambda run: mapping_review.confirm_settled(db, run, TARGETS))
+
+
 def outcome(run: dict[str, Any]) -> str:
     """How much of a fresh proposal was confirmed automatically, and how much waits."""
     homes = [h for h in run["assignments"].values() if h["cids"]]
@@ -402,6 +406,7 @@ def save_draft(db: HeronDB, run_id: str, cid: str, markdown: str, model: str | N
             "model": old.get("model", "") if model is None else model,
             "written": "",
             "read": bool(old.get("read", False)) if model is None else False,
+            "edited": model is None,  # by the user, until a model writes it again
         }
 
     return update_run(db, run_id, change)

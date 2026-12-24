@@ -763,5 +763,5 @@ def test_ticked_doubts_are_decided_together_on_either_side(checked) -> None:
     assert store.get_question(db, Q1)["ms_markdown"] == SCHEME_TEXT
     # One unknown id, and nothing is changed.
     assert client.post(f"{url}/markdown", json={"ids": ["c2", "c9"], "decision": "accept"}).status_code == 404
-    assert client.post(f"{url}/markdown", json={"ids": ["c2"], "decision": "keep"}).status_code == 400
+    assert client.post(f"{url}/markdown", json={"ids": ["c2"], "decision": "custom"}).status_code == 400
     assert store.get_question(db, Q1)["markdown"] == back["markdown"]

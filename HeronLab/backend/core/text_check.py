@@ -95,6 +95,8 @@ def decide_many(doubts: list[Doubt], ids: list[str], decision: str) -> int:
         if not d.get("history")
         and (d.get("decision") != decision or d.get("auto"))
         and (d["to"] or decision != "accept")
+        # Keeping is for what waits: it never overrules what was accepted or written by hand.
+        and (decision != "keep" or not d.get("decision"))
     ]
     for doubt in changed:
         _set(doubt, decision)
@@ -382,8 +384,11 @@ _UNIT = (
     r"|min|h|atm|Torr|mmHg|ppm|ppb|Å|amu)"
 )
 _POWER = r"(?:\^?-\d|\^\d|(?<=m)[23])"
+_UNIT_POWER = rf"(?:\s?(?=\^?-){_POWER}|{_POWER})"  # "mol-1", and "mol -1" as OCR writes it
 _END = r"(?![A-Za-z0-9^+\-])"
-_UNITS = re.compile(rf"{_UNIT}{_POWER}?{_END}(?:\s?[/·×]\s?{_UNIT}{_POWER}?{_END}|\s{_UNIT}{_POWER}{_END})*")
+_UNITS = re.compile(
+    rf"{_UNIT}{_UNIT_POWER}?{_END}(?:\s?[/·×]\s?{_UNIT}{_UNIT_POWER}?{_END}|\s{_UNIT}{_UNIT_POWER}{_END})*"
+)
 _LONE_POWER = re.compile(rf"(?<![A-Za-z0-9]){_UNIT}{_POWER}{_END}")
 _QUANTITY = re.compile(r"(?<![\d.])(\d{1,3}(?:[ ,]\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?)(\^[+\-]?\d+)?")
 _COMPOUND = re.compile(r"(?<![A-Za-z])(?:[A-Z][a-z]?\d*|[\[\]()](?=[A-Z\[\]()\d^+\-])\d*)+(?:\^?\d*[+\-](?![A-Za-z0-9]))?")
@@ -456,10 +461,10 @@ def find_folded(word: str, text: str) -> list[tuple[int, int]]:
 def _unit_key(written: str) -> frozenset[tuple[str, int]]:
     """``kJ/mol``, ``kJ mol-1`` and ``kJ mol^-1`` are the same unit."""
     key, below = set(), 1
-    for part in re.finditer(rf"([/·×\s]*)({_UNIT})({_POWER})?", written):
+    for part in re.finditer(rf"([/·×\s]*)({_UNIT})({_UNIT_POWER})?", written):
         if "/" in part.group(1):
             below = -1
-        power = int(part.group(3).replace("^", "")) if part.group(3) else 1
+        power = int(part.group(3).replace("^", "").strip()) if part.group(3) else 1
         key.add((re.sub(r"\s", "", part.group(2)), below * power))
     return frozenset(key)
 
@@ -500,20 +505,73 @@ def _statements(folded: str) -> list[tuple[str, Any, int, int]]:
     return result
 
 
+_BEFORE_SIGN = "=(:<>≈±×≤≥/[,|;"
+
+
+def _sign(folded: str, start: int) -> str | None:
+    """``-`` or ``+`` for the number at ``start``; None where a dash there may be either."""
+    before = folded[:start].rstrip(" ")
+    if not before.endswith("-"):
+        return "+"
+    spaced = len(before) < start
+    head = before[:-1]
+    previous = head.rstrip(" ")[-1:]
+    if previous == "^" or not previous:
+        return None if spaced or previous else "-"
+    if previous in _BEFORE_SIGN:
+        return "-"
+    if previous.isdigit() or not head.endswith(" "):
+        return "+"  # a range such as 10-20, or the hyphen of C-3
+    return None if spaced else "-"
+
+
+def _written(statement: str, known: str, kind: str) -> list[int]:
+    """Where ``known`` has a statement, whatever the spaces between its characters.
+
+    A space between two digits counts: it is how a lost superscript looks, "10 9" for 10^9.
+    """
+    pattern, previous, spaced = "", "", False
+    for char in statement:
+        if char.isspace():
+            spaced = True
+            continue
+        if previous:
+            digits = previous.isdigit() and char.isdigit()
+            pattern += (r"\s+" if spaced else "") if digits else r"\s*"
+        # OCR loses the raising of a charge: "HSO 4 -" is HSO4^-.
+        pattern += r"\^?" if char == "^" and kind == "formula" else re.escape(char)
+        previous, spaced = char, False
+    first, last = statement.strip()[:1], previous
+    head = r"(?<![A-Za-z])" if first.isalpha() else r"(?<![\d.^])" if first.isdigit() else ""
+    tail = ""
+    if last.isdigit():
+        tail = r"(?!\d|\.\d)"
+    elif last.isalpha():
+        # CO is not the CO 2 of the book, and m is not its mol or m 2.
+        tail = r"(?![a-z]|\s*\d)" if kind == "formula" else r"(?![A-Za-z^]|-\d)"
+    if kind == "formula" and last.isalnum():
+        # nor is the ion NH4+ the group NH4; a sign with a species after it is an addition
+        tail += r"(?![+\-](?![A-Za-z0-9])|\s*\^?\d*[+\-](?!\s*[A-Za-z0-9(\[]))"
+    return [m.start() for m in re.finditer(head + pattern + tail, known)]
+
+
 def unstated(text: str, source: str) -> list[tuple[int, int]]:
     """Spans of ``text`` with a number, unit or chemical formula that ``source`` does not have.
 
     Only these are compared, because a model may split sentences and name their subject again. The
-    way they are written does not matter, except that a power such as 10^9 is not the number 109.
+    way they are written does not matter (sub- and superscripts, spaces, the layout of formulas),
+    except that a power such as 10^9 is not the number 109 and that a minus sign counts.
     """
     known = _fold(source)[0]
     formulas: set[str] = set()
     numbers: dict[str, set[Any]] = {}
-    for kind, key, _, _ in _statements(known):
+    signs: dict[str, set[str | None]] = {}
+    for kind, key, start, _ in _statements(known):
         if kind == "formula":
             formulas.add(key)
         else:
             numbers.setdefault(key[0], set()).add(key[1])
+            signs.setdefault(key[0], set()).add(_sign(known, start))
     # "between 10 and 20 kJ" and a table heading "E / kJ" give a unit to numbers that stand apart from it.
     units = {_unit_key(m.group()) for m in re.finditer(rf"(?<![A-Za-z]){_UNITS.pattern}", known)}
 
@@ -531,6 +589,11 @@ def unstated(text: str, source: str) -> list[tuple[int, int]]:
             if stated and unit:
                 beside = numbers.get(number, set()) - {None}
                 stated = unit in beside or (not beside and unit in units)
+        if not stated:
+            stated = bool(_written(folded[start:end], known, kind))
+        if stated and kind == "quantity" and (sign := _sign(folded, start)):
+            there = signs.get(key[0])
+            stated = not there or sign in there or None in there
         if not stated and (span := _raw_span(text, spans[start][0], spans[end - 1][1])):
             found.append(span)
     return sorted(found)

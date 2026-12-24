@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api, type JobRecord, type MappingRun } from "../../../api";
+import { api, type JobRecord, type LLMProfile, type MappingRun } from "../../../api";
 import { ATTENTION_ID, MappingReview } from "../../../components/framework/mapping/MappingReview";
 import { attentionSummary } from "../../../components/framework/mapping/AttentionView";
 import { TargetSidebar } from "../../../components/framework/mapping/TargetSidebar";
 import type { IsTabVisible } from "../../../components/framework/materials/useMaterialModules";
 import { InlineJobProgress, useJobs } from "../../../components/TaskProgressCenter";
+import { useNoteModels } from "../../../components/textModels";
 import type { AppSettings } from "../../../settings/appSettings";
 import { cardTree, CardListStep } from "./CardListStep";
 import { useCardText } from "./cardText";
@@ -35,13 +36,19 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
   const [promptWriteAllAfterReview, setPromptWriteAllAfterReview] = useState(true);
   const [draftViewMode, setDraftViewMode] = useState<DraftViewMode>("reader");
   const [promptWriteAll, setPromptWriteAll] = useState(false);
+  const [draftModelId, setDraftModelId] = useState("");
+  const [profiles, setProfiles] = useState<LLMProfile[]>([]);
+  const models = useNoteModels(profiles);
+  const draftModel = models.find((m) => m.value === (draftModelId || profiles[0]?.id))?.label ?? mt("firstModel");
 
   const loadSettings = useCallback(() => {
+    api.listLLMProfiles().then(setProfiles, () => undefined);
     api
       .getMappingSettings()
       .then((res) => {
         setReviewUnsureDuplicates(Boolean(res.settings.review_unsure_duplicates));
         setPromptWriteAllAfterReview(res.settings.prompt_write_all_after_review !== false);
+        setDraftModelId(String(res.settings.draft_profile_id || ""));
       })
       .catch(() => undefined);
   }, []);
@@ -79,6 +86,11 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
     [load]
   );
   const { jobs, reload } = useJobs(runId, { onFinished });
+  // Drafts are saved one by one; each is shown as soon as it is there.
+  const written = jobs.find((j) => j.kind === "kg_draft" && j.status === "running")?.progress_current;
+  useEffect(() => {
+    if (written) void load();
+  }, [written, load]);
   const busy = jobs.some((j) => ["queued", "running", "cancelling"].includes(j.status));
 
   useEffect(() => {
@@ -321,6 +333,7 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
             viewMode={draftViewMode}
             promptWriteAll={promptWriteAll}
             busy={busy}
+            model={draftModel}
             act={act}
             onSelect={setCid}
             onViewModeChange={setDraftViewMode}

@@ -167,9 +167,9 @@ test("every decision on a doubtful word changes the text and can be taken back",
   assert.equal(await mark("半圆叫").getAttribute("title"), "可能是“半圆角”");
 
   // Ticked entries are decided together, and stay ticked so that this can be undone at once.
-  assert.ok(await button("采用所选（0）", review()).isDisabled());
+  assert.ok(await button("采用所选的建议（0）", review()).isDisabled());
   await page.getByLabel("选择“半圆叫”").check();
-  await button("采用所选（1）", review()).click();
+  await button("采用所选的建议（1）", review()).click();
   await page.locator(".vn-article").getByText("然后那个半圆角的事情").waitFor();
   await shot("musing-ticked");
   await button("撤回所选（1）", review()).click();

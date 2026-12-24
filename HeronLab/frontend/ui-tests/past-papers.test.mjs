@@ -144,5 +144,7 @@ test("checking is asked for, marks formulas and cells, and hides the scheme unti
   await page.locator('[data-rail-tab-id="textbook"]').click();
   await page.locator('[data-rail-tab-id="past_papers"]').click();
   await page.getByRole("button", { name: "更多操作" }).waitFor();
+  // The button can be there a moment before the question it belongs to is back.
+  await page.locator("main h1, main h2").first().filter({ hasText: title }).waitFor();
   assert.equal(await page.locator("main h1, main h2").first().innerText(), title);
 });

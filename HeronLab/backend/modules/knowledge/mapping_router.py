@@ -137,6 +137,11 @@ async def create_run(payload: NewRun) -> dict[str, Any]:
 
 @router.get("/runs/{run_id}")
 def get_run(run_id: str) -> dict[str, Any]:
+    db = get_db()
+    # Text settled since the proposal, by the user or by newer rules, needs no second approval.
+    if kg_ai.get_settings(db)["auto_confirm"] == "on":
+        with _http_errors():
+            kg_runs.confirm_settled(db, run_id)
     return _view(run_id)
 
 
