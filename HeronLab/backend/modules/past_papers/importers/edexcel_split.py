@@ -9,194 +9,35 @@ text is only for searching. Whether numbers and marks add up is checked by ``ing
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import pymupdf
+
+from .layout import (
+    RENDER_DPI, Line, MarkScheme, Part, Question, QuestionPaper, content_clip, fraction, graphics, join, page_lines,
+    parts_from_lines, render_question,
+)
 
 # Page area that holds question content (points, A4 portrait). Outside it are the
 # "DO NOT WRITE" strips, barcodes, page numbers and crop marks.
 CONTENT_LEFT, CONTENT_RIGHT = 36.0, 568.0
 CONTENT_TOP, CONTENT_BOTTOM = 32.0, 795.0
-CROP_LEFT, CROP_RIGHT = 38.0, 558.0
-RENDER_DPI = 150  # keep equal to service.PAGE_DPI
+AREA = pymupdf.Rect(CONTENT_LEFT, CONTENT_TOP, CONTENT_RIGHT, CONTENT_BOTTOM)
 
 _TOTAL_RE = re.compile(r"\(\s*Total\s+for\s+Question\s+(\d+)\s+is\s+(\d+)\s+marks?\s*\)", re.I)
 _PAPER_TOTAL_RE = re.compile(r"TOTAL\s+FOR\s+(?:THE\s+)?(?:PAPER|SECTION\s+\w+)\s+IS\s+(\d+)\s+MARKS", re.I)
 _COUNT_RE = re.compile(r"There\s+are\s+(\d+)\s+questions", re.I)
 _COVER_TOTAL_RE = re.compile(r"total\s+mark\s+for\s+this\s+(?:part\s+of\s+the\s+examination|paper)\s+is\s+(\d+)", re.I)
 _QUESTION_NO_RE = re.compile(r"^(\d{1,2})\s*\.(?!\d)\s*")
-_LABEL_RE = re.compile(r"^(?:\(\s*([a-h])\s*\))?\s*(?:\(\s*(i{1,3}|iv|vi{0,3})\s*\))?")
 _MARKS_RE = re.compile(r"\(\s*(\d{1,2})\s*\)\s*$")
 _SKIP_RE = re.compile(r"^(?:Question\s+\d+\s+continued|Turn\s+over|BLANK\s+PAGE|DO NOT WRITE.*)$", re.I)
-
-
-@dataclass
-class Line:
-    page: int
-    x0: float
-    y0: float
-    x1: float
-    y1: float
-    text: str
-
-
-@dataclass
-class Part:
-    label: str
-    marks: int
-    text: str
-    # Vertical extent inside the question image, as fractions of its height.
-    top: float = 0.0
-    bottom: float = 1.0
-
-
-@dataclass
-class Question:
-    number: int
-    marks: int
-    stem: str
-    parts: list[Part] = field(default_factory=list)
-    image: str = ""
-    warnings: list[str] = field(default_factory=list)
-
-
-@dataclass
-class QuestionPaper:
-    questions: list[Question]
-    # As printed on the cover or at the end; None when not found.
-    stated_count: int | None
-    stated_marks: int | None
-
-
-@dataclass
-class MarkScheme:
-    images: dict[int, list[str]]
-    texts: dict[int, str]
-    marks: dict[int, int]
-
-
-def _page_lines(page: pymupdf.Page, number: int) -> list[Line]:
-    lines: list[Line] = []
-    for block in page.get_text("dict")["blocks"]:
-        if block.get("type") != 0:
-            continue
-        for raw in block["lines"]:
-            if abs(raw["dir"][0] - 1.0) > 0.01:  # rotated margin text
-                continue
-            text = "".join(span["text"] for span in raw["spans"]).replace("\u2009", " ").strip()
-            if not text or not text.strip("_ \t"):  # blank, or a ruled answer line
-                continue
-            x0, y0, x1, y1 = raw["bbox"]
-            if x0 < CONTENT_LEFT or x1 > CONTENT_RIGHT or y0 < CONTENT_TOP or y1 > CONTENT_BOTTOM + 12 or y0 > CONTENT_BOTTOM - 8:
-                continue
-            lines.append(Line(number, x0, y0, x1, y1, re.sub(r"\s+", " ", text)))
-    # Reading order: top to bottom, then left to right within one visual row.
-    lines.sort(key=lambda line: (round((line.y0 + line.y1) / 8), line.x0))
-    return lines
-
-
-def _graphics(page: pymupdf.Page) -> list[pymupdf.Rect]:
-    """Bounding boxes of drawings and pictures that belong to the question area."""
-    area = pymupdf.Rect(CONTENT_LEFT, CONTENT_TOP, CONTENT_RIGHT, CONTENT_BOTTOM)
-    rects: list[pymupdf.Rect] = []
-    found = [pymupdf.Rect(d["rect"]) for d in page.get_drawings()]
-    found += [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
-    for rect in found:
-        if rect.x0 < area.x0 - 2 or rect.x1 > area.x1 + 2 or rect.y0 < area.y0 - 2 or rect.y1 > area.y1:
-            continue
-        if rect.height > area.height * 0.8:  # page frame
-            continue
-        if rect.height < 2 and rect.width > area.width * 0.6:  # answer rule
-            continue
-        rects.append(rect)
-    return rects
-
-
-def _parts_from_lines(lines: list[Line]) -> tuple[list[Line], list[tuple[str, int, list[Line]]]]:
-    """Split one question's lines into the shared stem and (label, marks, lines) parts."""
-    stem: list[Line] = []
-    parts: list[tuple[str, int, list[Line]]] = []
-    buffer: list[Line] = []
-    letter, romans, labelled = "", [], False
-
-    for line in lines:
-        body = _QUESTION_NO_RE.sub("", line.text) if line.x0 < 60 else line.text
-        if line.x0 < 130:
-            match = _LABEL_RE.match(body)
-            new_letter, roman = (match.group(1), match.group(2)) if match else (None, None)
-            if new_letter or roman:
-                if not labelled:
-                    stem, buffer, labelled = buffer, [], True
-                if new_letter and new_letter != letter:
-                    letter, romans = new_letter, []
-                if roman and roman not in romans:
-                    romans.append(roman)
-        buffer.append(line)
-
-        marks = _MARKS_RE.search(line.text)
-        if marks and line.x1 > 480 and line.x0 > 300:
-            label = f"({letter})" if letter else ""
-            if len(romans) == 1:
-                label += f"({romans[0]})"
-            parts.append((label, int(marks.group(1)), buffer))
-            buffer, romans = [], []
-
-    if buffer:
-        if parts:
-            parts[-1][2].extend(buffer)
-        else:
-            stem.extend(buffer)
-    return stem, parts
-
-
-def _join(lines: list[Line]) -> str:
-    rows = (_MARKS_RE.sub("", line.text).strip() for line in lines)
-    return "\n".join(row for row in rows if row)
-
-
-def _render_question(
-    doc: pymupdf.Document, lines: list[Line], graphics: dict[int, list[pymupdf.Rect]], out: Path
-) -> list[tuple[int, pymupdf.Rect, float]]:
-    """Write the question as one image; returns (page, clip, offset in the image) per page."""
-    segments: list[tuple[int, pymupdf.Rect]] = []
-    for number in sorted({line.page for line in lines}):
-        own = [line for line in lines if line.page == number]
-        top = min(line.y0 for line in own)
-        bottom = max(line.y1 for line in own)
-        # Diagrams reach above or below the text around them.
-        for rect in graphics.get(number, []):
-            top, bottom = min(top, rect.y0), max(bottom, rect.y1)
-        segments.append((number, pymupdf.Rect(CROP_LEFT, max(top - 6, 0), CROP_RIGHT, bottom + 6)))
-
-    width = CROP_RIGHT - CROP_LEFT
-    height = sum(clip.height for _, clip in segments)
-    sheet = pymupdf.open()
-    page = sheet.new_page(width=width, height=height)
-    offsets: list[tuple[int, pymupdf.Rect, float]] = []
-    y = 0.0
-    for number, clip in segments:
-        page.show_pdf_page(pymupdf.Rect(0, y, width, y + clip.height), doc, number, clip=clip)
-        offsets.append((number, clip, y))
-        y += clip.height
-    page.get_pixmap(dpi=RENDER_DPI).save(str(out))
-    sheet.close()
-    return offsets
-
-
-def _fraction(line: Line, offsets: list[tuple[int, pymupdf.Rect, float]], edge: float) -> float:
-    height = sum(clip.height for _, clip, _ in offsets)
-    for number, clip, offset in offsets:
-        if number == line.page:
-            return round(min(max((offset + edge - clip.y0) / height, 0.0), 1.0), 4)
-    return 0.0
 
 
 def split_question_paper(pdf_path: Path, out_dir: Path) -> QuestionPaper:
     out_dir.mkdir(parents=True, exist_ok=True)
     doc = pymupdf.open(str(pdf_path))
     try:
-        graphics: dict[int, list[pymupdf.Rect]] = {}
+        figures: dict[int, list[pymupdf.Rect]] = {}
         raw: list[tuple[int, int, list[Line]]] = []
         current: list[Line] = []
         started = False
@@ -204,7 +45,7 @@ def split_question_paper(pdf_path: Path, out_dir: Path) -> QuestionPaper:
         front: list[str] = []
 
         for number, page in enumerate(doc):
-            lines = _page_lines(page, number)
+            lines = page_lines(page, number, AREA)
             page_text = " ".join(line.text for line in lines)
             if not started:
                 front.append(page.get_text())
@@ -225,7 +66,7 @@ def split_question_paper(pdf_path: Path, out_dir: Path) -> QuestionPaper:
                     continue
                 current.append(line)
             if started:
-                graphics[number] = _graphics(page)
+                figures[number] = graphics(page, AREA)
 
         cover = " ".join(" ".join(front).split())
         if match := _COUNT_RE.search(cover):
@@ -244,18 +85,18 @@ def split_question_paper(pdf_path: Path, out_dir: Path) -> QuestionPaper:
             first = _QUESTION_NO_RE.match(lines[0].text)
             if not (first and int(first.group(1)) == number):
                 question.warnings.append("开头没有找到题号，题目范围可能不对")
-            stem, parts = _parts_from_lines(lines)
+            stem, parts = parts_from_lines(lines, _QUESTION_NO_RE, _MARKS_RE)
             question.image = f"q{number:02d}.png"
-            offsets = _render_question(doc, lines, graphics, out_dir / question.image)
-            question.stem = _QUESTION_NO_RE.sub("", _join(stem), count=1)
+            offsets = render_question(doc, lines, figures, out_dir / question.image)
+            question.stem = _QUESTION_NO_RE.sub("", join(stem, _MARKS_RE), count=1)
             for label, part_marks, part_lines in parts:
                 question.parts.append(
                     Part(
                         label=label,
                         marks=part_marks,
-                        text=_QUESTION_NO_RE.sub("", _join(part_lines), count=1),
-                        top=_fraction(part_lines[0], offsets, part_lines[0].y0),
-                        bottom=_fraction(part_lines[-1], offsets, part_lines[-1].y1),
+                        text=_QUESTION_NO_RE.sub("", join(part_lines, _MARKS_RE), count=1),
+                        top=fraction(part_lines[0], offsets, part_lines[0].y0),
+                        bottom=fraction(part_lines[-1], offsets, part_lines[-1].y1),
                     )
                 )
             if not question.parts:
@@ -299,22 +140,6 @@ def _ms_header_label(page: pymupdf.Page) -> tuple[bool, int]:
     return False, 0
 
 
-def _content_clip(page: pymupdf.Page) -> pymupdf.Rect | None:
-    box = pymupdf.Rect()
-    for block in page.get_text("dict")["blocks"]:
-        for raw in block.get("lines", []):
-            # The bottom strip only holds page numbers.
-            if "".join(s["text"] for s in raw["spans"]).strip() and raw["bbox"][1] < page.rect.height - 45:
-                box |= pymupdf.Rect(raw["bbox"])
-    for drawing in page.get_drawings():
-        rect = pymupdf.Rect(drawing["rect"])
-        if rect.height < page.rect.height * 0.95 and rect.y0 < page.rect.height - 45:
-            box |= rect
-    if box.is_empty:
-        return None
-    return (box + (-6, -6, 6, 6)) & page.rect
-
-
 def split_mark_scheme(pdf_path: Path, out_dir: Path, question_count: int) -> MarkScheme:
     """Give every page from a question's first mark table to the next one's to that question."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -334,7 +159,7 @@ def split_mark_scheme(pdf_path: Path, out_dir: Path, question_count: int) -> Mar
                     current += 1
             if not current:
                 continue  # general guidance before the first question
-            clip = _content_clip(page)
+            clip = content_clip(page)
             if clip is None:
                 continue
             if match := _MS_TOTAL_RE.search(text):

@@ -218,7 +218,7 @@ def _entry(code: str) -> dict:
 
 def _start_batch(client: TestClient, db: HeronDB, monkeypatch: pytest.MonkeyPatch, fetch, profile=None) -> dict:
     monkeypatch.setattr(service, "read_catalog", lambda *_: [_entry(code) for code in ("01", "02", "31")])
-    monkeypatch.setattr(source, "_fetch", fetch)
+    monkeypatch.setattr(source.shared_client, "fetch", fetch)
     monkeypatch.setattr(router, "_auto_ocr_profile", lambda: profile)
     papers = [{"series": "2023-06", "paper_code": code} for code in ("01", "02", "31")]
     return client.post("/api/modules/past_papers/papers", json={"collection": "9ma0", "papers": papers}).json()["job"]
