@@ -102,6 +102,7 @@ def get_deck_stats_map(
     result: dict[str, dict[str, Any]] = {
         did: {
             "item_count": 0,
+            "has_visual": False,
             "enrolled_count": 0,
             "active_review_count": 0,
             "due_count": 0,
@@ -123,6 +124,25 @@ def get_deck_stats_map(
             did = str(row["deck_id"])
             if did in result:
                 result[did]["item_count"] = int(row["cnt"])
+
+        # Decks with a picture or structure on any item are shown as picture quizzes.
+        for row in conn.execute(
+            f"""
+            SELECT DISTINCT deck_id FROM quiz_items
+            WHERE deck_id IN ({placeholders})
+              AND (
+                TRIM(asset_ref) != ''
+                OR CASE WHEN json_valid(payload_json) THEN
+                     COALESCE(json_extract(payload_json, '$.chem'), '') != ''
+                     OR COALESCE(json_extract(payload_json, '$.smiles'), '') != ''
+                   ELSE 0 END
+              )
+            """,
+            tuple(deck_ids),
+        ).fetchall():
+            did = str(row["deck_id"])
+            if did in result:
+                result[did]["has_visual"] = True
 
         for row in conn.execute(
             f"SELECT deck_id, status, due_at FROM review_cards WHERE deck_id IN ({placeholders})",
