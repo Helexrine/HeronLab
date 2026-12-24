@@ -207,6 +207,7 @@ test("the sidebar switches subjects, and ticked papers go out in one request", a
   await shot("8-drag");
   await page.mouse.up();
   await dialog.getByText("已选 2 套").waitFor();
+  await shot("9-ticked");
   await page.unroute("**/api/modules/past_papers/papers");
 });
 
@@ -264,8 +265,7 @@ test("a source switched off leaves the window, and the module settings show the 
   await page.keyboard.press("Escape");
 
   await page.locator('[data-rail-tab-id="modules"]').click();
-  await page.getByText("题库", { exact: true }).last().click();
-  await page.locator(".mm-subtab-btn").last().click();
+  await page.locator("main").getByText("题库", { exact: true }).click();
   const off = page.getByRole("switch", { name: "OCR H556 · 物理 A" });
   await off.waitFor();
   assert.equal(await off.getAttribute("aria-checked"), "false");
