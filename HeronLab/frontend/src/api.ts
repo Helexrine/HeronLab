@@ -921,6 +921,7 @@ export interface ManagedModuleSummary {
   role: ModuleRole;
   api_prefix: string;
   status: string;
+  uses: string[];
   supports_workspaces: boolean;
   supports_agent_dock: boolean;
   supports_directory_sidebar: boolean;

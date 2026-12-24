@@ -101,6 +101,7 @@ MANIFEST = ModuleManifest(
     description="Online or local video to transcript, and AI notes that link back to the video.",
     role="source",
     api_prefix="/api/modules/video_notes",
+    uses=("jobs", "directory"),
     has_module_settings=True,
     list_workspaces=lambda db: db.list_workspaces(module_type=_ID),
     resolve_workspace_dir=_resolve_workspace_dir,

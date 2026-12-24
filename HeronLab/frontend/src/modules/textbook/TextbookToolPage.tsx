@@ -48,6 +48,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
   onNavigateTab,
+  isTabVisible,
   registerDirectory,
   onActiveWorkspaceChange,
   reloadToken,
@@ -929,6 +930,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
             onStarted={() => void reloadJobs()}
             onReview={setReviewKey}
             onNavigateTab={onNavigateTab}
+            isTabVisible={isTabVisible}
             onError={showError}
           />
         ),
@@ -936,6 +938,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     ];
   }, [
     onNavigateTab,
+    isTabVisible,
     showError,
     detail,
     tocDraft,

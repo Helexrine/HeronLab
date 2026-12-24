@@ -85,7 +85,10 @@ def test_registry_metadata_health_modules_and_items() -> None:
     syl = get_module("syllabus")
     assert syl is not None and syl.role == "target" and syl.name == "Syllabus Library"
     assert syl.api_prefix == "/api/modules/syllabus"
-    for fid in ("knowledge", "sessions", "modules"):
+    kg = get_module("knowledge")
+    assert kg is not None and kg.role == "target" and kg.togglable
+    assert kg.api_prefix == "/api/knowledge" and not kg.supports_workspaces
+    for fid in ("sessions", "modules"):
         m = get_module(fid)
         assert m is not None
         assert m.role == "framework"
@@ -99,6 +102,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
         "role",
         "api_prefix",
         "status",
+        "uses",
         "supports_workspaces",
         "supports_agent_dock",
         "supports_directory_sidebar",

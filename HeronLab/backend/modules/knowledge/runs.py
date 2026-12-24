@@ -15,8 +15,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from . import knowledge_store, mapping_store, material_items
-from .db import HeronDB, utc_now
+from backend.core import mapping_store, material_items
+from backend.core.db import HeronDB, utc_now
+
+from . import store as knowledge_store
 
 SOURCE_TYPE = "textbook_kp"
 NEW_BRANCH = "下级"

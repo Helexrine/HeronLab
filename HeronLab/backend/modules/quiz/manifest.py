@@ -289,6 +289,7 @@ MANIFEST = ModuleManifest(
     ),
     role="tool",
     api_prefix="/api/modules/quiz",
+    uses=("jobs", "ocr"),
     supports_workspaces=True,
     supports_agent_dock=True,
     supports_directory_sidebar=False,
