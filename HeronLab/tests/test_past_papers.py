@@ -23,7 +23,7 @@ from backend.core.llm_client import LLMClient
 from backend.core.text_models import TextClient
 from backend.main import create_app
 from backend.modules.past_papers import check, ingestion, router, service, store
-from backend.modules.past_papers.importers import edexcel as source, edexcel_split as split
+from backend.modules.past_papers.importers import edexcel as source, edexcel_split as split, ocr, ocr_split
 from backend.modules.past_papers.importers.base import SourceError, SourceUnavailable
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
@@ -218,7 +218,7 @@ def _entry(code: str) -> dict:
 
 def _start_batch(client: TestClient, db: HeronDB, monkeypatch: pytest.MonkeyPatch, fetch, profile=None) -> dict:
     monkeypatch.setattr(service, "read_catalog", lambda *_: [_entry(code) for code in ("01", "02", "31")])
-    monkeypatch.setattr(source, "_fetch", fetch)
+    monkeypatch.setattr(source.shared_client, "fetch", fetch)
     monkeypatch.setattr(router, "_auto_ocr_profile", lambda: profile)
     papers = [{"series": "2023-06", "paper_code": code} for code in ("01", "02", "31")]
     return client.post("/api/modules/past_papers/papers", json={"collection": "9ma0", "papers": papers}).json()["job"]
@@ -881,3 +881,148 @@ def test_ticked_doubts_are_decided_together_on_either_side(checked) -> None:
     assert client.post(f"{url}/markdown", json={"ids": ["c2", "c9"], "decision": "accept"}).status_code == 404
     assert client.post(f"{url}/markdown", json={"ids": ["c2"], "decision": "custom"}).status_code == 400
     assert store.get_question(db, Q1)["markdown"] == back["markdown"]
+
+
+# --- OCR -------------------------------------------------------------------------------------------------------
+
+def _ocr_pdf(pages: list[list[tuple]], width: float = 595, height: float = 842) -> bytes:
+    """Like _pdf; a fourth item "b" sets the text in bold."""
+    doc = pymupdf.open()
+    for lines in pages:
+        page = doc.new_page(width=width, height=height)
+        for x, y, text, *bold in lines:
+            page.insert_text((x, y), text, fontsize=11, fontname="hebo" if bold else "helv")
+    content = doc.tobytes()
+    doc.close()
+    return content
+
+
+def _ocr_question_paper() -> bytes:
+    return _ocr_pdf([
+        [(60, 100, "The total mark for this paper is 9.")],
+        [
+            (250, 70, "SECTION A", "b"),
+            (43, 100, "1", "b"), (61, 100, "How many made up widgets are there?"), (530, 130, "[1]"),
+            (43, 170, "2*", "b"), (61, 170, "Describe the 3 sprockets."), (530, 200, "[2]"),
+            (43, 230, "3"), (61, 230, "is a plain figure at the margin"),
+        ],
+        [
+            (250, 70, "SECTION B", "b"), (61, 90, "Answer all the questions."),
+            (43, 120, "3", "b"), (61, 120, "(a)"), (90, 120, "A gear turns."),
+            (75, 140, "(i)"), (90, 140, "Find its speed."), (90, 160, "speed = " + "." * 125 + " [1]"),
+            (75, 180, "(ii)"), (90, 180, "Find these:"),
+            (90, 200, "1. its radius"), (530, 200, "[1]"), (90, 220, "2. its mass"), (530, 220, "[1]"),
+            (61, 250, "*(b)"), (90, 250, "Explain why it stops."), (530, 270, "[3]"),
+            (61, 300, "Additional answer space if required."),
+        ],
+        [(200, 70, "EXTRA ANSWER SPACE", "b"), (61, 100, "Write the number clearly.")],
+    ])
+
+
+def _ocr_mark_scheme() -> bytes:
+    def page(*rows: tuple) -> list[tuple]:
+        return [(60, 40, "H000/01"), (376, 40, "Mark Scheme"), (65, 70, "Question"), (258, 70, "Answer"),
+                (600, 70, "Marks"), *rows]
+
+    return _ocr_pdf([
+        [(60, 100, "1. Annotations"), (60, 120, "2. Instructions for examiners")],
+        page((67, 100, "1"), (140, 100, "accept twelve"), (67, 160, "2*"), (140, 160, "accept round ones")),
+        page((140, 100, "or square ones"), (67, 200, "3 a"), (140, 200, "accept slow"), (67, 230, "(b)"),
+             (140, 230, "friction")),
+    ], width=842, height=595)
+
+
+def test_ocr_paper_is_cut_at_bold_numbers(folder: Path) -> None:
+    (folder / "qp.pdf").write_bytes(_ocr_question_paper())
+
+    paper = ocr_split.split_question_paper(folder / "qp.pdf", folder)
+
+    assert paper.stated_marks == 9
+    assert [(q.number, q.marks) for q in paper.questions] == [(1, 1), (2, 2), (3, 6)]
+    first, second, third = paper.questions
+    assert [(p.label, p.marks) for p in third.parts] == [
+        ("(a)(i)", 1), ("(a)(ii)", 1), ("(a)(ii)", 1), ("(b)", 3),
+    ]
+    assert "plain figure" in second.parts[0].text  # not a question of its own
+    everything = " ".join(part.text for question in paper.questions for part in question.parts)
+    for words in ("SECTION", "Answer all", "Additional", "EXTRA", "clearly", "...."):
+        assert words not in everything
+    assert all((folder / question.image).is_file() for question in paper.questions)
+
+
+def test_ocr_mark_scheme_rows_go_to_their_question(folder: Path) -> None:
+    (folder / "ms.pdf").write_bytes(_ocr_mark_scheme())
+
+    scheme = ocr_split.split_mark_scheme(folder / "ms.pdf", folder, 3)
+
+    assert {number: len(images) for number, images in scheme.images.items()} == {1: 1, 2: 2, 3: 1}
+    assert "twelve" in scheme.texts[1] and "round" not in scheme.texts[1]
+    assert "round" in scheme.texts[2] and "square" in scheme.texts[2]  # goes on over the page
+    assert "slow" in scheme.texts[3] and "friction" in scheme.texts[3]
+
+
+def test_ocr_mark_scheme_reads_a_number_broken_over_two_lines(folder: Path) -> None:
+    rows = [(65, 70, "Question"), (258, 70, "Answer"), (600, 70, "Marks")]
+    rows += [(67, 90 + 20 * n, str(n)) for n in range(1, 12)]
+    rows += [(67, 400, "1"), (67, 412, "2"), (140, 400, "accept twelve")]
+    (folder / "ms.pdf").write_bytes(_ocr_pdf([rows], width=842, height=595))
+
+    scheme = ocr_split.split_mark_scheme(folder / "ms.pdf", folder, 12)
+
+    assert "accept twelve" in scheme.texts[12]
+
+
+def test_ocr_list_takes_the_a_level_papers_only() -> None:
+    def link(name: str, text: str, unit: str) -> str:
+        return f'<li><a href="/images/{name}.pdf">{text}</a> <span class="unit-code">{unit}</span></li>'
+
+    html = (
+        "<h3>2024 - June series</h3><ul>"
+        + link("1-question-paper-one", "Question paper - Widgets", "H432/01")
+        + link("2-mark-scheme-one", "Mark scheme - Widgets", "H432/01")
+        + link("3-question-paper-as", "Question paper - AS widgets", "H032/01")
+        + "</ul><h3>2023 - November series</h3><ul>"
+        + link("4-correction", "Question paper - Post exam correction", "H432/02")
+        + link("5-question-paper-two", "Question paper - Gears", "H432/02")
+        + "</ul>"
+    )
+
+    papers = ocr.parse_page(html, *(ocr.SUBJECTS["ocr-h432"][index] for index in (0, 2)))
+
+    assert [(p["series"], p["paper_code"]) for p in papers] == [("2024-06", "01"), ("2023-11", "02")]
+    assert papers[0]["ms_url"].endswith("/images/2-mark-scheme-one.pdf")
+    assert papers[1]["qp_url"].endswith("/images/5-question-paper-two.pdf") and papers[1]["ms_url"] == ""
+
+
+@pytest.mark.parametrize("url, public", [
+    ("https://www.ocr.org.uk/images/123-question-paper.pdf", True),
+    ("http://www.ocr.org.uk/images/123-question-paper.pdf", False),
+    ("https://www.ocr.org.uk.example.com/images/123-question-paper.pdf", False),
+    ("https://www.ocr.org.uk/interchange/123-question-paper.pdf", False),
+    ("https://www.ocr.org.uk/images/../secret/1-a.pdf", False),
+])
+def test_ocr_downloads_public_papers_only(url: str, public: bool) -> None:
+    assert ocr.is_public_pdf(url) is public
+
+
+def test_ocr_paper_is_downloaded_and_stored(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+    base = "https://www.ocr.org.uk/images/"
+    files = {base + "1-qp.pdf": _ocr_question_paper(), base + "2-ms.pdf": _ocr_mark_scheme()}
+    monkeypatch.setattr(ocr.shared_client, "download_pdf", files.__getitem__)
+    entry = {"series": "2024-06", "paper_code": "01", "paper_name": "Paper 1 Widgets",
+             "qp_url": base + "1-qp.pdf", "ms_url": base + "2-ms.pdf"}
+    monkeypatch.setattr(ocr.OcrImporter, "list_entries", lambda *_: [entry])
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: None)
+    api = "/api/modules/past_papers"
+
+    client.post(f"{api}/catalog/ocr-h556/refresh")
+    body = {"collection": "ocr-h556", "papers": [{"series": "2024-06", "paper_code": "01"}]}
+    job = _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
+
+    assert job["result"]["paper_ids"] == ["ocr-h556-2024-06-p01"], job
+    [paper] = client.get(f"{api}/papers").json()["papers"]
+    assert (paper["question_count"], paper["flagged_count"], paper["total_marks"]) == (3, 0, 9)
+    assert paper["warnings"] == []
+    [collection] = client.get(f"{api}/collections").json()["collections"]
+    assert (collection["id"], collection["title"]) == ("ocr-h556", "OCR H556")

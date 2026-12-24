@@ -120,6 +120,7 @@ export const CatalogDialog: React.FC<{
           ariaLabel={t("papers.source")}
           value={collection}
           onChange={(id) => {
+            if (id === collection) return; // nothing would load the list again
             setCatalog(null);
             setTicked([]);
             setChosen(id);

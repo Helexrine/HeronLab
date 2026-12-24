@@ -2,7 +2,7 @@
 
 > 收集各种来源的题目和答案：从考试局官网下载试卷并切题，或由外部 AI 推送；按关键词搜索，做完再翻评分标准。
 
-**现状**：下载、切题、搜索、校对、AI 检查转写文字已实现（AI 检查只用假模型测过，未用真实试卷和真实模型试过），下载和切题用 2023 年 6 月试卷 1 跑通；试卷列表查询已对官网验证（2026-12，28 套）；PaddleOCR-VL 在 2023 年 6 月试卷 1 上跑过一遍（约 20 分钟），结果见下；待用户验收。题目来源：Edexcel 9MA0（官网下载）、MCP 推送。
+**现状**：下载、切题、搜索、校对、AI 检查转写文字已实现（AI 检查只用假模型测过，未用真实试卷和真实模型试过），下载和切题用 2023 年 6 月试卷 1 跑通；试卷列表查询已对官网验证（2026-12，28 套）；PaddleOCR-VL 在 2023 年 6 月试卷 1 上跑过一遍（约 20 分钟），结果见下；待用户验收。题目来源：Edexcel 9MA0、OCR 化学 A（H432）、OCR 物理 A（H556）（官网下载），MCP 推送。OCR 两科 2017–2025 年 54 套已用真实试卷离线切过，题数连续、总分与封面一致，每题都有评分标准。
 
 ## 从哪里看代码
 
@@ -12,7 +12,9 @@
 | 统一格式 | `payload.py` |
 | 校验、自查、入库 | `ingestion.py` |
 | 新增来源 | `importers/base.py` 的 `QuestionImporter`，登记在 `importers/__init__.py` |
-| 9MA0：官网列表、下载限制；切题与评分标准分页 | `importers/edexcel.py`；`importers/edexcel_split.py` |
+| 各考试局共用：排版与切图；官网请求限制；“试卷 + 评分标准”两份 PDF 的导入 | `importers/layout.py`；`importers/web.py`；`importers/pdf_importer.py` |
+| 9MA0：官网列表；切题与评分标准分页 | `importers/edexcel.py`；`importers/edexcel_split.py` |
+| OCR：官网列表；切题与评分标准分条 | `importers/ocr.py`；`importers/ocr_split.py` |
 | MCP 推送 | `mcp_service.py`；`scripts/heron_questions_mcp_stdio.py` |
 | 下载→切题→转写的流程 | `service.py` |
 | AI 检查文字（提示词、程序把关、整卷任务） | `check.py`；存疑与决定用 `core/text_check.py` |
@@ -25,6 +27,7 @@
 各来源都先变成 `QuestionSetPayload`，再经 `ingestion.py` 自查、入库（`ADR-015`）。
 
 9MA0：官网试卷页里公开的查询参数 → Algolia 列表 → `catalog-9ma0.json` → 逐套下载 `paper.pdf`、`ms.pdf` → 按版面切题 → `QuestionSetPayload`。
+OCR：课程的 assessment 页（一次请求含全部场次，只取 A level 的卷号，跳过勘误通知）→ `catalog-ocr-h432.json` / `catalog-ocr-h556.json` → 其余同上。题号认左边距的粗体数字，分值认右侧 `[n]`；评分标准是表格，按题号行切条，不合计其中的分值（写法不一，合计不可靠）。
 MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内容用 base64 给，存成 `fig-<文件名>`。
 
 批量下载是一个任务：先把勾选的逐套下载并切好，再逐套转写。一套失败不影响其它；官网拒绝或连不上就停，已完成的保留；中途停止会先做完手上这一套。
@@ -33,14 +36,14 @@ MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内�
 
 ```text
 <母目录>/workspaces/past_papers/
-├── catalog-9ma0.json          # 上次读到的列表，只在用户点更新时重读
+├── catalog-<题目集>.json          # 上次读到的列表，只在用户点更新时重读
 └── <题目集>/[<YYYY-MM>-]p<卷号>/   # paper.pdf、ms.pdf、qNN.png、msNN-k.png、fig-*、ocr/
 ```
 
 ## 不能违反的边界
 
 1. **只下公开文件**：`/secure/` 与带锁的条目一律不列、不下载；被拒绝（401/403/429/503）即停并冷却。
-2. **Pearson 的试卷不进仓库**：不作测试夹具、不随软件分发、不贴进 PR。
+2. **Pearson、OCR 的试卷不进仓库**：不作测试夹具、不随软件分发、不贴进 PR。
 3. **切题不调用模型**：边界只认卷面固定文字（`Total for Question N`、`(a)`、右侧分值）。题号、题数、分值、评分标准对不上的地方记告警，没有告警的不用逐题看。
 4. **转写与原页并存**：题目和评分标准经 core 的 OCR 入口（`run_ocr_with_profile`）转写成 Markdown（公式为 LaTeX），原页面图始终保留供对照；文字层只用于搜索和未转写时的列表预览。一题一次请求、完成一题存一题，中途停止不丢已完成的。默认 OCR 在本机（MinerU、PaddleOCR-VL、命令行、本机服务）时下载后自动转写，其它引擎要用户手动点。
 5. **题目 ID 稳定**：`<题目集>-<YYYY-MM>-p<卷号>-q<题号>`（没有年份就省略，没有卷号时用标题的摘要），以后的考纲、图谱映射挂在上面。
@@ -59,6 +62,5 @@ MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内�
 
 ## Pending
 
-- OCR 化学 A（H432）、物理 A（H556）导入模块。
 - 考纲、知识图谱绑定（`knowledge_mappings`，`source_type = question_part`）。
-- 只核对过 2023 年 6 月试卷 1 和试卷 31 的版式；其它年份下载后看告警。
+- 9MA0 只核对过 2022、2023 年 6 月部分试卷的版式；其它年份下载后看告警。

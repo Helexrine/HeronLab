@@ -196,4 +196,19 @@ test("the sidebar switches subjects, and ticked papers go out in one request", a
   await dialog.getByText("测试到此为止").waitFor();
   assert.equal(sent.collection, "9ma0");
   assert.deepEqual(sent.papers.map((p) => `${p.series} ${p.paper_code}`), ["2025-06 01", "2025-06 02", "2024-06 01"]);
+
+  await dialog.getByRole("button", { name: "来源" }).click();
+  await page.getByRole("option", { name: "OCR H432 · 化学 A" }).click();
+  await dialog.getByText("Paper 2 Gears").first().waitFor();
+  await dialog.getByRole("button", { name: "来源" }).click();
+  await page.getByRole("option", { name: "OCR H556 · 物理 A" }).waitFor();
+  await shot("8-sources");
+  await page.getByRole("option", { name: "OCR H432 · 化学 A" }).click();
+  assert.equal(await dialog.getByText("Paper 31: Statistics").count(), 0);
+  sent = undefined;
+  await boxes.first().check();
+  await shot("9-ocr-batch");
+  await button("下载所选", dialog).click();
+  await dialog.getByText("测试到此为止").waitFor();
+  assert.deepEqual([sent.collection, sent.papers.length], ["ocr-h432", 1]);
 });
