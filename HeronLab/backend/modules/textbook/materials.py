@@ -102,6 +102,7 @@ def load_items(db: HeronDB, workspace_id: str, keys: list[str]) -> list[Material
     result: list[MaterialItem] = []
     for key in keys:
         data = material_items.load(Path(workspace["workspace_path"]), key)
+        corrections = material_items.corrections_in_context(data) if data else []
         result += [
             MaterialItem(
                 id=item["id"],
@@ -111,7 +112,7 @@ def load_items(db: HeronDB, workspace_id: str, keys: list[str]) -> list[Material
                 item_kind=item["kind"],
                 text=item["text"],
                 page=item["page"],
-                doubts=[c for c in data["corrections"] if item["id"] in c.get("item_ids", [])],
+                doubts=[c for c in corrections if item["id"] in c.get("item_ids", [])],
             )
             for item in (material_items.view(data) if data else [])
         ]

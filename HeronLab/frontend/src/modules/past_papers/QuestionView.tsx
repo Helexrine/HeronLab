@@ -5,7 +5,8 @@ import { TextDoubtList } from "../../components/framework/TextDoubtList";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
 import type { CheckTarget } from "./CheckDialog";
-import { doubtWords } from "./DoubtWords";
+import { doubtWords } from "../../components/framework/doubtWords";
+import { ZoomPane } from "../../components/framework/ZoomPane";
 import { PaperImage } from "./PaperImage";
 import { Transcript, type TranscriptMarks } from "./Transcript";
 import { paperShortName, seriesName } from "./names";
@@ -29,11 +30,11 @@ const Side: React.FC<{
 }> = ({ paperId, markdown, images, alt, mode, cannotTranscribe, onTranscribe, check }) => {
   const { t } = useI18n();
   const pages = (
-    <div>
+    <ZoomPane className="pp-zoom">
       {images.map((name) => (
         <PaperImage key={name} paperId={paperId} name={name} alt={alt} />
       ))}
-    </div>
+    </ZoomPane>
   );
   if (!markdown) {
     return (
@@ -352,7 +353,9 @@ export const QuestionView: React.FC<{
               </div>
             )}
             {draft ? (
-              <PaperImage paperId={question.paper_id} name={question.image} alt={question.stem} />
+              <ZoomPane className="pp-zoom" key={question.id}>
+                <PaperImage paperId={question.paper_id} name={question.image} alt={question.stem} />
+              </ZoomPane>
             ) : (
               <Side
                 paperId={question.paper_id}

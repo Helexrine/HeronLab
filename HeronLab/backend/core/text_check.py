@@ -101,6 +101,51 @@ def pending(doubts: list[Doubt]) -> dict[str, int]:
     return {"confident": sum(is_open), "unsure": len(is_open) - sum(is_open)}
 
 
+# ---- context ----
+_CONTEXT_FORMULA = re.compile(r"\$\$[^$]+\$\$|\$[^$\n]+\$")
+_AROUND = 60  # characters of the line shown on each side of a doubt
+
+
+def excerpt(text: str, start: int, end: int, width: int = _AROUND) -> dict[str, str]:
+    """The words at ``start:end`` with what stands around them on their line. Formulas stay whole."""
+    formulas = [m.span() for m in _CONTEXT_FORMULA.finditer(text)]
+
+    def widen(a: int, b: int) -> tuple[int, int]:
+        for left, right in formulas:
+            if left < b and a < right:
+                a, b = min(a, left), max(b, right)
+        return a, b
+
+    start, end = widen(start, end)
+    first = text.rfind("\n", 0, start) + 1
+    last = len(text) if (found := text.find("\n", end)) < 0 else found
+    a, b = max(first, start - width), min(last, end + width)
+    for left, right in formulas:
+        if left < a < right:
+            a = left
+        if left < b < right:
+            b = right
+    return {
+        "before": ("…" if a > first else "") + text[a:start],
+        "word": text[start:end],
+        "after": text[end:b] + ("…" if b < last else ""),
+    }
+
+
+def in_context(doubts: list[Doubt], texts: dict[str, str]) -> list[Doubt]:
+    """Copies of the doubts, each with the ``context`` of its first place, to be shown but not stored.
+
+    ``texts`` maps block ids to their original text. A doubt whose place is not known gets none.
+    """
+    found: dict[str, dict[str, str]] = {}
+    for block, original in texts.items():
+        text, marks = shown(block, original, doubts)
+        for mark in marks:
+            if mark["id"] not in found:
+                found[mark["id"]] = excerpt(text, mark["from"], mark["to"])
+    return [{**d, "context": found[d["id"]]} if d["id"] in found else dict(d) for d in doubts]
+
+
 # ---- places ----
 def _overlap_free(places: Iterable[tuple[int, Doubt]]) -> list[tuple[int, Doubt]]:
     """Of overlapping places the first one stays, and of those starting together the longest."""

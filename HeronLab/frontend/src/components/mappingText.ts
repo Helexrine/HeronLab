@@ -25,7 +25,6 @@ export const MAPPING_TEXT = {
   backToSections: ["返回小节列表", "Back to sections"],
   pageImage: ["原书页图", "Original page"],
   pageNo: ["第 {page} 页", "Page {page}"],
-  zoom: ["放大", "Zoom"],
   errors: ["可能的识别错误（{count}）", "Possible recognition errors ({count})"],
   noErrors: ["没有发现可能的错误。", "No suspected errors."],
   apply: ["确定", "Apply"],

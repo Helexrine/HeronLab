@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, type PageImageData } from "../api";
+import { ZoomPane } from "./framework/ZoomPane";
 import { ModalDialog } from "./ModalDialog";
 import { useMappingText } from "./mappingText";
 import "./mapping.css";
@@ -14,7 +15,6 @@ export const PageImage: React.FC<{
   const mt = useMappingText();
   const [data, setData] = useState<PageImageData | null>(null);
   const [error, setError] = useState("");
-  const [zoomed, setZoomed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,14 +39,11 @@ export const PageImage: React.FC<{
         <button type="button" onClick={() => onPage(page + 1)} aria-label="next page">
           ›
         </button>
-        <button type="button" aria-pressed={zoomed} onClick={() => setZoomed((v) => !v)}>
-          {mt("zoom")}
-        </button>
       </div>
       {error && <div className="muted">{error}</div>}
-      {data && (
-        <div className="page-image-scroll">
-          <div className="page-image-sheet" style={{ width: zoomed ? "180%" : "100%" }}>
+      <ZoomPane focusKey={data}>
+        {data && (
+          <>
             <img src={data.image} alt={mt("pageNo", { page: data.page })} />
             {data.boxes.map(([x0, y0, x1, y1], i) => (
               <span
@@ -60,9 +57,9 @@ export const PageImage: React.FC<{
                 }}
               />
             ))}
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ZoomPane>
     </div>
   );
 };

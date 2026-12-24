@@ -234,3 +234,18 @@ def test_a_failed_decision_leaves_an_old_file_alone(tmp_path: Path) -> None:
     with pytest.raises(NotesError):
         store.decide(template, 1, "u004", "keep")
     assert (folder / "v0001.json").read_bytes() == before and not (folder / "v0001.v1.json").exists()
+
+
+def test_each_doubt_carries_the_words_around_it_without_storing_them():
+    original = "Intro line\n" + "x" * 80 + " rate is 109 s-1 at $\\mathrm{NH_3}$ surface"
+    doubts = [
+        text_check.new_doubt("c1", "109 s-1", "10^9 s-1", places=[{"block": "b", "at": original.index("109")}]),
+        text_check.new_doubt("c2", "NH_3", places=[{"block": "b", "at": original.index("NH_3")}]),
+        text_check.new_doubt("c3", "lost"),
+    ]
+    first, formula, lost = text_check.in_context(doubts, {"b": original})
+    assert first["context"]["word"] == "109 s-1"
+    assert first["context"]["before"].startswith("…") and first["context"]["before"].endswith("rate is ")
+    assert first["context"]["after"] == " at $\\mathrm{NH_3}$ surface"
+    assert formula["context"]["word"] == "$\\mathrm{NH_3}$"  # a formula is not cut apart
+    assert "context" not in lost and all("context" not in d for d in doubts)

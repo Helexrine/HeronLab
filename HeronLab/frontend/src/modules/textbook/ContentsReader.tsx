@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
+import { ZoomPane } from "../../components/framework/ZoomPane";
 
 interface Props {
   workspaceId: string;
@@ -149,9 +150,7 @@ export const ContentsImage: React.FC<{ workspaceId: string; pages: number[]; pag
           ›
         </button>
       </div>
-      <div className="page-image-scroll">
-        {image && <img src={image} alt={`PDF ${page}`} style={{ display: "block", width: "100%" }} />}
-      </div>
+      <ZoomPane>{image && <img src={image} alt={`PDF ${page}`} />}</ZoomPane>
     </div>
   );
 };
