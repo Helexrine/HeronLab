@@ -6952,3 +6952,17 @@ button.tb-ref-link:hover:not(:disabled) {
   border: 1px solid var(--color-border);
   border-radius: 4px;
 }
+
+/* Textbook chapter table: the chosen row and the PDF page beside it. */
+.toc-row--picked > td { background: var(--bg-select-selected); }
+.page-image-number { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.page-image-number input { width: 84px; }
+.chapter-preview { position: sticky; top: 0; z-index: 2; align-self: start; background: var(--bg-surface); }
+.chapter-preview-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 3.4em; margin-bottom: 8px; }
+.chapter-preview-note button { flex-shrink: 0; }
+@media (max-width: 1600px) {
+  /* Stacked: the page stays at the top while the table scrolls under it. */
+  .map-split.map-split--contents { display: flex; flex-direction: column; align-items: stretch; }
+  .map-split.map-split--contents .chapter-preview { order: -1; align-self: stretch; }
+  .map-split.map-split--contents .page-image-scroll { max-height: 40vh; }
+}
