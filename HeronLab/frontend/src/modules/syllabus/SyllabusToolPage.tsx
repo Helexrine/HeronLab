@@ -45,6 +45,7 @@ import { SyllabusStep3Panel } from "./SyllabusStep3Panel";
 import { buildSyllabusMap } from "./syllabusMap";
 import { SYLLABUS_STORAGE_KEY, SyllabusMapView, useSyllabusMapLabels } from "./SyllabusMapView";
 import { useSyllabusMapPlace } from "./useSyllabusMapPlace";
+import { readPlace, usePref, writePlace } from "../../components/framework/remember";
 import "./syllabusMap.css";
 
 type ResultTab = "reader" | "points" | "coverage";
@@ -52,6 +53,8 @@ type MdKind = "points" | "toc" | "raw";
 type ViewMode = "browse" | "maintain";
 
 const POINTS_VIEW_KEY = "heron.syllabus.pointsView.v1";
+const PLACE_SYLLABUS = "heron.place.syllabus.item";
+const placeOfMode = (id: string) => `heron.place.syllabus.mode.${id}`;
 
 function readPointsView(): PointsView {
   try {
@@ -85,8 +88,12 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   isTabVisible,
   startMapping,
   onConsumeStartMapping,
+  initialWorkspaceId,
+  onConsumeInitialWorkspace,
 }) => {
   const { t } = useI18n();
+  /** A syllabus another page asked to see; it comes before the one left open. */
+  const wantedRef = useRef(initialWorkspaceId || startMapping?.containerId);
   const rt = useReviewText();
   const [list, setList] = useState<SyllabusSummary[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
@@ -99,7 +106,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [resetSignal, setResetSignal] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>("maintain");
   const lastAutoModeIdRef = useRef<string>("");
-  const [browseTab, setBrowseTab] = useState<BrowseTab>("points");
+  const [browseTab, setBrowseTab] = usePref<BrowseTab>("heron.place.syllabus.browseTab", "points");
   const [pointsView, setPointsView] = useState<PointsView>(readPointsView);
   /** The directory of syllabuses, asked for while the outline takes its place. */
   const [showDirectory, setShowDirectory] = useState(false);
@@ -158,7 +165,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   }, [msg]);
 
   // Maintain results tabs & editor
-  const [resultTab, setResultTab] = useState<ResultTab>("coverage");
+  const [resultTab, setResultTab] = usePref<ResultTab>("heron.place.syllabus.resultTab", "coverage");
   const [mdKind, setMdKind] = useState<MdKind>("points");
   const [mdContent, setMdContent] = useState("");
   const [editTitle, setEditTitle] = useState("");
@@ -193,12 +200,10 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     setDefaultMappingProfileId(cfg.mapping_profile_id || "");
 
     setActiveId((prev) => {
-      const target =
-        keepId && items.some((s) => s.id === keepId)
-          ? keepId
-          : prev && items.some((s) => s.id === prev)
-            ? prev
-            : items[0]?.id || "";
+      const kept = [keepId, prev, wantedRef.current, readPlace(PLACE_SYLLABUS, "")].find(
+        (id) => id && items.some((s) => s.id === id)
+      );
+      const target = kept || items[0]?.id || "";
       if (!target) {
         setDetail(null);
         setCoverage(null);
@@ -265,7 +270,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
       if (lastAutoModeIdRef.current !== id) {
         lastAutoModeIdRef.current = id;
-        setViewMode(isReadyForBrowse(d) ? "browse" : "maintain");
+        setViewMode(readPlace<ViewMode>(placeOfMode(id), isReadyForBrowse(d) ? "browse" : "maintain"));
         setAnalysisWarnings([]);
         setExcludedSections([]);
       }
@@ -292,6 +297,14 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   useEffect(() => {
     void loadList();
   }, [loadList, reloadToken]);
+
+  useEffect(() => {
+    if (!initialWorkspaceId || !list.some((s) => s.id === initialWorkspaceId)) return;
+    lastAutoModeIdRef.current = initialWorkspaceId === activeId ? activeId : "";
+    setActiveId(initialWorkspaceId);
+    writePlace(PLACE_SYLLABUS, initialWorkspaceId);
+    onConsumeInitialWorkspace?.();
+  }, [initialWorkspaceId, list, activeId, onConsumeInitialWorkspace]);
 
   useEffect(() => {
     if (!startMapping) return;
@@ -323,6 +336,11 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     [activeId, routes, loadDetail, t]
   );
 
+  const chooseMode = (next: ViewMode, id = activeId) => {
+    setViewMode(next);
+    if (id) writePlace(placeOfMode(id), next);
+  };
+
   const handleCreate = async (title: string) => {
     try {
       const created = await api.createSyllabus({
@@ -333,7 +351,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       lastAutoModeIdRef.current = "";
       await loadList(created.id);
       setActiveId(created.id);
-      setViewMode("maintain");
+      writePlace(PLACE_SYLLABUS, created.id);
+      chooseMode("maintain", created.id);
       setMsg(`Created: ${created.title}`);
     } catch (err) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -646,6 +665,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           lastAutoModeIdRef.current = "";
         }
         setActiveId(id);
+        writePlace(PLACE_SYLLABUS, id);
       },
       onCreateItemClick: () => setCreateOpen((o) => !o),
       createItemTitle: t("syllabus.newBtn"),
@@ -1021,7 +1041,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         mode={viewMode}
         jobs={jobs}
         msg={msg}
-        onToggleMode={() => setViewMode((m) => (m === "browse" ? "maintain" : "browse"))}
+        onToggleMode={() => chooseMode(viewMode === "browse" ? "maintain" : "browse")}
         onRefresh={() => {
           if (activeId) void loadDetail(activeId, activeRouteId || undefined);
         }}
@@ -1032,7 +1052,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           setResetSignal((n) => n + 1);
         }}
         onDeleteClick={() => setConfirmDelete(true)}
-        onEnterMaintain={() => setViewMode("maintain")}
+        onEnterMaintain={() => chooseMode("maintain")}
         extraActions={
           detail &&
           (detail.points?.length ?? 0) > 0 && (

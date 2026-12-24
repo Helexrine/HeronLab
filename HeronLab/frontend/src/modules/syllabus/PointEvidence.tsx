@@ -1,5 +1,6 @@
 import React from "react";
 import type { CoverageHit, MappingStatus, SyllabusCoveragePoint } from "../../api";
+import { MarkdownBody } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 import { evidenceOf } from "./syllabusMap";
 
@@ -118,16 +119,16 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
                         )}
                       </div>
                       {detail.primary && (
-                        <div className="syl-evidence-title">{detail.primary}</div>
+                        <MarkdownBody className="md-inline syl-evidence-title" markdown={detail.primary} />
                       )}
                       {detail.note && (
-                        <div className="muted syl-evidence-note">{detail.note}</div>
+                        <MarkdownBody className="md-inline muted syl-evidence-note" markdown={detail.note} />
                       )}
                     </div>
 
                     {mid && (
                       <div className="syl-evidence-actions">
-                        {st !== "confirmed" && (
+                        {(st === "suggested" || st === "stale") && (
                           <button
                             type="button"
                             className="syl-ev-btn"
@@ -140,7 +141,7 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
                             {t("syllabus.mapping.action.confirm")}
                           </button>
                         )}
-                        {st !== "rejected" && (
+                        {(st === "suggested" || st === "stale") && (
                           <button
                             type="button"
                             className="syl-ev-btn syl-ev-btn--danger"
