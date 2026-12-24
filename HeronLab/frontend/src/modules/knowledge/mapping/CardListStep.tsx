@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useDragPick } from "../../../components/framework/useDragPick";
 import type { MappingRun, RunCard } from "../../../api";
 import { CustomSelect } from "../../../components/CustomSelect";
 import { useCardText } from "./cardText";
@@ -49,6 +50,10 @@ export const CardListStep: React.FC<Props> = ({ run, busy, onSave, onChat, onDec
 
   const patch = (cid: string, change: Partial<RunCard>) =>
     onSave(cards.map((c) => (c.cid === cid ? { ...c, ...change } : c)));
+
+  const dragPick = useDragPick((ids, include) =>
+    onSave(cards.map((c) => (ids.includes(c.cid) ? { ...c, include } : c)))
+  );
 
   const newCard = (title: string, parent: string): RunCard => ({
     cid: `u${Date.now().toString(36)}`,
@@ -123,6 +128,7 @@ export const CardListStep: React.FC<Props> = ({ run, busy, onSave, onChat, onDec
             </button>
           </div>
         </div>
+        <div ref={dragPick}>
         <table>
           <thead>
             <tr>
@@ -142,6 +148,7 @@ export const CardListStep: React.FC<Props> = ({ run, busy, onSave, onChat, onDec
             {tree.map(({ card, depth }) => (
               <tr
                 key={card.cid}
+                data-pick-id={card.cid}
                 className={selected.includes(card.cid) ? "is-selected" : ""}
                 draggable={!locked}
                 onDragStart={(e) => e.dataTransfer.setData("text/plain", card.cid)}
@@ -183,6 +190,7 @@ export const CardListStep: React.FC<Props> = ({ run, busy, onSave, onChat, onDec
             ))}
           </tbody>
         </table>
+        </div>
 
         {naming && (
           <div className="map-row">

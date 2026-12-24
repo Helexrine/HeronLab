@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { picked, useDragPick } from "./useDragPick";
 import { useI18n, type TranslationKey } from "../../i18n";
 import "./textDoubts.css";
 
@@ -71,6 +72,7 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  const dragPick = useDragPick((ids, on) => setTicked((old) => picked(old, ids, on)));
   const row = (doubt: T) => (
     <DoubtRow
       key={doubt.id}
@@ -82,7 +84,7 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
   );
 
   return (
-    <div className="doubt-list">
+    <div className="doubt-list" ref={dragPick}>
       {tickable.length > 0 && (
         <div className="doubt-bar">
           <label className="doubt-all">
@@ -175,7 +177,10 @@ function DoubtRow<T extends TextDoubt>({
   );
 
   return (
-    <div data-doubt={doubt.id} className={`doubt-item${focused === doubt.id ? " is-focused" : ""}`}>
+    <div
+      data-doubt={doubt.id}
+      data-pick-id={history ? undefined : doubt.id}
+      className={`doubt-item${focused === doubt.id ? " is-focused" : ""}`}>
       <div className="doubt-row">
         {!history && (
           <input
