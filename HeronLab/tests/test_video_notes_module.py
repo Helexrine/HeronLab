@@ -110,14 +110,15 @@ def test_from_link_to_notes_that_can_be_edited(env) -> None:
     assert detail["notes"]["musing"]["versions"][0]["outdated"] is False
     notes = client.get(f"{API}/workspaces/{ws['id']}/notes/musing").json()
     doubt = notes["doubts"][0]
-    assert (doubt["from"], doubt["to"], doubt["confident"]) == ("监域", "监狱", True)
+    assert (doubt["from"], doubt["to"], doubt["decision"], doubt["auto"]) == ("监域", "监狱", "accept", True)
     block = notes["sections"][0]["blocks"][0]
     assert block["text"] == "他后来进了监狱。" and block["marks"] == [{"id": doubt["id"], "from": 5, "to": 7}]
     url = f"{API}/workspaces/{ws['id']}/notes/musing/versions/1"
     changed = client.post(f"{url}/doubts/{doubt['id']}", json={"decision": "keep"}).json()
     assert "进了监域" in changed["markdown"] and Path(changed["markdown_path"]).is_file()
-    client.post(f"{url}/doubts/{doubt['id']}", json={"decision": ""})
-    accepted = client.post(f"{url}/accept-confident").json()
+    taken_back = client.post(f"{url}/doubts/{doubt['id']}", json={"decision": ""}).json()
+    assert "进了==监域==" in taken_back["markdown"]
+    accepted = client.post(f"{url}/decide-doubts", json={"ids": [doubt["id"]], "decision": "accept"}).json()
     assert "进了监狱" in accepted["markdown"] and accepted["doubts"][0]["decision"] == "accept"
     undone = client.post(f"{url}/decide-doubts", json={"ids": [doubt["id"]], "decision": ""}).json()
     assert undone["doubts"][0]["decision"] == ""

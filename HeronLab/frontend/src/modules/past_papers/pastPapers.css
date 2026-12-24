@@ -249,3 +249,9 @@ img.pp-page {
 .pp-text mark.doubt-mark:has(.md-math-block) {
   display: block;
 }
+
+/* Printed pages that can be zoomed (ZoomPane). */
+.pp-zoom { max-width: 860px; margin: 8px auto 0; }
+.pp-zoom .page-image-scroll { max-height: 80vh; }
+.pp-zoom .page-image-sheet img.pp-page { max-width: none; }
+.pp-zoom .page-image-sheet img.pp-page:first-child { margin-top: 0; }

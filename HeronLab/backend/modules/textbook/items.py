@@ -9,6 +9,9 @@ from typing import Any, Callable, Protocol
 
 from backend.core import mapping_store, material_items, text_check
 from backend.core.db import HeronDB
+from backend.core.jobs import JobError
+
+from . import text_layer
 
 CHUNK_CHARS = 9000
 
@@ -65,6 +68,10 @@ def _check(payload: Any) -> list[dict[str, Any]]:
     return items
 
 
+class NoItems(ValueError):
+    pass
+
+
 def _page(value: Any, section: dict[str, Any]) -> int:
     try:
         page = int(value)
@@ -74,11 +81,13 @@ def _page(value: Any, section: dict[str, Any]) -> int:
 
 
 def _doubts(
-    section: dict[str, Any], items: list[dict[str, Any]], suspects: list[dict[str, Any]]
+    section: dict[str, Any], items: list[dict[str, Any]], suspects: list[dict[str, Any]],
+    layer: Callable[[int], str],
 ) -> list[text_check.Doubt]:
     """Errors the model reported, with all their places, and facts it changed without saying so.
 
     Words the model already corrected in an item are put back there, so that the change can be refused.
+    ``layer`` gives the text layer of a printed page.
     """
     doubts: list[text_check.Doubt] = []
     for raw in suspects:
@@ -109,11 +118,27 @@ def _doubts(
             {"block": i["id"], "at": at} for i in items for at in text_check.occurrences(doubt["from"], i["text"])
         ]
     doubts = text_check.drop_overlaps(doubts)
+    texts = {i["id"]: i["text"] for i in items}
+    for doubt in doubts:
+        if doubt["confident"] and not _is_certain(doubt, texts, layer):
+            doubt["confident"] = False
+            doubt["reason"] = "；".join(filter(None, [doubt["reason"], text_check.UNPROVEN]))
     doubts += _unreported(section, items, doubts)
     for number, doubt in enumerate(doubts, start=1):
         doubt["id"] = f"c{number}"
         doubt["item_ids"] = list(dict.fromkeys(p["block"] for p in doubt["places"]))
     return doubts
+
+
+def _is_certain(doubt: text_check.Doubt, texts: dict[str, str], layer: Callable[[int], str]) -> bool:
+    old, new = doubt["from"], doubt["to"]
+    in_formula = any(
+        text_check.in_formula(texts[p["block"]], [(p["at"], p["at"] + len(old))]) for p in doubt["places"]
+    )
+    return bool(doubt["places"]) and (
+        text_check.is_certain(old, new, in_formula=in_formula)
+        or text_check.is_certain(old, new, layer(doubt["page"]), in_formula=in_formula)
+    )
 
 
 def _unreported(
@@ -149,9 +174,13 @@ def _unreported(
 
 
 def build(
-    section: dict[str, Any], answers: list[dict[str, Any]], workspace_id: str, version: int
+    section: dict[str, Any], answers: list[dict[str, Any]], workspace_id: str, version: int,
+    *, layer: Callable[[int], str] = lambda _page: "", before: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The items file of a section, from the model's answers for its parts."""
+    """The items file of a section, from the model's answers for its parts.
+
+    ``layer`` gives the text layer of a printed page, ``before`` is the file this one replaces.
+    """
     prefix = f"tbitem-{workspace_id}-{section['key']}-v{version}"
     items: list[dict[str, Any]] = []
     suspects: list[dict[str, Any]] = []
@@ -171,9 +200,10 @@ def build(
             )
         suspects += [s for s in answer.get("suspects") or [] if isinstance(s, dict)]
     if not items:
-        raise ValueError(f"No items were found in the section '{section['title']}'.")
+        raise NoItems(f"No items were found in the section '{section['title']}'.")
 
-    corrections = _doubts(section, items, suspects)
+    corrections = _doubts(section, items, suspects, layer)
+    text_check.accept_certain(corrections, text_check.turned_down((before or {}).get("corrections", [])))
     return {
         "key": section["key"],
         "code": section["code"],
@@ -186,6 +216,44 @@ def build(
     }
 
 
+class SectionsFailed(JobError):
+    pass
+
+
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, NoItems):
+        return "没有提取出任何条目"
+    if isinstance(exc, ValueError):
+        return "模型两次返回的内容都无法读取"
+    return f"调用模型出错：{str(exc)[:200]}"
+
+
+async def _answers(
+    client: ChatClient, profile_id: str, system: str, section: dict[str, Any]
+) -> list[Any]:
+    """The model's answers for the parts of a section; an unreadable one is asked for once more."""
+
+    async def ask(part: str) -> Any:
+        user = f"Section: {section['code']} {section['title']}\n\n{part}"
+        options = {"label": f"Items: {section['title']}"[:80], "module_type": "textbook"}
+        try:
+            answer = await client.chat_json(profile_id, system, user, **options)
+            _check(answer)
+        except ValueError as exc:
+            answer = await client.chat_json(
+                profile_id, system, f"{user}\n\nYour previous answer was rejected: {exc}", **options
+            )
+            _check(answer)
+        return answer
+
+    # Every part is waited for, so that no call goes on after the section has failed.
+    answers = await asyncio.gather(*(ask(p) for p in chunk_text(section["text"])), return_exceptions=True)
+    for answer in answers:
+        if isinstance(answer, BaseException):
+            raise answer
+    return list(answers)
+
+
 async def extract_sections(
     db: HeronDB,
     workspace: dict[str, Any],
@@ -196,39 +264,38 @@ async def extract_sections(
     model: str = "",
     prompt: str = "",
     progress: Callable[[int, int, str], None] = lambda _done, _total, _title: None,
+    failure: Callable[[str], None] = lambda _message: None,
 ) -> dict[str, Any]:
-    """Extract the sections one after another; each is saved as soon as it is complete."""
+    """Extract the sections one after another; each is saved as soon as it is complete.
+
+    A section that fails does not stop the others. ``SectionsFailed`` names them at the end.
+    """
     workspace_dir = Path(workspace["workspace_path"])
     sections = {s["key"]: s for s in material_items.read_sections(workspace_dir)}
     targets = [sections[k] for k in keys if k in sections and sections[k]["text"]]
     if not targets:
         raise ValueError("None of the chosen sections has any text.")
     system = f"{prompt.strip() or DEFAULT_ITEM_PROMPT}\n{_FORMAT}"
+    layer = text_layer.of(workspace)
     count = 0
+    failed: list[str] = []
     for index, section in enumerate(targets):
         progress(index, len(targets), section["title"])
-        chunks = chunk_text(section["text"])
-
-        async def ask(part: str) -> Any:
-            user = f"Section: {section['code']} {section['title']}\n\n{part}"
-            options = {"label": f"Items: {section['title']}"[:80], "module_type": "textbook"}
-            answer = await client.chat_json(profile_id, system, user, **options)
-            try:
-                _check(answer)
-            except ValueError as exc:
-                answer = await client.chat_json(
-                    profile_id, system, f"{user}\n\nYour previous answer was rejected: {exc}", **options
+        try:
+            answers = await _answers(client, profile_id, system, section)
+            with material_items.lock:
+                old = material_items.load(workspace_dir, section["key"])
+                data = build(
+                    section, answers, workspace["id"], (old or {}).get("version", 0) + 1, layer=layer, before=old
                 )
-                _check(answer)
-            return answer
-
-        answers = await asyncio.gather(*(ask(part) for part in chunks))
-        with material_items.lock:
-            old = material_items.load(workspace_dir, section["key"])
-            data = build(section, list(answers), workspace["id"], (old or {}).get("version", 0) + 1)
-            data["model"] = model
-            data["extracted_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            material_items.save(workspace_dir, data)
+                data["model"] = model
+                data["extracted_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                material_items.save(workspace_dir, data)
+        except Exception as exc:
+            name = f"{section['code']} {section['title']}".strip()
+            failed.append(f"{name}（{_reason(exc)}）")
+            failure(f"提取失败：{failed[-1]}")
+            continue
         if old:
             # The mappings of the replaced items point at nothing any more.
             gone = {i["id"] for i in old["items"]}
@@ -239,4 +306,11 @@ async def extract_sections(
                     mapping_store.update_status(db, row["id"], "stale")
         count += len(data["items"])
     progress(len(targets), len(targets), "")
+    if failed:
+        saved = len(targets) - len(failed)
+        raise SectionsFailed(
+            f"{len(failed)} 节提取失败：{'；'.join(failed)}。"
+            + (f"其余 {saved} 节已保存。" if saved else "")
+            + "再次提取失败的小节即可重试。"
+        )
     return {"sections": len(targets), "items": count}

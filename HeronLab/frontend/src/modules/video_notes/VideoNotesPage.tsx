@@ -14,6 +14,7 @@ import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { RenameModal } from "../../components/RenameModal";
 import { isActiveJob, useJobs } from "../../components/TaskProgressCenter";
+import { resume, useRememberedScroll } from "../../components/framework/place";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { errorText, formatTime, localize, localizeJobs } from "./messages";
@@ -37,6 +38,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
   onOpenModelSettings,
+  place,
   registerDirectory,
   onActiveWorkspaceChange,
   reloadToken,
@@ -58,6 +60,12 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
   const [dialog, setDialog] = useState<"add" | "run" | "rename" | "archive" | "settings" | null>(
     null
   );
+  /** A video another page asked to see; it comes before the one left open. */
+  const wantedRef = useRef(initialWorkspaceId);
+  const chooseVideo = useCallback((id: string) => {
+    setActiveId(id);
+    place.write("item", id);
+  }, [place]);
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
 
@@ -71,11 +79,11 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
       ]);
       setVideos(list);
       setFolders(folderList);
-      setActiveId((id) => (list.some((v) => v.id === id) ? id : (list[0]?.id ?? "")));
+      setActiveId((id) => resume(list, id, wantedRef.current, place.read("item", "")));
     } catch (err) {
       fail(err);
     }
-  }, [fail]);
+  }, [fail, place]);
 
   const loadConfig = useCallback(async () => {
     try {
@@ -128,8 +136,8 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
     setDetail(null);
     setNotes(null);
     setMsg("");
-    if (activeId) void loadDetail(activeId, "");
-  }, [activeId, loadDetail]);
+    if (activeId) void loadDetail(activeId, place.read("tab", "", activeId));
+  }, [activeId, loadDetail, place]);
 
   useEffect(() => {
     if (!msg || msg.startsWith("Error:")) return;
@@ -139,7 +147,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
 
   useEffect(() => {
     if (!initialWorkspaceId || !videos?.some((v) => v.id === initialWorkspaceId)) return;
-    setActiveId(initialWorkspaceId);
+    chooseVideo(initialWorkspaceId);
     onConsumeInitialWorkspace?.();
   }, [initialWorkspaceId, videos, onConsumeInitialWorkspace]);
 
@@ -178,6 +186,12 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
       cancelled = true;
     };
   }, [activeId, entry, tab, shownVersion, fail]);
+
+  useRememberedScroll(
+    place,
+    activeId && `${activeId}.${tab}`,
+    detail?.id === activeId && (tab === TRANSCRIPT || Boolean(notes))
+  );
 
   const saveNotes = async (request: Promise<VideoNotes>) => {
     setSaving(true);
@@ -232,7 +246,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
       emptyText: t("video.empty"),
       sortMode: settings.workspaceSortMode,
       onSortModeChange: (mode) => onUpdateSettings({ workspaceSortMode: mode }),
-      onSelect: setActiveId,
+      onSelect: chooseVideo,
       onCreateItemClick: () => setDialog("add"),
       createItemTitle: t("video.add"),
       onFoldersChanged: loadList,
@@ -340,6 +354,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
                     className={`md-mode-btn${tab === item.id ? " active" : ""}`}
                     onClick={() => {
                       setTab(item.id);
+                      place.write("tab", item.id, activeId);
                       setVersion(0);
                     }}
                   >
@@ -474,7 +489,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
         onStarted={(workspace) => {
           setDialog(null);
           void loadList().then(() => {
-            setActiveId(workspace.id);
+            chooseVideo(workspace.id);
             void reloadJobs();
           });
         }}

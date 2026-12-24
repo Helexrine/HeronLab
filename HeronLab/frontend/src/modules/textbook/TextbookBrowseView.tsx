@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api, WorkspaceReferencesSummary } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
+import { type ModulePlace, useRememberedScroll } from "../../components/framework/place";
 import { useMaterialModules, useModuleName } from "../../components/framework/materials/useMaterialModules";
 import { MarkdownReader } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 import "./TextbookBrowse.css";
 
 export interface TextbookBrowseViewProps {
+  place: ModulePlace;
   workspaceId: string;
   detail: any;
   references: WorkspaceReferencesSummary | null;
@@ -82,6 +84,7 @@ function buildChapterEntries(detail: any): ChapterEntry[] {
 }
 
 export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
+  place,
   workspaceId,
   detail,
   references,
@@ -97,7 +100,15 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
   const nameOf = useModuleName();
   const chapters = useMemo(() => buildChapterEntries(detail), [detail]);
 
-  const [selectedChapterNo, setSelectedChapterNo] = useState<string>("");
+  const [picked, setPicked] = useState<{ workspaceId: string; chapterNo: string } | null>(null);
+  // The one chosen here, else the one left open, else the first refined.
+  const selectedChapterNo = useMemo(() => {
+    const wanted = [
+      picked?.workspaceId === workspaceId ? picked.chapterNo : "",
+      place.read("chapter", "", workspaceId),
+    ].find((no) => chapters.some((c) => c.chapterNo === no));
+    return wanted || (chapters.find((c) => c.isRefined) ?? chapters[0])?.chapterNo || "";
+  }, [chapters, picked, workspaceId, place]);
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [mdContent, setMdContent] = useState<string>("");
   const [mdObsUri, setMdObsUri] = useState<string>("");
@@ -106,32 +117,13 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
   const [mdError, setMdError] = useState<string>("");
   const [activating, setActivating] = useState<boolean>(false);
 
-  // Auto-select first refined chapter (or first chapter) on workspace switch
   useEffect(() => {
-    const firstRefined = chapters.find((c) => c.isRefined);
-    const fallback = chapters[0];
-    const target = firstRefined ?? fallback ?? null;
-    setSelectedChapterNo(target ? target.chapterNo : "");
     setSelectedVersion(null);
     setMdContent("");
     setMdObsUri("");
     setMdFilePath("");
     setMdError("");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
-
-  // Keep selection valid if TOC changes
-  useEffect(() => {
-    if (chapters.length === 0) {
-      setSelectedChapterNo("");
-      return;
-    }
-    if (!chapters.some((c) => c.chapterNo === selectedChapterNo)) {
-      const firstRefined = chapters.find((c) => c.isRefined) ?? chapters[0];
-      setSelectedChapterNo(firstRefined.chapterNo);
-      setSelectedVersion(null);
-    }
-  }, [chapters, selectedChapterNo]);
 
   const selectedChapter = useMemo(
     () => chapters.find((c) => c.chapterNo === selectedChapterNo) ?? null,
@@ -202,6 +194,8 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
       cancelled = true;
     };
   }, [workspaceId, selectedChapter?.chapterNo, selectedChapter?.isRefined, selectedChapter?.currentVersion, selectedVersion]);
+
+  useRememberedScroll(place, `${workspaceId}.${selectedChapterNo}`, Boolean(mdContent) && !mdLoading);
 
   const isViewingHistorical =
     selectedChapter !== null &&
@@ -304,7 +298,8 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
                     type="button"
                     className={`tb-browse-ch-item${isActive ? " is-active" : ""}`}
                     onClick={() => {
-                      setSelectedChapterNo(ch.chapterNo);
+                      setPicked({ workspaceId, chapterNo: ch.chapterNo });
+                      place.write("chapter", ch.chapterNo, workspaceId);
                       setSelectedVersion(null);
                     }}
                     title={`Ch. ${ch.chapterNo}: ${ch.title}`}

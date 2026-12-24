@@ -258,8 +258,27 @@ TARGETS = mapping_review.ReviewTargets(
 )
 
 
-def store_proposal(db: HeronDB, run_id: str, answer: dict[str, Any]) -> dict[str, Any]:
-    return update_run(db, run_id, lambda run: mapping_review.store_proposal(db, run, TARGETS, answer))
+def store_proposal(
+    db: HeronDB, run_id: str, answer: dict[str, Any], *, auto_confirm: bool = False
+) -> dict[str, Any]:
+    return update_run(
+        db, run_id,
+        lambda run: mapping_review.store_proposal(db, run, TARGETS, answer, auto_confirm=auto_confirm),
+    )
+
+
+def confirm_by_rule(db: HeronDB, run_id: str) -> None:
+    """Approve what is certain among the items and repeats that still wait."""
+    update_run(db, run_id, lambda run: mapping_review.confirm_by_rule(db, run, TARGETS))
+
+
+def outcome(run: dict[str, Any]) -> str:
+    """How much of a fresh proposal was confirmed automatically, and how much waits."""
+    homes = [h for h in run["assignments"].values() if h["cids"]]
+    text = mapping_review.outcome(sum(bool(h.get("auto")) for h in homes), sum(not h["approved"] for h in homes))
+    if groups := run["duplicates"]:
+        text += f"；重复：自动确认 {sum(bool(d.get('auto')) for d in groups)} 组，待审 {sum(not d['status'] for d in groups)} 组"
+    return text
 
 
 def change_homes(
@@ -426,5 +445,6 @@ def view(db: HeronDB, run_id: str) -> dict[str, Any]:
         **{k: run[k] for k in ("id", "sections", "chat", "confirmed", "assignments", "duplicates", "assigned")},
         "items": [items[n] for n in sorted(items)],
         "missing": len(run["items"]) - len(items),
+        "by_rule": mapping_review.count_by_rule(db, run, TARGETS, run["assignments"], items),
         "cards": cards,
     }

@@ -23,7 +23,6 @@ from .reasoning_effort import effort_kwargs, needs_reasoning_history, resolve_ef
 
 MAX_AGENT_STEPS = 12
 MAX_HISTORY_TOOL_CHARS = 4000
-APPROVAL_TIMEOUT_SECONDS = 180.0
 
 
 def get_configured_max_steps(
@@ -122,12 +121,20 @@ async def request_tool_approval(
     summary: str,
     details: dict[str, Any] | None = None,
     *,
-    timeout_seconds: float = APPROVAL_TIMEOUT_SECONDS,
+    timeout_seconds: float | None = None,
     emit_event: bool = True,
     message_id: str | None = None,
     tool_call: dict[str, Any] | None = None,
 ) -> bool:
-    """Generic approval gate for any tool. Blocks until user allows/denies or times out."""
+    """Generic approval gate for any tool. Blocks until the user allows or denies it.
+
+    Stopping the chat or closing the app releases the wait (``cancel_pending_approvals``).
+    """
+    if emit_event and timeout_seconds is None:
+        from .agent_run_manager import agent_run_manager
+
+        if not agent_run_manager.has_active_run(session_id):
+            return False  # nobody would ever see the card, so this cannot wait
     loop = asyncio.get_running_loop()
     fut: asyncio.Future[bool] = loop.create_future()
     _pending_approvals[approval_id] = (session_id, fut)
@@ -759,7 +766,6 @@ async def run_agent_turn_stream(
                         title="确认执行命令",
                         summary=cmd_str,
                         details={"command": cmd_str, "cwd": str(ws_root)},
-                        timeout_seconds=APPROVAL_TIMEOUT_SECONDS,
                         emit_event=False,
                         message_id=msg_id,
                         tool_call=dict(tc),

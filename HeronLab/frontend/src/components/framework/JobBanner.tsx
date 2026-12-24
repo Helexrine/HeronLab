@@ -7,7 +7,7 @@ import {
   formatJobProgressSummary,
   isActiveJob,
   useJobCancelAction,
-  useTickNow,
+  useJobWaitText,
 } from "../TaskProgressCenter";
 
 export interface JobBannerProps {
@@ -27,7 +27,7 @@ export function hasJobBanner(jobs: JobRecord[]): boolean {
 export const JobBanner: React.FC<JobBannerProps> = ({ jobs, onCancelled, failedAction }) => {
   const { t } = useI18n();
   const active = jobs.find(isActiveJob) ?? null;
-  const nowMs = useTickNow(active !== null);
+  const waitText = useJobWaitText();
   const cancel = useJobCancelAction(onCancelled);
 
   if (!active) {
@@ -52,8 +52,9 @@ export const JobBanner: React.FC<JobBannerProps> = ({ jobs, onCancelled, failedA
   const stopping = active.status === "cancelling" || cancel.cancellingId === active.id;
   const facts = [
     active.title,
-    formatJobProgressSummary(active),
-    formatJobElapsed(active, nowMs),
+    ...(active.status === "queued"
+      ? [waitText(active)]
+      : [formatJobProgressSummary(active), formatJobElapsed(active)]),
   ].filter(Boolean);
 
   return (
@@ -62,7 +63,9 @@ export const JobBanner: React.FC<JobBannerProps> = ({ jobs, onCancelled, failedA
         <span className={`badge ${active.status}`}>
           {active.status === "cancelling"
             ? t("common.stopping")
-            : t("syllabus.jobBanner.running")}
+            : active.status === "queued"
+              ? t("job.status.queued")
+              : t("syllabus.jobBanner.running")}
         </span>
         <span className="job-banner-text" title={active.message}>
           {facts.join(" · ")}

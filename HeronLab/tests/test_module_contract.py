@@ -235,6 +235,27 @@ def test_frontend_tabs_match_the_manifests() -> None:
     }
 
 
+def test_every_tab_says_what_it_remembers() -> None:
+    """``frameworks/place.md``: a list of fields, or "nothing"; each listed field is used."""
+    source = TAB_REGISTRY.read_text(encoding="utf-8")
+    entries = re.split(r"\n  \{\n", source[source.index("HERON_TABS: HeronTabModule[] = ["):])[1:]
+    for entry in entries:
+        fields = dict(re.findall(r"^    (\w+): (.+),$", entry.split("\n  },\n")[0], re.M))
+        tab = json.loads(fields["id"])
+        assert "remembers" in fields, f"{tab}: list what it remembers, or say \"nothing\""
+        remembers = json.loads(fields["remembers"])
+        if remembers == "nothing":
+            continue
+        assert remembers, f"{tab}: say \"nothing\" instead of an empty list"
+        page = re.search(rf'import \{{ {fields["component"]} \}} from "\./(.+)";', source)
+        code = "\n".join(
+            p.read_text(encoding="utf-8") for p in (FRONTEND_SRC / page[1]).parent.rglob("*.ts*")
+        )
+        for name in remembers:
+            used = "useRememberedScroll(" if name == "scroll" else f'"{name}"'
+            assert used in code, f"{tab}: \"{name}\" is listed but never used"
+
+
 _PROBE = """
 import json, sys
 from fastapi.testclient import TestClient

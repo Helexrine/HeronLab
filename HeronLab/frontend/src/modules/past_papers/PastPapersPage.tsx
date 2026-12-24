@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRememberedScroll } from "../../components/framework/place";
 import {
   api,
   type FolderItem,
@@ -22,6 +23,7 @@ import { usePref } from "./usePref";
 import "./pastPapers.css";
 
 export const PastPapersPage: React.FC<HeronModuleProps> = ({
+  place,
   reloadToken,
   registerDirectory,
   settings,
@@ -45,6 +47,10 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
   const [doubtful, setDoubtful] = useState(false);
   const [checkTarget, setCheckTarget] = useState<CheckTarget | null>(null);
   const [openId, setOpenId] = useState("");
+  const open = (id: string) => {
+    setOpenId(id);
+    place.write("item", id);
+  };
   const [adding, setAdding] = useState(false);
   const [msg, setMsg] = useState("");
   const [revision, setRevision] = useState(0);
@@ -145,6 +151,16 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
     return () => window.clearTimeout(timer);
   }, [query, collectionId, series, paperCode, flagged, doubtful, reloadToken, revision, fail]);
 
+  // The question left open comes back once the list shows that it is still there.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !questions.length) return;
+    resumed.current = true;
+    const left = place.read("item", "");
+    if (questions.some((q) => q.id === left)) setOpenId(left);
+  }, [questions, place]);
+  useRememberedScroll(place, openId || "list", Boolean(openId) || questions.length > 0);
+
   useEffect(() => {
     if (!msg || msg.startsWith("Error:")) return;
     const timer = window.setTimeout(() => setMsg(""), 5000);
@@ -231,7 +247,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
         banner={banner}
         pageMessage={msg}
         revision={revision}
-        onOpen={setOpenId}
+        onOpen={open}
         onChanged={() => setRevision((n) => n + 1)}
         onTranscribe={transcribe}
       />
@@ -338,7 +354,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
               questions={questions}
               images={images}
               cannotTranscribe={busy || !engine}
-              onOpen={setOpenId}
+              onOpen={open}
               onTranscribe={(paperId) => void transcribe(paperId)}
               busy={busy}
               onCheck={setCheckTarget}

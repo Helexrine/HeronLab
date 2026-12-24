@@ -45,6 +45,7 @@ import { SyllabusStep3Panel } from "./SyllabusStep3Panel";
 import { buildSyllabusMap } from "./syllabusMap";
 import { SYLLABUS_STORAGE_KEY, SyllabusMapView, useSyllabusMapLabels } from "./SyllabusMapView";
 import { useSyllabusMapPlace } from "./useSyllabusMapPlace";
+import { resume, usePlaceState, useRememberedScroll } from "../../components/framework/place";
 import "./syllabusMap.css";
 
 type ResultTab = "reader" | "points" | "coverage";
@@ -77,17 +78,25 @@ function emptyMetaDraft(): SyllabusMetaDraft {
 }
 
 export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
+  place,
   settings,
   onUpdateSettings,
   registerDirectory,
   onActiveWorkspaceChange,
   reloadToken,
   isTabVisible,
+  onNavigateTab,
   startMapping,
   onConsumeStartMapping,
+  initialWorkspaceId,
+  onConsumeInitialWorkspace,
 }) => {
   const { t } = useI18n();
+  /** A syllabus another page asked to see; it comes before the one left open. */
+  const wantedRef = useRef(initialWorkspaceId || startMapping?.containerId);
   const rt = useReviewText();
+  const openSource = (moduleId: string, containerId: string) =>
+    onNavigateTab?.(moduleId, containerId);
   const [list, setList] = useState<SyllabusSummary[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [activeId, setActiveId] = useState("");
@@ -99,7 +108,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [resetSignal, setResetSignal] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>("maintain");
   const lastAutoModeIdRef = useRef<string>("");
-  const [browseTab, setBrowseTab] = useState<BrowseTab>("points");
+  const [browseTab, setBrowseTab] = usePlaceState<BrowseTab>(place, "browseTab", "points");
   const [pointsView, setPointsView] = useState<PointsView>(readPointsView);
   /** The directory of syllabuses, asked for while the outline takes its place. */
   const [showDirectory, setShowDirectory] = useState(false);
@@ -158,7 +167,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   }, [msg]);
 
   // Maintain results tabs & editor
-  const [resultTab, setResultTab] = useState<ResultTab>("coverage");
+  const [resultTab, setResultTab] = usePlaceState<ResultTab>(place, "resultTab", "coverage");
   const [mdKind, setMdKind] = useState<MdKind>("points");
   const [mdContent, setMdContent] = useState("");
   const [editTitle, setEditTitle] = useState("");
@@ -193,12 +202,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     setDefaultMappingProfileId(cfg.mapping_profile_id || "");
 
     setActiveId((prev) => {
-      const target =
-        keepId && items.some((s) => s.id === keepId)
-          ? keepId
-          : prev && items.some((s) => s.id === prev)
-            ? prev
-            : items[0]?.id || "";
+      const target = resume(items, keepId, prev, wantedRef.current, place.read("item", ""));
       if (!target) {
         setDetail(null);
         setCoverage(null);
@@ -265,7 +269,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
       if (lastAutoModeIdRef.current !== id) {
         lastAutoModeIdRef.current = id;
-        setViewMode(isReadyForBrowse(d) ? "browse" : "maintain");
+        setViewMode(place.read<ViewMode>("mode", isReadyForBrowse(d) ? "browse" : "maintain", id));
         setAnalysisWarnings([]);
         setExcludedSections([]);
       }
@@ -292,6 +296,14 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   useEffect(() => {
     void loadList();
   }, [loadList, reloadToken]);
+
+  useEffect(() => {
+    if (!initialWorkspaceId || !list.some((s) => s.id === initialWorkspaceId)) return;
+    lastAutoModeIdRef.current = initialWorkspaceId === activeId ? activeId : "";
+    setActiveId(initialWorkspaceId);
+    place.write("item", initialWorkspaceId);
+    onConsumeInitialWorkspace?.();
+  }, [initialWorkspaceId, list, activeId, onConsumeInitialWorkspace]);
 
   useEffect(() => {
     if (!startMapping) return;
@@ -323,6 +335,11 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     [activeId, routes, loadDetail, t]
   );
 
+  const chooseMode = (next: ViewMode, id = activeId) => {
+    setViewMode(next);
+    if (id) place.write("mode", next, id);
+  };
+
   const handleCreate = async (title: string) => {
     try {
       const created = await api.createSyllabus({
@@ -333,7 +350,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       lastAutoModeIdRef.current = "";
       await loadList(created.id);
       setActiveId(created.id);
-      setViewMode("maintain");
+      place.write("item", created.id);
+      chooseMode("maintain", created.id);
       setMsg(`Created: ${created.title}`);
     } catch (err) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -596,11 +614,16 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     const loaded = coverage?.syllabus_id === detail.id ? coverage : null;
     return buildSyllabusMap(detail, loaded, route?.part_ids ?? [], t);
   }, [detail, coverage, routes, activeRouteId, t]);
-  const map = useSyllabusMapPlace(detail?.id ?? "", activeRouteId, mapData);
+  const map = useSyllabusMapPlace(place, detail?.id ?? "", activeRouteId, mapData);
   const mapLabels = useSyllabusMapLabels();
   const mapShown =
     Boolean(mapData) && viewMode === "browse" && browseTab === "points" && pointsView === "map";
   const outlineShown = mapShown && !showDirectory && !reviewing;
+  useRememberedScroll(
+    place,
+    reviewing || !activeId ? "" : `${activeId}.${viewMode}.${browseTab}`,
+    detail?.id === activeId && coverage?.syllabus_id === activeId
+  );
   const reviewAll = (pointId?: string) => setReviewing({ everything: true, units: [], routeId: "", pointId });
   const closeReview = () => {
     setReviewing(null);
@@ -646,6 +669,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           lastAutoModeIdRef.current = "";
         }
         setActiveId(id);
+        place.write("item", id);
       },
       onCreateItemClick: () => setCreateOpen((o) => !o),
       createItemTitle: t("syllabus.newBtn"),
@@ -922,6 +946,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                     busyMappingId={busyMappingId}
                     onUpdateStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
                     onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
+                    onOpenSource={openSource}
                   />
                 )}
               </>
@@ -1021,7 +1046,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         mode={viewMode}
         jobs={jobs}
         msg={msg}
-        onToggleMode={() => setViewMode((m) => (m === "browse" ? "maintain" : "browse"))}
+        onToggleMode={() => chooseMode(viewMode === "browse" ? "maintain" : "browse")}
         onRefresh={() => {
           if (activeId) void loadDetail(activeId, activeRouteId || undefined);
         }}
@@ -1032,7 +1057,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           setResetSignal((n) => n + 1);
         }}
         onDeleteClick={() => setConfirmDelete(true)}
-        onEnterMaintain={() => setViewMode("maintain")}
+        onEnterMaintain={() => chooseMode("maintain")}
         extraActions={
           detail &&
           (detail.points?.length ?? 0) > 0 && (
@@ -1078,6 +1103,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                     onPreviewPage={setPreviewPage}
                     onUpdateMappingStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
                     onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
+                    onOpenSource={openSource}
                     onReview={reviewAll}
                   />
                 )
@@ -1092,6 +1118,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           onPublishOutline={() => void handlePublishOutline()}
           onUpdateMappingStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
           onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
+          onOpenSource={openSource}
         />
       ) : (
         <SnapBoard

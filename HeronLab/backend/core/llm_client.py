@@ -265,6 +265,24 @@ class ThinkTagStreamParser:
         return out
 
 
+# Models often write LaTeX into JSON strings with a single backslash. Some of it is rejected
+# ("\ce", "\,"); the rest is read as an escape and silently lost ("\text", "\frac", "\nu").
+_BACKSLASH = re.compile(
+    r"""\\(?:
+        (?P<valid>[\\"/]|u[0-9a-fA-F]{4}
+            |n(?!(?:u|e|eq|i|abla|ot|otin|eg)(?![A-Za-z.]))
+            |[bfrt](?![A-Za-z]))
+        |(?P<latex>)
+    )""",
+    re.VERBOSE,
+)
+
+
+def _keep_latex(text: str) -> str:
+    """Double the backslashes of a JSON text that do not stand for a JSON escape."""
+    return _BACKSLASH.sub(lambda m: m.group(0) if m.group("latex") is None else "\\\\", text)
+
+
 def extract_json_payload(raw_text: str) -> Any:
     """Parse JSON from LLM output, stripping markdown code fences if present."""
     text = (raw_text or "").strip()
@@ -275,6 +293,7 @@ def extract_json_payload(raw_text: str) -> Any:
     fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
     if fenced:
         text = fenced.group(1).strip()
+    text = _keep_latex(text)
 
     try:
         return json.loads(text)

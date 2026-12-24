@@ -12,7 +12,7 @@
    - `supports_workspaces`、`supports_agent_dock`、`supports_directory_sidebar` 默认都是 `True`，没有的要写成 `False`。
 2. **登记后端**：把 `<id>` 加进 `backend/modules/builtin.py` 的 `BUILTIN_MODULE_IDS`，顺序就是模块管理里的显示顺序。
 3. **前端页面** `frontend/src/modules/<id>/`：页面组件接收 `HeronModuleProps`。先读 `ui_design.md`，第 7 节列出了要复用的页头、弹窗和列表组件。
-4. **登记前端**：在 `frontend/src/moduleRegistry.ts` 的 `HERON_TABS` 加一项。`role`、`togglable` 必须与 manifest 相同；`navigationMode` 为 `directory` 时，manifest 的 `supports_directory_sidebar` 必须为 `True`；页面自己管导航时用 `none`。新图标加在 `HeronTabIcon` 和 `App.tsx` 的 `TabIconSvg`。
+4. **登记前端**：在 `frontend/src/moduleRegistry.ts` 的 `HERON_TABS` 加一项。`role`、`togglable` 必须与 manifest 相同；`navigationMode` 为 `directory` 时，manifest 的 `supports_directory_sidebar` 必须为 `True`；页面自己管导航时用 `none`。`remembers` 写离开后要记住的位置（打开的项、页签、滚动），没有就写 `"nothing"`，见 `frameworks/place.md`。新图标加在 `HeronTabIcon` 和 `App.tsx` 的 `TabIconSvg`。
 5. **界面文字**：中英文都写进 `frontend/src/i18n/index.ts`，至少要有 `tab.<id>`。
 6. **数据**（需要时）：先读 `DATA_SCHEMA.md`。新表在 `backend/core/db.py` 用 `CREATE TABLE IF NOT EXISTS` 建；模块自己的设置用 `db.get_tool_settings("<id>", 默认值)`，不建表。
    - 有工作区的模块（`supports_workspaces=True`）还要声明 `list_workspaces`、`resolve_workspace_dir`、`get_archive_root`、`restore_handler`、`rewrite_stored_paths` 和 `agent`。使用 `workspaces` 表的，照 `backend/modules/video_notes/manifest.py` 写最省事。
@@ -57,6 +57,7 @@
 | 模块管理里的设置页 | 前端的 `settingsComponent`，manifest 的 `has_module_settings=True` |
 | 首页用网格而不是目录栏 | `navigationMode: "grid"` 与 `GridNavigator` |
 | 可拖动的分栏面板 | `SnapBoard`（`ADR-003`） |
+| 回来时停在原来打开的地方（每个模块都要表态） | 注册项的 `remembers` 与 `place`，见 `frameworks/place.md` |
 | 做完可以撤销的提示 | `components/framework/undo.ts` 的 `offerUndo` |
 
 ## 3. 不能做的事

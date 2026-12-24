@@ -156,6 +156,7 @@ def test_mapping_profile_settings_fallback_and_independence() -> None:
         "default_ocr_profile_id": "ocr-tb",
         "extract_profile_id": p_tb["id"],
         "mapping_profile_id": "",
+        "auto_confirm": "on",
     }
     assert resolve_mapping_profile_id("", db) == p_tb["id"]
     assert resolve_mapping_profile_id(p_exp["id"], db) == p_exp["id"]
