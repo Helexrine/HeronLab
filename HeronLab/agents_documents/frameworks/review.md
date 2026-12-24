@@ -10,11 +10,12 @@
    - `mode="recall"`：先回想，翻开后自评。`mode="answer"`：先作答。
    - `describe(db, item_ids) -> dict[str, ReviewItem]`：给出标题、分组、副标题。认不出的编号直接不返回，它会被跳过，排期保留。
    - `ReviewItem.listable=True` 表示这一项能在列表里占一行。
+   - `ReviewItem.tile=True`（同时 `listable`）表示这一项带图片，列表视图按分组排成图片网格。
 2. 加入与暂停：模块自己的接口调用 `backend/core/review.py` 的 `add`、`pause`、`resume`。编号用模块 id 和条目 id 这一对。
 3. 前端 `HERON_TABS` 里声明 `reviewFace`，属性见 `ReviewFaceProps`：
    - 按 `itemId` 用自己的接口读内容；`revealed` 为假时不能露出答案。
    - 作答类在用户提交后调用 `onSuggest(1|2|3)` 和 `onReveal()`。
-   - `layout` 为 `card` 时一屏一项，为 `row` 时只占列表里的一行。
+   - `layout` 为 `card` 时一屏一项，为 `row` 时只占列表里的一行，为 `tile` 时是图片网格的一格：图片至少 180 像素、可放大，只判一次。网格和评分按钮由复习页提供。
 4. 模块页面只在 `reviewAvailable` 为真时显示“加入复习”“暂停复习”。
 5. “打开原处”会调用 `onNavigateTab(<模块 id>, "item:<条目 id>")`，页面按 `initialWorkspaceId` 定位。
 

@@ -84,8 +84,9 @@ export interface ReviewFaceProps {
   onReveal: () => void;
   /** After an answer, the rating to preselect: 1 forgot, 2 unsure, 3 remembered. */
   onSuggest: (rating: 1 | 2 | 3) => void;
-  /** ``card``: one item to a screen. ``row``: a compact row of a list. */
-  layout: "card" | "row";
+  /** ``card``: one item to a screen. ``row``: a compact row of a list.
+   *  ``tile``: a cell of an image grid, for items the backend marks as ``tile``. */
+  layout: "card" | "row" | "tile";
 }
 
 export interface HeronModuleSettingsProps {

@@ -152,6 +152,7 @@ def queue(
                 "group_title": e.item.group_title,
                 "detail": e.item.detail,
                 "listable": e.item.listable,
+                "tile": e.item.tile,
                 "reps": e.row["reps"],
                 "intervals": review.preview(e.row, opts),
             }

@@ -844,6 +844,8 @@ export interface ReviewQueueItem {
   detail: string;
   /** The module's review face can show this item as a row of a list. */
   listable: boolean;
+  /** A list shows it in the image grid of its group. */
+  tile: boolean;
   reps: number;
   /** Seconds until the item would come back, by rating "1" | "2" | "3". */
   intervals: Record<string, number>;

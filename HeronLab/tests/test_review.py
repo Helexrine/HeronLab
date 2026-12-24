@@ -408,6 +408,18 @@ def test_deleting_a_card_takes_its_schedule(db: HeronDB) -> None:
     assert review.statuses(db, "knowledge") == {}
 
 
+def test_quiz_items_with_a_picture_are_tiles(db: HeronDB) -> None:
+    deck = create_deck(db, title="Molecules")
+    plain = create_deck_item(db, deck["id"], prompt="car", answer_canonical="汽车")["id"]
+    drawn = create_deck_item(
+        db, deck["id"], prompt="Name it", answer_canonical="ethanol", payload={"smiles": "CCO"}
+    )["id"]
+
+    found = review.sources(["quiz"])["quiz"].describe(db, [plain, drawn])
+    assert (found[plain].listable, found[plain].tile) == (True, False)
+    assert (found[drawn].listable, found[drawn].tile) == (True, True)
+
+
 # ---- The review module's API ----
 def test_review_api_over_two_modules(client: TestClient, db: HeronDB) -> None:
     deck = create_deck(db, title="Words")

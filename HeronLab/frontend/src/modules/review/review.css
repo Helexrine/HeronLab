@@ -392,3 +392,53 @@ input.rv-number {
   left: 16px;
   background: var(--color-border);
 }
+
+/* Image items of one group, side by side. */
+.rv-grid-group {
+  padding-top: 8px;
+}
+
+.rv-grid-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 8px;
+  color: var(--text-secondary);
+}
+
+.rv-grid-rate {
+  margin-left: auto;
+}
+
+.rv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+}
+
+.rv-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1.5px solid var(--color-border);
+}
+
+.rv-tile.is-active {
+  border-color: var(--color-accent);
+  background: var(--bg-surface-alt);
+}
+
+.rv-tile.is-rated {
+  opacity: 0.65;
+}
+
+.rv-tile .rv-ratings--row .rv-rate {
+  min-width: 0;
+}
+
+.rv-tile .rv-row-actions > * {
+  flex: 1;
+}
