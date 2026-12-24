@@ -79,6 +79,7 @@ export const ClaudeCodePanel: React.FC<{ onDisabled: () => void }> = ({ onDisabl
       <label className="claude-panel-toggle">
         <input
           type="checkbox"
+          data-tick="single"
           checked={engine.settings.enabled}
           onChange={(e) => void save({ enabled: e.target.checked })}
         />

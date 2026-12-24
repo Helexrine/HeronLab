@@ -105,6 +105,7 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
           <label className="doubt-all">
             <input
               type="checkbox"
+              data-tick="single"
               checked={chosen.length === tickable.length}
               ref={(box) => {
                 if (box) box.indeterminate = chosen.length > 0 && chosen.length < tickable.length;
@@ -215,6 +216,7 @@ function DoubtRow<T extends TextDoubt>({
         {!history && (
           <input
             type="checkbox"
+            data-tick="row"
             aria-label={t("doubt.tick", { text: doubt.from })}
             checked={ticked}
             onChange={onTick}
