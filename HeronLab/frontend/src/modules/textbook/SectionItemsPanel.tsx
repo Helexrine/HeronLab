@@ -84,6 +84,7 @@ export const SectionItemsPanel: React.FC<Props> = ({
             module="textbook"
             containerId={workspaceId}
             unitKeys={chosen}
+            kinds={["text_item"]}
             isTabVisible={isTabVisible}
             onStartMapping={onStartMapping}
           />

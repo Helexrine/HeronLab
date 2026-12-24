@@ -250,6 +250,7 @@ async def recognize(
                 unlocated[number] = {**found, "pages": [int(chapter["start_page"]), int(chapter["end_page"])]}
                 continue
             chapter.update(found)
+            chapter.pop("pdf_source", None)
         save_chapters(ws_dir, chapters)
         await _recognize_chapter(ws_dir, source, chapter, profile, report)
         done += int(chapter["pdf_end"]) - int(chapter["pdf_start"]) + 1

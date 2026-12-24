@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useRememberedScroll } from "../../components/framework/place";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
@@ -14,6 +15,7 @@ type View =
   | { name: "session"; only?: { module: string; group: string } };
 
 export const ReviewPage: React.FC<HeronModuleProps> = ({
+  place,
   settings,
   onUpdateSettings,
   onNavigateTab,
@@ -21,9 +23,17 @@ export const ReviewPage: React.FC<HeronModuleProps> = ({
   reloadToken,
 }) => {
   const { t } = useI18n();
-  const [view, setView] = useState<View>({ name: "home" });
+  // A session in progress is not reopened.
+  const [view, setView] = useState<View>(() =>
+    place.read<string>("view", "home") === "settings" ? { name: "settings" } : { name: "home" }
+  );
+  const show = (next: View) => {
+    setView(next);
+    if (next.name !== "session") place.write("view", next.name);
+  };
+  useRememberedScroll(place, view.name === "session" ? "" : view.name, true);
   const sources = reviewSources((id) => isTabVisible?.(id) ?? true);
-  const home = () => setView({ name: "home" });
+  const home = () => show({ name: "home" });
 
   if (view.name === "session") {
     return (
@@ -54,8 +64,8 @@ export const ReviewPage: React.FC<HeronModuleProps> = ({
     <ReviewHome
       sources={sources}
       reloadToken={reloadToken}
-      onStart={(only) => setView({ name: "session", only })}
-      onOpenSettings={() => setView({ name: "settings" })}
+      onStart={(only) => show({ name: "session", only })}
+      onOpenSettings={() => show({ name: "settings" })}
     />
   );
 };

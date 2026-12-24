@@ -6966,3 +6966,23 @@ button.tb-ref-link:hover:not(:disabled) {
   .map-split.map-split--contents .chapter-preview { order: -1; align-self: stretch; }
   .map-split.map-split--contents .page-image-scroll { max-height: 40vh; }
 }
+
+/* Formulas in short texts keep the look of the text around them. */
+.syl-point-panel .md-prose.md-inline,
+.syl-evidence-main .md-prose.md-inline {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.syl-evidence-main .md-prose.syl-evidence-title { color: var(--text-primary); font-size: 12.5px; }
+.syl-evidence-main .md-prose.syl-evidence-note { font-size: 12px; }
+.syl-point-panel .md-inline p,
+.syl-evidence-main .md-inline p { margin: 0; }
+
+/* Two page numbers in one cell of the chapter table. */
+.toc-range { display: flex; align-items: center; gap: 4px; }
+.toc-range input { width: 62px; min-width: 0; padding-left: 6px; padding-right: 2px; }
+.toc-range input[readonly] { color: var(--text-muted); cursor: default; }
+.toc-range-note { display: block; font-size: 11px; }

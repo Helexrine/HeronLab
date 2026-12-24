@@ -7,7 +7,11 @@ export type Wording = Record<string, [string, string]>;
 /** Wording that every mapping page shares. */
 export const MAPPING_TEXT = {
   stepD: ["步骤 D · 按小节提取条目", "Step D · Extract items by section"],
-  stepDHint: ["把原文拆成带页码的条目，供映射使用。", "Split the text into page-numbered items for mapping."],
+  stepDHint: [
+    "把原文拆成带页码的条目。条目目前只进知识图谱。",
+    "Split the text into page-numbered items. For now they go to the knowledge graph only.",
+  ],
+  stepCDest: ["这里的知识点用于映射到考纲。", "The knowledge points made here are mapped to syllabuses."],
   mapTo: ["映射到{target}", "Map to {target}"],
   extract: ["提取所选小节（{count}）", "Extract selected ({count})"],
   pick: ["选择", "Pick"],

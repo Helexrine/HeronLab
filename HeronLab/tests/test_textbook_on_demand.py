@@ -267,3 +267,19 @@ def test_contents_are_found_then_read_into_the_chapter_table(client, tmp_path, m
     assert detail["state"]["page_offset"] == 2
     assert [(c["title"], c["start_page"], c["end_page"]) for c in detail["toc"]] == [("Alpha", 1, 2), ("Beta", 3, 6)]
     assert client.get(f"{base}/{ws}/book/pdf-pages/1/image").json()["image"].startswith("data:image/png")
+
+
+def test_the_table_keeps_who_gave_the_pdf_pages(tmp_path):
+    ws = tmp_path
+    (ws / "parsed").mkdir()
+    (ws / "state.json").write_text("{}", encoding="utf-8")
+    rows = [
+        {"chapter_no": "1", "title": "A", "start_page": 1, "end_page": 2, "pdf_start": 3, "pdf_end": 4, "pdf_source": "user"},
+        {"chapter_no": "2", "title": "B", "start_page": 3, "end_page": 4},
+    ]
+    from backend.modules.textbook.router import _plain_chapters
+
+    on_demand.save_chapters(ws, _plain_chapters(rows))
+    first, second = on_demand.load_toc(ws)
+    assert (first["pdf_start"], first["pdf_end"], first["pdf_source"]) == (3, 4, "user")
+    assert "pdf_source" not in second and "pdf_start" not in second

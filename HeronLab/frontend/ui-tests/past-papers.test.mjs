@@ -138,4 +138,11 @@ test("checking is asked for, marks formulas and cells, and hides the scheme unti
   await button("开始检查", again).click();
   await entry("平方").getByText("没把握").first().waitFor();
   assert.equal(asked, before + 2);
+
+  // Leaving the module and coming back opens the same question.
+  const title = await page.locator("main h1, main h2").first().innerText();
+  await page.locator('[data-rail-tab-id="textbook"]').click();
+  await page.locator('[data-rail-tab-id="past_papers"]').click();
+  await page.getByRole("button", { name: "更多操作" }).waitFor();
+  assert.equal(await page.locator("main h1, main h2").first().innerText(), title);
 });
