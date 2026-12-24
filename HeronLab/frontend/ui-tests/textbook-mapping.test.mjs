@@ -166,6 +166,45 @@ test("sections become items, then cards, approvals and card text", async () => {
   assert.match(body, /H p\. 514/);
 });
 
+test("switching the graph off hides its tab and the textbook button, and keeps its content", async () => {
+  const content = async () => ({
+    graph: await app.get("/api/knowledge/graph"),
+    runs: await app.get("/api/knowledge/mapping/runs"),
+  });
+  const before = await content();
+  assert.ok(before.graph.cards.length > 0 && before.runs.length > 0);
+
+  await page.context().close();
+  page = await app.openTab("modules");
+  const tab = (id) => page.locator(`[data-rail-tab-id="${id}"]`);
+  const openBook = async () => {
+    await tab("textbook").click();
+    await button("维护").first().click().catch(() => undefined);
+    await page.getByLabel("15.5 Hydrides").waitFor();
+  };
+  const graphSwitch = page.getByRole("switch", { name: "知识图谱" });
+
+  assert.equal(await graphSwitch.getAttribute("aria-checked"), "true");
+  await page.locator(".mm-module-card", { hasText: "教材" }).first().click();
+  await page.getByText("使用的框架: 后台任务 · 文字识别 · Obsidian 发布 · 目录栏").waitFor();
+  await shot("11-frameworks");
+  await tab("textbook").click();
+  await tab("modules").click();
+  await graphSwitch.click();
+  await tab("knowledge").waitFor({ state: "detached" });
+  await shot("12-graph-off");
+  await openBook();
+  assert.equal(await button("去知识图谱映射").count(), 0);
+
+  await tab("modules").click();
+  await graphSwitch.click();
+  await tab("knowledge").waitFor();
+  await openBook();
+  await button("去知识图谱映射").click();
+  await page.getByLabel("Housecroft 15.5 Hydrides").waitFor();
+  assert.deepEqual(await content(), before);
+});
+
 const MAKE_PDF = `
 import sys, pymupdf
 doc = pymupdf.open()

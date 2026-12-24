@@ -7,9 +7,10 @@ from typing import Any, Iterator, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from backend.core import knowledge_store
 from backend.core.db import get_db
-from backend.core.knowledge_sample import SAMPLE_CARDS
+
+from . import store as knowledge_store
+from .sample import SAMPLE_CARDS
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 

@@ -7,11 +7,13 @@ from typing import Any, Awaitable, Callable, Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from backend.core import kg_ai, kg_runs
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.text_models import TextClient
-from backend.routers.knowledge import _http_errors
+
+from . import ai as kg_ai
+from . import runs as kg_runs
+from .router import _http_errors
 
 router = APIRouter(prefix="/api/knowledge/mapping", tags=["knowledge"])
 

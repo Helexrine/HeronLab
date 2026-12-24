@@ -19,6 +19,18 @@ if TYPE_CHECKING:
     from .db import HeronDB
 
 
+# Frameworks a module can build on, by the name it lists in ``ModuleManifest.uses``,
+# with the file that provides the backend part. ``directory`` has none: a module uses
+# it by setting ``supports_directory_sidebar``. Add a line for each new framework;
+# ``tests/test_module_contract.py`` compares the declarations with the code.
+FRAMEWORKS: dict[str, str | None] = {
+    "jobs": "backend.core.jobs",
+    "ocr": "backend.core.ocr_providers",
+    "publish": "backend.core.vault_publisher",
+    "directory": None,
+}
+
+
 def conflict_item(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(item.get("id") or ""),
@@ -106,6 +118,8 @@ class ModuleManifest:
     role: Literal["framework", "source", "target", "tool"]
     api_prefix: str
     status: str = "active"
+    # Names from ``FRAMEWORKS``.
+    uses: tuple[str, ...] = ()
     supports_workspaces: bool = True
     supports_agent_dock: bool = True
     supports_directory_sidebar: bool = True
@@ -136,6 +150,7 @@ class ModuleManifest:
             "role": self.role,
             "api_prefix": self.api_prefix,
             "status": self.status,
+            "uses": list(self.uses),
             "supports_workspaces": self.supports_workspaces,
             "supports_agent_dock": self.supports_agent_dock,
             "supports_directory_sidebar": self.supports_directory_sidebar,
@@ -155,12 +170,20 @@ def _modules() -> dict[str, ModuleManifest]:
         from backend.modules.builtin import load_builtin_manifests
 
         for manifest in (*load_builtin_manifests(), *_FRAMEWORK_PAGES):
+            _check_uses(manifest)
             _MODULES[manifest.id] = manifest
         _builtins_loaded = True
     return _MODULES
 
 
+def _check_uses(manifest: ModuleManifest) -> None:
+    unknown = [name for name in manifest.uses if name not in FRAMEWORKS]
+    if unknown:
+        raise ValueError(f"Module '{manifest.id}' uses unknown frameworks: {', '.join(unknown)}")
+
+
 def register_module(manifest: ModuleManifest) -> ModuleManifest:
+    _check_uses(manifest)
     _modules()[manifest.id] = manifest
     return manifest
 
@@ -278,18 +301,6 @@ def slug_find_overwrite_conflicts(
 
 
 _FRAMEWORK_PAGES = [
-    ModuleManifest(
-        id="knowledge",
-        name="Knowledge Graph",
-        description="Shared knowledge cards browsed as a zoomable map.",
-        role="framework",
-        api_prefix="/api/knowledge",
-        supports_workspaces=False,
-        supports_agent_dock=False,
-        supports_directory_sidebar=False,
-        has_module_settings=False,
-        togglable=False,
-    ),
     ModuleManifest(
         id="sessions",
         name="Session Manager",

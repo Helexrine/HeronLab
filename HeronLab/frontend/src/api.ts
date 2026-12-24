@@ -987,6 +987,7 @@ export interface ManagedModuleSummary {
   role: ModuleRole;
   api_prefix: string;
   status: string;
+  uses: string[];
   supports_workspaces: boolean;
   supports_agent_dock: boolean;
   supports_directory_sidebar: boolean;
@@ -1031,6 +1032,7 @@ export interface QuizDimensionSpec {
 
 export type QuizPlayModeId =
   | "sequential_card"
+  | "list_fill"
   | "visual_grid_match"
   | "visual_grid_recall";
 
@@ -1061,6 +1063,8 @@ export interface QuizDeckSummary {
   status: string;
   dimensions?: QuizDimensionSpec[];
   item_count: number;
+  /** Any item has a picture or a chemical structure. */
+  has_visual?: boolean;
   enrolled_count?: number;
   active_review_count?: number;
   due_count?: number;
@@ -1211,6 +1215,7 @@ export interface QuizMatchInputResult {
   matched_item_ids?: string[];
   matched_items?: Array<QuizItemRecord | { id?: string; item_id?: string } | string>;
   matches?: Array<{ id?: string; item_id?: string; [key: string]: unknown }>;
+  has_longer?: boolean;
   [key: string]: unknown;
 }
 
@@ -1744,25 +1749,35 @@ export const api = {
       }
     ),
   deleteQuizDeckItem: (deckId: string, itemId: string) =>
-    req<{ deleted: boolean; item_id?: string; id?: string }>(
+    req<{ deleted: boolean; item_id?: string; id?: string; undo_token: string }>(
       `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items/${encodeURIComponent(itemId)}`,
       { method: "DELETE" }
+    ),
+  restoreQuizDeckItem: (deckId: string, undoToken: string) =>
+    req<{ restored: boolean; item_id: string }>(
+      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/items/restore`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ undo_token: undoToken }),
+      }
     ),
   matchQuizDeckInput: (
     deckId: string,
     userInput: string,
-    answeredItemIds?: string[]
+    answeredItemIds?: string[],
+    options?: { dimension_key?: string; exact_only?: boolean }
   ) =>
     req<QuizMatchInputResult>(
       `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/match-input`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          answeredItemIds
-            ? { user_input: userInput, answered_item_ids: answeredItemIds }
-            : { user_input: userInput }
-        ),
+        body: JSON.stringify({
+          user_input: userInput,
+          answered_item_ids: answeredItemIds,
+          ...options,
+        }),
       }
     ),
   fetchJetPunkUrl: (body: { url: string; title?: string; tags?: string[] }) =>

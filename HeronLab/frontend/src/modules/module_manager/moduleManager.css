@@ -267,6 +267,12 @@
 }
 
 /* Detail subtabs (single border-bottom bar, no nested borders) */
+.mm-uses {
+  padding: 8px 16px;
+  border-bottom: 2px solid var(--color-border);
+  flex-shrink: 0;
+}
+
 .mm-subtabs {
   display: flex;
   align-items: stretch;

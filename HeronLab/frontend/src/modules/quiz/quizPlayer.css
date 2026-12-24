@@ -1034,3 +1034,143 @@
     padding: 8px 10px;
   }
 }
+
+/* Fill in the whole list */
+.quiz-list-fill {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quiz-list-fill-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  background: var(--bg-surface);
+}
+
+.quiz-list-fill-bar .quiz-list-fill-input {
+  flex: 1 1 240px;
+  height: 36px;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+.quiz-list-fill-score,
+.quiz-list-fill-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.quiz-list-fill-note {
+  min-height: 18px;
+  font-size: 12.5px;
+}
+
+.quiz-list-fill-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quiz-list-fill-section {
+  grid-column: 1 / -1;
+  padding: 10px 0 2px;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.quiz-list-fill-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.quiz-list-fill-index {
+  font-size: 11.5px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.quiz-list-fill-answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.quiz-list-fill-fuzzy {
+  font-weight: 400;
+  font-size: 11.5px;
+}
+
+.quiz-list-fill-row.is-missed .quiz-list-fill-answer {
+  color: var(--color-danger-text);
+}
+
+.quiz-list-fill-row.is-missed {
+  background: var(--color-danger-bg);
+}
+
+.quiz-list-fill-row .quiz-list-fill-blank {
+  width: 100%;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-surface-alt);
+  border: 1px dashed var(--color-border);
+  box-shadow: none;
+  transform: none;
+}
+
+.quiz-list-fill-row .quiz-list-fill-row-input {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+.quiz-list-fill-row .quiz-list-fill-row-input.is-wrong {
+  border-color: var(--color-danger);
+}
+
+label.quiz-anki-manager-batch-count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+label.quiz-anki-manager-batch-count input {
+  width: auto;
+  margin: 0;
+}
+
+/* Set "delete item" well apart from the other row buttons. */
+.quiz-anki-manager-row-actions .quiz-anki-row-btn--delete {
+  margin-left: 22px;
+  position: relative;
+}
+
+.quiz-anki-manager-row-actions .quiz-anki-row-btn--delete::before {
+  content: "";
+  position: absolute;
+  left: -13px;
+  top: 2px;
+  bottom: 2px;
+  border-left: 1px solid var(--color-border);
+}

@@ -20,8 +20,6 @@ from backend.routers.agent_chat import router as agent_chat_router
 from backend.routers.folders import router as folders_router
 from backend.routers.global_settings import router as global_router
 from backend.routers.jobs import router as jobs_router
-from backend.routers.knowledge import router as knowledge_router
-from backend.routers.knowledge_mapping import router as knowledge_mapping_router
 from backend.routers.module_manager import router as module_manager_router
 
 # Pluggable module metadata registry (new modules such as past_papers, video_notes, knowledge_hub plug in here)
@@ -57,8 +55,6 @@ def create_app() -> FastAPI:
     app.include_router(jobs_router)
     app.include_router(folders_router)
     app.include_router(agent_chat_router)
-    app.include_router(knowledge_router)
-    app.include_router(knowledge_mapping_router)
     for manifest in list_modules():
         if manifest.get_routers is not None:
             for module_router in manifest.get_routers():

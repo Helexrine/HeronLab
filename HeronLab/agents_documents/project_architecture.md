@@ -20,11 +20,9 @@
 | `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,syllabus,quiz,past_papers,video_notes,external}`、`assets/quiz`、`presets/`、`folders/` 骨架；禁止磁盘根目录。 |
 | `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 35 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
 | `mapping_store.py` | 跨模块共享映射仓储（`ADR-007`）：统一收口 `knowledge_mappings` 的 `upsert_mappings`、`get_mapping`、`list_by_target`、`list_by_source`、`update_status`、`mark_chapter_mappings_stale`、`delete_by_target`、`delete_by_source`、`migrate_target` 与 `summarize_source_references`。 |
-| `knowledge_store.py` | 知识图谱仓储（`ADR-011`）：卡片、分支、名称查重与短文读写；`knowledge_sample.py` 提供可移除的示例卡片。 |
-| `material_items.py` | 教材小节、条目与识别存疑的读写契约：教材模块写入，图谱映射读取。 |
-| `kg_runs.py` & `kg_ai.py` | 从教材映射到图谱（`ADR-011`）：一次映射的状态、审核、短文草稿与出处检查；三步提示词与模型调用。只有用户确认的内容才写入图谱和 `knowledge_mappings`。 |
+| `material_items.py` | 教材小节、条目与识别存疑的读写契约：教材模块写入，知识图谱读取。 |
 | `paddle_service.py` & `paddle_vl_worker.py` | 全应用共用一个常驻的 PaddleOCR 工作进程：模型只加载一次，串行处理，闲置自动结束，取消、出错或退出时一起结束。脚本由用户的 PaddleOCR 环境里的 Python 运行，不导入任何 HeronLab 代码，打包时作为数据文件带上。 |
-| `module_registry.py` | 模块契约 `ModuleManifest` 与注册表。各模块在 `backend/modules/<id>/manifest.py` 自我声明（`role`、`api_prefix`、能力标志、工作区列表、目录解析器、归档/恢复处理器、存储路径改写），内置清单只列在 `backend/modules/builtin.py`；`agent`（`ModuleAgentCapability`：工作区摘要、预设目标、工具定义与执行）和 `get_attention`（`ModuleAttention`：待办数量与是否提醒）同样由模块声明，框架代码不得出现业务模块名（详见 `decisions/ADR-005`、`ADR-008`）。 |
+| `module_registry.py` | 模块契约 `ModuleManifest` 与注册表。各模块在 `backend/modules/<id>/manifest.py` 自我声明（`role`、所用框架 `uses`、`api_prefix`、能力标志、工作区列表、目录解析器、归档/恢复处理器、存储路径改写），内置清单只列在 `backend/modules/builtin.py`；`agent`（`ModuleAgentCapability`：工作区摘要、预设目标、工具定义与执行）和 `get_attention`（`ModuleAttention`：待办数量与是否提醒）同样由模块声明，框架代码不得出现业务模块名（详见 `decisions/ADR-005`、`ADR-008`）。 |
 | `text_models.py` | 用同一个接口向 API 模型或本机 Claude Code 要一段文字或 JSON；Claude Code 不带工具、不保存会话，取消时结束进程。 |
 | `speech.py` & `speech_api.py` | 各模块共用的语音识别设置：本机 Whisper（定位运行环境、列出模型、检测显卡），或任何 OpenAI 格式的 `/audio/transcriptions` 接口（模型不返回时间时按约 30 秒切段）；设置存于 `global_settings.speech`，优先于运行环境自带的 `config.json`，且不改写该文件。 |
 | `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加所属模块声明的摘要、预设目标与工具（工作区级优先），含通用工具审批 Future 机制（`request_tool_approval`，覆盖 `run_command` 与 Quiz 写工具）、`workspace_mutated` 实时刷新透传与出站历史剥离 CoT（DeepSeek 思考模式要求带回，除外）；每步 usage 经 SSE `usage` 事件推送并持久化。 |
@@ -47,20 +45,17 @@
 - `/api/jobs/*`（`jobs.py`）：后台任务查询与 Reasoning Trace 列表/清空。
 - `/api/folders/*`（`folders.py`）：各模块左侧目录文件夹 CRUD 与拖拽重排（`/reorder`）。
 - `/api/agent/*`（`agent_chat.py`）：跨工作区树 `/tree`（经 `module_registry` 只读解析目录与 `has_agents_md`）、会话 CRUD、引擎状态 `/engines`、消息查询、流式 `/sessions/{id}/stream`、命令审批 `/approve-command`、预设目标 `/presets`、工作区与文件夹 `Agents.md` 读写（`/agents-md`、`/folder-agents-md`）。
-- `/api/knowledge/*`（`knowledge.py`）：图谱结构 `/graph`（不含短文）、单卡短文读写 `/cards/{id}/body`、示例卡片载入与移除 `/sample`。
-- `/api/knowledge/mapping/*`（`knowledge_mapping.py`）：从教材映射的运行记录、卡片清单、归属与查重审核、短文草稿和设置；耗时步骤走后台任务。
 - `/api/modules-manager/*`（`module_manager.py`）：各模块待办汇总 `/attention`、全泛化（零模块 ID 硬编码）的内置模块及活跃/归档工作区列表、通用归档（`DELETE /modules/{id}/items/{item_id}`）、恢复冲突校验（`check-restore`）、4 选 1 归档恢复（含安全先归档再覆盖与失败回滚）、关联 `chat_sessions` 预览与可选级联清理。
 
 ## 3. 前端框架壳层（`frontend/src/`）
 
 ### 壳层布局与组件（`components/framework/`）
-- **主壳层（`App.tsx`）**：管理 `activeTab`、日/夜主题与 4 角色本地字体（`settings/appSettings.ts`，含 `hiddenModules`）、中英双语（`i18n/index.ts`）、全局 Reasoning 轮询与 `reloadToken`（存储迁移后刷新）；基于 `moduleRegistry.ts` 的声明式契约（`navigationMode`、`attention`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）控制模块导航显隐与侧栏/停靠栏挂载，支持 `onNavigateTab(tabId, workspaceId?)` 与 `initialWorkspaceId` 跨页定向跳转，无模块 ID 硬编码。
+- **主壳层（`App.tsx`）**：管理 `activeTab`、日/夜主题与 4 角色本地字体（`settings/appSettings.ts`，含 `hiddenModules`）、中英双语（`i18n/index.ts`）、全局 Reasoning 轮询与 `reloadToken`（存储迁移后刷新）；基于 `moduleRegistry.ts` 的声明式契约（`navigationMode`、`attention`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）控制模块导航显隐与侧栏/停靠栏挂载，支持 `onNavigateTab(tabId, workspaceId?)` 与 `initialWorkspaceId` 跨页定向跳转（跳转前用 `isTabVisible(tabId)` 判断目标是否打开），无模块 ID 硬编码。
 - **模块管理框架页（`modules/module_manager/ModuleManagerPage.tsx`）**：与 `sessions` 并列的框架级页面（`id: "modules"`），提供业务模块导航显隐开关、模块详情内的活跃/归档工作区管理、Windows 风格 4 选 1 恢复冲突弹窗（`RestoreConflictModal.tsx`）、彻底删除前关联会话预览与红色二次确认弹窗（`ArchivePurgeModal.tsx`），以及内嵌渲染各模块自注册的 `settingsComponent`。
-- **知识图谱框架页（`modules/knowledge/`）**：`KnowledgePage.tsx` 管理当前卡片、展开状态与返回历史；`KnowledgeMap.tsx` 负责画布交互；`mapLayout.ts`（上级在上、分支向四周延展的布局）与 `viewport.ts`（缩放定位）是纯函数；`CardOutline.tsx` 是左侧大纲（「当前卡片」与「全部」两种视图；一行代表一处位置，共用卡片在每个上级下各有一行），分组逻辑在 `outlineData.ts`，拖动在 `useCardDrag.ts`；`CardDialogs.tsx` 与 `CardMenu.tsx` 是增删改的弹窗和菜单；`CardReader.tsx` 在画布内阅读和编辑短文，编辑自动保存。`mapping/` 是「从教材映射」的各步界面。
 - **双模式导航**：`LeftModuleRail.tsx`（左侧竖栏）与 `TopModuleBar.tsx`（顶部横栏），由 `settings.navLayout` 切换；顶栏 `.topbar-inner` 全宽贴合窗口，顶部功能条悬停非当前标签时同时保留当前标签并展开悬停目标，并支持与左侧功能栏共享顺序持久化的长按拖拽排序。
 - **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏；外框（标题栏、折叠、悬停临时展开、点击锁定、拖动调宽）在 `SidebarFrame.tsx`，知识图谱的大纲与会话管理也用它，宽度与折叠状态全局共用。这两处的列表共用 `SidebarGroup.tsx`（分组标题）、`SidebarRow.tsx`（列表行）、`SidebarViewSwitch.tsx`（视图切换）、`useListPrefs.ts`（记住视图与折叠）和 `SidebarList.css`。
 - **功能区导航模式**：模块用 `navigationMode` 声明 `directory`（左侧目录栏）、`grid`（页面内网格 `GridNavigator.tsx`）或 `none`；两种视图共用 `NavigationRegistration` 数据与 `useFolderBoard.ts` 的文件夹增删改、排序和拖拽逻辑。
-- **统一页面外壳**：`PageHeader.tsx`（返回、标题、重命名、刷新、常用操作、`⋯` 低频菜单、反馈）、`JobBanner.tsx`（任务进度与停止）、`ModuleAttention.tsx`（导航角标与顶部提醒条，数据来自 `/attention`）。
+- **统一页面外壳**：`PageHeader.tsx`（返回、标题、重命名、刷新、常用操作、`⋯` 低频菜单、反馈）、`JobBanner.tsx`（任务进度与停止）、`UndoToastHost.tsx`（撤销提示，配 `undo.ts`，在 `App.tsx` 挂载一次）、`ModuleAttention.tsx`（导航角标与顶部提醒条，数据来自 `/attention`）。
 - **右侧 LLM 交互坞（`AgentDockPanel.tsx` + `HarnessChatView.tsx` + `SessionCardStrip.tsx`）**：绑定当前 `activeWorkspace`，提供多会话卡片条、模型与对话引擎选择（`EngineOptions.tsx`）、SSE 流式对话、工具调用与命令审批卡片；对话栏 Token 用量来自后端实时采集与消息持久化。
 - **可拖拽重组面板（`SnapBoard.tsx`）**：基于 `full` / `split` 行模型与指针拖拽（左/右/中/上下边吸附）；`split` 的每一列可上下叠放多个面板，列宽与上下高度由 `SnapSplitter.tsx` 分隔条调整，含叠放列的行铺满页面剩余高度、各面板独立滚动；布局计算在 `snapLayout.ts`，结果按 `boardId` 持久化在 `localStorage`（前缀 `heron.snapBoard.v1.`，详见 `decisions/ADR-003`）。
 - **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。
@@ -70,8 +65,9 @@
 
 ## 4. 可插拔模块注册契约
 
-1. **后端**：在 `backend/modules/<module_id>/` 实现 `router.py` 与 `manifest.py`（`MANIFEST`），把 `<module_id>` 加入 `backend/modules/builtin.py`。路由由 `get_routers` 声明，启动准备与旧布局迁移由 `prepare_data` 声明（启动时与数据目录迁移后执行，须幂等），`main.py` 按注册表挂载，不导入业务模块。业务模块之间禁止互相导入，共用函数放 `backend/core/`；缺少任一模块时核心必须能启动（`tests/test_module_contract.py` 守护）。
-2. **前端**：在 `frontend/src/modules/<module_id>/` 实现页面组件（接收 `HeronModuleProps`），在 `frontend/src/moduleRegistry.ts` 的 `HERON_TABS` 声明 `HeronTabModule`（含 `role`、`navigationMode`、`usesAgentDock`、`togglable` 及可选 `attention`、`settingsComponent`）；`directory` 模式通过 `registerDirectory` 接入左侧目录，`grid` 模式在页面内使用 `GridNavigator`，并通过 `onActiveWorkspaceChange` 接入右侧 AgentDock。
+- 后端在 `backend/modules/<id>/manifest.py` 声明 `ModuleManifest`，前端在 `moduleRegistry.ts` 的 `HERON_TABS` 声明 `HeronTabModule`；`main.py` 与 `App.tsx` 只按注册表工作，不写业务模块名。步骤、可用框架和禁止事项见 `NEW_MODULE.md`。
+- 模块在 `uses` 里写明所用框架，名字取自 `module_registry.py` 的 `FRAMEWORKS`（`ADR-012`）。
+- `tests/test_module_contract.py` 守护：模块之间不互相导入、框架不导入模块、`uses` 与代码一致、前后端登记一致、拿掉任一模块仍能启动。
 
 ## 5. 开发、测试与构建速查（工作目录：`HeronLab/`）
 

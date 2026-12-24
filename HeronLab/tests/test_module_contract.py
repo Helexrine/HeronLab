@@ -1,15 +1,19 @@
 """Modules declare Agent tools, summaries, preset goals and pending work; the framework only relays."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from example_module.manifest import MANIFEST as EXAMPLE
 from fastapi.testclient import TestClient
 
 from backend.core import module_registry
@@ -17,17 +21,20 @@ from backend.core.agent_harness import get_preset_goal, list_preset_goals
 from backend.core.agent_tools import execute_tool, get_openai_tools
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.module_registry import (
-    ModuleAgentCapability,
+    FRAMEWORKS,
     ModuleAttention,
     ModuleManifest,
+    get_module,
     list_workspace_modules,
     register_module,
 )
 from backend.main import create_app
-from backend.modules.builtin import BUILTIN_MODULE_IDS
+from backend.modules.builtin import BUILTIN_MODULE_IDS, load_builtin_manifests
 from backend.modules.quiz.repository import create_deck
 
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
+EXAMPLE_DIR = Path(__file__).resolve().parent / "example_module"
+TAB_REGISTRY = BACKEND.parent / "frontend" / "src" / "moduleRegistry.ts"
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 
 
@@ -44,8 +51,8 @@ def env(request: pytest.FixtureRequest):
 
 
 @pytest.fixture
-def demo_module(monkeypatch: pytest.MonkeyPatch):
-    """A module the framework has never heard of."""
+def example_module(monkeypatch: pytest.MonkeyPatch):
+    """The example module, which the framework has never heard of, and one whose code fails."""
     monkeypatch.setattr(module_registry, "_MODULES", dict(module_registry._modules()))
 
     def _boom(_db: HeronDB) -> ModuleAttention:
@@ -54,43 +61,37 @@ def demo_module(monkeypatch: pytest.MonkeyPatch):
     register_module(
         ModuleManifest(id="broken", name="B", description="", role="tool", api_prefix="", get_attention=_boom)
     )
-    return register_module(
-        ModuleManifest(
-            id="demo",
-            name="Demo",
-            description="",
-            role="tool",
-            api_prefix="/api/modules/demo",
-            get_attention=lambda _db: ModuleAttention(count=3, remind=True),
-            agent=ModuleAgentCapability(
-                build_summary=lambda _db, wid: {"title": f"demo {wid}"},
-                preset_goals=[{"id": "demo-goal", "prompt": "p"}],
-                list_tools=lambda: [{"type": "function", "function": {"name": "demo_echo"}}],
-                execute_tool=lambda ctx, name, args: (
-                    f"{ctx.workspace_id}:{args['x']}" if name == "demo_echo" else None
-                ),
-            ),
-        )
-    )
+    return register_module(EXAMPLE)
 
 
-def test_framework_relays_an_unknown_modules_declarations(env, demo_module, tmp_path) -> None:
+def test_framework_relays_an_unknown_modules_declarations(env, example_module, tmp_path) -> None:
     client, db = env
-    common = {"db": db, "module_type": "demo", "workspace_id": "w1", "ws_root": tmp_path}
+    common = {"db": db, "module_type": "example", "workspace_id": "w1", "ws_root": tmp_path}
 
-    assert "demo_echo" in {t["function"]["name"] for t in get_openai_tools(module_type="demo")}
-    assert "demo_echo" not in {t["function"]["name"] for t in get_openai_tools(module_type="quiz")}
-    assert execute_tool("demo_echo", {"x": 1}, **common) == "w1:1"
+    assert "example_echo" in {t["function"]["name"] for t in get_openai_tools(module_type="example")}
+    assert "example_echo" not in {t["function"]["name"] for t in get_openai_tools(module_type="quiz")}
+    assert execute_tool("example_echo", {"x": 1}, **common) == "w1:1"
     with pytest.raises(ValueError, match="Unknown tool"):
         execute_tool("nope", {}, **common)
     summary = json.loads(execute_tool("get_workspace_summary", {}, **common))
-    assert summary["title"] == "demo w1" and summary["module_type"] == "demo"
-    assert get_preset_goal("demo-goal")["module_type"] == "demo"
+    assert summary["title"] == "example w1" and summary["module_type"] == "example"
+    assert get_preset_goal("example-goal")["module_type"] == "example"
 
     # A failing module is skipped, the rest still report.
     rows = {r["module_id"]: r for r in client.get("/api/modules-manager/attention").json()}
-    assert rows["demo"] == {"module_id": "demo", "count": 3, "remind": True}
+    assert rows["example"] == {"module_id": "example", "count": 3, "remind": True}
     assert "broken" not in rows and rows["quiz"]["count"] == 0
+
+
+def test_example_module_serves_its_route_and_runs_a_job(example_module, env) -> None:
+    with env[0] as client:
+        job = client.post("/api/modules/example/count", json={"text": "one two three"}).json()
+        for _ in range(100):
+            job = client.get(f"/api/jobs/{job['id']}").json()
+            if job["finished_at"]:
+                break
+            time.sleep(0.02)
+    assert job["status"] == "done" and job["result"] == {"words": 3}
 
 
 def test_quiz_attention_counts_due_cards_and_follows_the_setting(env) -> None:
@@ -120,11 +121,32 @@ def test_every_workspace_module_describes_itself_to_the_agent() -> None:
         assert list_preset_goals(manifest.id), manifest.id
 
 
-def _module_imports(path: Path) -> list[str]:
-    """Top-level names under ``backend.modules`` that a file imports, however deep the import sits."""
-    return re.findall(
-        r"^\s*(?:from|import)\s+backend\.modules\.(\w+)", path.read_text(encoding="utf-8"), re.M
-    )
+def _imports(path: Path) -> set[str]:
+    """Dotted names a file imports, however deep the import sits and whichever form it takes."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level and path.is_relative_to(BACKEND):
+                package = path.relative_to(BACKEND.parent).parts[: -node.level]
+                base = ".".join((*package, base)).rstrip(".")
+            names.add(base)
+            names.update(f"{base}.{alias.name}" for alias in node.names)
+    return names
+
+
+def _module_imports(path: Path) -> set[str]:
+    """Top-level names under ``backend.modules`` that a file imports."""
+    prefix = "backend.modules."
+    return {name.removeprefix(prefix).split(".")[0] for name in _imports(path) if name.startswith(prefix)}
+
+
+def _frameworks_in_use(manifest: ModuleManifest, folder: Path) -> set[str]:
+    imported = {name for path in folder.rglob("*.py") for name in _imports(path)}
+    found = {name for name, core in FRAMEWORKS.items() if core in imported}
+    return found | ({"directory"} if manifest.supports_directory_sidebar else set())
 
 
 def test_framework_imports_no_business_module() -> None:
@@ -145,6 +167,59 @@ def test_business_modules_do_not_import_each_other() -> None:
     assert not found
 
 
+@pytest.mark.parametrize("manifest", [*load_builtin_manifests(), EXAMPLE], ids=lambda m: m.id)
+def test_modules_declare_exactly_the_frameworks_they_use(manifest: ModuleManifest) -> None:
+    folder = EXAMPLE_DIR if manifest is EXAMPLE else BACKEND / "modules" / manifest.id
+    used = _frameworks_in_use(manifest, folder)
+    assert used - set(manifest.uses) == set(), "used but missing from `uses`"
+    assert set(manifest.uses) - used == set(), "listed in `uses` but not used"
+
+
+@pytest.mark.parametrize("line", [
+    "from backend.core import ocr_providers",
+    "from backend.core import db, ocr_providers as ocr",
+    "from backend.core.ocr_providers import run_ocr_with_profile",
+    "import backend.core.ocr_providers",
+    "def f():\n    from backend.core.ocr_providers import run_ocr_with_profile",
+])
+def test_every_form_of_import_counts_as_use(line: str, tmp_path: Path) -> None:
+    (tmp_path / "code.py").write_text(line, encoding="utf-8")
+    assert _frameworks_in_use(EXAMPLE, tmp_path) == {"ocr"}
+
+
+def test_relative_imports_are_resolved() -> None:
+    names = _imports(BACKEND / "modules" / "knowledge" / "mapping_router.py")
+    assert {"backend.modules.knowledge.runs", "backend.modules.knowledge.router"} <= names
+
+
+def test_unknown_framework_is_refused_at_registration(example_module) -> None:
+    with pytest.raises(ValueError, match="telepathy"):
+        register_module(replace(EXAMPLE, id="odd", uses=("jobs", "telepathy")))
+    assert get_module("odd") is None
+
+
+def test_every_framework_is_provided_by_a_core_file() -> None:
+    for name, core in FRAMEWORKS.items():
+        assert core is None or (BACKEND.parent / f"{core.replace('.', '/')}.py").is_file(), name
+
+
+def test_frontend_tabs_match_the_manifests() -> None:
+    source = TAB_REGISTRY.read_text(encoding="utf-8")
+    entries = re.split(r"\n  \{\n", source[source.index("HERON_TABS: HeronTabModule[] = ["):])[1:]
+    tabs = {}
+    for entry in entries:
+        entry = entry.split("\n  },\n")[0]
+        fields = dict(re.findall(r"^    (\w+): (.+),$", entry, re.M))
+        tabs[json.loads(fields["id"])] = (
+            json.loads(fields["role"]),
+            json.loads(fields["togglable"]),
+            json.loads(fields["navigationMode"]) == "directory",
+        )
+    assert tabs == {
+        m.id: (m.role, m.togglable, m.supports_directory_sidebar) for m in module_registry.list_modules()
+    }
+
+
 _PROBE = """
 import json, sys
 from fastapi.testclient import TestClient
@@ -163,6 +238,7 @@ _LIST_URLS = {
     "syllabus": "/api/modules/syllabus",
     "quiz": "/api/modules/quiz/decks",
     "past_papers": "/api/modules/past_papers/papers",
+    "knowledge": "/api/knowledge/graph",
 }
 
 
@@ -182,4 +258,4 @@ def test_app_runs_without_a_module(removed: str, tmp_path: Path) -> None:
     statuses, module_ids = (json.loads(line) for line in result.stdout.splitlines()[-2:])
     absent = {_LIST_URLS[module_id] for module_id in gone}
     assert statuses == {url: 404 if url in absent else 200 for url in statuses}
-    assert module_ids == [m for m in BUILTIN_MODULE_IDS if m not in gone] + ["knowledge", "sessions", "modules"]
+    assert module_ids == [m for m in BUILTIN_MODULE_IDS if m not in gone] + ["sessions", "modules"]

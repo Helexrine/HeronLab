@@ -42,6 +42,8 @@
 
 ## 3. 新增业务模块的文档
 
+建模块的完整步骤见 `NEW_MODULE.md`，这里只列文档。
+
 1. 新建 `modules/<new_module>/README.md`（≤ 100 行），结构参照 `modules/quiz/README.md`。
 2. 在 `README.md` 的任务路由表加一行。
 3. 在 `project_state.md` 的「各模块当前状态」表加一行。

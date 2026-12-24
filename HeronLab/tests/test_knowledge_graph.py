@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.core import knowledge_store as store
 from backend.core import mapping_store
 from backend.core.db import HeronDB, reset_db_singleton
-from backend.core.knowledge_sample import SAMPLE_CARDS
 from backend.main import create_app
+from backend.modules.knowledge import store
+from backend.modules.knowledge.sample import SAMPLE_CARDS
 
 
 @pytest.fixture

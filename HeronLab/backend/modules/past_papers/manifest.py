@@ -21,6 +21,7 @@ MANIFEST = ModuleManifest(
     description="Edexcel 9MA0 past papers cut into questions with their mark schemes.",
     role="source",
     api_prefix="/api/modules/past_papers",
+    uses=("jobs", "ocr"),
     supports_workspaces=False,
     supports_agent_dock=False,
     supports_directory_sidebar=False,

@@ -6,6 +6,7 @@ import heronWordmark from "./assets/brand/heron-wordmark.svg";
 import { AgentDockPanel } from "./components/framework/AgentDockPanel";
 import { DirectorySidebar } from "./components/framework/DirectorySidebar";
 import { GlobalNoticeBar } from "./components/framework/GlobalNoticeBar";
+import { UndoToastHost } from "./components/framework/UndoToastHost";
 import { LeftModuleRail } from "./components/framework/LeftModuleRail";
 import {
   ModuleAttentionBar,
@@ -149,6 +150,10 @@ const AppContent: React.FC<{
   const visibleOrderedTabs = React.useMemo(
     () => getVisibleTabs(orderedTabs, settings.hiddenModules),
     [orderedTabs, settings.hiddenModules]
+  );
+  const isTabVisible = useCallback(
+    (tabId: string) => visibleOrderedTabs.some((tab) => tab.id === tabId),
+    [visibleOrderedTabs]
   );
   const current =
     visibleOrderedTabs.find((tab) => tab.id === activeTab) ||
@@ -441,6 +446,7 @@ const AppContent: React.FC<{
             settings={settings}
             onUpdateSettings={onUpdateSettings}
             onNavigateTab={handleNavigateTab}
+            isTabVisible={isTabVisible}
             onOpenModelSettings={openModelSettings}
             registerDirectory={setDirectoryReg}
             onActiveWorkspaceChange={setActiveWorkspace}
@@ -497,6 +503,8 @@ const AppContent: React.FC<{
           />
         )}
       </div>
+
+      <UndoToastHost />
 
       <SettingsModal
         open={settingsOpen}
