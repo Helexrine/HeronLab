@@ -199,6 +199,56 @@ def _format_pages(pages: list[Any]) -> str:
     return f"pp. {clean[0]}–{clean[-1]}"
 
 
+_KP_HEADINGS = {
+    "core": "Core Statement & Method",
+    "derivation": "Derivation / Proof",
+    "formulas": "Key Formulas & Worked Examples",
+    "pitfalls": "Pitfalls & Edge Cases",
+}
+
+
+def kp_sections(
+    kp: dict[str, Any], *, include_derivation: bool = True, include_examples: bool = True
+) -> list[tuple[str, list[str]]]:
+    """What one knowledge point says, as Markdown lines by section, without the headings."""
+    out: list[tuple[str, list[str]]] = []
+
+    core = str(kp.get("core_statement") or "").strip()
+    if core:
+        out.append(("core", [core, ""]))
+
+    deriv = str(kp.get("derivation_or_proof") or "").strip() if include_derivation else ""
+    if deriv:
+        out.append(("derivation", [deriv, ""]))
+
+    formulas = kp.get("formulas_with_examples") or []
+    if formulas:
+        lines: list[str] = []
+        for fm in formulas:
+            fname = str(fm.get("name") or "Formula").strip()
+            expr = str(fm.get("formula_latex") or "").strip().strip("$").strip()
+            cond = str(fm.get("conditions") or "").strip()
+            prob = str(fm.get("worked_example_problem") or "").strip() if include_examples else ""
+            sol = str(fm.get("worked_example_solution") or "").strip() if include_examples else ""
+            spg = str(fm.get("source_page") or "").strip()
+            lines.append(f"- **{fname}**" + (f" *(p. {spg})*" if spg else ""))
+            if expr:
+                lines.extend(["", f"  $$\n  {expr}\n  $$", ""])
+            if cond:
+                lines.append(f"  *Conditions:* {cond}")
+            if include_examples and (prob or sol):
+                lines.append(f"  > **Worked Example:** {prob}")
+                if sol:
+                    lines.append(f"  > **Solution:** {sol}")
+            lines.append("")
+        out.append(("formulas", lines))
+
+    pitfalls = kp.get("pitfalls") or []
+    if pitfalls:
+        out.append(("pitfalls", [*(f"- {p}" for p in pitfalls), ""]))
+    return out
+
+
 def render_chapter_markdown(
     payload: dict[str, Any],
     *,
@@ -307,44 +357,14 @@ def render_chapter_markdown(
         lines.append(f"*Source: `{book_code}`{sec_tag} · ID: `{kp['id']}`*")
         lines.append("")
 
-        core = str(kp.get("core_statement") or "").strip()
-        if core:
-            lines.extend(["**Core Statement & Method**", "", core, ""])
-
-        deriv = str(kp.get("derivation_or_proof") or "").strip() if include_derivation else ""
-        if deriv:
-            lines.extend(["**Derivation / Proof**", "", deriv, ""])
-
-        formulas = kp.get("formulas_with_examples") or []
-        if formulas:
-            heading = "**Key Formulas & Worked Examples**" if include_examples else "**Key Formulas**"
-            lines.append(heading)
-            lines.append("")
-            for fm in formulas:
-                all_formulas.append(fm)
-                fname = str(fm.get("name") or "Formula").strip()
-                expr = str(fm.get("formula_latex") or "").strip().strip("$").strip()
-                cond = str(fm.get("conditions") or "").strip()
-                prob = str(fm.get("worked_example_problem") or "").strip() if include_examples else ""
-                sol = str(fm.get("worked_example_solution") or "").strip() if include_examples else ""
-                spg = str(fm.get("source_page") or "").strip()
-                lines.append(f"- **{fname}**" + (f" *(p. {spg})*" if spg else ""))
-                if expr:
-                    lines.extend(["", f"  $$\n  {expr}\n  $$", ""])
-                if cond:
-                    lines.append(f"  *Conditions:* {cond}")
-                if include_examples and (prob or sol):
-                    lines.append(f"  > **Worked Example:** {prob}")
-                    if sol:
-                        lines.append(f"  > **Solution:** {sol}")
-                lines.append("")
-
-        pitfalls = kp.get("pitfalls") or []
-        if pitfalls:
-            lines.append("**Pitfalls & Edge Cases**")
-            for p in pitfalls:
-                lines.append(f"- {p}")
-            lines.append("")
+        for key, block in kp_sections(kp, include_derivation=include_derivation, include_examples=include_examples):
+            title = _KP_HEADINGS[key]
+            if key == "formulas":
+                all_formulas.extend(kp.get("formulas_with_examples") or [])
+                if not include_examples:
+                    title = "Key Formulas"
+            lines.extend([f"**{title}**", ""] if key != "pitfalls" else [f"**{title}**"])
+            lines.extend(block)
 
         prereq = str(kp.get("prereq_notes") or "").strip()
         if prereq:

@@ -17,6 +17,7 @@
 | 模块设置 | `settings.py` |
 | 页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx`；从材料映射 `SyllabusMappingStart.tsx`，审核 `SyllabusReviewView.tsx`，覆盖证据 `SyllabusCoverageEvidenceTable.tsx`、`PointEvidence.tsx` |
 | 考点导图和大纲（只能浏览） | `syllabusMap.ts`（考纲转条目与色条，纯函数）、`SyllabusMapView.tsx`、`useSyllabusMapPlace.ts`、`SyllabusPointPanel.tsx`；框架见 `frameworks/map.md` |
+| 点开一条映射看正文（导图并排卡片、覆盖表弹窗） | `MappingDetail.tsx`；内容来自 `/api/materials/item-detail`，考纲不认识来源模块 |
 | 测试 | `tests/test_syllabus_*.py` |
 
 ## 数据流

@@ -85,6 +85,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   onActiveWorkspaceChange,
   reloadToken,
   isTabVisible,
+  onNavigateTab,
   startMapping,
   onConsumeStartMapping,
   initialWorkspaceId,
@@ -94,6 +95,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   /** A syllabus another page asked to see; it comes before the one left open. */
   const wantedRef = useRef(initialWorkspaceId || startMapping?.containerId);
   const rt = useReviewText();
+  const openSource = (moduleId: string, containerId: string) =>
+    onNavigateTab?.(moduleId, containerId);
   const [list, setList] = useState<SyllabusSummary[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [activeId, setActiveId] = useState("");
@@ -943,6 +946,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                     busyMappingId={busyMappingId}
                     onUpdateStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
                     onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
+                    onOpenSource={openSource}
                   />
                 )}
               </>
@@ -1099,6 +1103,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                     onPreviewPage={setPreviewPage}
                     onUpdateMappingStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
                     onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
+                    onOpenSource={openSource}
                     onReview={reviewAll}
                   />
                 )
@@ -1113,6 +1118,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           onPublishOutline={() => void handlePublishOutline()}
           onUpdateMappingStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
           onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
+          onOpenSource={openSource}
         />
       ) : (
         <SnapBoard
