@@ -128,14 +128,15 @@ SECTION = {"key": "0123456789", "code": "15.5", "title": "Hydrides, EH3", "page_
            "text": "[page 7]\nThe rate is 109 s-1, again 109 s-1. NH4 + OH forms at 25 K.\n[page 8]\nC1 boils."}
 
 
-def _built(*texts: str, suspects: list[dict] | None = None) -> dict:
+def _built(*texts: str, suspects: list[dict] | None = None, **options) -> dict:
     items = [{"kind": "fact", "text": t, "page": 7} for t in texts]
-    return build(SECTION, [{"items": items, "suspects": suspects or []}], "ws", 1)
+    return build(SECTION, [{"items": items, "suspects": suspects or []}], "ws", 1, **options)
 
 
 def test_a_repeated_error_is_marked_everywhere() -> None:
     data = _built("The rate is 109 s-1, again 109 s-1.",
-                  suspects=[{"from": "109", "to": "10^9", "page": 7, "confident": True}])
+                  suspects=[{"from": "109", "to": "10^9", "page": 7, "confident": True}],
+                  layer=lambda page: "The rate is 10 9 s-1, again 10 9 s-1." if page == 7 else "")
     (doubt,) = data["corrections"]
     assert len(doubt["places"]) == 2 and doubt["item_ids"] == [data["items"][0]["id"]]
     assert material_items.view(data)[0]["text"] == "The rate is 10^9 s-1, again 10^9 s-1."

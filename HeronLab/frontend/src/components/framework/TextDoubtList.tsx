@@ -15,6 +15,8 @@ export interface TextDoubt {
   confident: boolean;
   decision: DoubtDecision;
   custom: string;
+  /** Accepted by the program, not by the user. */
+  auto?: boolean;
   /** Its place in the text is lost: shown, but no longer to be decided. */
   history?: boolean;
   /** The words as they read now, with what stands around them; absent if the place is not known. */
@@ -65,7 +67,7 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
   const openSure = sure.filter((d) => !d.decision).length;
   const tickable = doubts.filter((d) => !d.history);
   const chosen = tickable.filter((d) => ticked.has(d.id));
-  const toAccept = chosen.filter((d) => d.to && d.decision !== "accept");
+  const toAccept = chosen.filter((d) => d.to && (d.decision !== "accept" || d.auto));
   const toUndo = chosen.filter((d) => d.decision);
   // The ticks stay after a decision, so that it can be taken back at once.
   const tick = (id: string) =>
@@ -159,7 +161,7 @@ function DoubtRow<T extends TextDoubt>({
   const usesReplacement = replacement !== "" && doubtValue(doubt) === replacement;
   const other = decision || confident ? "doubt-out" : ""; // an open suggestion is not yet refused
   const waits = !decision && !(confident && confidentIsDone);
-  const state = decision ? STATE[decision] : confident ? "doubt.sure" : "doubt.unsure";
+  const state = doubt.auto ? "doubt.auto" : decision ? STATE[decision] : confident ? "doubt.sure" : "doubt.unsure";
   const source = renderSource(doubt);
   const gap = source ? " · " : ""; // nothing to separate from when a module names no place
 
@@ -171,7 +173,7 @@ function DoubtRow<T extends TextDoubt>({
     <button
       type="button"
       className="doubt-btn"
-      aria-pressed={decision === value}
+      aria-pressed={decision === value && !doubt.auto}
       disabled={busy}
       onClick={onClick}
     >

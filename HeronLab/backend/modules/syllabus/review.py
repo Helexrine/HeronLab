@@ -196,6 +196,7 @@ def _view(db: HeronDB, run: Run) -> dict[str, Any]:
         "targets": _points(db, run["syllabus_id"], run["route_id"]),
         "items": [items[n] for n in order if n in items],
         "assignments": {str(n): homes[str(n)] for n in order if n in items},
+        "by_rule": mapping_review.count_by_rule(db, run, TARGETS, homes, items),
     }
 
 
@@ -235,6 +236,12 @@ def change_homes(
 
     run = _refresh(db, syllabus_id, change)
     return {**_view(db, run), "skipped": skipped}
+
+
+def confirm_by_rule(db: HeronDB, syllabus_id: str) -> dict[str, Any]:
+    """Confirm what is certain among the mappings of the open review that still wait."""
+    run = _refresh(db, syllabus_id, lambda run: mapping_review.confirm_by_rule(db, run, TARGETS))
+    return _view(db, run)
 
 
 def _mapped_rows(db: HeronDB, syllabus_id: str) -> list[dict[str, Any]]:

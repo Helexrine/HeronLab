@@ -45,6 +45,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
         "default_ocr_profile_id": "ocr-tb-1",
         "extract_profile_id": "llm-toc-1",
         "mapping_profile_id": "",
+        "auto_confirm": "on",
     }
 
     # 2. If toc_profile_id is empty, fall back to chapter_profile_id
@@ -53,6 +54,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
         "default_ocr_profile_id": "ocr-tb-1",
         "extract_profile_id": "llm-ch-1",
         "mapping_profile_id": "",
+        "auto_confirm": "on",
     }
 
     # 3. Once explicitly saved (even with empty strings), no longer falls back to textbook
@@ -65,6 +67,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
                 "default_ocr_profile_id": "ocr-tb-1",
                 "extract_profile_id": "llm-ch-1",
                 "mapping_profile_id": "",
+                "auto_confirm": "on",
             }
 
             r_put = await c.put(
@@ -76,6 +79,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
                 "default_ocr_profile_id": "ocr-syl-9",
                 "extract_profile_id": "llm-syl-9",
                 "mapping_profile_id": "",
+                "auto_confirm": "on",
             }
 
             save_textbook_settings(
@@ -87,6 +91,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
                 "default_ocr_profile_id": "ocr-syl-9",
                 "extract_profile_id": "llm-syl-9",
                 "mapping_profile_id": "",
+                "auto_confirm": "on",
             }
 
             # Explicitly clearing values persists and still does NOT fall back
@@ -99,6 +104,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
                 "default_ocr_profile_id": "",
                 "extract_profile_id": "",
                 "mapping_profile_id": "",
+                "auto_confirm": "on",
             }
 
     asyncio.run(_run())
@@ -106,6 +112,7 @@ def test_syllabus_settings_first_read_fallback_and_persistence() -> None:
         "default_ocr_profile_id": "",
         "extract_profile_id": "llm-final",
         "mapping_profile_id": "",
+        "auto_confirm": "on",
     }
 
 

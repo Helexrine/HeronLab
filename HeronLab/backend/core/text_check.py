@@ -11,6 +11,9 @@ data in memory only; every module keeps its own files. A doubt is a dict::
 The original text is never changed: what is shown is worked out from it and the decisions, so every
 decision can be taken back. Modules may add fields of their own. ``history`` marks a doubt whose
 places are lost: it is shown, but can no longer be decided.
+
+``auto`` marks a suggestion that ``accept_certain`` accepted without the user, and ``no_auto`` one of
+those the user has decided since; taken back, it waits for the user like any unsure one.
 """
 from __future__ import annotations
 
@@ -63,8 +66,17 @@ def decide(doubts: list[Doubt], doubt_id: str, decision: str, custom: str = "") 
         raise ValueError("This decision can no longer be changed")
     if decision == "accept" and not doubt["to"]:
         raise ValueError("There is no suggestion to accept")
-    doubt["decision"], doubt["custom"] = decision, custom
+    _set(doubt, decision, custom)
     return doubt
+
+
+def _set(doubt: Doubt, decision: str, custom: str = "") -> None:
+    """Write down what the user decided."""
+    doubt["decision"], doubt["custom"] = decision, custom
+    if doubt.pop("auto", False):
+        doubt["no_auto"] = True
+    if doubt.get("no_auto") and not decision:
+        doubt["confident"] = False
 
 
 def decide_many(doubts: list[Doubt], ids: list[str], decision: str) -> int:
@@ -80,10 +92,10 @@ def decide_many(doubts: list[Doubt], ids: list[str], decision: str) -> int:
     chosen = [by_id[i] for i in ids]
     changed = [
         d for d in chosen
-        if not d.get("history") and d.get("decision") != decision and (d["to"] or not decision)
+        if not d.get("history") and (d.get("decision") != decision or d.get("auto")) and (d["to"] or not decision)
     ]
     for doubt in changed:
-        doubt["decision"], doubt["custom"] = decision, ""
+        _set(doubt, decision)
     return len(changed)
 
 
@@ -93,6 +105,29 @@ def accept_confident(doubts: list[Doubt]) -> int:
     for doubt in chosen:
         doubt["decision"] = "accept"
     return len(chosen)
+
+
+def turned_down(doubts: list[Doubt]) -> set[tuple[str, str]]:
+    """The changes accepted without the user that the user then did not want."""
+    return {(d["from"], d["to"]) for d in doubts if d.get("no_auto") and d.get("decision") != "accept"}
+
+
+def accept_certain(doubts: list[Doubt], refused: set[tuple[str, str]] = frozenset()) -> int:
+    """Accept the certain suggestions of a new check without asking, marked ``auto``.
+
+    ``confident`` must say what ``is_certain`` found, not only what the model claims. ``refused`` is
+    what ``turned_down`` returned for the check before: that is left to the user.
+    """
+    count = 0
+    for doubt in doubts:
+        if not doubt.get("confident") or not doubt["to"] or not doubt["places"] or doubt.get("decision"):
+            continue
+        if (doubt["from"], doubt["to"]) in refused:
+            doubt.update(confident=False, no_auto=True)
+            continue
+        doubt.update(decision="accept", auto=True)
+        count += 1
+    return count
 
 
 def pending(doubts: list[Doubt]) -> dict[str, int]:
@@ -497,3 +532,168 @@ def unstated(text: str, source: str) -> list[tuple[int, int]]:
         if not stated and (span := _raw_span(text, spans[start][0], spans[end - 1][1])):
             found.append(span)
     return sorted(found)
+
+
+# ---- which changes need no user ----
+# A model that calls a change certain is not enough. Ordinary words may be exchanged on its word;
+# anything that carries a value or a formula must also stand in the text layer of the PDF.
+PROTECTED = re.compile(r"!\[[^\]]*\]\([^)]*\)|</?[A-Za-z][^<>]*>|fig-[A-Za-z0-9_.-]+")
+"""Images, tags and file names, which no suggestion may change."""
+
+UNPROVEN = "改到了数字、符号、单位或公式，请对照原处"
+"""Added to the reason of a change that the model was sure about and ``is_certain`` was not."""
+
+_MATH = re.compile(r"\$\$[\s\S]+?\$\$|(?<!\\)\$[^\n$]+?(?<!\\)\$")
+_RAISED_TAG = re.compile(r"<(sup|sub)>(.*?)</\1>")
+_CJK = "\u3400-\u4dbf\u4e00-\u9fff"
+_PIECE = re.compile(
+    rf"[{_CJK}]|\d+(?:[.,]\d+)*|[^\W\d_{_CJK}]+(?:['’][^\W\d_{_CJK}]+)*|[^\s,.;:!?，。；：！？、“”‘’\"']"
+)
+_LATIN_WORD = re.compile(r"[A-Za-zÀ-ɏ]{2,}(?:['’][A-Za-zÀ-ɏ]+)*")
+_CJK_VALUES = frozenset("零〇一二两三四五六七八九十百千万亿兆半倍点正负加减乘除度米克升秒吨")
+_NUMBER_WORDS = re.compile(
+    r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen"
+    r"|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundreds?|thousands?|(?:m|b|tr)illions?|half|minus|plus"
+    r"|(?:kilo|centi|deci|milli|micro|nano|pico)?(?:gram|met(?:er|re)|lit(?:er|re)|mole|joule|pascal|volt|watt)s?",
+    re.IGNORECASE,
+)
+_COMMAND = re.compile(r"\\([A-Za-z]+)|\\.")
+_SIGNS = {
+    "times": "×", "cdot": "·", "div": "÷", "pm": "±", "mp": "∓", "le": "≤", "leq": "≤", "ge": "≥",
+    "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "infty": "∞", "int": "∫", "sum": "∑", "sqrt": "√",
+    "to": "→", "rightarrow": "→", "circ": "°", "lt": "<", "gt": ">",
+}
+_LAYOUT = frozenset(
+    "frac dfrac tfrac left right mathrm text mathbf mathit displaystyle quad qquad limits begin end".split()
+)
+
+
+def _command_text(name: str) -> str:
+    if name in _LAYOUT:
+        return ""
+    if name in _SIGNS:
+        return _SIGNS[name]
+    try:
+        case = "CAPITAL" if name[0].isupper() else "SMALL"
+        return unicodedata.lookup(f"GREEK {case} LETTER {name.upper()}")
+    except KeyError:
+        return name  # sin, cos, ln and the like are printed as their names
+
+
+def _skeleton(text: str) -> tuple[str, list[int], dict[int, str]]:
+    """Digits, letters and signs without layout or markup, where each comes from, and the layout.
+
+    The layout maps a position in the skeleton to what sets it apart from the character before:
+    ``^`` or ``_`` for a super- or subscript, ``|`` between the two halves of a fraction.
+    """
+    chars: list[str] = []
+    origins: list[int] = []
+    layout: dict[int, str] = {}
+    i = 0
+    while i < len(text):
+        if text.startswith("}{", i):
+            layout[len(chars)] = "|"
+            i += 2
+            continue
+        command = _COMMAND.match(text, i)
+        if command:
+            piece, end = _command_text(command.group(1)) if command.group(1) else "", command.end()
+        else:
+            piece, end = unicodedata.normalize("NFKC", text[i]), i + 1
+            raised = unicodedata.decomposition(text[i])
+            if raised.startswith(("<super>", "<sub>")) and not (i and unicodedata.decomposition(text[i - 1]) == raised):
+                layout[len(chars)] = "^" if raised.startswith("<super>") else "_"
+        for char in piece.replace("−", "-").replace("–", "-"):
+            if char in "^_":
+                layout[len(chars)] = char
+            elif not char.isspace() and char not in "{}$&":
+                chars.append(char)
+                origins.append(i)
+        i = end
+    return "".join(chars), origins, layout
+
+
+def _set_apart(layer: str, before: int, after: int) -> bool:
+    """Whether the text layer writes two neighbouring characters apart, or one of them raised."""
+    return after > before + 1 or unicodedata.decomposition(layer[after]).startswith(("<super>", "<sub>"))
+
+
+def _stated(needle: str, layer: str, apart: Iterable[int] = (), joined: Iterable[int] = ()) -> bool:
+    """Whether the text layer has ``needle``, not as a part of a longer number.
+
+    At the positions in ``apart`` and ``joined`` every such place must write the two neighbouring
+    characters that way, because it cannot be told which place the doubt is about.
+    """
+    haystack, origins, _ = _skeleton(layer)
+    found = False
+    at = haystack.find(needle)
+    while at >= 0:
+        first, last = origins[at], origins[at + len(needle) - 1]
+        cut_before = needle[0].isdigit() and layer[:first][-1:].isdigit()
+        cut_after = needle[-1].isdigit() and layer[last + 1:][:1].isdigit()
+        if not cut_before and not cut_after:
+            if not all(n and _set_apart(layer, origins[at + n - 1], origins[at + n]) for n in apart):
+                return False
+            if any(n and _set_apart(layer, origins[at + n - 1], origins[at + n]) for n in joined):
+                return False
+            found = True
+        at = haystack.find(needle, at + 1)
+    return found
+
+
+def _is_ordinary(piece: str) -> bool:
+    """A word that is no number, unit, chemical formula or variable."""
+    if re.fullmatch(rf"[{_CJK}]", piece):
+        return piece not in _CJK_VALUES
+    if not _LATIN_WORD.fullmatch(piece) or _NUMBER_WORDS.fullmatch(piece) or _UNITS.fullmatch(piece):
+        return False
+    symbols = re.findall(r"[A-Z][a-z]?", piece)
+    return "".join(symbols) != piece or not set(symbols) <= _ELEMENTS
+
+
+def _only_words(old: str, new: str) -> bool:
+    """Whether only ordinary words, and the punctuation between them, are exchanged."""
+    a, b = _PIECE.findall(old), _PIECE.findall(new)
+    changed = [
+        piece
+        for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if tag != "equal"
+        for piece in (*a[i1:i2], *b[j1:j2])
+    ]
+    return bool(changed) and all(_is_ordinary(piece) for piece in changed)
+
+
+def in_formula(text: str, spans: Iterable[tuple[int, int]]) -> bool:
+    """Whether any of the spans touches a formula of the text."""
+    formulas = [m.span() for m in _MATH.finditer(text)]
+    return any(a < stop and start < b for a, b in spans for start, stop in formulas)
+
+
+def is_certain(old: str, new: str, layer: str = "", *, in_formula: bool = False) -> bool:
+    """Whether a change the model is sure about may be made without the user.
+
+    ``layer`` is the text layer the PDF itself has for the place; leave it empty for a scan, where
+    another reading of the same picture proves nothing.
+    """
+    old, new = (_RAISED_TAG.sub(lambda m: f"{'^' if m[1] == 'sup' else '_'}{{{m[2]}}}", t) for t in (old, new))
+    if PROTECTED.findall(old) != PROTECTED.findall(new):
+        return False
+    old, new = PROTECTED.sub(" ", old), PROTECTED.sub(" ", new)  # unchanged, and not in the layer
+    if not in_formula and "$" not in old + new and "\\" not in old + new and _only_words(old, new):
+        return True
+    before, _, old_layout = _skeleton(old)
+    after, _, new_layout = _skeleton(new)
+    if before == after:
+        if old_layout == new_layout:
+            # Only the way it is written differs, unless a number was joined or cut.
+            numbers = [re.findall(r"\d+(?:[.,]\d+)*", unicodedata.normalize("NFKC", t)) for t in (old, new)]
+            return numbers[0] == numbers[1] or _stated(after, layer)
+        changed = {n for n in old_layout.keys() | new_layout.keys() if old_layout.get(n) != new_layout.get(n)}
+        if any(n in old_layout and n in new_layout for n in changed):
+            return False  # a superscript turned into a subscript: plain text cannot tell them apart
+        # "109" read as 10^9 is certain only if the text layer writes "10 9", and the other way round.
+        return _stated(after, layer, changed & new_layout.keys(), changed & old_layout.keys())
+    if len(after) < 2:
+        return False  # a single character is found anywhere and proves nothing
+    if not _stated(after, layer, new_layout if len(new_layout) > len(old_layout) else ()):
+        return False
+    return before in after or not _stated(before, layer)

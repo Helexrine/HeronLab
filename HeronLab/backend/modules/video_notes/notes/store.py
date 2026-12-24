@@ -69,6 +69,11 @@ class NotesStore:
         with _lock:
             index = self.index()
             entry = index.setdefault(template_id, {"active": 0, "versions": []})
+            try:
+                before = self.load(template_id)["doubts"]
+            except NotesError:
+                before = []  # the first version, or its file is gone
+            text_check.accept_certain(notes["doubts"], text_check.turned_down(before))
             version = max((v["version"] for v in entry["versions"]), default=0) + 1
             created = datetime.now(timezone.utc).isoformat(timespec="seconds")
             notes = {"schema_version": SCHEMA_VERSION, "template": template_id, "version": version,

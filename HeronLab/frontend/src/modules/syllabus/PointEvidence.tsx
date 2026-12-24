@@ -91,6 +91,7 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
                 const mid = hit.mapping_id || "";
                 const ml = hit.match_level || hit.level || "coarse";
                 const st = (hit.status || "suggested") as MappingStatus;
+                const isAuto = st === "confirmed" && hit.evidence?.confirmed_by === "auto";
                 const role = hit.role || "primary";
                 const detail = formatEvidenceDetail(hit);
                 const chNo = hit.chapter_no || (hit.chapters && hit.chapters[0]) || "";
@@ -107,7 +108,7 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
                           {t(`syllabus.mapping.level.${ml}`)}
                         </span>
                         <span className={mappingStatusBadgeClass(st)}>
-                          {t(`syllabus.mapping.status.${st}`)}
+                          {t(`syllabus.mapping.status.${isAuto ? "auto" : st}`)}
                         </span>
                         <span className="badge">
                           {t(`syllabus.mapping.role.${role}`)}
@@ -128,7 +129,7 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
 
                     {mid && (
                       <div className="syl-evidence-actions">
-                        {(st === "suggested" || st === "stale") && (
+                        {(st === "suggested" || st === "stale" || isAuto) && (
                           <button
                             type="button"
                             className="syl-ev-btn"

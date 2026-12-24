@@ -380,7 +380,9 @@ def test_a_correction_can_be_taken_back_and_redone(work: Path) -> None:
     assert text("keep", "弧线长度") == "弧长等于半径乘圆心角。"
     assert text("keep", "圆心角") == "弧长等于半径乘圆心叫。"
     assert "圆心叫。" in (work / "output/musing/v0001.md").read_text(encoding="utf-8")
-    assert text("", "弧线长度") == "弧线长度等于半径乘圆心叫。"
+    # Accepted without the user at first; once it is taken back, it waits.
+    assert text("", "弧线长度") == "弧长等于半径乘圆心叫。"
+    assert text("accept", "弧线长度") == "弧线长度等于半径乘圆心叫。"
     assert text("accept", "圆心角") == "弧线长度等于半径乘圆心角。"
     with pytest.raises(NotesError):
         store.decide("musing", 1, "c099", "keep")

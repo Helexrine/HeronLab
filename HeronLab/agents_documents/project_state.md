@@ -3,7 +3,7 @@
 > **性质**：实时客观快照（可随时覆写保持精短）。历史变更见 `changelog/CHANGELOG.md`（索引）与 `changelog/releases/`；模块内部细节见各 `modules/<name>/README.md`。
 
 - **当前发布基线**：`v0.8.0-rc1`（同步于 `pyproject.toml`、`backend/main.py`、`src-tauri/tauri.conf.json`）
-- **最后核对日期**：2026-12-23
+- **最后核对日期**：2026-12-24
 
 ## 各模块当前状态
 
@@ -11,7 +11,7 @@
 | --- | --- | --- | --- | --- |
 | 框架（导航、设置、对话、任务、发布） | 可用；对话可选 API 模型或本机 Claude Code（只读） | 1 | — | `project_architecture.md` |
 | 教材解构 | 可用；可按小节提取条目并核对识别 | 0 | PaddleOCR 与小节提取 | `modules/textbook/README.md` |
-| 考纲库 | 可用；教材映射与覆盖率在这里 | 0 | — | `modules/syllabus/README.md` |
+| 考纲库 | 可用；教材映射与覆盖率在这里 | 0 | 有把握的映射自动确认 | `modules/syllabus/README.md` |
 | 会话管理 | 可用；以会话列表查找、整理和继续会话 | 0 | — | `modules/sessions/README.md` |
 | Memory Quiz | 可用 | 0 | — | `modules/quiz/README.md` |
 | 复习 | 测验题与知识卡片在一处复习，单张或列表 | 0 | 整个模块 | `modules/review/README.md` |

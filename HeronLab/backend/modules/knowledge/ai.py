@@ -68,6 +68,7 @@ class ChatClient(Protocol):
 
 def get_settings(db: HeronDB) -> dict[str, str]:
     defaults = {f"{step}_{key}": "" for step in STEPS for key in ("profile_id", "prompt")}
+    defaults["auto_confirm"] = "on"
     return db.get_tool_settings(MODULE_ID, defaults)
 
 
@@ -171,7 +172,8 @@ async def discuss_cards(db: HeronDB, client: ChatClient, run_id: str, message: s
     kg_runs.update_run(db, run_id, change)
 
 
-async def assign_items(db: HeronDB, client: ChatClient, run_id: str) -> None:
+async def assign_items(db: HeronDB, client: ChatClient, run_id: str) -> str:
+    """Homes and repeats for all items. Returns what to tell the user."""
     run = kg_runs.get_run(db, run_id)
     items = kg_runs.resolve_items(db, run)
     cards = [c for c in run["cards"] if c["include"] and c["card_id"]]
@@ -184,7 +186,8 @@ async def assign_items(db: HeronDB, client: ChatClient, run_id: str) -> None:
     )
     user = f"=== CARDS ===\n{listing}\n\n=== ITEMS ===\n{_item_lines(list(items.values()))}"
     answer, _ = await _ask(db, client, "assign", user, "Homes and duplicates", _has_list("assignments"))
-    kg_runs.store_proposal(db, run_id, answer)
+    auto_confirm = get_settings(db)["auto_confirm"] != "off"
+    return kg_runs.outcome(kg_runs.store_proposal(db, run_id, answer, auto_confirm=auto_confirm))
 
 
 async def write_card(db: HeronDB, client: ChatClient, run_id: str, cid: str, feedback: str = "") -> None:

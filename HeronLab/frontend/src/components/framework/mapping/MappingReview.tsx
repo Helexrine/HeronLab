@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Duplicate, ItemHome, RunItem } from "../../../api";
+import type { Duplicate, DuplicateAction, ItemHome, RunItem } from "../../../api";
 import { useMappingText } from "../../mappingText";
 import { MarkdownBody } from "../../MarkdownReader";
 import { ModalDialog } from "../../ModalDialog";
@@ -18,7 +18,7 @@ export interface ReviewTarget {
 }
 
 export interface HomeChange {
-  action: "approve" | "remove" | "set" | "drop" | "restore";
+  action: "approve" | "remove" | "set" | "drop" | "restore" | "reopen";
   numbers: number[];
   cids?: string[];
   cid?: string;
@@ -39,7 +39,10 @@ interface Props {
   onHomes: (change: HomeChange) => Promise<number>;
   /** Without them there is no page for repeated items. */
   duplicates?: Duplicate[];
-  onDuplicates?: (ids: string[], action: "approve" | "reject" | "same" | "differs") => Promise<void>;
+  onDuplicates?: (ids: string[], action: DuplicateAction) => Promise<void>;
+  /** How much of what waits is certain, in the whole review, and how to confirm that. */
+  byRule: number;
+  onConfirmByRule: () => Promise<void>;
   /** Without it no new target can be made. */
   onNewTarget?: (title: string, numbers: number[]) => Promise<void>;
   /** The text of an item was checked: read the items again. */
@@ -67,6 +70,8 @@ export const MappingReview: React.FC<Props> = ({
   onHomes,
   duplicates: groups = [],
   onDuplicates,
+  byRule,
+  onConfirmByRule,
   onNewTarget,
   onTextChanged,
   children,
@@ -82,12 +87,19 @@ export const MappingReview: React.FC<Props> = ({
   const [source, setSource] = useState<PageRef | null>(null);
   const [query, setQuery] = useState("");
   const [showRejected, setShowRejected] = useState(false);
+  const [onlyAuto, setOnlyAuto] = useState(false);
 
   const titles = Object.fromEntries(targets.map((t) => [t.id, t.title]));
   const byNumber = new Map(items.map((i) => [i.n, i]));
   const home = (n: number) => assignments[String(n)];
-  const mine = items.filter((i) => home(i.n)?.cids.includes(cid));
-  const dups = groups.filter((d) => d.ns.some((n) => home(n)?.cids.includes(cid)));
+  const autoHere = (n: number) => home(n).auto_cids?.includes(cid) ?? Boolean(home(n).auto);
+  const all = items.filter((i) => home(i.n)?.cids.includes(cid));
+  const allDups = groups.filter((d) => d.ns.some((n) => home(n)?.cids.includes(cid)));
+  const autoCount = (tab === "homes" ? all.filter((i) => autoHere(i.n)) : allDups.filter((d) => d.auto)).length;
+  // Once the last one is taken back, everything is shown again.
+  const filtered = onlyAuto && autoCount > 0;
+  const mine = filtered && tab === "homes" ? all.filter((i) => autoHere(i.n)) : all;
+  const dups = filtered && tab === "dups" ? allDups.filter((d) => d.auto) : allDups;
   const loose = items.filter((i) => home(i.n) && !home(i.n).cids.length);
 
   // Where every target has its own state, these are about the one shown.
@@ -104,6 +116,7 @@ export const MappingReview: React.FC<Props> = ({
     setChecking(0);
     setSkipped(0);
     setShowRejected(false);
+    setOnlyAuto(false);
   }, [cid, reviewId]);
   // Checking a text can settle other items too: they are selected, or no longer, together
   // with the new text.
@@ -150,12 +163,29 @@ export const MappingReview: React.FC<Props> = ({
     );
   const selected = mine.filter((i) => picked.has(i.n)).map((i) => i.n);
   const selectedDups = dups.filter((d) => pickedDups.has(d.id)).map((d) => d.id);
+  const selectedGroups = dups.filter((d) => pickedDups.has(d.id));
   const approvable = mine.filter(
-    (i) => picked.has(i.n) && !i.blocked && !i.gone && !(perTarget(i.n) && approvedHere(i.n))
+    (i) => picked.has(i.n) && !i.blocked && !i.gone && !(perTarget(i.n) && approvedHere(i.n) && !autoHere(i.n))
   );
+  const reopenable = mine.filter((i) => picked.has(i.n) && approvedHere(i.n)).map((i) => i.n);
   const homes = async (change: HomeChange) => setSkipped(await onHomes(change));
-  const duplicates = (ids: string[], action: "approve" | "reject" | "same" | "differs") =>
+  const duplicates = (ids: string[], action: DuplicateAction) =>
     void onDuplicates?.(ids, action);
+
+  const autoFilter = autoCount > 0 && (
+    <label className="map-row">
+      <input
+        type="checkbox"
+        checked={filtered}
+        onChange={() => {
+          setOnlyAuto(!filtered);
+          setPicked(new Set());
+          setPickedDups(new Set());
+        }}
+      />
+      {mt("onlyAuto", { count: autoCount })}
+    </label>
+  );
 
   const duplicateBox = (d: Duplicate) => (
     <div key={d.id} className="map-box">
@@ -164,12 +194,14 @@ export const MappingReview: React.FC<Props> = ({
           <input
             type="checkbox"
             checked={pickedDups.has(d.id)}
-            disabled={Boolean(d.status)}
+            disabled={Boolean(d.status) && !d.auto}
             onChange={() => setPickedDups((s) => toggled(s, d.id))}
           />
           <span className={`badge ${d.type === "same" ? "done" : "running"}`}>{mt(d.type)}</span>
           <span className="muted">{d.note || mt(d.type === "same" ? "sameHint" : "differsHint")}</span>
-          {d.status && <span className="badge">{mt(d.status === "approved" ? "approved" : "rejected")}</span>}
+          {d.status && (
+            <span className="badge">{mt(d.auto ? "auto" : d.status === "approved" ? "approved" : "rejected")}</span>
+          )}
         </label>
         <div className="map-row">
           <button type="button" onClick={() => duplicates([d.id], "reject")}>
@@ -201,15 +233,24 @@ export const MappingReview: React.FC<Props> = ({
   return (
     <>
       <div className="panel">
+        {byRule > 0 && (
+          <div className="map-spread map-box">
+            <span>{mt("byRuleHint", { count: byRule })}</span>
+            <button type="button" onClick={() => void onConfirmByRule().then(() => setPicked(new Set()))}>
+              {mt("byRule", { count: byRule })}
+            </button>
+          </div>
+        )}
         <div className="map-row">
           <button type="button" className={tab === "homes" ? "primary" : ""} onClick={() => setTab("homes")}>
-            {mt("homes", { count: mine.length })}
+            {mt("homes", { count: all.length })}
           </button>
           {onDuplicates && (
             <button type="button" className={tab === "dups" ? "primary" : ""} onClick={() => setTab("dups")}>
-              {mt("dups", { count: dups.length })}
+              {mt("dups", { count: allDups.length })}
             </button>
           )}
+          {autoFilter}
         </div>
 
         {tab === "homes" ? (
@@ -236,6 +277,17 @@ export const MappingReview: React.FC<Props> = ({
                 >
                   {mt("moveOut")}
                 </button>
+                {(filtered || reopenable.length > 0) && (
+                  <button
+                    type="button"
+                    disabled={!reopenable.length}
+                    onClick={() =>
+                      void homes({ action: "reopen", numbers: reopenable, cid }).then(() => setPicked(new Set()))
+                    }
+                  >
+                    {mt("reopen", { count: reopenable.length })}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="primary"
@@ -248,7 +300,7 @@ export const MappingReview: React.FC<Props> = ({
                     }).then(() => setPicked(new Set()))
                   }
                 >
-                  {mt("approve", { count: approvable.length })}
+                  {mt(filtered ? "confirm" : "approve", { count: approvable.length })}
                 </button>
               </div>
             </div>
@@ -283,7 +335,9 @@ export const MappingReview: React.FC<Props> = ({
                         <MarkdownBody className="md-inline" markdown={item.text} />
                         {home(item.n).notes?.[cid] && <div className="muted">{home(item.n).notes?.[cid]}</div>}
                         <div className="map-row">
-                          {approvedHere(item.n) && <span className="badge done">{mt("approved")}</span>}
+                          {approvedHere(item.n) && (
+                            <span className="badge done">{mt(autoHere(item.n) ? "auto" : "approved")}</span>
+                          )}
                           {home(item.n).stale_cids?.includes(cid) && (
                             <span className="badge running">{mt("outdated")}</span>
                           )}
@@ -345,17 +399,30 @@ export const MappingReview: React.FC<Props> = ({
                 <strong>{mt("selectAll")}</strong>
                 <span className="muted">{mt("dupHint", { count: dups.length, selected: selectedDups.length })}</span>
               </label>
-              <button
-                type="button"
-                className="primary"
-                disabled={!selectedDups.length}
-                onClick={() => {
-                  duplicates(selectedDups, "approve");
-                  setPickedDups(new Set());
-                }}
-              >
-                {mt("approve", { count: selectedDups.length })}
-              </button>
+              <div className="map-row">
+                {selectedGroups.some((d) => d.auto) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      duplicates(selectedGroups.filter((d) => d.auto).map((d) => d.id), "reopen");
+                      setPickedDups(new Set());
+                    }}
+                  >
+                    {mt("reopen", { count: selectedGroups.filter((d) => d.auto).length })}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!selectedDups.length}
+                  onClick={() => {
+                    duplicates(selectedDups, "approve");
+                    setPickedDups(new Set());
+                  }}
+                >
+                  {mt(filtered ? "confirm" : "approve", { count: selectedDups.length })}
+                </button>
+              </div>
             </div>
             {dups.length ? dups.map(duplicateBox) : <div className="muted">{mt("noDups")}</div>}
           </>
