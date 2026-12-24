@@ -9,6 +9,8 @@ const TEXT = {
   sidebar: ["考点", "Points"],
   onlyPending: ["只看待审", "Only to review"],
   pending: ["待审 {count}", "{count} to review"],
+  onlyAuto: ["只看有自动确认的", "Only with auto-confirmed"],
+  auto: ["自动确认 {count}", "{count} auto-confirmed"],
   total: ["共 {count} 条材料", "{count} items"],
   empty: ["还没有可审核的映射。", "Nothing to review yet."],
   chooseHint: ["选材料和章节。已经配过的不会再问 AI。", "Choose material. What is mapped already is not asked again."],

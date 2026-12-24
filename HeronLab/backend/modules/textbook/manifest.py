@@ -234,6 +234,12 @@ def _point_items(db: "HeronDB", workspace_id: str, keys: list[str]) -> list[Mate
     return chapter_materials.load_point_items(db, workspace_id, keys)
 
 
+def _point_detail(item: MaterialItem) -> list[tuple[str, str]]:
+    from backend.modules.textbook import chapter_materials
+
+    return chapter_materials.point_detail(item)
+
+
 def _contents_units(db: "HeronDB", workspace_id: str) -> list[Unit]:
     from backend.modules.textbook import chapter_materials
 
@@ -322,6 +328,7 @@ MANIFEST = ModuleManifest(
             list_containers=_containers,
             list_units=_point_units,
             load_items=_point_items,
+            item_detail=_point_detail,
             label=("按知识点（精细）", "By knowledge point (detailed)"),
             unavailable_label=("未精读", "Not refined"),
             hint=("没精读的章，先到教材里做精读。", "Refine a chapter in the textbook first."),

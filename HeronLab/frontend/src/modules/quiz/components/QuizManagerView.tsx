@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
+import { picked as ticked, useDragPick } from "../../../components/framework/useDragPick";
 import {
   api,
   type QuizDeckSummary,
@@ -367,6 +368,8 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
     });
   };
 
+  const dragPick = useDragPick((ids, on) => setSelectedIds((old) => ticked(old, ids, on)));
+
   const toggleSelectRow = (itemId: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -728,7 +731,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
       )}
 
       {/* Entries table */}
-      <div className="quiz-manager-table-wrap">
+      <div className="quiz-manager-table-wrap" ref={reviewAvailable ? dragPick : undefined}>
         <table className="quiz-manager-table">
           <thead>
             <tr>
@@ -782,6 +785,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
                 return (
                   <React.Fragment key={item.id}>
                     <tr
+                      data-pick-id={reviewAvailable ? item.id : undefined}
                       ref={item.id === focusItemId ? showFocused : undefined}
                       className={
                         isSelected || item.id === focusItemId ? "is-selected" : ""

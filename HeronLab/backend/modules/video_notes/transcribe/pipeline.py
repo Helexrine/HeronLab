@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from backend.core import jobs
 from backend.core.speech_api import SpeechApiError
 
 from ..files import read_json, write_atomic
@@ -96,9 +97,13 @@ async def _run_whisper(
     lock = _gpu_lock()
     if lock.locked():
         progress("asr", "Waiting for another transcription to finish", None)
-    async with lock:
+    with jobs.waiting("transcribe"):
+        await lock.acquire()
+    try:
         progress("asr", "Loading the Whisper model", None)
         res = await run_process(cmd, tools.env(), on_line)
+    finally:
+        lock.release()
     payload = read_json(out)
     if res.returncode != 0 or payload is None:
         raise TranscribeError("asr", f"Transcription failed: {res.stderr_tail[-400:]}")

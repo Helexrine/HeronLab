@@ -56,6 +56,12 @@ def api_page_image(container_id: str, page: int, find: str = "") -> dict[str, An
         return _supported(materials.find_page_source(db, container_id).page_image)(db, container_id, page, find)
 
 
+@router.get("/item-detail")
+def api_item_detail(source_type: str, match_level: str, container: str, item: str) -> dict[str, Any]:
+    with _http_errors():
+        return materials.item_detail(get_db(), source_type, match_level, container, item)
+
+
 @router.get("/{module}/{kind}/containers")
 def api_containers(module: str, kind: str) -> dict[str, Any]:
     with _http_errors():

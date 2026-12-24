@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import type { MappingStatus } from "../../api";
 import { ItemMap } from "../../components/framework/map/ItemMap";
 import { type MapNode, ROOT_KEY } from "../../components/framework/map/mapLayout";
@@ -12,6 +12,7 @@ import {
   summarize,
   type SyllabusMapData,
 } from "./syllabusMap";
+import { MappingCard } from "./MappingDetail";
 import { SyllabusPointPanel } from "./SyllabusPointPanel";
 import type { useSyllabusMapPlace } from "./useSyllabusMapPlace";
 
@@ -46,6 +47,7 @@ interface SyllabusMapViewProps {
   onUpdateMappingStatus: (mappingId: string, status: MappingStatus) => void;
   onRecomputeChapter: (workspaceId: string, chapterNo: string) => void;
   onReview: (pointId: string) => void;
+  onOpenSource: (moduleId: string, containerId: string) => void;
 }
 
 /** What the item in the centre is, for the line above the map. */
@@ -68,10 +70,13 @@ export const SyllabusMapView: React.FC<SyllabusMapViewProps> = ({
   onUpdateMappingStatus,
   onRecomputeChapter,
   onReview,
+  onOpenSource,
 }) => {
   const { t } = useI18n();
   const labels = useSyllabusMapLabels();
   const { place, byId } = map;
+  // One mapping is open at a time, beside the point it belongs to.
+  const [shown, setShown] = useState<{ pointId: string; mappingId: string } | null>(null);
   const counts = useMemo(() => place && summarize(data, place.center), [data, place?.center]);
   if (!place || !counts) return null;
 
@@ -82,11 +87,18 @@ export const SyllabusMapView: React.FC<SyllabusMapViewProps> = ({
     ...counts,
   });
 
-  const renderPoint = (node: MapNode, actions: { onHeight: (h: number) => void; onClose: () => void }) => {
+  const renderPoint = (
+    node: MapNode,
+    actions: { onHeight: (height: number, width?: number) => void; onClose: () => void }
+  ) => {
     const id = node.item?.id;
     const point = id ? data.points.get(id) : undefined;
     if (!id || !point) return null;
     const coverage = coverageOf(data, id);
+    const hit =
+      shown?.pointId === id && coverage
+        ? evidenceOf(coverage).find((h) => h.mapping_id === shown.mappingId)
+        : undefined;
     return (
       <SyllabusPointPanel
         key={node.key + id}
@@ -101,6 +113,18 @@ export const SyllabusMapView: React.FC<SyllabusMapViewProps> = ({
         onPreviewPage={onPreviewPage}
         onUpdateMappingStatus={onUpdateMappingStatus}
         onRecomputeChapter={onRecomputeChapter}
+        selectedId={hit?.mapping_id}
+        onSelect={(next) => setShown({ pointId: id, mappingId: next.mapping_id || "" })}
+        detail={
+          hit && (
+            <MappingCard
+              key={hit.mapping_id}
+              hit={hit}
+              onClose={() => setShown(null)}
+              onOpenSource={onOpenSource}
+            />
+          )
+        }
       />
     );
   };

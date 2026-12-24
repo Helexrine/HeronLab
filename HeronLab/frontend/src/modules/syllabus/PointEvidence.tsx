@@ -1,9 +1,10 @@
 import React from "react";
 import type { CoverageHit, MappingStatus, SyllabusCoveragePoint } from "../../api";
+import { MarkdownBody } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 import { evidenceOf } from "./syllabusMap";
 
-function mappingStatusBadgeClass(status?: MappingStatus): string {
+export function mappingStatusBadgeClass(status?: MappingStatus): string {
   switch (status) {
     case "confirmed":
       return "badge done";
@@ -16,7 +17,7 @@ function mappingStatusBadgeClass(status?: MappingStatus): string {
   }
 }
 
-function formatEvidenceDetail(hit: CoverageHit): { primary: string; meta: string; note: string } {
+export function formatEvidenceDetail(hit: CoverageHit): { primary: string; meta: string; note: string } {
   const ev = hit.evidence || {};
   const chNo = hit.chapter_no || (hit.chapters && hit.chapters[0]) || String(ev.chapter_no || "");
   const chPrefix = chNo ? `Ch.${chNo}` : "";
@@ -60,6 +61,9 @@ export interface PointEvidenceProps {
   busyMappingId?: string;
   onUpdateStatus: (mappingId: string, status: MappingStatus) => void;
   onRecomputeChapter: (workspaceId: string, chapterNo: string) => void;
+  /** The mapping whose content is open, and what opens another one. */
+  selectedId?: string;
+  onSelect: (hit: CoverageHit) => void;
 }
 
 /** What each textbook offers for a point, with the buttons to confirm or reject it. */
@@ -68,6 +72,8 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
   busyMappingId = "",
   onUpdateStatus,
   onRecomputeChapter,
+  selectedId,
+  onSelect,
 }) => {
   const { t } = useI18n();
   const bookGroups = groupByBook(point);
@@ -90,6 +96,7 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
                 const mid = hit.mapping_id || "";
                 const ml = hit.match_level || hit.level || "coarse";
                 const st = (hit.status || "suggested") as MappingStatus;
+                const isAuto = st === "confirmed" && hit.evidence?.confirmed_by === "auto";
                 const role = hit.role || "primary";
                 const detail = formatEvidenceDetail(hit);
                 const chNo = hit.chapter_no || (hit.chapters && hit.chapters[0]) || "";
@@ -98,7 +105,10 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
                 return (
                   <div
                     key={mid || `${bKey}-${idx}`}
-                    className={`syl-evidence-item ${st === "rejected" ? "is-rejected" : ""}`}
+                    className={`syl-evidence-item ${st === "rejected" ? "is-rejected" : ""}${
+                      mid && mid === selectedId ? " is-selected" : ""
+                    }`}
+                    onClick={() => onSelect(hit)}
                   >
                     <div className="syl-evidence-main">
                       <div className="syl-evidence-badges">
@@ -106,7 +116,7 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
                           {t(`syllabus.mapping.level.${ml}`)}
                         </span>
                         <span className={mappingStatusBadgeClass(st)}>
-                          {t(`syllabus.mapping.status.${st}`)}
+                          {t(`syllabus.mapping.status.${isAuto ? "auto" : st}`)}
                         </span>
                         <span className="badge">
                           {t(`syllabus.mapping.role.${role}`)}
@@ -118,16 +128,30 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
                         )}
                       </div>
                       {detail.primary && (
-                        <div className="syl-evidence-title">{detail.primary}</div>
+                        // The click is the row's; this is its way in from the keyboard.
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          className="syl-evidence-open"
+                          aria-expanded={mid === selectedId}
+                          onKeyDown={(e) => {
+                            if (e.key !== "Enter" && e.key !== " ") return;
+                            e.preventDefault();
+                            onSelect(hit);
+                          }}
+                        >
+                          <MarkdownBody className="md-inline syl-evidence-title" markdown={detail.primary} />
+                          <span aria-hidden="true">›</span>
+                        </div>
                       )}
                       {detail.note && (
-                        <div className="muted syl-evidence-note">{detail.note}</div>
+                        <MarkdownBody className="md-inline muted syl-evidence-note" markdown={detail.note} />
                       )}
                     </div>
 
                     {mid && (
                       <div className="syl-evidence-actions">
-                        {st !== "confirmed" && (
+                        {(st === "suggested" || st === "stale" || isAuto) && (
                           <button
                             type="button"
                             className="syl-ev-btn"
@@ -140,7 +164,7 @@ export const PointEvidence: React.FC<PointEvidenceProps> = ({
                             {t("syllabus.mapping.action.confirm")}
                           </button>
                         )}
-                        {st !== "rejected" && (
+                        {(st === "suggested" || st === "stale") && (
                           <button
                             type="button"
                             className="syl-ev-btn syl-ev-btn--danger"

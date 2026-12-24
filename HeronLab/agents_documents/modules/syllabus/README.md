@@ -17,6 +17,7 @@
 | 模块设置 | `settings.py` |
 | 页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx`；从材料映射 `SyllabusMappingStart.tsx`，审核 `SyllabusReviewView.tsx`，覆盖证据 `SyllabusCoverageEvidenceTable.tsx`、`PointEvidence.tsx` |
 | 考点导图和大纲（只能浏览） | `syllabusMap.ts`（考纲转条目与色条，纯函数）、`SyllabusMapView.tsx`、`useSyllabusMapPlace.ts`、`SyllabusPointPanel.tsx`；框架见 `frameworks/map.md` |
+| 点开一条映射看正文（导图并排卡片、覆盖表弹窗） | `MappingDetail.tsx`；内容来自 `/api/materials/item-detail`，考纲不认识来源模块 |
 | 测试 | `tests/test_syllabus_*.py` |
 
 ## 数据流
@@ -42,7 +43,8 @@
 ## 已知坑点
 
 - “配过”按记录里的 `asked`（单元 + 路线）或映射表里已有该单元的行判断；换路线会再问一次。
-- 旧映射没有 `evidence.confident`，审核页默认不勾选。
+- 旧映射没有 `evidence.confident`，审核页默认不勾选，也不会自动确认。
+- 细映射有把握的由程序自动确认（设置 `auto_confirm`，默认 `on`）；重跑会更新它们，用户确认的不动。
 
 - 导图的色条只把**已确认**算作有材料；覆盖率把“建议”也算已覆盖，两处数字可以不同。
 - 导图打开时页面用 `registerDirectory(null)` 收起考纲目录，自己画大纲。

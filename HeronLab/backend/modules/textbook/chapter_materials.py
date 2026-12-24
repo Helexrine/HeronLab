@@ -193,10 +193,22 @@ def load_point_items(db: HeronDB, workspace_id: str, keys: list[str]) -> list[Ma
                         "pages_str": _pages_text(pages),
                         "obsidian_link": str(point.get("obsidian_link") or f"[[{stem}#{name}|{name}]]"),
                     },
-                    details={"title": name, "section": str(point.get("section") or ""), "statement": statement},
+                    details={
+                        "title": name,
+                        "section": str(point.get("section") or ""),
+                        "statement": statement,
+                        "point": point,
+                    },
                 )
             )
     return result
+
+
+def point_detail(item: MaterialItem) -> list[tuple[str, str]]:
+    """Everything the refinement kept about one knowledge point, by section."""
+    from backend.modules.textbook.chapter_harness import kp_sections
+
+    return [(key, "\n".join(lines).strip()) for key, lines in kp_sections(item.details["point"])]
 
 
 # ---- the table of contents ----

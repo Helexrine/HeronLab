@@ -24,6 +24,15 @@
 .doubt-row input[type="checkbox"], .doubt-all input[type="checkbox"] { flex-shrink: 0; margin: 2px 0 0; }
 .doubt-row .doubt-word { flex: 1; }
 .doubt-row .badge { flex-shrink: 0; }
+.doubt-context {
+  margin: 4px 0;
+  padding: 4px 8px;
+  border-left: 3px solid var(--color-row-divider);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.doubt-context strong { padding: 0 2px; font-weight: 700; color: var(--text-on-accent); background: var(--color-accent); }
 .doubt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .doubt-actions input { flex: 1; min-width: 100px; height: 28px; margin: 0; padding: 2px 7px; box-sizing: border-box; }
 

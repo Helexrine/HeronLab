@@ -73,6 +73,8 @@ before(async () => {
   model = await startFakeModel(ANSWERS);
   app = await startApp();
   await app.post("/api/global/llm-profiles", model.profile);
+  // Everything goes through the user here; auto-confirm.test.mjs has it the other way.
+  await app.put("/api/knowledge/mapping/settings", { auto_confirm: "off" });
   const source = path.join(app.dataRoot, "book.md");
   const pdf = path.join(app.dataRoot, "book.pdf");
   await writeFile(source, BOOK, "utf-8");
@@ -95,7 +97,7 @@ after(async () => {
 
 const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
 const row = (text) => page.locator("tr", { has: page.getByRole("checkbox", { name: text }) });
-const doubt = (text) => page.locator("[data-doubt]", { hasText: text });
+const doubt = (text) => page.locator("[data-doubt]", { has: page.locator(".doubt-word, .doubt-hint", { hasText: text }) });
 
 async function shot(label) {
   if (process.env.HERON_UI_SHOTS) {
@@ -118,7 +120,7 @@ test("an unsure text is checked in the review before its item can be approved", 
   await button("让 AI 列卡片清单").click();
   await button("确认清单：新建 1 张，并入 0 张").click();
 
-  // Sure items start out ticked; a confident correction is only marked, an unsure one waits.
+  // Sure items start out ticked; a certain correction is made and can be looked at, an unsure one waits.
   await button("批准所选（2）").waitFor();
   const boils = row(/^Ammonia boils/);
   assert.equal(await boils.getByRole("checkbox").isChecked(), false);
@@ -172,5 +174,5 @@ test("an unsure text is checked in the review before its item can be approved", 
   // The textbook page shows the same decisions: they are kept with the book.
   const { containers } = await app.get("/api/materials/textbook/text_item/containers");
   const units = await app.get(`/api/materials/textbook/text_item/containers/${containers[0].id}/units`);
-  assert.equal(units.find((u) => u.item_count === 4).pending, 1); // the confident one was never decided
+  assert.equal(units.find((u) => u.item_count === 4).pending, 0); // the certain one never waited
 });

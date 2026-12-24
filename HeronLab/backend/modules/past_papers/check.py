@@ -10,9 +10,8 @@ are offsets in ``base``; the text shown is always ``text_check.shown(side, base,
 from __future__ import annotations
 
 import re
-import unicodedata
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable, Protocol
+from typing import Any, Callable, Protocol
 
 from backend.core import text_check
 from backend.core.db import HeronDB
@@ -53,115 +52,6 @@ def reference_text(question: dict[str, Any], side: str) -> str:
 
 
 # ---- what the program does not take on trust ----
-_PROTECTED = re.compile(r"!\[[^\]]*\]\([^)]*\)|</?[A-Za-z][^<>]*>|fig-[A-Za-z0-9_.-]+")
-_MATH = re.compile(r"\$\$[\s\S]+?\$\$|(?<!\\)\$[^\n$]+?(?<!\\)\$")
-_PLAIN_WORDS = re.compile(r"(?:[A-Za-z]{2,}|['’ ,.;:!?\n])+")
-_COMMAND = re.compile(r"\\([A-Za-z]+)|\\.")
-_SYMBOLS = {
-    "times": "×", "cdot": "·", "div": "÷", "pm": "±", "mp": "∓", "le": "≤", "leq": "≤", "ge": "≥",
-    "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "infty": "∞", "int": "∫", "sum": "∑", "sqrt": "√",
-    "to": "→", "rightarrow": "→", "circ": "°", "lt": "<", "gt": ">",
-}
-_LAYOUT = frozenset(
-    "frac dfrac tfrac left right mathrm text mathbf mathit displaystyle quad qquad limits begin end".split()
-)
-
-
-def _command_text(name: str) -> str:
-    if name in _LAYOUT:
-        return ""
-    if name in _SYMBOLS:
-        return _SYMBOLS[name]
-    try:
-        case = "CAPITAL" if name[0].isupper() else "SMALL"
-        return unicodedata.lookup(f"GREEK {case} LETTER {name.upper()}")
-    except KeyError:
-        return name  # sin, cos, ln and the like are printed as their names
-
-
-def _skeleton(text: str) -> tuple[str, list[int], dict[int, str]]:
-    """Digits, letters and signs without layout or markup, where each comes from, and the layout.
-
-    The layout maps a position in the skeleton to what sets it apart from the character before:
-    ``^`` or ``_`` for a super- or subscript, ``|`` between the two halves of a fraction.
-    """
-    chars: list[str] = []
-    origins: list[int] = []
-    layout: dict[int, str] = {}
-    i = 0
-    while i < len(text):
-        if text.startswith("}{", i):
-            layout[len(chars)] = "|"
-            i += 2
-            continue
-        command = _COMMAND.match(text, i)
-        if command:
-            piece, end = _command_text(command.group(1)) if command.group(1) else "", command.end()
-        else:
-            piece, end = unicodedata.normalize("NFKC", text[i]), i + 1
-            raised = unicodedata.decomposition(text[i])
-            if raised.startswith(("<super>", "<sub>")) and not (i and unicodedata.decomposition(text[i - 1]) == raised):
-                layout[len(chars)] = "^" if raised.startswith("<super>") else "_"
-        for char in piece.replace("−", "-").replace("–", "-"):
-            if char in "^_":
-                layout[len(chars)] = char
-            elif not char.isspace() and char not in "{}$&":
-                chars.append(char)
-                origins.append(i)
-        i = end
-    return "".join(chars), origins, layout
-
-
-def _set_apart(layer: str, before: int, after: int) -> bool:
-    """Whether the text layer writes two neighbouring characters apart, or one of them raised."""
-    return after > before + 1 or unicodedata.decomposition(layer[after]).startswith(("<super>", "<sub>"))
-
-
-def _stated(needle: str, layer: str, apart: Iterable[int] = (), joined: Iterable[int] = ()) -> bool:
-    """Whether the text layer has ``needle``, not as a part of a longer number.
-
-    At the positions in ``apart`` and ``joined`` every such place must write the two neighbouring
-    characters that way, because it cannot be told which place the doubt is about.
-    """
-    haystack, origins, _ = _skeleton(layer)
-    found = False
-    at = haystack.find(needle)
-    while at >= 0:
-        first, last = origins[at], origins[at + len(needle) - 1]
-        cut_before = needle[0].isdigit() and layer[:first][-1:].isdigit()
-        cut_after = needle[-1].isdigit() and layer[last + 1:][:1].isdigit()
-        if not cut_before and not cut_after:
-            if not all(n and _set_apart(layer, origins[at + n - 1], origins[at + n]) for n in apart):
-                return False
-            if any(n and _set_apart(layer, origins[at + n - 1], origins[at + n]) for n in joined):
-                return False
-            found = True
-        at = haystack.find(needle, at + 1)
-    return found
-
-
-def _supported(old: str, new: str, in_math: bool, layer: str) -> bool:
-    """A change of a number, sign, variable or mark is only certain if the text layer says so too."""
-    old, new = _PROTECTED.sub(" ", old), _PROTECTED.sub(" ", new)  # unchanged, and not in the layer
-    if not in_math and _PLAIN_WORDS.fullmatch(old) and _PLAIN_WORDS.fullmatch(new):
-        return True
-    before, _, old_layout = _skeleton(old)
-    after, _, new_layout = _skeleton(new)
-    if before == after:
-        if old_layout == new_layout:
-            return True  # only the way it is written differs
-        changed = {n for n in old_layout.keys() | new_layout.keys() if old_layout.get(n) != new_layout.get(n)}
-        if any(n in old_layout and n in new_layout for n in changed):
-            return False  # a superscript turned into a subscript: plain text cannot tell them apart
-        # "109" read as 10^9 is certain only if the text layer writes "10 9", and the other way round.
-        return _stated(after, layer, changed & new_layout.keys(), changed & old_layout.keys())
-    if len(after) < 2:
-        return False  # a single character is found anywhere and proves nothing
-    if not _stated(after, layer, new_layout if len(new_layout) > len(old_layout) else ()):
-        return False
-    return before in after or not _stated(before, layer)
-
-
 def _whole_places(word: str, text: str) -> list[int]:
     """Where ``word`` stands on its own.
 
@@ -185,8 +75,7 @@ def _control_to_latex(value: str) -> str:
 
 def build_doubts(text: str, layer: str, listed: list[dict[str, Any]]) -> tuple[list[text_check.Doubt], int]:
     """Doubts about ``text`` from the model's list, and how many entries were thrown away."""
-    protected = [m.span() for m in _PROTECTED.finditer(text)]
-    math = [m.span() for m in _MATH.finditer(text)]
+    protected = [m.span() for m in text_check.PROTECTED.finditer(text)]
     doubts: list[text_check.Doubt] = []
     discarded = 0
     for raw in listed:
@@ -201,12 +90,13 @@ def build_doubts(text: str, layer: str, listed: list[dict[str, Any]]) -> tuple[l
             a < stop and start < b and not (a <= start and stop <= b)
             for a, b in spans for start, stop in protected
         )
-        if not places or old == new or cuts or (new and _PROTECTED.findall(old) != _PROTECTED.findall(new)):
+        if not places or old == new or cuts or (new and text_check.PROTECTED.findall(old) != text_check.PROTECTED.findall(new)):
             discarded += 1
             continue
-        in_math = any(a < stop and start < b for a, b in spans for start, stop in math)
         # A change that would be made in several places without asking is not certain.
-        confident = raw.get("confident") is True and len(places) == 1 and _supported(old, new, in_math, layer)
+        confident = raw.get("confident") is True and len(places) == 1 and text_check.is_certain(
+            old, new, layer, in_formula=text_check.in_formula(text, spans)
+        )
         doubts.append(text_check.new_doubt(
             "", old, new, reason=str(raw.get("reason") or "").strip(), confident=confident,
             places=[{"block": "", "at": at} for at in places],

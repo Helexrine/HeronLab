@@ -885,3 +885,76 @@ label.quiz-manager-batch-count input {
   bottom: 2px;
   border-left: 1px solid var(--color-border);
 }
+
+.quiz-review-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quiz-review-tile input {
+  width: 100%;
+}
+
+.quiz-review-tile-image,
+.quiz-review-zoom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8fafc;
+  border: 1px solid var(--color-border);
+  cursor: zoom-in;
+  box-shadow: none;
+  transform: none;
+}
+
+.quiz-review-tile-image {
+  width: 100%;
+  height: 196px;
+  padding: 6px;
+  overflow: hidden;
+}
+
+.quiz-review-zoom {
+  position: fixed;
+  inset: 24px;
+  z-index: 1000;
+  padding: 16px;
+  cursor: zoom-out;
+}
+
+.quiz-review-tile-image:hover:not(:disabled),
+.quiz-review-zoom:hover:not(:disabled) {
+  background: #f8fafc;
+  transform: none;
+}
+
+.quiz-review-tile-image > .quiz-asset-viewer,
+.quiz-review-tile-image .quiz-asset-viewer > div,
+.quiz-review-tile-image .quiz-asset-svg-host,
+.quiz-review-tile-image .heron-chem-svg-host,
+.quiz-review-zoom > .quiz-asset-viewer,
+.quiz-review-zoom .quiz-asset-viewer > div,
+.quiz-review-zoom .quiz-asset-svg-host,
+.quiz-review-zoom .heron-chem-svg-host {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.quiz-review-tile-image .quiz-asset-viewer svg,
+.quiz-review-tile-image .quiz-asset-viewer img,
+.quiz-review-zoom .quiz-asset-viewer svg,
+.quiz-review-zoom .quiz-asset-viewer img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}

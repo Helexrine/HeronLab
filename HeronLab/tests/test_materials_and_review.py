@@ -115,6 +115,7 @@ def test_former_runs_open_without_their_source(former: HeronDB) -> None:
 def test_a_foreign_source_goes_through_the_whole_review(db: HeronDB) -> None:
     notes.reset()
     register_module(EXAMPLE)
+    kg_ai.save_settings(db, {"auto_confirm": "off"})
     asked = Model(
         {"cards": [{"title": "Ammonia", "items": [1, 2]}], "reply": ""},
         {"assignments": [{"item": 1, "cards": ["k1"], "confident": True},
@@ -162,6 +163,7 @@ def test_a_foreign_source_goes_through_the_whole_review(db: HeronDB) -> None:
 
 # ---- unchecked text ----
 def start(db: HeronDB, workspace: dict[str, Any], key: str, title: str = "Ammonia") -> str:
+    kg_ai.save_settings(db, {"auto_confirm": "off"})  # see test_auto_confirm.py
     run_id = kg_runs.create_run(db, [{"workspace_id": workspace["id"], "key": key}])["id"]
     model = Model(
         {"cards": [{"title": title, "items": [1, 2, 3]}, {"title": f"{title} 2"}], "reply": ""},
@@ -180,9 +182,9 @@ def test_an_unsure_text_cannot_be_approved_until_it_is_checked(db: HeronDB, tmp_
     client = TestClient(create_app(), base_url="http://127.0.0.1")
     url = f"/api/knowledge/mapping/runs/{run_id}"
     items = {i["n"]: i for i in client.get(url).json()["items"]}
-    # Item 2 has a certain correction, which only marks it.
+    # The correction of item 2 is certain and needs nobody.
     assert [(items[n]["flagged"], items[n]["blocked"]) for n in (1, 2, 3)] == [
-        (False, False), (True, False), (True, True),
+        (False, False), (False, False), (True, True),
     ]
     view = client.post(f"{url}/homes", json={"action": "approve", "numbers": [1, 2, 3]}).json()
     assert view["skipped"] == 1 and len(rows(db, statuses=["confirmed"])) == 2
@@ -202,7 +204,8 @@ def test_an_unsure_text_cannot_be_approved_until_it_is_checked(db: HeronDB, tmp_
     assert "NH4(+)" in page["items"][2]["text"]
     view = client.post(f"{url}/homes", json={"action": "approve", "numbers": [3]}).json()
     assert view["skipped"] == 0 and view["assignments"]["3"]["approved"]
-    assert all(r["status"] == "confirmed" for r in rows(db))
+    # The two cards it was moved away from are remembered as turned down.
+    assert sorted(r["status"] for r in rows(db)) == ["confirmed"] * 3 + ["rejected"] * 2
 
     # Taking the decision back later does not take the approval back.
     client.post(decide, json={"decision": ""})

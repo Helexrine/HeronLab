@@ -1074,6 +1074,13 @@ def api_change_mapping_homes(syllabus_id: str, payload: SyllabusHomeChangePayloa
         return mapping_reviews.change_homes(get_db(), syllabus_id, **payload.model_dump())
 
 
+@router.post("/{syllabus_id}/mapping/review/confirm-by-rule")
+def api_confirm_mappings_by_rule(syllabus_id: str) -> dict[str, Any]:
+    require_syllabus(syllabus_id)
+    with _review_errors():
+        return mapping_reviews.confirm_by_rule(get_db(), syllabus_id)
+
+
 @router.get("/{syllabus_id}/mappings")
 def api_list_syllabus_mappings(
     syllabus_id: str,
@@ -1256,6 +1263,7 @@ def api_update_syllabus_mapping_status(
         mapping_id,
         payload.status,
         role=payload.role,
+        evidence_patch={"confirmed_by": None, **mapping_store.after_decision(existing, payload.status)},
     )
     if updated and existing["status"] == "stale" and payload.status == "confirmed":
         mapping_reviews.confirm_current(db, updated)

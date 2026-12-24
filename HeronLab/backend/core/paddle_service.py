@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from backend.core import process_tree
+from backend.core import jobs, process_tree
 
 IDLE_SECONDS = 300
 _STDERR_KEPT = 4000
@@ -93,8 +93,9 @@ class PaddleService:
         """Recognize ``src_path`` into ``out_dir``, one run at a time."""
         if not self._busy.acquire(blocking=False):
             say("Waiting for another recognition to finish...")
-            while not self._busy.acquire(blocking=False):
-                await asyncio.sleep(0.2)
+            with jobs.waiting("ocr"):
+                while not self._busy.acquire(blocking=False):
+                    await asyncio.sleep(0.2)
         finished = False
         try:
             self._cancel_timer()

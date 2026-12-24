@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { usePlaceState } from "../../components/framework/place";
 import {
   api,
   type ArchiveRestoreCheckResult,
@@ -42,6 +43,7 @@ function formatDateTime(raw: string): string {
 }
 
 export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
+  place,
   settings,
   onUpdateSettings,
   onNavigateTab,
@@ -54,8 +56,10 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
   const [pageMsg, setPageMsg] = useState("");
   const [pageErr, setPageErr] = useState("");
 
-  const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<DetailTab>("active");
+  const [selectedModuleId, setSelectedModuleId] = useState<string | null>(
+    () => place.read("item", "") || null
+  );
+  const [detailTab, setDetailTab] = usePlaceState<DetailTab>(place, "tab", "active");
 
   const [activeItems, setActiveItems] = useState<ModuleActiveItem[]>([]);
   const [archivedItems, setArchivedItems] = useState<ModuleArchivedItem[]>([]);
@@ -164,6 +168,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     setPageMsg("");
     setPageErr("");
     setSelectedModuleId(mod.id);
+    place.write("item", mod.id);
     const hasSettings = Boolean(registryById.get(mod.id)?.settingsComponent);
     if (mod.supports_workspaces) {
       setDetailTab("active");
@@ -461,6 +466,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
             className="mm-back-btn"
             onClick={() => {
               setSelectedModuleId(null);
+              place.write("item", "");
               setPageMsg("");
               setPageErr("");
             }}

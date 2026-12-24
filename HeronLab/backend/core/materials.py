@@ -83,6 +83,9 @@ class MaterialSource:
     list_units: Callable[["HeronDB", str], list[Unit]]
     # (db, container, unit keys); leaves out what does not exist any more.
     load_items: Callable[["HeronDB", str, list[str]], list[MaterialItem]]
+    # What one item says in full, as (section, Markdown): ``core``, ``derivation``,
+    # ``formulas``, ``pitfalls``. Without it, a fine item is shown by its ``text``.
+    item_detail: Callable[[MaterialItem], list[tuple[str, str]]] | None = None
     # Starts turning units into items and returns the job; needs a running event loop.
     prepare: Callable[["HeronDB", str, list[str]], dict[str, Any]] | None = None
     # (db, container, page, text to outline) -> ``page``, ``image``, ``boxes``.
@@ -153,6 +156,38 @@ def find_page_source(db: "HeronDB", container_id: str) -> MaterialSource:
         if source.page_image and any(c.id == container_id for c in source.list_containers(db)):
             return source
     raise LookupError("材料已失效，没有可显示的原书页。")
+
+
+def item_detail(
+    db: "HeronDB", source_type: str, match_level: str, container_id: str, item_id: str
+) -> dict[str, Any]:
+    """One item as it reads now, found by what a row of the mapping table says about it."""
+    for module, source in list_sources():
+        if source.mapping_source_type != source_type or source.match_level != match_level:
+            continue
+        if not any(c.id == container_id for c in source.list_containers(db)):
+            continue
+        keys = [u.key for u in walk(source.list_units(db, container_id)) if u.key and u.state == "ready"]
+        item = next((i for i in source.load_items(db, container_id, keys) if i.id == item_id), None)
+        if item is None:
+            continue
+        # A rough mapping points at a whole chapter: there is nothing to quote.
+        if source.match_level == "coarse":
+            sections = []
+        elif source.item_detail:
+            sections = source.item_detail(item)
+        else:
+            sections = [("core", item.text)]
+        return {
+            "module": module,
+            "version": item.version,
+            "page": item.page,
+            "chapter_no": item.chapter_no,
+            "title": str(item.details.get("title") or ""),
+            "container_title": item.container_title,
+            "sections": [{"key": key, "markdown": markdown} for key, markdown in sections],
+        }
+    raise LookupError("教材里已经没有这条内容。")
 
 
 def walk(units: list[Unit]) -> list[Unit]:
