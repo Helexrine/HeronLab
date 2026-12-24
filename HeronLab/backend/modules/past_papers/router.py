@@ -12,14 +12,20 @@ from pydantic import BaseModel, Field
 from backend.core import text_check
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
+from backend.core.mcp import http_router
 from backend.core.text_models import TextClient, text_model_name
 
-from . import check, service, source, split, store
+from . import check, importers, ingestion, mcp_service, service, store
+from .importers.base import Entry, QuestionImporter, SourceError
+from .payload import set_id
 
 router = APIRouter(prefix="/api/modules/past_papers", tags=["past_papers"])
+mcp_router = http_router(
+    "/api/mcp/questions", "questions-mcp", mcp_service.tools, lambda body: mcp_service.handle(get_db(), body)
+)
 
 _FILE_RE = re.compile(
-    r"^(q\d{2}\.png|ms\d{2}-\d{1,2}\.png|fig-[A-Za-z0-9_.-]+\.(png|jpg|jpeg)|paper\.pdf|ms\.pdf)$", re.I
+    r"^(q\d{2}\.png|ms\d{2}-\d{1,2}\.png|fig-[A-Za-z0-9_.-]+\.(png|jpg|jpeg|gif|webp)|paper\.pdf|ms\.pdf)$", re.I
 )
 _JOB_KIND = "past_papers"
 
@@ -31,11 +37,18 @@ def _busy(key: str) -> bool:
     )
 
 
-def _catalog_view(papers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _importer_or_404(collection_id: str) -> QuestionImporter:
+    importer = importers.find(collection_id)
+    if not importer:
+        raise HTTPException(status_code=404, detail="没有这个来源")
+    return importer
+
+
+def _catalog_view(collection_id: str, papers: list[Entry]) -> dict[str, Any]:
     stored = {paper["id"] for paper in store.list_papers(get_db())}
     view = []
     for entry in papers:
-        pid = store.paper_id(source.SPEC, entry["series"], entry["paper_code"])
+        pid = set_id(collection_id, entry["series"], entry["paper_code"])
         view.append(
             {
                 "series": entry["series"],
@@ -45,21 +58,36 @@ def _catalog_view(papers: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "paper_id": pid if pid in stored else "",
             }
         )
-    return view
+    return {"papers": view}
 
 
-@router.get("/catalog")
-def get_catalog() -> dict[str, Any]:
-    return {"spec": source.SPEC.upper(), "papers": _catalog_view(service.read_catalog(get_db()))}
+@router.get("/sources")
+def list_sources() -> dict[str, Any]:
+    """The subjects that can be downloaded."""
+    return {"sources": [collection.model_dump() for collection in importers.collections()]}
 
 
-@router.post("/catalog/refresh")
-async def refresh_catalog() -> dict[str, Any]:
+@router.get("/catalog/{collection_id}")
+def get_catalog(collection_id: str) -> dict[str, Any]:
+    _importer_or_404(collection_id)
+    return _catalog_view(collection_id, service.read_catalog(get_db(), collection_id))
+
+
+@router.post("/catalog/{collection_id}/refresh")
+async def refresh_catalog(collection_id: str) -> dict[str, Any]:
+    importer = _importer_or_404(collection_id)
     try:
-        papers = await asyncio.to_thread(service.refresh_catalog, get_db())
-    except source.SourceError as exc:
+        papers = await asyncio.to_thread(service.refresh_catalog, get_db(), importer, collection_id)
+    except SourceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"spec": source.SPEC.upper(), "papers": _catalog_view(papers)}
+    return _catalog_view(collection_id, papers)
+
+
+def _title(paper: dict[str, Any]) -> str:
+    """Name of a stored set for the task list."""
+    importer = importers.find(paper["spec"])
+    name = paper["title"] or f"{paper['series']} {importer.paper_name(paper) if importer else paper['paper_code']}"
+    return f"{paper['collection_title'] or paper['spec'].upper()} {name}"
 
 
 def _auto_ocr_profile() -> dict[str, Any] | None:
@@ -69,20 +97,22 @@ def _auto_ocr_profile() -> dict[str, Any] | None:
 
 
 class ImportRequest(BaseModel):
+    collection: str
     series: str
     paper_code: str
 
 
 @router.post("/papers")
 async def import_paper(payload: ImportRequest) -> dict[str, Any]:
+    importer = _importer_or_404(payload.collection)
     entry = next(
-        (p for p in service.read_catalog(get_db())
+        (p for p in service.read_catalog(get_db(), payload.collection)
          if p["series"] == payload.series and p["paper_code"] == payload.paper_code),
         None,
     )
     if not entry:
         raise HTTPException(status_code=404, detail="试卷列表里没有这一套，请先更新列表")
-    key = store.paper_id(source.SPEC, payload.series, payload.paper_code)
+    key = set_id(payload.collection, payload.series, payload.paper_code)
     if _busy(key):
         raise HTTPException(status_code=409, detail="这套卷子正在处理中")
     # Cutting it again would throw away proofreading.
@@ -92,7 +122,9 @@ async def import_paper(payload: ImportRequest) -> dict[str, Any]:
 
     async def _run(job: JobRecord) -> dict[str, Any]:
         report = job_manager.reporter(job)
-        pid = await asyncio.to_thread(service.import_paper, get_db(), entry, report)
+        pid = await asyncio.to_thread(
+            service.import_paper, get_db(), importer, payload.collection, entry, report
+        )
         note = ""
         if profile:
             try:
@@ -102,7 +134,8 @@ async def import_paper(payload: ImportRequest) -> dict[str, Any]:
                 job_manager.log(job, note)
         return {"paper_id": pid, "note": note}
 
-    title = f"9MA0 {payload.series} {entry['paper_name']}"
+    collection = next(c for c in importer.collections if c.id == payload.collection)
+    title = f"{collection.title} {payload.series} {entry['paper_name']}"
     return {"job": job_manager.submit(_JOB_KIND, key, title, _run, cancellable=False).to_dict()}
 
 
@@ -148,7 +181,7 @@ async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str,
         )
         return {"paper_id": paper_id, "recognised": done}
 
-    title = f"转写 9MA0 {paper['series']} {source.PAPER_NAMES.get(paper['paper_code'], '')}"
+    title = f"转写 {_title(paper)}"
     return {"job": job_manager.submit(_JOB_KIND, paper_id, title, _run).to_dict()}
 
 
@@ -180,7 +213,7 @@ async def check_paper(paper_id: str, payload: CheckRequest) -> dict[str, Any]:
             raise HTTPException(status_code=409, detail="重新检查会丢掉已经做过的决定")
 
     async def _run(job: JobRecord) -> dict[str, Any]:
-        def progress(done: int, total: int, number: int) -> None:
+        def progress(done: int, total: int, label: str) -> None:
             job_manager.log(
                 job, f"检查第 {done + 1}/{total} 题", stage="checking", indeterminate=False,
                 current=done, total=total, unit="questions",
@@ -191,7 +224,7 @@ async def check_paper(paper_id: str, payload: CheckRequest) -> dict[str, Any]:
             question_id=payload.question_id, again=payload.again, progress=progress,
         )
 
-    title = f"检查文字 9MA0 {paper['series']} {source.PAPER_NAMES.get(paper['paper_code'], '')}"
+    title = f"检查文字 {_title(paper)}"
     return {"job": job_manager.submit(_JOB_KIND, paper_id, title, _run).to_dict()}
 
 
@@ -200,8 +233,6 @@ def list_papers() -> dict[str, Any]:
     db = get_db()
     default = db.get_default_ocr_profile()
     papers = store.list_papers(db)
-    for paper in papers:
-        paper["paper_name"] = source.PAPER_NAMES.get(paper["paper_code"], paper["paper_code"])
     return {
         "papers": papers,
         "engines": [{"id": p["id"], "name": p["name"]} for p in db.list_ocr_profiles()],
@@ -273,7 +304,7 @@ def _save_edit(question_id: str, payload: QuestionEdit) -> int:
         raise HTTPException(status_code=400, detail="小问和这道题对不上，请刷新后再改")
     # The mark sum is checked again; the other warnings stay until marked as reviewed.
     warnings = [w for w in question["warnings"] if not w.startswith("小问分值合计")]
-    warnings += split.check_marks(question["marks"], [part.marks for part in payload.parts])
+    warnings += ingestion.check_marks(question["marks"], [part.marks for part in payload.parts])
     store.update_question(
         get_db(), question_id, stem=payload.stem, markdown=payload.markdown, ms_markdown=payload.ms_markdown,
         reviewed=payload.reviewed,

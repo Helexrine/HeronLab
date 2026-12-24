@@ -19,8 +19,8 @@ from backend.core.db import HeronDB
 
 from . import store
 
-_SYSTEM = f"""You proofread the transcription of one question, or its mark scheme, of an Edexcel A level
-Mathematics paper. It was read from the printed page by character recognition.
+_SYSTEM = f"""You proofread the transcription of one question, or its mark scheme or answer, from an exam paper
+or workbook. It was read from the printed page by character recognition.
 Typical errors: a lost superscript or subscript; a misplaced fraction, root or integral limit; l/1, O/0 or
 x/× confused; a lost minus sign; a misread M1/A1/B1 in a mark scheme; a table whose columns ran into each
 other; a missing line.
@@ -274,9 +274,11 @@ def _listed(answer: Any) -> list[dict[str, Any]]:
     return doubts
 
 
-async def _ask(client: ChatClient, profile_id: str, side: str, text: str, layer: str, label: str) -> list[dict[str, Any]]:
+async def _ask(
+    client: ChatClient, profile_id: str, side: str, text: str, layer: str, label: str, source: str
+) -> list[dict[str, Any]]:
     what = "Question" if side == "markdown" else "Mark scheme"
-    user = f"=== {what}: transcription ===\n{text}\n\n=== PDF text layer, for reference only ===\n{layer}"
+    user = f"Source: {source}\n\n=== {what}: transcription ===\n{text}\n\n=== PDF text layer, for reference only ===\n{layer}"
     options = {"label": label[:80], "module_type": "past_papers"}
     try:
         return _listed(await client.chat_json(profile_id, _SYSTEM, user, **options))
@@ -288,7 +290,7 @@ async def _ask(client: ChatClient, profile_id: str, side: str, text: str, layer:
 async def run(
     db: HeronDB, pid: str, *, client: ChatClient, profile_id: str, model: str, question_id: str = "",
     again: bool = False,
-    progress: Callable[[int, int, int], None] = lambda _done, _total, _number: None,
+    progress: Callable[[int, int, str], None] = lambda _done, _total, _label: None,
 ) -> dict[str, Any]:
     """Check what has not been checked yet, one question at a time; each is saved as it is done.
 
@@ -310,14 +312,14 @@ async def run(
         question = store.get_question(db, qid)
         if not question:
             continue
-        progress(index, len(todo), question["number"])
+        progress(index, len(todo), question["label"])
         try:
             for side in sides_of(question):
                 layer = reference_text(question, side)
                 seen = decisions(question["checks"], side)
                 listed = await _ask(
                     client, profile_id, side, _text_to_check(question, question["checks"], side), layer,
-                    f"Check: {qid} {side}",
+                    f"Check: {qid} {side}", question["collection_title"] or "",
                 )
 
                 def save(current: dict[str, Any], checks: dict[str, Any]) -> bool:
@@ -333,9 +335,9 @@ async def run(
                 kept = store.change_text(db, qid, save) or kept
             checked += 1
         except Exception as exc:  # one question must not stop the paper
-            failed.append(question["number"])
+            failed.append(question["label"])
             error = error or str(exc)
     note = "检查期间你做了新的决定，那一部分保留原来的结果" if kept else ""
     if failed:
-        note = f"第 {'、'.join(map(str, failed))} 题没有检查成功：{error}"
+        note = f"第 {'、'.join(failed)} 题没有检查成功：{error}"
     return {"paper_id": pid, "checked": checked, "failed": failed, "note": note}

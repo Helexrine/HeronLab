@@ -1,4 +1,4 @@
-"""Download one sitting, cut it into questions, and transcribe questions and mark schemes."""
+"""Import one paper through its importer, and transcribe questions and mark schemes."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +6,7 @@ import json
 import re
 import shutil
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlparse
 
 import pymupdf
@@ -15,9 +15,12 @@ from backend.core.db import HeronDB
 from backend.core.ocr_providers import run_ocr_with_profile
 from backend.core.page_anchors import split_markdown_by_page
 
-from . import source, split, store
+from . import ingestion, store
+from .importers.base import Entry, QuestionImporter, Report
+from .payload import relative_dir
 
-Report = Callable[..., None]
+PAGE_DPI = 150
+"""Resolution at which importers save page images."""
 
 # The anchors and block markers OCR results carry; not part of the question.
 _MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
@@ -33,80 +36,34 @@ def paper_dir(db: HeronDB, paper: dict[str, Any]) -> Path:
     return db.get_data_root() / paper["dir"]
 
 
-def _catalog_path(db: HeronDB) -> Path:
-    return module_dir(db) / f"catalog-{source.SPEC}.json"
+def _catalog_path(db: HeronDB, collection_id: str) -> Path:
+    return module_dir(db) / f"catalog-{collection_id}.json"
 
 
-def read_catalog(db: HeronDB) -> list[dict[str, Any]]:
+def read_catalog(db: HeronDB, collection_id: str) -> list[Entry]:
     try:
-        return json.loads(_catalog_path(db).read_text(encoding="utf-8"))["papers"]
+        return json.loads(_catalog_path(db, collection_id).read_text(encoding="utf-8"))["papers"]
     except (OSError, ValueError, KeyError):
         return []
 
 
-def refresh_catalog(db: HeronDB) -> list[dict[str, Any]]:
-    """Ask the site for the list again. An empty answer keeps the old list."""
-    papers = source.parse_documents(source.shared_client.list_documents())
-    if not papers:
-        raise source.SourceError("官网返回的列表里没有认得出的 9MA0 试卷")
-    path = _catalog_path(db)
+def refresh_catalog(db: HeronDB, importer: QuestionImporter, collection_id: str) -> list[Entry]:
+    """Ask the site for the list again. A failure keeps the old list."""
+    papers = importer.list_entries(collection_id)
+    path = _catalog_path(db, collection_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"papers": papers}, ensure_ascii=False, indent=2), encoding="utf-8")
     return papers
 
 
-def _fetch(url: str, dest: Path) -> None:
-    """Download once; a file already on disk is never requested again."""
-    if dest.is_file():
-        return
-    content = source.shared_client.download_pdf(url)
-    part = dest.with_suffix(".part")
-    part.write_bytes(content)
-    part.replace(dest)
-
-
-def import_paper(db: HeronDB, entry: dict[str, Any], report: Report) -> str:
-    pid = store.paper_id(source.SPEC, entry["series"], entry["paper_code"])
-    relative = f"workspaces/past_papers/{source.SPEC}/{entry['series']}-p{entry['paper_code']}"
-    folder = db.get_data_root() / relative
+def import_paper(
+    db: HeronDB, importer: QuestionImporter, collection_id: str, entry: Entry, report: Report
+) -> str:
+    folder = db.get_data_root() / relative_dir(collection_id, entry["series"], entry["paper_code"])
     folder.mkdir(parents=True, exist_ok=True)
-
-    report("下载试卷", 0.05)
-    _fetch(entry["qp_url"], folder / "paper.pdf")
-    if entry.get("ms_url"):
-        report("下载评分标准", 0.3)
-        _fetch(entry["ms_url"], folder / "ms.pdf")
-
+    importer.fetch(entry, folder, report)
     report("切题", 0.55)
-    split_into_store(
-        db,
-        {"id": pid, "spec": source.SPEC, "series": entry["series"], "paper_code": entry["paper_code"],
-         "dir": relative, "qp_url": entry["qp_url"], "ms_url": entry.get("ms_url", "")},
-    )
-    return pid
-
-
-def split_into_store(db: HeronDB, paper: dict[str, Any]) -> None:
-    folder = db.get_data_root() / paper["dir"]
-    cut = split.split_question_paper(folder / "paper.pdf", folder)
-    scheme = None
-    if (folder / "ms.pdf").is_file():
-        scheme = split.split_mark_scheme(folder / "ms.pdf", folder, len(cut.questions))
-
-    questions = []
-    warnings = list(cut.warnings)
-    if scheme is None:
-        warnings.append("这套卷子还没有公开的评分标准")
-    for question in cut.questions:
-        data = split.question_as_dict(question)
-        if scheme is not None:
-            data["warnings"] = data["warnings"] + split.mark_scheme_warnings(question, scheme)
-            data["ms_images"] = scheme.images.get(question.number, [])
-            data["ms_text"] = scheme.texts.get(question.number, "")
-        questions.append(data)
-
-    store.save_paper(db, {**paper, "total_marks": cut.total_marks, "warnings": warnings})
-    store.replace_questions(db, paper["id"], questions)
+    return ingestion.ingest(db, importer.produce(collection_id, entry, folder), importer.source_type)
 
 
 def runs_locally(profile: dict[str, Any]) -> bool:
@@ -123,7 +80,7 @@ def _page_pdf(folder: Path, images: list[str], out: Path) -> None:
     doc = pymupdf.open()
     for name in images:
         pixmap = pymupdf.Pixmap(str(folder / name))
-        width, height = pixmap.width * 72 / split.RENDER_DPI, pixmap.height * 72 / split.RENDER_DPI
+        width, height = pixmap.width * 72 / PAGE_DPI, pixmap.height * 72 / PAGE_DPI
         doc.new_page(width=width, height=height).insert_image(
             pymupdf.Rect(0, 0, width, height), filename=str(folder / name)
         )

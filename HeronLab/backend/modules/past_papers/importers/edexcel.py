@@ -14,12 +14,17 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote, urlencode, urljoin, urlparse
 
 import httpx
 
 from backend.core.robots import RobotsRules, parse_retry_after
+
+from ..payload import Answer, Collection, Part, Question, QuestionSet, QuestionSetPayload
+from . import edexcel_split as split
+from .base import Entry, QuestionImporter, Report, SourceError
 
 SITE = "https://qualifications.pearson.com"
 SITE_HOST = "qualifications.pearson.com"
@@ -50,10 +55,6 @@ _MONTHS = {
          "july", "august", "september", "october", "november", "december"), start=1
     )
 }
-
-
-class SourceError(Exception):
-    """The list or a file could not be read; the message is shown to the user."""
 
 
 @dataclass(frozen=True)
@@ -190,7 +191,7 @@ def _series_of(hit: dict[str, Any], kind: str, date: str) -> str:
     return f"{year}-{season:02d}"
 
 
-def parse_documents(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def parse_documents(hits: list[dict[str, Any]]) -> list[Entry]:
     """Pair question papers with mark schemes by sitting and paper number.
 
     Only files anyone can download are listed; a sitting whose paper is locked
@@ -228,3 +229,61 @@ def parse_documents(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 shared_client = Client()
+
+
+def _fetch(url: str, dest: Path) -> None:
+    """Download once; a file already on disk is never requested again."""
+    if dest.is_file():
+        return
+    content = shared_client.download_pdf(url)
+    part = dest.with_suffix(".part")
+    part.write_bytes(content)
+    part.replace(dest)
+
+
+class EdexcelImporter(QuestionImporter):
+    source_type = "edexcel"
+    collections = (
+        Collection(id=SPEC, title=f"Edexcel {SPEC.upper()}", subject="数学", board="Edexcel", kind="past_paper"),
+    )
+
+    def list_entries(self, collection_id: str) -> list[Entry]:
+        papers = parse_documents(shared_client.list_documents())
+        if not papers:
+            raise SourceError(f"官网返回的列表里没有认得出的 {collection_id.upper()} 试卷")
+        return papers
+
+    def fetch(self, entry: Entry, folder: Path, report: Report) -> None:
+        report("下载试卷", 0.05)
+        _fetch(entry["qp_url"], folder / "paper.pdf")
+        if entry.get("ms_url"):
+            report("下载评分标准", 0.3)
+            _fetch(entry["ms_url"], folder / "ms.pdf")
+
+    def produce(self, collection_id: str, entry: Entry, folder: Path) -> QuestionSetPayload:
+        paper = split.split_question_paper(folder / "paper.pdf", folder)
+        scheme = split.MarkScheme(images={}, texts={}, marks={})
+        if (folder / "ms.pdf").is_file():
+            scheme = split.split_mark_scheme(folder / "ms.pdf", folder, len(paper.questions))
+        return QuestionSetPayload(
+            collection=next(c for c in self.collections if c.id == collection_id),
+            set=QuestionSet(
+                series=entry["series"], paper_code=entry["paper_code"], question_url=entry["qp_url"],
+                answer_url=entry.get("ms_url", ""), expected_questions=paper.stated_count,
+                expected_marks=paper.stated_marks,
+            ),
+            questions=[
+                Question(
+                    label=str(question.number), marks=question.marks, stem=question.stem, image=question.image,
+                    warnings=question.warnings, parts=[Part(**vars(part)) for part in question.parts],
+                    answer=Answer(
+                        images=scheme.images[question.number], text=scheme.texts.get(question.number, ""),
+                        marks=scheme.marks.get(question.number),
+                    ) if question.number in scheme.images else None,
+                )
+                for question in paper.questions
+            ],
+        )
+
+    def paper_name(self, paper: dict[str, Any]) -> str:
+        return PAPER_NAMES.get(paper["paper_code"], paper["paper_code"])

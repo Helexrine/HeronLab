@@ -8,17 +8,25 @@ from backend.core.module_registry import ModuleManifest
 if TYPE_CHECKING:
     from fastapi import APIRouter
 
+    from backend.core.db import HeronDB
+
 
 def _routers() -> list["APIRouter"]:
-    from .router import router
+    from .router import mcp_router, router
 
-    return [router]
+    return [router, mcp_router]
+
+
+def _prepare_data(db: "HeronDB") -> None:
+    from . import importers, store
+
+    store.ensure_collections(db, importers.collections())
 
 
 MANIFEST = ModuleManifest(
     id="past_papers",
     name="Question Bank",
-    description="Edexcel 9MA0 past papers cut into questions with their mark schemes.",
+    description="Past papers and other questions with their mark schemes or answers.",
     role="source",
     api_prefix="/api/modules/past_papers",
     supports_workspaces=False,
@@ -26,4 +34,5 @@ MANIFEST = ModuleManifest(
     supports_directory_sidebar=False,
     uses=("jobs", "ocr", "text_check"),
     get_routers=_routers,
+    prepare_data=_prepare_data,
 )
