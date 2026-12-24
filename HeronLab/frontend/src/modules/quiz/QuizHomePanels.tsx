@@ -18,62 +18,17 @@ export const QuizTags: React.FC<{ tags: string[] }> = ({ tags }) =>
     </div>
   ) : null;
 
-/** "4 questions · Due 2 · Retired 1" */
+/** "4 questions · In review 2 · Paused 1" */
 export const QuizDeckCounts: React.FC<{ deck: QuizDeckSummary }> = ({ deck }) => {
   const { t } = useI18n();
-  const due = deck.due_count ?? 0;
-  const retired = deck.retired_count ?? 0;
+  const reviewing = deck.review_count ?? 0;
+  const paused = deck.paused_count ?? 0;
   return (
     <>
-      {deck.item_count} {t("quiz.itemsUnit")} · <QuizDueText count={due} />
-      {retired > 0 && ` · ${t("quiz.anki.retiredLabel")} ${retired}`}
+      {deck.item_count} {t("quiz.itemsUnit")}
+      {reviewing > 0 && ` · ${t("quiz.review.inReview")} ${reviewing}`}
+      {paused > 0 && ` · ${t("quiz.review.pausedLabel")} ${paused}`}
     </>
-  );
-};
-
-export const QuizDueText: React.FC<{ count: number }> = ({ count }) => {
-  const { t } = useI18n();
-  return (
-    <span className={count > 0 ? "quiz-due-text" : undefined}>
-      {t("quiz.anki.dueLabel")} {count}
-    </span>
-  );
-};
-
-export const PendingAnkiPanel: React.FC<{
-  decks: QuizDeckSummary[];
-  onOpenDeck: OpenDeck;
-}> = ({ decks, onOpenDeck }) => {
-  const { lang, t } = useI18n();
-  const dueDecks = decks
-    .filter((d) => (d.due_count ?? 0) > 0)
-    .sort((a, b) => (b.due_count ?? 0) - (a.due_count ?? 0));
-
-  return (
-    <section className="panel quiz-side-panel">
-      <div className="panel-header-bar">
-        <h3>{t("quiz.home.pendingAnki")}</h3>
-        <span className="badge">
-          {dueDecks.reduce((sum, d) => sum + (d.due_count ?? 0), 0)}
-        </span>
-      </div>
-      <div className="quiz-side-panel-body">
-        {dueDecks.length === 0 && (
-          <div className="muted">{t("quiz.home.noPendingAnki")}</div>
-        )}
-        {dueDecks.map((deck) => (
-          <button
-            key={deck.id}
-            type="button"
-            className="quiz-pending-row"
-            onClick={() => onOpenDeck(deck.id, "anki")}
-          >
-            <span>{resolveDeckTitle(deck, lang)}</span>
-            <span className="quiz-due-text">{deck.due_count}</span>
-          </button>
-        ))}
-      </div>
-    </section>
   );
 };
 
@@ -92,7 +47,7 @@ export const QuizOverviewPanel: React.FC<{
     const stats: Array<[string, number]> = [
       [t("quiz.home.statDecks"), decks.length],
       [t("quiz.home.statItems"), sum((d) => d.item_count)],
-      [t("quiz.home.pendingAnki"), sum((d) => d.due_count)],
+      [t("quiz.review.inReview"), sum((d) => d.review_count)],
       [t("gridNav.folders"), folderCount],
     ];
     return (
@@ -132,9 +87,6 @@ export const QuizOverviewPanel: React.FC<{
             onClick={() => onOpenDeck(selected.id, "quiz")}
           >
             {t("quiz.home.startQuiz")}
-          </button>
-          <button type="button" onClick={() => onOpenDeck(selected.id, "anki")}>
-            {t("quiz.mode.anki")}
           </button>
           <button type="button" onClick={() => onOpenSettings(selected.id)}>
             {t("quiz.home.deckSettings")}

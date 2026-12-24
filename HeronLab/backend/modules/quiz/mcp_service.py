@@ -16,8 +16,10 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from backend.core import review
 from backend.core.db import HeronDB, utc_now
 
+from .review_items import REVIEW_ID
 from .schema import (
     CONFLICT_POLICIES,
     INGEST_MODES,
@@ -318,7 +320,7 @@ _AGENT_DOCK_TOOL_SPECS: tuple[dict[str, Any], ...] = (
         "name": "quiz_edit_deck",
         "description": (
             "Apply a localized edit to the currently bound Memory Quiz deck (deck metadata patch, "
-            "item upserts with partial payload merge preserving FSRS review history, or item deletions). "
+            "item upserts with partial payload merge preserving review history, or item deletions). "
             "Always prompts the user for approval first and automatically creates a 'pre_agent_edit' "
             "backup snapshot before writing."
         ),
@@ -1658,10 +1660,7 @@ def _tool_quiz_edit_deck(
 
         if delete_ids:
             ph = ", ".join("?" for _ in delete_ids)
-            conn.execute(
-                f"DELETE FROM review_cards WHERE item_id IN ({ph})",
-                tuple(delete_ids),
-            )
+            review.remove(db, REVIEW_ID, delete_ids, conn=conn)
             conn.execute(
                 f"DELETE FROM quiz_items WHERE deck_id = ? AND id IN ({ph})",
                 (clean_deck_id, *delete_ids),

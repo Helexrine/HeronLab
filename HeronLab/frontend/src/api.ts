@@ -32,6 +32,8 @@ export interface KnowledgeCard {
   aliases: string[];
   has_body: boolean;
   is_sample: boolean;
+  /** Null when the card was never added to review. */
+  review: "active" | "paused" | null;
   /** `child` lists cards one level below this one, `related` cards without a level. */
   branches: { id: string; title: string; kind: "child" | "related"; card_ids: string[] }[];
 }
@@ -752,6 +754,72 @@ export interface ModuleAttentionStatus {
   module_id: string;
   count: number;
   remind: boolean;
+  /** For a count made of other modules' items: how many belong to each. */
+  parts?: Record<string, number>;
+}
+
+/** How spaced repetition stands for one item; only the fields pages use. */
+export interface ReviewState {
+  status: "active" | "paused";
+  reps: number;
+  due_at: string;
+}
+
+export interface ReviewSettings {
+  new_per_day: number;
+  review_per_day: number;
+  day_start_hour: number;
+  retention_percent: number;
+  maximum_interval: number;
+  reminder_enabled: boolean;
+  mix: boolean;
+  disabled_sources: string[];
+}
+
+export type ReviewMode = "recall" | "answer";
+
+export interface ReviewOverview {
+  total: number;
+  groups: Array<{
+    module_id: string;
+    group_id: string;
+    title: string;
+    mode: ReviewMode;
+    titles: string[];
+    details: string[];
+    due: number;
+    new: number;
+  }>;
+  old: { done: number; total: number };
+  new: { done: number; total: number; limit: number };
+  forecast: Array<{ date: string; count: number }>;
+  sources: Array<{
+    module_id: string;
+    mode: ReviewMode;
+    items: number;
+    groups: number;
+    enabled: boolean;
+  }>;
+}
+
+export interface ReviewQueueItem {
+  module_id: string;
+  item_id: string;
+  mode: ReviewMode;
+  title: string;
+  group_id: string;
+  group_title: string;
+  detail: string;
+  /** The module's review face can show this item as a row of a list. */
+  listable: boolean;
+  reps: number;
+  /** Seconds until the item would come back, by rating "1" | "2" | "3". */
+  intervals: Record<string, number>;
+}
+
+export interface ReviewQueue {
+  items: ReviewQueueItem[];
+  done: number;
 }
 
 export interface FolderReorderPayload {
@@ -1038,8 +1106,6 @@ export interface QuizToolSettings {
   default_visual_play_mode?: QuizPlayModeId;
   sequential_max_retries?: number;
   allow_fuzzy_spelling?: boolean;
-  anki_reminder_enabled?: boolean;
-  anki_default_view?: "card" | "list";
 }
 
 export interface QuizDeckSummary {
@@ -1061,29 +1127,11 @@ export interface QuizDeckSummary {
   item_count: number;
   /** Any item has a picture or a chemical structure. */
   has_visual?: boolean;
-  enrolled_count?: number;
-  active_review_count?: number;
-  due_count?: number;
-  retired_count?: number;
+  /** Items currently under review, and those whose review is paused. */
+  review_count?: number;
+  paused_count?: number;
   attempt_count?: number;
   last_attempt_at?: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface QuizReviewCard {
-  id: string;
-  item_id: string;
-  deck_id: string;
-  algorithm: string;
-  state: "new" | "learning" | "review" | "relearning";
-  status: "active" | "retired";
-  stability: number;
-  difficulty: number;
-  reps: number;
-  lapses: number;
-  last_review_at: string;
-  due_at: string;
   created_at: string;
   updated_at: string;
 }
@@ -1101,7 +1149,7 @@ export interface QuizItemRecord {
   asset_ref: string;
   card_id: string;
   has_card: boolean;
-  review_card?: QuizReviewCard | null;
+  review?: ReviewState | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -1121,7 +1169,7 @@ export interface QuizAnswerCheckResult {
   has_card: boolean;
   explanation: string;
   dimension_key?: string | null;
-  review_card: QuizReviewCard | null;
+  review: ReviewState | null;
 }
 
 export interface QuizAttemptRecord {
@@ -1133,36 +1181,6 @@ export interface QuizAttemptRecord {
   duration_sec: number;
   detail: Record<string, unknown>;
   created_at: string;
-}
-
-export interface QuizRatingPreview {
-  rating: number;
-  state: string;
-  interval_days: number;
-  interval_label: string;
-  due_at: string;
-}
-
-export interface QuizReviewQueueEntry {
-  review_card: QuizReviewCard;
-  item: QuizItemRecord;
-  is_due: boolean;
-  rating_previews: Record<string, QuizRatingPreview>;
-}
-
-export interface QuizReviewQueueResponse {
-  deck_id: string;
-  stats: {
-    total_items: number;
-    enrolled_count: number;
-    active_count: number;
-    due_count: number;
-    new_count: number;
-    retired_count: number;
-  };
-  due_cards: QuizReviewQueueEntry[];
-  upcoming_cards: QuizReviewQueueEntry[];
-  retired_cards: QuizReviewQueueEntry[];
 }
 
 export interface QuizValidationIssue {
@@ -1507,6 +1525,9 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   }
   return res.json();
 }
+
+const reviewQuery = (modules: string[]) =>
+  modules.map((id) => `modules=${encodeURIComponent(id)}`).join("&");
 
 const jsonBody = (method: string, body: unknown): RequestInit => ({
   method,
@@ -1894,44 +1915,18 @@ export const api = {
     req<{ attempts: QuizAttemptRecord[] }>(
       `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/attempts?limit=${limit}`
     ),
-  enqueueQuizReviews: (
-    deckId: string,
-    body?: { item_ids?: string[] | null; reactivate_retired?: boolean }
+  getQuizItem: (itemId: string) =>
+    req<{ item: QuizItemRecord; deck: QuizDeckSummary; dimensions: QuizDimensionSpec[] }>(
+      `/api/modules/quiz/items/${encodeURIComponent(itemId)}`
+    ),
+  /** Adds whole decks or single items to review, or pauses or resumes them. */
+  changeQuizReview: (
+    action: "add" | "pause" | "resume",
+    target: { deck_ids?: string[]; item_ids?: string[] }
   ) =>
-    req<{
-      deck_id: string;
-      enrolled: number;
-      existing: number;
-      reactivated: number;
-      review_cards: QuizReviewCard[];
-    }>(`/api/modules/quiz/decks/${encodeURIComponent(deckId)}/reviews/enqueue`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body ?? {}),
-    }),
-  getQuizReviewQueue: (deckId: string, includeAll = false) =>
-    req<QuizReviewQueueResponse>(
-      `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/reviews/queue?include_all=${includeAll ? "true" : "false"}`
-    ),
-  rateQuizReview: (itemId: string, rating: 1 | 2 | 3 | 4 | "again" | "hard" | "good" | "easy") =>
-    req<{
-      review_card: QuizReviewCard;
-      schedule: Record<string, unknown>;
-      rating_previews: Record<string, QuizRatingPreview>;
-    }>(`/api/modules/quiz/reviews/${encodeURIComponent(itemId)}/rate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rating }),
-    }),
-  retireQuizReview: (itemId: string) =>
-    req<QuizReviewCard>(
-      `/api/modules/quiz/reviews/${encodeURIComponent(itemId)}/retire`,
-      { method: "POST" }
-    ),
-  restoreQuizReview: (itemId: string) =>
-    req<QuizReviewCard>(
-      `/api/modules/quiz/reviews/${encodeURIComponent(itemId)}/restore`,
-      { method: "POST" }
+    req<{ changed: string[]; added: number; resumed: number; existing: number }>(
+      "/api/modules/quiz/review",
+      jsonBody("POST", { action, ...target })
     ),
   readLocalQuizJson: (path: string) =>
     req<{ path: string; content: string; payload: Record<string, unknown> }>(
@@ -2666,6 +2661,41 @@ export const api = {
 
   // Virtual Folders (Framework Directory Sidebar)
   getKnowledgeGraph: () => req<KnowledgeGraph>("/api/knowledge/graph"),
+  getKnowledgeCard: (cardId: string) =>
+    req<{ id: string; title: string; aliases: string[]; body: string }>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}`
+    ),
+  setKnowledgeCardReview: (cardId: string, action: "add" | "pause") =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/review`,
+      jsonBody("POST", { action })
+    ),
+
+  // Review (modules/review)
+  getReviewSettings: () => req<ReviewSettings>("/api/modules/review/settings"),
+  saveReviewSettings: (settings: ReviewSettings) =>
+    req<ReviewSettings>("/api/modules/review/settings", jsonBody("PUT", settings)),
+  getReviewOverview: (modules: string[]) =>
+    req<ReviewOverview>(`/api/modules/review/overview?${reviewQuery(modules)}`),
+  getReviewQueue: (modules: string[], only?: { module: string; group: string }) =>
+    req<ReviewQueue>(
+      `/api/modules/review/queue?${reviewQuery(modules)}` +
+        (only
+          ? `&module=${encodeURIComponent(only.module)}&group=${encodeURIComponent(only.group)}`
+          : "")
+    ),
+  rateReview: (body: { module_id: string; item_id: string; rating: 1 | 2 | 3; reps: number }) =>
+    req<{ rated: boolean }>("/api/modules/review/rate", jsonBody("POST", body)),
+  /** With ``only``, the last rating within that group. */
+  undoReview: (modules: string[], only?: { module: string; group: string }) =>
+    req<{ module_id: string; item_id: string; title: string }>(
+      "/api/modules/review/undo",
+      jsonBody("POST", { modules, ...only })
+    ),
+  pauseReview: (body: { module_id: string; item_id: string }) =>
+    req<{ changed: boolean }>("/api/modules/review/pause", jsonBody("POST", body)),
+  resumeReview: (body: { module_id: string; item_id: string }) =>
+    req<{ changed: boolean }>("/api/modules/review/resume", jsonBody("POST", body)),
   getKnowledgeCardBody: (cardId: string) =>
     req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`),
   saveKnowledgeCardBody: (cardId: string, body: string) =>
@@ -2682,7 +2712,11 @@ export const api = {
       jsonBody("PATCH", { title, aliases })
     ),
   deleteKnowledgeCard: (cardId: string) =>
-    req<KnowledgeGraph>(`/api/knowledge/cards/${encodeURIComponent(cardId)}`, { method: "DELETE" }),
+    req<KnowledgeGraph & { undo_token: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}`, {
+      method: "DELETE",
+    }),
+  restoreKnowledgeCard: (undoToken: string) =>
+    req<KnowledgeGraph>("/api/knowledge/cards/restore", jsonBody("POST", { undo_token: undoToken })),
   mergeKnowledgeCard: (cardId: string, into: string) =>
     req<KnowledgeGraph>(
       `/api/knowledge/cards/${encodeURIComponent(cardId)}/merge`,

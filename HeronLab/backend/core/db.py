@@ -403,6 +403,36 @@ CREATE TABLE IF NOT EXISTS review_cards (
 CREATE INDEX IF NOT EXISTS idx_review_cards_deck_due
     ON review_cards(deck_id, status, due_at);
 
+-- Spaced repetition shared by modules (ADR-013); ``review_cards`` above is no longer used
+CREATE TABLE IF NOT EXISTS review_schedule (
+    module_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'new',
+    status TEXT NOT NULL DEFAULT 'active', -- active | paused
+    stability REAL NOT NULL DEFAULT 0,
+    difficulty REAL NOT NULL DEFAULT 0,
+    reps INTEGER NOT NULL DEFAULT 0,
+    lapses INTEGER NOT NULL DEFAULT 0,
+    last_review_at TEXT NOT NULL DEFAULT '',
+    due_at TEXT NOT NULL DEFAULT '', -- empty until the first rating
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (module_id, item_id)
+);
+
+-- One row per rating: today's counts, and undoing the last one
+CREATE TABLE IF NOT EXISTS review_log (
+    id INTEGER PRIMARY KEY,
+    module_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    was_new INTEGER NOT NULL DEFAULT 0,
+    reviewed_at TEXT NOT NULL,
+    previous_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_log_time ON review_log(reviewed_at);
+
 CREATE TABLE IF NOT EXISTS quiz_drafts (
     id TEXT PRIMARY KEY,
     source_type TEXT NOT NULL,

@@ -260,13 +260,14 @@ def api_list_attention() -> list[dict[str, Any]]:
             # One failing module must not hide the badges of the others.
             logger.exception("Attention status failed for module %s", manifest.id)
             continue
-        out.append(
-            {
-                "module_id": manifest.id,
-                "count": attention.count,
-                "remind": attention.remind,
-            }
-        )
+        row: dict[str, Any] = {
+            "module_id": manifest.id,
+            "count": attention.count,
+            "remind": attention.remind,
+        }
+        if attention.parts:
+            row["parts"] = attention.parts
+        out.append(row)
     return out
 
 

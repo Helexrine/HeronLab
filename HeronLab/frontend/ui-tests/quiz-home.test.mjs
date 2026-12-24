@@ -156,14 +156,14 @@ test("double click starts a quiz and answers are checked", async () => {
   await page.getByText("回答正确").first().waitFor();
 });
 
-test("due cards show as a badge and a reminder on other pages", async () => {
+test("due items show as a badge and a reminder on other pages", async () => {
   const deck = await createDeck("Due", 3);
-  await app.post(`/api/modules/quiz/decks/${deck.id}/reviews/enqueue`, {});
+  await app.post("/api/modules/quiz/review", { action: "add", deck_ids: [deck.id] });
   page = await app.openTab("textbook");
-  await page.getByText("你有 3 张 Anki 记忆卡片到期需要复习").waitFor();
-  assert.match(await page.locator('[data-rail-tab-id="quiz"]').innerText(), /3/);
-  await page.getByRole("button", { name: "前往复习" }).click();
-  await page.getByRole("heading", { name: "记忆测验" }).waitFor();
+  await page.getByText("今天有 3 项要复习").waitFor();
+  assert.match(await page.locator('[data-rail-tab-id="review"]').innerText(), /3/);
+  await page.getByRole("button", { name: "去复习" }).click();
+  await page.getByRole("heading", { name: "复习", exact: true }).waitFor();
 });
 
 test("the directory sidebar shares the same folder operations", async () => {

@@ -125,11 +125,6 @@
   overflow: hidden;
 }
 
-.quiz-due-text {
-  font-weight: 700;
-  color: var(--color-warning);
-}
-
 .quiz-side-panel-body {
   display: flex;
   flex-direction: column;
@@ -156,27 +151,6 @@
 
 .quiz-stat strong {
   font-size: 18px;
-}
-
-button.quiz-pending-row,
-button.quiz-pending-row:hover:not(:disabled),
-button.quiz-pending-row:active:not(:disabled) {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-  padding: 7px 4px;
-  border: none;
-  border-bottom: 1px solid var(--color-row-divider);
-  background: transparent;
-  box-shadow: none;
-  transform: none;
-  text-align: left;
-  white-space: normal;
-}
-
-button.quiz-pending-row:hover:not(:disabled) {
-  background: var(--bg-surface-alt);
 }
 
 /* In a tiled row the list scrolls and the panel title stays in view. */

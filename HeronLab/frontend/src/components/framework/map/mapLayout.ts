@@ -1,13 +1,15 @@
-import type { KnowledgeCard, KnowledgePin } from "../../api";
+import type { MapItem } from "./types";
 
 export const NODE_WIDTH = 224;
 export const NODE_HEIGHT = 44;
+/** A node with a second line. */
+const BADGED_HEIGHT = 58;
 export const READER_WIDTH = 560;
 /** Space between a node and the next level, and between neighbours on one level. */
 const LEVEL_GAP = { across: 56, down: 44 };
 const SIBLING_GAP = { across: 14, down: 20 };
 
-/** Branch listing the cards that link to the centre card without being above it. */
+/** Branch listing the items that link to the centre item without being above it. */
 const LINKED_FROM = "linked-from";
 const PARENTS = "parents";
 export const ROOT_KEY = "root";
@@ -23,17 +25,17 @@ export interface Rect {
 }
 
 export interface MapNode extends Rect {
-  /** Path from the centre, because one card can be shown in several places. */
+  /** Path from the centre, because one item can be shown in several places. */
   key: string;
   title: string;
   side: Side;
   /** Missing on branch nodes. */
-  card?: KnowledgeCard;
-  /** The branch shown by this node, or the branch that lists this card. */
+  item?: MapItem;
+  /** The branch shown by this node, or the branch that lists this item. */
   branch?: { id: string; ownerId: string };
-  /** A card above the centre; expanding it shows the cards above it in turn. */
+  /** An item above the centre; expanding it shows the items above it in turn. */
   isParent: boolean;
-  /** For a card above: the card below it on the map. */
+  /** For an item above: the item below it on the map. */
   lowerId?: string;
   expandable: boolean;
   expanded: boolean;
@@ -47,38 +49,35 @@ export interface MapNode extends Rect {
  * The distance between the centres of a node and the node it hangs on, both at normal size.
  * It is relative, so a dragged node follows when the rest of the map moves.
  */
-export type Pin = KnowledgePin;
+export type Pin = readonly [number, number, Side];
 
-type ShownBranch = Pick<KnowledgeCard["branches"][number], "id" | "title" | "card_ids">;
+type ShownBranch = Pick<MapItem["branches"][number], "id" | "title" | "itemIds">;
 
 export interface MapLayout {
   nodes: Map<string, MapNode>;
   root: MapNode;
 }
 
-/** For every card, the cards whose branches of one kind list it. */
-export function listedBy(
-  cards: Iterable<KnowledgeCard>,
-  kind: "child" | "related"
-): Map<string, KnowledgeCard[]> {
-  const result = new Map<string, KnowledgeCard[]>();
-  for (const card of cards) {
-    const targets = card.branches.filter((b) => b.kind === kind).flatMap((b) => b.card_ids);
+/** For every item, the items whose branches of one kind list it. */
+export function listedBy(items: Iterable<MapItem>, kind: "child" | "related"): Map<string, MapItem[]> {
+  const result = new Map<string, MapItem[]>();
+  for (const item of items) {
+    const targets = item.branches.filter((b) => b.kind === kind).flatMap((b) => b.itemIds);
     for (const id of new Set(targets)) {
       const owners = result.get(id);
-      if (owners) owners.push(card);
-      else result.set(id, [card]);
+      if (owners) owners.push(item);
+      else result.set(id, [item]);
     }
   }
   return result;
 }
 
-/** Whether one card is another one or any number of levels above it. */
-export function isAbove(cards: Map<string, KnowledgeCard>, upperId: string, lowerId: string): boolean {
+/** Whether one item is another one or any number of levels above it. */
+export function isAbove(items: Map<string, MapItem>, upperId: string, lowerId: string): boolean {
   const below = new Set([upperId]);
   for (const id of below) {
-    for (const b of cards.get(id)?.branches || []) {
-      if (b.kind === "child") b.card_ids.forEach((c) => below.add(c));
+    for (const b of items.get(id)?.branches || []) {
+      if (b.kind === "child") b.itemIds.forEach((c) => below.add(c));
     }
   }
   return below.has(lowerId);
@@ -86,27 +85,27 @@ export function isAbove(cards: Map<string, KnowledgeCard>, upperId: string, lowe
 
 const isAcross = (side: Side) => side === "right" || side === "left";
 
-/** Places the centre card, its parents above it and its branches around it. */
+/** Places the centre item, its parents above it and its branches around it. */
 export function layoutMap(
-  cards: Map<string, KnowledgeCard>,
+  items: Map<string, MapItem>,
   centerId: string,
   expanded: Set<string>,
-  /** Heights of the cards whose text is open, by node key. */
+  /** Heights of the items whose content is open, by node key. */
   readers: ReadonlyMap<string, number>,
   pins: Readonly<Record<string, Pin>>,
   linkedFromTitle: string
 ): MapLayout | null {
-  const center = cards.get(centerId);
+  const center = items.get(centerId);
   if (!center) return null;
   const nodes = new Map<string, MapNode>();
-  const parentsOf = listedBy(cards.values(), "child");
+  const parentsOf = listedBy(items.values(), "child");
 
   const makeNode = (
     key: string,
     title: string,
     autoSide: Side,
     expandable: boolean,
-    card?: KnowledgeCard,
+    item?: MapItem,
     isParent = false
   ): MapNode => {
     const readerHeight = readers.get(key);
@@ -117,7 +116,7 @@ export function layoutMap(
       key,
       title,
       side,
-      card,
+      item,
       isParent,
       pin,
       expandable,
@@ -126,7 +125,7 @@ export function layoutMap(
       x: 0,
       y: 0,
       width: readerHeight ? READER_WIDTH : NODE_WIDTH,
-      height: readerHeight ?? NODE_HEIGHT,
+      height: readerHeight ?? (item?.badge ? BADGED_HEIGHT : NODE_HEIGHT),
     };
     nodes.set(key, node);
     return node;
@@ -135,16 +134,16 @@ export function layoutMap(
   const makeBranch = (
     parentKey: string,
     ownerId: string,
-    { id, title, card_ids: cardIds }: ShownBranch,
+    { id, title, itemIds }: ShownBranch,
     side: Side
   ) => {
     const node = makeNode(`${parentKey}/${id}`, title, side, true);
     if (id !== LINKED_FROM) node.branch = { id, ownerId };
     if (node.expanded) {
-      for (const cardId of cardIds) {
-        const card = cards.get(cardId);
-        if (!card) continue;
-        const child = makeCard(`${node.key}/${cardId}`, card, node.side);
+      for (const itemId of itemIds) {
+        const item = items.get(itemId);
+        if (!item) continue;
+        const child = makeItem(`${node.key}/${itemId}`, item, node.side);
         child.branch = node.branch;
         node.children.push(child);
       }
@@ -152,19 +151,19 @@ export function layoutMap(
     return node;
   };
 
-  const makeCard = (key: string, card: KnowledgeCard, side: Side): MapNode => {
-    const node = makeNode(key, card.title, side, card.branches.length > 0, card);
+  const makeItem = (key: string, item: MapItem, side: Side): MapNode => {
+    const node = makeNode(key, item.title, side, item.branches.length > 0, item);
     if (node.expanded) {
-      node.children = card.branches.map((b) => makeBranch(key, card.id, b, node.side));
+      node.children = item.branches.map((b) => makeBranch(key, item.id, b, node.side));
     }
     return node;
   };
 
-  const makeParent = (key: string, card: KnowledgeCard, lowerId: string, side: Side): MapNode => {
-    const above = parentsOf.get(card.id) || [];
-    const node = makeNode(key, card.title, side, above.length > 0, card, true);
+  const makeParent = (key: string, item: MapItem, lowerId: string, side: Side): MapNode => {
+    const above = parentsOf.get(item.id) || [];
+    const node = makeNode(key, item.title, side, above.length > 0, item, true);
     node.lowerId = lowerId;
-    if (node.expanded) node.children = above.map((c) => makeParent(`${key}/${c.id}`, c, card.id, node.side));
+    if (node.expanded) node.children = above.map((c) => makeParent(`${key}/${c.id}`, c, item.id, node.side));
     return node;
   };
 
@@ -173,9 +172,9 @@ export function layoutMap(
   const parents = (parentsOf.get(centerId) || []).filter((c) => c.id !== centerId);
   root.children = parents.map((c) => makeParent(`${ROOT_KEY}/${PARENTS}/${c.id}`, c, centerId, "up"));
   const branches: ShownBranch[] = [...center.branches];
-  const linkedFrom = listedBy(cards.values(), "related").get(centerId);
+  const linkedFrom = listedBy(items.values(), "related").get(centerId);
   if (linkedFrom) {
-    branches.push({ id: LINKED_FROM, title: linkedFromTitle, card_ids: linkedFrom.map((c) => c.id) });
+    branches.push({ id: LINKED_FROM, title: linkedFromTitle, itemIds: linkedFrom.map((c) => c.id) });
   }
   // The side depends only on the order, so expanding never moves a branch to another side.
   const sides: Side[] = parents.length > 0 ? ["right", "left", "down"] : ["right", "left", "down", "up"];

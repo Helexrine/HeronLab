@@ -14,7 +14,8 @@
 | Part 识别与考点提取 | `parser.py`、`preprocessor.py`、`prompts.py` |
 | 教材映射、重算与大纲发布 | `mapper.py`（读写都经 `backend/core/mapping_store.py`；还没有改用 `frameworks/mapping_review.md`，manifest 只声明了目标类型） |
 | 模块设置 | `settings.py` |
-| 页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx`；映射弹窗 `SyllabusMappingModal.tsx`，覆盖证据 `SyllabusCoverageEvidenceTable.tsx` |
+| 页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx`；映射弹窗 `SyllabusMappingModal.tsx`，覆盖证据 `SyllabusCoverageEvidenceTable.tsx`、`PointEvidence.tsx` |
+| 考点导图和大纲（只能浏览） | `syllabusMap.ts`（考纲转条目与色条，纯函数）、`SyllabusMapView.tsx`、`useSyllabusMapPlace.ts`、`SyllabusPointPanel.tsx`；框架见 `frameworks/map.md` |
 | 测试 | `tests/test_syllabus_*.py` |
 
 ## 数据流
@@ -38,6 +39,8 @@
 
 ## 已知坑点
 
+- 导图的色条只把**已确认**算作有材料；覆盖率把“建议”也算已覆盖，两处数字可以不同。
+- 导图打开时页面用 `registerDirectory(null)` 收起考纲目录，自己画大纲。
 - `SnapBoard` 面板 ID（`step1`、`step2`、`step3`、`results`）存在用户的 `localStorage` 里，不要改名。
 - 考纲目录可能与标题不同，归属以目录内 `syllabus.json` 的 `syllabus_id` 为准，不要手工移动目录。
 - 标题唯一性（忽略大小写与首尾空白，冲突返回 409）只在新建和改名时检查，上传与导入不检查。

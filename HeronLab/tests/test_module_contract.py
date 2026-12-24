@@ -34,7 +34,8 @@ from backend.modules.quiz.repository import create_deck
 
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 EXAMPLE_DIR = Path(__file__).resolve().parent / "example_module"
-TAB_REGISTRY = BACKEND.parent / "frontend" / "src" / "moduleRegistry.ts"
+FRONTEND_SRC = BACKEND.parent / "frontend" / "src"
+TAB_REGISTRY = FRONTEND_SRC / "moduleRegistry.ts"
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 
 
@@ -80,7 +81,7 @@ def test_framework_relays_an_unknown_modules_declarations(env, example_module, t
     # A failing module is skipped, the rest still report.
     rows = {r["module_id"]: r for r in client.get("/api/modules-manager/attention").json()}
     assert rows["example"] == {"module_id": "example", "count": 3, "remind": True}
-    assert "broken" not in rows and rows["quiz"]["count"] == 0
+    assert "broken" not in rows and rows["review"]["count"] == 0
 
 
 def test_example_module_serves_its_route_and_runs_a_job(example_module, env) -> None:
@@ -94,24 +95,26 @@ def test_example_module_serves_its_route_and_runs_a_job(example_module, env) -> 
     assert job["status"] == "done" and job["result"] == {"words": 3}
 
 
-def test_quiz_attention_counts_due_cards_and_follows_the_setting(env) -> None:
+def test_review_attention_counts_by_source_and_follows_the_setting(env) -> None:
     client, db = env
     deck = create_deck(db, title="Capitals")
     now = "2026-01-01T00:00:00+00:00"
     with db.connect() as conn:
-        for n, (status, due) in enumerate(
-            [("active", "2020-01-01T00:00:00+00:00"), ("active", "2999-01-01T00:00:00+00:00"),
-             ("retired", "2020-01-01T00:00:00+00:00")]
-        ):
+        for n in range(3):
             conn.execute(
-                "INSERT INTO review_cards (id, item_id, deck_id, status, due_at, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (f"rc{n}", f"i{n}", deck["id"], status, due, now, now),
+                "INSERT INTO quiz_items (id, deck_id, item_order, prompt, answer_canonical,"
+                " created_at, updated_at) VALUES (?, ?, ?, 'q', 'a', ?, ?)",
+                (f"i{n}", deck["id"], n, now, now),
             )
+    client.post("/api/modules/quiz/review", json={"action": "add", "item_ids": ["i0", "i1", "i2"]})
+    client.post("/api/modules/quiz/review", json={"action": "pause", "item_ids": ["i2"]})
+
     url = "/api/modules-manager/attention"
-    assert client.get(url).json() == [{"module_id": "quiz", "count": 1, "remind": True}]
-    client.put("/api/modules/quiz/settings", json={"anki_reminder_enabled": False})
-    assert client.get(url).json() == [{"module_id": "quiz", "count": 1, "remind": False}]
+    row = {"module_id": "review", "count": 2, "remind": True, "parts": {"quiz": 2}}
+    assert client.get(url).json() == [row]
+    settings = client.get("/api/modules/review/settings").json()
+    client.put("/api/modules/review/settings", json={**settings, "reminder_enabled": False})
+    assert client.get(url).json() == [{**row, "remind": False}]
 
 
 def test_every_workspace_module_describes_itself_to_the_agent() -> None:
@@ -146,7 +149,19 @@ def _module_imports(path: Path) -> set[str]:
 def _frameworks_in_use(manifest: ModuleManifest, folder: Path) -> set[str]:
     imported = {name for path in folder.rglob("*.py") for name in _imports(path)}
     found = {name for name, core in FRAMEWORKS.items() if core in imported}
+    pages = list((FRONTEND_SRC / "modules" / manifest.id).rglob("*.ts*"))
+    if any("components/framework/map/" in page.read_text(encoding="utf-8") for page in pages):
+        found.add("map")
     return found | ({"directory"} if manifest.supports_directory_sidebar else set())
+
+
+def test_map_framework_knows_no_module() -> None:
+    files = [path for path in (FRONTEND_SRC / "components" / "framework" / "map").iterdir() if path.is_file()]
+    assert files
+    for path in files:
+        source = path.read_text(encoding="utf-8")
+        for name in (*BUILTIN_MODULE_IDS, "modules/"):
+            assert name not in source.lower(), f"{path.name}: {name}"
 
 
 def test_framework_imports_no_business_module() -> None:
@@ -238,6 +253,7 @@ _LIST_URLS = {
     "syllabus": "/api/modules/syllabus",
     "quiz": "/api/modules/quiz/decks",
     "past_papers": "/api/modules/past_papers/papers",
+    "review": "/api/modules/review/settings",
     "knowledge": "/api/knowledge/graph",
 }
 

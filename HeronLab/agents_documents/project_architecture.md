@@ -18,12 +18,13 @@
 | 模块 | 职责 |
 | --- | --- |
 | `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,syllabus,quiz,past_papers,video_notes,external}`、`assets/quiz`、`presets/`、`folders/` 骨架；禁止磁盘根目录。 |
-| `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 35 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
+| `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 37 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
 | `mapping_store.py` | 跨模块共享映射仓储（`ADR-007`）：统一收口 `knowledge_mappings` 的 `upsert_mappings`、`get_mapping`、`list_by_target`、`list_by_source`、`update_status`、`mark_chapter_mappings_stale`、`delete_by_target`、`delete_by_source`、`migrate_target` 与 `summarize_source_references`。 |
 | `text_check.py` | 文字核对：存疑的统一格式、决定与显示文字、AI 没说的改动；只处理内存数据（`frameworks/text_check.md`）。 |
 | `materials.py` & `materials_api.py` | 材料接口：来源模块声明 `MaterialSource`，目标模块声明 `MappingTarget`，统一经 `/api/materials/*` 读取（`frameworks/materials.md`、`ADR-014`）。 |
 | `mapping_review.py` | 映射审核：审核记录的存取、AI 提议、批准规则与写入映射表（`frameworks/mapping_review.md`）。 |
 | `material_items.py` | 教材小节、条目与识别存疑的文件读写，由教材模块使用；其它模块经材料接口读取。 |
+| `review.py` & `review_fsrs.py` | 各模块共用的间隔复习排期（`ADR-013`，用法见 `frameworks/review.md`）：FSRS-5、每日上限、今天的队列、撤销，以及随条目删除、合并、换编号的处理。 |
 | `paddle_service.py` & `paddle_vl_worker.py` | 全应用共用一个常驻的 PaddleOCR 工作进程：模型只加载一次，串行处理，闲置自动结束，取消、出错或退出时一起结束。脚本由用户的 PaddleOCR 环境里的 Python 运行，不导入任何 HeronLab 代码，打包时作为数据文件带上。 |
 | `module_registry.py` | 模块契约 `ModuleManifest` 与注册表。各模块在 `backend/modules/<id>/manifest.py` 自我声明（`role`、所用框架 `uses`、`api_prefix`、能力标志、工作区列表、目录解析器、归档/恢复处理器、存储路径改写），内置清单只列在 `backend/modules/builtin.py`；`agent`（`ModuleAgentCapability`：工作区摘要、预设目标、工具定义与执行）和 `get_attention`（`ModuleAttention`：待办数量与是否提醒）同样由模块声明，框架代码不得出现业务模块名（详见 `decisions/ADR-005`、`ADR-008`）。 |
 | `text_models.py` | 用同一个接口向 API 模型或本机 Claude Code 要一段文字或 JSON；Claude Code 不带工具、不保存会话，取消时结束进程。 |

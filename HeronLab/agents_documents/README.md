@@ -19,10 +19,12 @@
 | 修改**考纲库与考纲解析**（导入/OCR/切分/提取/教材映射/覆盖率） | `modules/syllabus/README.md` | `modules/textbook`（除共享路由声明）, `modules/sessions` |
 | 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` | `modules/textbook`, `modules/syllabus` |
 | 开发/修改**Memory Quiz**（消费核心、私有小卡、FSRS-5、受控 MCP 与生产适配器） | `modules/quiz/README.md`（底层权衡见 `decisions/ADR-008`） | `modules/textbook`, `modules/syllabus`, `modules/sessions` |
+| 开发/修改**复习**（排期、复习页、让模块的内容能复习） | `modules/review/README.md` → `frameworks/review.md`（底层权衡见 `decisions/ADR-013`） | 来源模块的其它代码 |
 | 开发/修改**真题题库**（官网下载、切题、搜索） | `modules/past_papers/README.md` | 其它 `modules/*` |
 | 开发/修改**视频笔记**（转写、AI 整理、页面） | `modules/video_notes/README.md` | 其它 `modules/*` |
 | 开发/修改**知识图谱**（卡片、导图、从材料映射） | `modules/knowledge/README.md`（底层权衡见 `decisions/ADR-011`、`ADR-012`；规划见 `roadmap/M4-*`） | 其它 `modules/*` |
 | 让模块核对转写、识别或 AI 清洗过的文字，或修改这套核对 | `frameworks/text_check.md` | 其它模块的业务代码 |
+| 让模块把内容画成导图和大纲，或修改这套导图 | `frameworks/map.md` | 其它模块的业务代码 |
 | 让模块交出可映射的材料，或接收别的模块的材料 | `frameworks/materials.md` | 其它模块的业务代码 |
 | 审核 AI 提议的归属，或修改这套审核 | `frameworks/mapping_review.md` → `frameworks/materials.md` | 其它模块的业务代码 |
 | **新建模块**，或让模块用上某个框架 | `NEW_MODULE.md` → `ui_design.md` | 其它模块的业务代码 |
@@ -42,7 +44,7 @@
 | `project_architecture.md` | 框架层静态架构、跨模块契约与构建命令 | ≤ 220 行 |
 | `project_state.md` | 版本基线、每个模块的现状与待办、跨模块坑点 | ≤ 120 行 |
 | `NEW_MODULE.md` | 新建模块的步骤、可用框架对照表与禁止事项 | ≤ 100 行 |
-| `frameworks/<name>.md` | 单个框架：什么时候用、要提供什么、例子与坑 | ≤ 60 行 |
+| `frameworks/<name>.md` | 一个共用框架的用法：什么时候用、要提供什么、例子、坑点 | ≤ 60 行 |
 | `MAINTENANCE.md` | 文档更新规则与任务收尾步骤 | ≤ 100 行 |
 | `SWARM.md` | 何时直接做、何时调用 subagent 或 Swarm，以及怎样交代和收口 | ≤ 80 行 |
 | `RELEASE.md` | 发版、Changelog 归档、桌面打包与 GitHub Release | ≤ 120 行 |
@@ -65,3 +67,4 @@
 - `modules/sessions/` — 跨工作区会话管理与工作区/文件夹两级 `Agents.md` 编辑器（`frontend/src/modules/sessions` + `/api/agent/*`）
 - `modules/quiz/` — 独立 Memory Quiz 消费端模块（`backend/modules/quiz` + `frontend/src/modules/quiz`）
 - `modules/knowledge/` — 知识卡片、导图与从材料映射（`backend/modules/knowledge` + `frontend/src/modules/knowledge`）
+- `modules/review/` — 各模块内容的间隔复习（`backend/modules/review` + `frontend/src/modules/review`）
