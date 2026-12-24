@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePlaceState } from "../../components/framework/place";
 import {
   api,
   type AgentActiveRun,
@@ -33,7 +34,16 @@ interface PendingDelete {
   settle: (confirmed: boolean) => void;
 }
 
+interface LeftOpen {
+  kind: "workspace" | "folder";
+  moduleType: string;
+  id: string;
+  sessionId: string;
+  tab: "chat" | "agentsMd";
+}
+
 export const SessionManagerPage: React.FC<HeronModuleProps> = ({
+  place,
   settings,
   onUpdateSettings,
   activeRuns = NO_RUNS,
@@ -43,7 +53,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
 }) => {
   const { t } = useI18n();
   const [tree, setTree] = useState<SessionTreeModule[] | null>(null);
-  const [scope, setScope] = useState<SessionScope>("chats");
+  const [scope, setScope] = usePlaceState<SessionScope>(place, "scope", "chats");
   const [loadFailed, setLoadFailed] = useState(false);
   const [actionFailed, setActionFailed] = useState(false);
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
@@ -129,6 +139,31 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
     if (next) openSession(next);
     onConsumeInitialSession?.();
   }, [initialSessionId, tree, openSession, onConsumeInitialSession]);
+
+  // The chat or the instructions left open come back, unless another page asked for a chat.
+  const resumed = useRef(Boolean(initialSessionId));
+  useEffect(() => {
+    if (resumed.current || !tree) return;
+    resumed.current = true;
+    const left = place.read<LeftOpen | null>("open", null);
+    const module = left && tree.find((m) => m.module_type === left.moduleType);
+    if (!left || !module) return;
+    if (left.kind === "folder") {
+      const folder = module.folders.find((f) => f.id === left.id);
+      if (folder) setTarget({ kind: "folder", moduleType: left.moduleType, id: folder.id, title: folder.name });
+      return;
+    }
+    const workspace = moduleWorkspaces(module).find((ws) => ws.id === left.id);
+    if (!workspace) return;
+    const chat = workspace.sessions.find((s) => s.id === left.sessionId) ?? null;
+    openWorkspace(left.moduleType, workspace, chat, left.tab);
+  }, [tree, place, openWorkspace]);
+
+  useEffect(() => {
+    if (!target) return;
+    const { kind, moduleType, id } = target;
+    place.write("open", { kind, moduleType, id, sessionId: session?.id ?? "", tab: detailTab });
+  }, [target, session?.id, detailTab, place]);
 
   const moduleLabel = (moduleType: string) =>
     t(`tab.${moduleType}` as TranslationKey) || moduleType;

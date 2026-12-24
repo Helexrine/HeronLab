@@ -201,6 +201,8 @@ test("switching the graph off hides its tab and the textbook button, and keeps i
   await shot("11-frameworks");
   await tab("textbook").click();
   await tab("modules").click();
+  // The module manager comes back to the module left open; the switches are on the overview.
+  await page.locator(".mm-back-btn").click();
   await graphSwitch.click();
   await tab("knowledge").waitFor({ state: "detached" });
   await shot("12-graph-off");

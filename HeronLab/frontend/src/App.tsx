@@ -12,6 +12,7 @@ import {
   ModuleAttentionBar,
   useModuleAttention,
 } from "./components/framework/ModuleAttention";
+import { modulePlace } from "./components/framework/place";
 import { TopModuleBar } from "./components/framework/TopModuleBar";
 import type {
   ActiveWorkspaceRef,
@@ -463,6 +464,7 @@ const AppContent: React.FC<{
 
         <main className={workspaceClasses} ref={workspaceRef}>
           <ActiveComponent
+            place={modulePlace(current.id, current.remembers)}
             settings={settings}
             onUpdateSettings={onUpdateSettings}
             onNavigateTab={handleNavigateTab}

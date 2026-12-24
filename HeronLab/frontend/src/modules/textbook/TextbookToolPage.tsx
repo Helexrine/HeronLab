@@ -9,12 +9,16 @@ import {
 import { ChapterPages, pdfRange, unmatched, type Unlocated } from "./ChapterPages";
 import { ChapterPreview, type Picked } from "./ChapterPreview";
 import { ContentsReader } from "./ContentsReader";
+import { mergeToc, PageRange, PdfPages } from "./TocPages";
 import { TitleCreateForm } from "../../components/TitleCreateForm";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
 import { RenameModal } from "../../components/RenameModal";
+import { MapToButtons } from "../../components/framework/materials/MapButtons";
+import { resume, useRememberedScroll } from "../../components/framework/place";
 import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
+import { useMappingText } from "../../components/mappingText";
 import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
 import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
@@ -27,6 +31,7 @@ import { TextbookHeaderBar } from "./TextbookHeaderBar";
 import { TextbookSettingsModal } from "./TextbookSettingsPanel";
 
 type ViewMode = "browse" | "maintain";
+
 
 function hasBrowseContent(d: any): boolean {
   if (!d) return false;
@@ -46,6 +51,7 @@ const TEXTBOOK_DEFAULT_ROWS: SnapRow[] = [
 ];
 
 export const TextbookToolPage: React.FC<HeronModuleProps> = ({
+  place,
   settings,
   onUpdateSettings,
   onNavigateTab,
@@ -58,6 +64,11 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   onConsumeInitialWorkspace,
 }) => {
   const { t, lang } = useI18n();
+  const mt = useMappingText();
+  /** A book another page asked to see; it comes before the one left open. */
+  const wantedRef = useRef(initialWorkspaceId);
+  /** The chapter table as it is on disk, to tell unsaved edits from it. */
+  const diskTocRef = useRef<{ id: string; toc: any[] } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [reviewKey, setReviewKey] = useState("");
   const showError = useCallback((message: string) => setMsg(`Error: ${message}`), []);
@@ -154,10 +165,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       ocrs[0]?.id ||
       "";
     setOcrProfileId((prev) => (!resetOcrDefault && ocrs.some((o) => o.id === prev) ? prev : preferred));
-    setActiveId((prev) => {
-      if (prev && wsList.some((w: any) => w.id === prev)) return prev;
-      return wsList[0]?.id || "";
-    });
+    setActiveId((prev) => resume(wsList, prev, wantedRef.current, place.read("item", "")));
   }, []);
 
   const loadDetail = async (id: string) => {
@@ -168,11 +176,14 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     ]);
     setDetail(d);
     setReferences(refs);
-    setTocDraft(d.toc || []);
+    const before = diskTocRef.current;
+    const toc: any[] = d.toc || [];
+    diskTocRef.current = { id, toc };
+    setTocDraft((draft) => (before?.id === id ? mergeToc(draft, before.toc, toc) : toc));
     setPageOffset(d.state?.page_offset || 0);
     if (lastAutoModeIdRef.current !== id) {
       lastAutoModeIdRef.current = id;
-      setMode(hasBrowseContent(d) ? "browse" : "maintain");
+      setMode(place.read<ViewMode>("mode", hasBrowseContent(d) ? "browse" : "maintain", id));
     }
   };
 
@@ -191,6 +202,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     if (workspaces.some((w: any) => w.id === initialWorkspaceId)) {
       lastAutoModeIdRef.current = "";
       setActiveId(initialWorkspaceId);
+      place.write("item", initialWorkspaceId);
       onConsumeInitialWorkspace?.();
     }
   }, [initialWorkspaceId, workspaces, onConsumeInitialWorkspace]);
@@ -199,6 +211,11 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     if (activeId) loadDetail(activeId);
   }, [activeId]);
 
+  const chooseMode = (next: ViewMode, id = activeId) => {
+    setMode(next);
+    if (id) place.write("mode", next, id);
+  };
+
   const handleCreateWorkspace = async (title: string) => {
     try {
       const ws = await api.createWorkspace({ title, subject: newSubject.trim() || "General" });
@@ -206,7 +223,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       lastAutoModeIdRef.current = "";
       await loadList();
       setActiveId(ws.id);
-      setMode("maintain");
+      place.write("item", ws.id);
+      chooseMode("maintain", ws.id);
       setMsg(`Created: ${ws.title}`);
     } catch (err: unknown) {
       setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
@@ -244,6 +262,9 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         return lost ? { ...ch, ...pdfRange(ch, lost) } : ch;
       });
       await api.recognizeChapters(activeId, rows, chosen, ocrProfileId, pageOffset);
+      // The rows sent are saved now.
+      diskTocRef.current = { id: activeId, toc: rows };
+      setTocDraft(rows);
       setToRecognize({});
       await reloadJobs();
     } catch (err: unknown) {
@@ -256,6 +277,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     try {
       await api.sliceToc(activeId, tocDraft, false, detail?.state?.book?.on_demand ? pageOffset : undefined);
       setMsg(detail?.state?.book?.on_demand ? "Contents saved." : "Chapters sliced.");
+      diskTocRef.current = null;
       await loadDetail(activeId);
       await reloadJobs();
     } catch (err: unknown) {
@@ -438,6 +460,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           setPreviewFilePath("");
         }
         setActiveId(id);
+        place.write("item", id);
       },
       onCreateItemClick: () => setCreateOpen((o) => !o),
       createItemTitle: t("textbook.newWorkspace"),
@@ -650,8 +673,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                     {onDemand && <th style={{ width: 46 }}>{t("textbook.stepC.col.pick")}</th>}
                     <th style={{ width: 70 }}>{t("textbook.stepB2.col.ch")}</th>
                     <th>{t("textbook.stepB2.col.title")}</th>
-                    <th style={{ width: 95 }}>{t("textbook.stepB2.col.start")}</th>
-                    <th style={{ width: 95 }}>{t("textbook.stepB2.col.end")}</th>
+                    <th style={{ width: 150 }}>{t("textbook.stepB2.col.printed")}</th>
+                    {onDemand && <th style={{ width: 150 }}>{t("textbook.stepB2.col.pdf")}</th>}
                     {onDemand && <th style={{ width: 90 }}>{t("textbook.stepB2.col.state")}</th>}
                     <th style={{ width: 90 }}>{t("common.actions")}</th>
                   </tr>
@@ -659,7 +682,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                 <tbody>
                   {tocDraft.length === 0 ? (
                     <tr>
-                      <td colSpan={onDemand ? 7 : 5} className="muted">
+                      <td colSpan={onDemand ? 7 : 4} className="muted">
                         {t(onDemand ? "textbook.stepB2.noBookmarks" : "textbook.stepB2.empty")}
                       </td>
                     </tr>
@@ -716,39 +739,37 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                           )}
                         </td>
                         <td>
-                          <input
-                            type="number"
-                            value={ch.start_page}
-                            onChange={(e) => {
+                          <PageRange
+                            label={`${ch.chapter_no} ${t("textbook.stepB2.col.printed")}`}
+                            values={[ch.start_page, ch.end_page]}
+                            onChange={(at, value) => {
                               const copy = [...tocDraft];
                               copy[idx] = {
                                 ...ch,
-                                start_page: Number(e.target.value),
+                                [at === 0 ? "start_page" : "end_page"]: value ?? 0,
                                 recognized: false,
                                 pdf_start: undefined,
                                 pdf_end: undefined,
+                                pdf_source: undefined,
                               };
                               setTocDraft(copy);
                             }}
                           />
                         </td>
-                        <td>
-                          <input
-                            type="number"
-                            value={ch.end_page}
-                            onChange={(e) => {
-                              const copy = [...tocDraft];
-                              copy[idx] = {
-                                ...ch,
-                                end_page: Number(e.target.value),
-                                recognized: false,
-                                pdf_start: undefined,
-                                pdf_end: undefined,
-                              };
-                              setTocDraft(copy);
-                            }}
-                          />
-                        </td>
+                        {onDemand && (
+                          <td>
+                            <PdfPages
+                              row={ch}
+                              range={unmatched(ch, unlocated) ? pdfRange(ch, unmatched(ch, unlocated)!) : ch}
+                              offset={pageOffset}
+                              onChange={(patch) => {
+                                const copy = [...tocDraft];
+                                copy[idx] = { ...ch, ...patch };
+                                setTocDraft(copy);
+                              }}
+                            />
+                          </td>
+                        )}
                         {onDemand && (
                           <td>
                             <span className={`badge ${ch.recognized ? "done" : ""}`}>
@@ -775,7 +796,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                               range={pdfRange(ch, unmatched(ch, unlocated)!)}
                               onChange={(range) => {
                                 const copy = [...tocDraft];
-                                copy[idx] = { ...ch, ...range };
+                                copy[idx] = { ...ch, ...range, pdf_source: "user" };
                                 setTocDraft(copy);
                               }}
                             />
@@ -824,9 +845,22 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                 </svg>
                 <h3>{t("textbook.stepC.title")}</h3>
               </button>
+              <div className="action-bar-nowrap">
+                <MapToButtons
+                  module="textbook"
+                  containerId={activeId}
+                  unitKeys={(detail.toc || [])
+                    .map((ch: any) => String(ch.chapter_no))
+                    .filter((no: string) => selectedChapters[no])}
+                  kinds={["chapter_point", "chapter"]}
+                  isTabVisible={isTabVisible}
+                  onStartMapping={onStartMapping}
+                />
+              </div>
             </div>
             {!refineListCollapsed && (
               <>
+                <p className="muted">{mt("stepCDest")}</p>
                 <div className="row form-row-aligned" style={{ marginBottom: 12 }}>
                   <label className="field" style={{ width: 260, marginBottom: 0, flexShrink: 0 }}>
                     <span className="field-label" title={t("textbook.stepC.preset")}>
@@ -999,6 +1033,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     return { totalChapters: total, refinedChapters: refined };
   }, [detail]);
 
+  const loaded = Boolean(detail) && detail.id === activeId;
+  // The browse view keeps its own, chapter by chapter.
+  useRememberedScroll(place, activeId && !reviewKey && mode === "maintain" ? activeId : "", loaded);
+
   return (
     <div className="workbench-main">
       <TextbookHeaderBar
@@ -1010,7 +1048,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         mode={mode}
         jobs={jobs}
         msg={msg}
-        onToggleMode={() => setMode((m) => (m === "browse" ? "maintain" : "browse"))}
+        onToggleMode={() => chooseMode(mode === "browse" ? "maintain" : "browse")}
         onRefresh={() => {
           if (activeId) void loadDetail(activeId);
         }}
@@ -1022,7 +1060,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           setResetSignal((n) => n + 1);
         }}
         onDeleteClick={() => setConfirmDelete(true)}
-        onEnterMaintain={() => setMode("maintain")}
+        onEnterMaintain={() => chooseMode("maintain")}
         onJobCancelled={() => {
           void reloadJobs();
           if (activeId) void loadDetail(activeId);
@@ -1035,6 +1073,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         <ItemReview workspaceId={activeId} sectionKey={reviewKey} onClose={() => setReviewKey("")} />
       ) : mode === "browse" ? (
         <TextbookBrowseView
+          place={place}
           workspaceId={activeId}
           detail={detail}
           references={references}
@@ -1042,7 +1081,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           onNavigateTab={onNavigateTab}
           isTabVisible={isTabVisible}
           onPublishObsidian={() => void handlePublish()}
-          onEnterMaintain={() => setMode("maintain")}
+          onEnterMaintain={() => chooseMode("maintain")}
           onActivateVersion={handleActivateVersion}
         />
       ) : (

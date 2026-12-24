@@ -174,7 +174,7 @@ def slice_book_by_toc(
                 "page_count": len(selected),
                 "char_count": len(chapter_md),
                 # The PDF pages a chapter-by-chapter book was checked to lie on.
-                **{k: ch[k] for k in ("pdf_start", "pdf_end") if ch.get(k)},
+                **{k: ch[k] for k in ("pdf_start", "pdf_end", "pdf_source") if ch.get(k)},
             }
         )
 

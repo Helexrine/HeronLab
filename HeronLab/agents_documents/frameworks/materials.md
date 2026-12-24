@@ -22,7 +22,7 @@ manifest 的 `uses` 写 `materials`，`materials=(MaterialSource(...),)`。字�
 | `decide_doubt` | 否 | 保存用户对存疑文字的决定；条目带 `doubts` 时要有 |
 | `get_settings`、`save_settings` | 否 | 准备时用的模型和提示词，显示在映射设置里 |
 
-页面上放 `MapToButtons`，每个接收这种材料的模块会各得到一个“映射到……”按钮。同一模块有几种材料时按钮仍只有一个，选材料窗口里按种类分组。`MaterialItem.details` 是给提示词用的结构化内容，不写进映射表。
+页面上放 `MapToButtons`，每个接收这种材料的模块会各得到一个“映射到……”按钮。页面上不同步骤各出各的材料时，用 `kinds` 限定这一处代表哪几种。同一模块有几种材料时按钮仍只有一个，选材料窗口里按种类分组。`MaterialItem.details` 是给提示词用的结构化内容，不写进映射表。
 
 ## 目标模块要提供什么
 

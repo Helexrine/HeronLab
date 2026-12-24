@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from "react";
 import type { MappingStatus, SyllabusCoveragePoint, SyllabusPoint } from "../../api";
+import { MarkdownBody } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 import { PointEvidence } from "./PointEvidence";
 import { useReviewText } from "./reviewText";
@@ -86,11 +87,12 @@ export const SyllabusPointPanel: React.FC<SyllabusPointPanelProps> = ({
         </button>
       </div>
       <div className="kg-reader-body syl-point-panel">
-        {point.description && <div>{point.description}</div>}
+        {point.description && <MarkdownBody className="md-inline" markdown={point.description} />}
         {point.guidance && (
-          <div className="muted">
-            {t("syllabus.map.guidance")}: {point.guidance}
-          </div>
+          <MarkdownBody
+            className="md-inline muted"
+            markdown={`${t("syllabus.map.guidance")}: ${point.guidance}`}
+          />
         )}
         {point.pdf_pages && point.pdf_pages.length > 0 && (
           <div className="syl-point-pages">

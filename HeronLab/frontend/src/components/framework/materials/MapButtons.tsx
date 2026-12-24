@@ -10,13 +10,15 @@ export const MapToButtons: React.FC<{
   containerId: string;
   /** What is ticked on the page; it is ticked in the picker as well. */
   unitKeys?: string[];
+  /** The kinds of material this place on the page stands for; all of the module's by default. */
+  kinds?: string[];
   isTabVisible?: IsTabVisible;
   onStartMapping?: (tabId: string, start: StartMapping) => void;
-}> = ({ module, containerId, unitKeys = [], isTabVisible, onStartMapping }) => {
+}> = ({ module, containerId, unitKeys = [], kinds, isTabVisible, onStartMapping }) => {
   const mt = useMappingText();
   const nameOf = useModuleName();
   const modules = useMaterialModules(isTabVisible);
-  const offered = modules.find((m) => m.id === module)?.materials ?? [];
+  const offered = (modules.find((m) => m.id === module)?.materials ?? []).filter((k) => !kinds || kinds.includes(k));
   return (
     <>
       {modules.map((target) => {
