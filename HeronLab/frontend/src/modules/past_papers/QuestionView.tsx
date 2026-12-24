@@ -8,7 +8,7 @@ import type { CheckTarget } from "./CheckDialog";
 import { doubtWords } from "./DoubtWords";
 import { PaperImage } from "./PaperImage";
 import { Transcript, type TranscriptMarks } from "./Transcript";
-import { paperShortName, seriesName } from "./names";
+import { setName } from "./names";
 import { usePref } from "./usePref";
 
 type ViewMode = "text" | "page" | "both";
@@ -35,6 +35,7 @@ const Side: React.FC<{
       ))}
     </div>
   );
+  if (markdown && images.length === 0) mode = "text"; // handed in without a picture
   if (!markdown) {
     return (
       <>
@@ -161,6 +162,9 @@ export const QuestionView: React.FC<{
   };
 
   // Where there are doubts the printed page stands beside the text, unless the user picks otherwise.
+  const hasPages = question !== null && (question.image !== "" || question.ms_images.length > 0);
+  const hasScheme = question !== null && (question.ms_images.length > 0 || question.ms_markdown !== "");
+  const isPaper = question?.kind === "past_paper";
   const modeOf = (side: QuestionSide): ViewMode =>
     pickedMode ?? (question?.text_check[side]?.doubts.length ? "both" : mode);
 
@@ -186,7 +190,7 @@ export const QuestionView: React.FC<{
     if (!question || !check) return null;
     return (
       <div className="pp-doubts" data-doubts={side}>
-        <h3>{t(side === "markdown" ? "papers.questionDoubts" : "papers.schemeDoubtsTitle")}</h3>
+        <h3>{t(side === "markdown" ? "papers.questionDoubts" : isPaper ? "papers.schemeDoubtsTitle" : "papers.answerDoubtsTitle")}</h3>
         {check.doubts.length === 0 ? (
           <p className="muted">{t("papers.noDoubts")}</p>
         ) : (
@@ -251,14 +255,17 @@ export const QuestionView: React.FC<{
     );
 
   const title = question
-    ? `${seriesName(question.series, t)} ${paperShortName(question.paper_code)} · ${t("papers.question", { number: question.number })}`
+    ? `${setName({ ...question, title: question.set_title }, t)} · ${t("papers.question", { number: question.label })}`
     : t("papers.title");
 
   return (
     <>
       <PageHeader
         title={title}
-        meta={question ? [t("papers.marks", { marks: question.marks })] : []}
+        meta={[
+          ...(question?.collection_title ? [question.collection_title] : []),
+          ...(question?.marks ? [t("papers.marks", { marks: question.marks })] : []),
+        ]}
         back={{ label: t("papers.back"), onClick: () => onOpen("") }}
         actions={
           <>
@@ -312,7 +319,7 @@ export const QuestionView: React.FC<{
           {
             id: "retranscribe",
             label: t("papers.retranscribe"),
-            disabled: cannotTranscribe || !question || draft !== null,
+            disabled: cannotTranscribe || !question || !hasPages || draft !== null,
             onSelect: transcribe,
           },
         ]}
@@ -328,7 +335,7 @@ export const QuestionView: React.FC<{
                 {question.warnings.join("；")}
               </div>
             )}
-            {!draft && (question.markdown || question.ms_markdown) && (
+            {!draft && hasPages && (question.markdown || question.ms_markdown) && (
               <div className="pp-switch pp-modes">
                 {(["text", "page", "both"] as const).map((value) => (
                   <button
@@ -352,12 +359,16 @@ export const QuestionView: React.FC<{
               </div>
             )}
             {draft ? (
-              <PaperImage paperId={question.paper_id} name={question.image} alt={question.stem} />
+              question.image ? (
+                <PaperImage paperId={question.paper_id} name={question.image} alt={question.stem} />
+              ) : (
+                <Transcript paperId={question.paper_id} markdown={question.markdown} />
+              )
             ) : (
               <Side
                 paperId={question.paper_id}
                 markdown={question.markdown}
-                images={[question.image]}
+                images={question.image ? [question.image] : []}
                 alt={question.stem}
                 mode={modeOf("markdown")}
                 cannotTranscribe={cannotTranscribe}
@@ -368,6 +379,7 @@ export const QuestionView: React.FC<{
             {!draft && question.markdown && modeOf("markdown") !== "page" && (
               <p className="muted">
                 {question.parts
+                  .filter((part) => part.marks > 0)
                   .map((part) => `${part.label} ${t("papers.marks", { marks: part.marks })}`.trim())
                   .join(" · ")}
               </p>
@@ -423,7 +435,7 @@ export const QuestionView: React.FC<{
                     <React.Fragment key={field}>
                       <label className="field">
                         <span className="field-label">
-                          {t(field === "markdown" ? "papers.markdown" : "papers.schemeText")}
+                          {t(field === "markdown" ? "papers.markdown" : isPaper ? "papers.schemeText" : "papers.answerText")}
                         </span>
                         <textarea
                           rows={8}
@@ -454,22 +466,26 @@ export const QuestionView: React.FC<{
             </div>
           ) : (
             <div className="panel">
-              {question.ms_images.length === 0 ? (
-                <p className="muted">{t("papers.noScheme")}</p>
+              {!hasScheme ? (
+                <p className="muted">{t(isPaper ? "papers.noScheme" : "papers.noAnswer")}</p>
               ) : (
                 <button type="button" onClick={() => setShowScheme((v) => !v)}>
-                  {t(showScheme ? "papers.hideScheme" : "papers.showScheme")}
+                  {t(
+                    isPaper
+                      ? showScheme ? "papers.hideScheme" : "papers.showScheme"
+                      : showScheme ? "papers.hideAnswer" : "papers.showAnswer"
+                  )}
                 </button>
               )}
               {!showScheme && hiddenDoubts > 0 && (
-                <p className="muted">{t("papers.schemeDoubts", { count: hiddenDoubts })}</p>
+                <p className="muted">{t(isPaper ? "papers.schemeDoubts" : "papers.answerDoubts", { count: hiddenDoubts })}</p>
               )}
-              {showScheme && question.ms_images.length > 0 && (
+              {showScheme && hasScheme && (
                 <Side
                   paperId={question.paper_id}
                   markdown={question.ms_markdown}
                   images={question.ms_images}
-                  alt={t("papers.scheme")}
+                  alt={t(isPaper ? "papers.scheme" : "papers.answer")}
                   mode={modeOf("ms_markdown")}
                   cannotTranscribe={cannotTranscribe}
                   onTranscribe={transcribe}

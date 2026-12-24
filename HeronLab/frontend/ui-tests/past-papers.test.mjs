@@ -80,8 +80,8 @@ async function shot(label) {
 }
 
 test("checking is asked for, marks formulas and cells, and hides the scheme until opened", async () => {
-  page = await app.openTab("past_papers");
-  await button("检查整卷").click();
+  page = await app.openTab("past_papers", { deviceScaleFactor: process.env.HERON_UI_SHOTS ? 2 : 1 });
+  await button("检查整卷", page.locator(".pp-group", { hasText: "Paper 1" })).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText("检查 2 道题，大约调用 4 次模型。").waitFor();
   await shot("4-confirm");
@@ -138,4 +138,23 @@ test("checking is asked for, marks formulas and cells, and hides the scheme unti
   await button("开始检查", again).click();
   await entry("平方").getByText("没把握").first().waitFor();
   assert.equal(asked, before + 2);
+});
+
+test("questions handed in by an AI are shown without a page or marks", async () => {
+  await page?.context().close();
+  page = await app.openTab("past_papers", { deviceScaleFactor: process.env.HERON_UI_SHOTS ? 2 : 1 });
+  await page.getByText("化学练习册 · 第 12 章 电极电势").waitFor();
+  await page.getByText("AI 推送", { exact: true }).waitFor();
+  await shot("5-pushed-list");
+  const row = page.locator("button.pp-row", { hasText: "第 12.2 题" });
+  assert.equal(await row.locator(".pp-marks").count(), 0);
+
+  await page.locator("button.pp-row", { hasText: "第 12.1 题" }).click();
+  await page.locator(".pp-text .katex").first().waitFor();
+  assert.equal(await button("原卷").count(), 0);
+  await button("看答案").click();
+  await page.locator(".pp-text").nth(1).waitFor();
+  await shot("6-pushed-question");
+  await button("下一题").click();
+  await page.getByText("这道题没有答案").waitFor();
 });

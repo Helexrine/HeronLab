@@ -60,8 +60,16 @@ export interface KnowledgePlacement {
   from_branch_id?: string;
 }
 
+/** What question sets belong to: one subject of an exam board, a workbook, a topic. */
+export interface QuestionCollection {
+  id: string;
+  title: string;
+  subject: string;
+  board: string;
+  kind: "past_paper" | "exercise" | "other";
+}
+
 export interface PaperCatalog {
-  spec: string;
   papers: {
     series: string;
     paper_code: string;
@@ -74,9 +82,15 @@ export interface PaperCatalog {
 
 export interface QuestionPaper {
   id: string;
+  /** Id of the collection. */
+  spec: string;
+  collection_title: string;
+  /** Empty when series and paper_code name the paper; series is empty for anything but exam papers. */
+  title: string;
   series: string;
   paper_code: string;
-  paper_name: string;
+  /** "mcp" when an outside AI handed it in; empty in sets older than this field. */
+  source_type: string;
   total_marks: number;
   warnings: string[];
   question_count: number;
@@ -95,8 +109,12 @@ export interface QuestionSummary {
   paper_id: string;
   series: string;
   paper_code: string;
-  number: number;
+  /** The number as printed. */
+  label: string;
+  /** 0 when not known. */
   marks: number;
+  /** Empty when there is only text. */
+  image: string;
   preview: string;
   /** Start of the transcription, empty until recognised. */
   markdown: string;
@@ -120,7 +138,12 @@ export interface QuestionDetail {
   paper_id: string;
   series: string;
   paper_code: string;
-  number: number;
+  set_title: string;
+  collection_title: string;
+  kind: QuestionCollection["kind"];
+  /** The number as printed. */
+  label: string;
+  /** 0 when not known, also in the parts. */
   marks: number;
   stem: string;
   /** Transcriptions with LaTeX formulas; empty until recognised. */
@@ -2634,11 +2657,16 @@ export const api = {
     }),
 
   // Past paper question bank
-  getPaperCatalog: () => req<PaperCatalog>(`${PAPERS_API}/catalog`),
-  refreshPaperCatalog: () =>
-    req<PaperCatalog>(`${PAPERS_API}/catalog/refresh`, { method: "POST" }),
-  importPaper: (series: string, paper_code: string) =>
-    req<{ job: JobRecord }>(`${PAPERS_API}/papers`, jsonBody("POST", { series, paper_code })),
+  listPaperSources: () => req<{ sources: QuestionCollection[] }>(`${PAPERS_API}/sources`),
+  getPaperCatalog: (collection: string) =>
+    req<PaperCatalog>(`${PAPERS_API}/catalog/${collection}`),
+  refreshPaperCatalog: (collection: string) =>
+    req<PaperCatalog>(`${PAPERS_API}/catalog/${collection}/refresh`, { method: "POST" }),
+  importPaper: (collection: string, series: string, paper_code: string) =>
+    req<{ job: JobRecord }>(
+      `${PAPERS_API}/papers`,
+      jsonBody("POST", { collection, series, paper_code })
+    ),
   /** Without a question, everything in the paper that has no text yet. */
   recognisePaper: (paperId: string, profile_id: string, question_id = "", discard = false) =>
     req<{ job: JobRecord }>(
