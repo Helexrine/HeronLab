@@ -41,7 +41,10 @@ export const MappingRecords: React.FC<Props> = ({ runs, onOpen, onForgotten }) =
           {runs.map((run) => (
             <tr key={run.id}>
               <td>
-                <strong>{run.sections.join(" · ")}</strong>
+                <strong>
+                  {run.update_of ? `${mt("updateRecord", { title: run.update_of })} · ` : ""}
+                  {run.sections.join(" · ")}
+                </strong>
                 <div className="muted">
                   {mt("recordMeta", { sections: run.sections.length, items: run.items, cards: run.cards })} ·{" "}
                   {new Date(run.created_at).toLocaleString()}
@@ -63,7 +66,7 @@ export const MappingRecords: React.FC<Props> = ({ runs, onOpen, onForgotten }) =
                   <button type="button" className="primary" onClick={() => onOpen(run.id)}>
                     {mt("continueRun")}
                   </button>
-                  <button type="button" disabled={!run.cards} onClick={() => onOpen(run.id, 2)}>
+                  <button type="button" disabled={!run.cards || Boolean(run.update_of)} onClick={() => onOpen(run.id, 2)}>
                     {mt("seeCards")}
                   </button>
                   <button

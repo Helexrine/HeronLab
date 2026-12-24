@@ -45,6 +45,8 @@ interface Props {
   onHomes: (change: HomeChange) => Promise<number>;
   /** Without them there is no page for repeated items. */
   duplicates?: Duplicate[];
+  /** Items the targets had before, which duplicates may name. */
+  otherItems?: RunItem[];
   onDuplicates?: (ids: string[], action: DuplicateAction) => Promise<void>;
   /** When true, uncertain duplicates are expanded and counted as pending. */
   reviewUnsureDuplicates?: boolean;
@@ -78,6 +80,7 @@ export const MappingReview: React.FC<Props> = ({
   homes: assignments,
   onHomes,
   duplicates: groups = [],
+  otherItems = [],
   onDuplicates,
   reviewUnsureDuplicates = false,
   byRule,
@@ -100,7 +103,7 @@ export const MappingReview: React.FC<Props> = ({
   const [onlyAuto, setOnlyAuto] = useState(false);
 
   const titles = Object.fromEntries(targets.map((t) => [t.id, t.title]));
-  const byNumber = new Map(items.map((i) => [i.n, i]));
+  const byNumber = new Map([...items, ...otherItems].map((i) => [i.n, i]));
   const home = (n: number) => assignments[String(n)];
   const autoHere = (n: number) => home(n).auto_cids?.includes(cid) ?? Boolean(home(n).auto);
   const all = items.filter((i) => home(i.n)?.cids.includes(cid));
@@ -233,6 +236,7 @@ export const MappingReview: React.FC<Props> = ({
               <div className="map-row">
                 <strong>{item.book}</strong>
                 {openPages(item)}
+                {otherItems.includes(item) && <span className="badge">{mt("hadBefore")}</span>}
                 {item.flagged && <span className="badge running">{mt("flagged")}</span>}
               </div>
               <MarkdownBody className="md-inline" markdown={item.text} />
@@ -253,6 +257,7 @@ export const MappingReview: React.FC<Props> = ({
           changeTargetLabel={changeTargetLabel || mt("changeHome")}
           homes={assignments}
           duplicates={groups}
+          otherItems={otherItems}
           reviewUnsureDuplicates={reviewUnsureDuplicates}
           byRule={byRule}
           skipped={skipped}

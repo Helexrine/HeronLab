@@ -33,6 +33,7 @@ export const MAPPING_TEXT = {
   noErrors: ["没有发现可能的错误。", "No suspected errors."],
   apply: ["确定", "Apply"],
   items: ["条目", "Items"],
+  hadBefore: ["卡片上原有", "Already on the card"],
   kind_fact: ["事实", "Fact"],
   kind_reaction: ["反应", "Reaction"],
   kind_data: ["数据", "Data"],

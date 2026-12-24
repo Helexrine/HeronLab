@@ -106,3 +106,57 @@
   border: none;
   text-align: left;
 }
+
+.kg-change-mark {
+  flex: none;
+  margin-left: 4px;
+  vertical-align: -2px;
+}
+
+.kg-change-mark circle {
+  fill: var(--color-accent);
+  stroke: var(--color-border);
+}
+
+.kg-change-mark path {
+  stroke: var(--color-border);
+  stroke-width: 1.8;
+}
+
+.kg-material-bar,
+.kg-material-actions,
+.kg-material-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kg-material-bar {
+  justify-content: space-between;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: var(--border-width) solid var(--color-border);
+}
+
+.kg-material-filters {
+  margin-bottom: 10px;
+}
+
+.kg-material-bar > .kg-material-filters {
+  margin-bottom: 0;
+}
+
+.kg-material td .md-prose {
+  padding: 0;
+  font-size: 15px;
+}
+
+.kg-material button {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.kg-material td:not(:nth-child(2)) {
+  white-space: nowrap;
+}

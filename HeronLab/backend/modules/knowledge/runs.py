@@ -654,7 +654,7 @@ def _view_update(
             {**items[c["n"]], "was": c["was"]} for c in draft["changed"]
             if c["n"] in items and key_of(items[c["n"]]) in cited - settled
         ],
-        "books": list(books.values()),
+        "books": sorted(books.values(), key=lambda b: b["new"] > 0),  # what was there first
         "outdated": not draft.get("written") and body != draft["base"],
     }
 

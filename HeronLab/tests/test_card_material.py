@@ -138,7 +138,7 @@ def test_a_second_book_joins_the_text(db: HeronDB, tmp_path: Path, client: TestC
     assert draft["differs"] == {"shown": 1, "missing": []} and not draft["outdated"]
     assert [s["kind"] for s in draft["segments"]] == ["cited", "cited", "added", "same", "added", "same"]
     assert draft["books"] == [
-        {"book": "Housecroft", "total": 4, "new": 4, "same": 2}, {"book": "Greenwood", "total": 3, "new": 0, "same": 0},
+        {"book": "Greenwood", "total": 3, "new": 0, "same": 0}, {"book": "Housecroft", "total": 4, "new": 4, "same": 2},
     ]
 
     kg_runs.write_draft(db, run, "k1", "replace")

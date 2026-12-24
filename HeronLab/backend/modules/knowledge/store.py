@@ -291,11 +291,11 @@ def list_versions(db: HeronDB, card_id: str) -> list[dict[str, Any]]:
         rows = conn.execute(
             "SELECT * FROM kg_card_versions WHERE card_id = ? ORDER BY rowid DESC", (card_id,)
         ).fetchall()
-    versions = []
+    versions, seen = [], {body}
     for version in map(_version, rows):
-        if version["body"] != body and version["body"].strip():
+        if version["body"] not in seen and version["body"].strip():
             versions.append(version)
-        body = version["body"]
+        seen.add(version["body"])
     return versions
 
 

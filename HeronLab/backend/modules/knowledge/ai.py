@@ -357,6 +357,8 @@ async def _update_card(
         parts = [f"Card title: {card['title']}"]
         if feedback.strip():
             parts.append(f"=== REQUESTS FROM THE USER ===\n{feedback.strip()}")
+        if style := get_settings(db)["draft_prompt"]:
+            parts.append(f"=== HOW THE USER WANTS CARD TEXTS, AS FAR AS IT FITS AN EDIT ===\n{style}")
         parts.append(f"=== CARD TEXT ===\n{updates.listing(blocks, numbers)}")
         if plan["to_add"]:
             parts.append(f"=== NEW ITEMS ===\n{_item_lines([items[n] for n in plan['to_add']])}")

@@ -10,8 +10,9 @@ import { useNoteModels } from "../../../components/textModels";
 import type { AppSettings } from "../../../settings/appSettings";
 import { cardTree, CardListStep } from "./CardListStep";
 import { useCardText } from "./cardText";
-import { cardApprovedCount, DraftStep, type DraftViewMode } from "./DraftStep";
+import { cardApprovedCount, DraftStep, needsAttention, type DraftViewMode } from "./DraftStep";
 import { MappingSettings } from "./MappingSettings";
+import { asUpdate } from "./UpdateDraft";
 import "../../../components/mapping.css";
 
 interface Props {
@@ -112,7 +113,7 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
     if (!run || step) return;
     const left = place.read<number>("step", 0, runId);
     const there = left === 2 || (left === 3 && run.confirmed) || (left === 4 && run.assigned);
-    setStepState(there ? left : run.confirmed ? 3 : 2);
+    setStepState(there ? left : run.update_of ? 4 : run.confirmed ? 3 : 2);
   }, [run, step, place, runId]);
 
   const act = async <T extends MappingRun>(action: () => Promise<T>): Promise<T | undefined> => {
@@ -166,7 +167,7 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
   );
   const meta = run.sections.map((s) => `${s.book} ${s.code || s.title}`).join(" · ");
   const labels = [mt("step1"), mt("step2"), mt("step3"), mt("step4")];
-  const reachable = [false, true, run.confirmed, run.assigned];
+  const reachable = [false, !run.update_of, run.confirmed, run.assigned];
   const waiting = !run.confirmed ? !run.cards.length : !run.assigned;
 
   const sidebarTargets = [
@@ -196,10 +197,17 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
             note: c.body.trim() ? mt("hasBodyBadge") : "",
           };
         }
+        const update = asUpdate(d);
         const issues = [
           d.unsupported.length > 0 ? mt("unsupportedCount", { count: d.unsupported.length }) : "",
           d.unused.length > 0 ? mt("unusedCount", { count: d.unused.length }) : "",
-          !d.written && c.body.trim() ? mt("hasBodyBadge") : "",
+          update
+            ? update.added.total
+              ? mt("updateNote", { count: update.added.total })
+              : mt("updateNoteNone")
+            : !d.written && c.body.trim()
+              ? mt("hasBodyBadge")
+              : "",
         ].filter(Boolean);
         if (d.written) {
           return {
@@ -215,8 +223,8 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
           id: c.cid,
           title: c.title,
           count: approvedCount,
-          status: !d.read ? mt("unreadBadge") : issues.length > 0 ? mt("needsCheck") : mt("readBadge"),
-          statusKind: (!d.read || issues.length > 0 ? "pending" : "done") as "pending" | "done",
+          status: !d.read ? mt("unreadBadge") : needsAttention(c) ? mt("needsCheck") : mt("readBadge"),
+          statusKind: (!d.read || needsAttention(c) ? "pending" : "done") as "pending" | "done",
           note: issues.join(" · "),
         };
       }
@@ -256,7 +264,7 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
         <div className="panel">
           <div className="map-spread">
             <div>
-              <h2>{mt("fromBooks")}</h2>
+              <h2>{run.update_of ? mt("updateRecord", { title: run.cards[0]?.title ?? "" }) : mt("fromBooks")}</h2>
               <div className="muted">
                 {meta} · {mt("total", { count: run.items.length })}
                 {run.missing > 0 ? ` · ${mt("missing", { count: run.missing })}` : ""}
@@ -328,6 +336,7 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
             homes={run.assignments}
             onHomes={async (change) => (await act(() => api.changeRunHomes(run.id, change)))?.skipped ?? 0}
             duplicates={run.duplicates}
+            otherItems={run.others}
             onDuplicates={async (ids, action) => void (await act(() => api.changeRunDuplicates(run.id, ids, action)))}
             reviewUnsureDuplicates={reviewUnsureDuplicates}
             byRule={run.by_rule}

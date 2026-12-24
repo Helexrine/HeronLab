@@ -16,6 +16,7 @@ import type { ItemDrop } from "../../components/framework/map/useItemDrag";
 import { listedBy, toMapItem } from "./cardItems";
 import { similarCards } from "./cardNames";
 import { CardReader } from "./CardReader";
+import { ChangeMark } from "./ChangeMark";
 import { onCardRestored } from "./knowledgeUndo";
 import { ReviewMark } from "./ReviewMark";
 import { useCardText } from "./mapping/cardText";
@@ -45,6 +46,16 @@ interface Place {
   expanded: Set<string>;
 }
 
+function marksOf(card: KnowledgeCard, behind: boolean): React.ReactNode {
+  if (card.review !== "active" && !behind) return undefined;
+  return (
+    <>
+      {card.review === "active" && <ReviewMark />}
+      {behind && <ChangeMark />}
+    </>
+  );
+}
+
 const nextTick = () => new Promise((resolve) => window.setTimeout(resolve));
 
 /** Cards without a card above them come first: they are the entrances to the graph. */
@@ -72,6 +83,8 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   const [view, setView] = useState<"map" | "records">(() => kept.read("view", "map"));
   const [runs, setRuns] = useState<MappingRunSummary[]>([]);
   const [cards, setCards] = useState<KnowledgeCard[] | null>(null);
+  /** Cards whose text is behind their material. */
+  const [behind, setBehind] = useState<Set<string>>(() => new Set());
   const [positions, setPositions] = useState<KnowledgeGraph["positions"]>({});
   const [place, setPlace] = useState<Place | null>(null);
   const [history, setHistory] = useState<Place[]>([]);
@@ -90,10 +103,10 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       new Map(
         (cards || []).map((c) => [
           c.id,
-          { ...toMapItem(c), mark: c.review === "active" ? <ReviewMark /> : undefined },
+          { ...toMapItem(c), mark: marksOf(c, behind.has(c.id)) },
         ])
       ),
-    [cards]
+    [cards, behind]
   );
   const orderedItems = useMemo(() => ordered.map((c) => items.get(c.id)!), [ordered, items]);
   const similar = useMemo(() => similarCards(ordered).map((g) => g.map((c) => c.id)), [ordered]);
@@ -115,7 +128,12 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   );
   const showError = useCallback((message: string) => setMsg(`Error: ${message}`), []);
 
+  const loadChanges = useCallback(() => {
+    api.getMaterialChanges().then((changes) => setBehind(new Set(Object.keys(changes))), () => undefined);
+  }, []);
+
   const reload = useCallback(async () => {
+    loadChanges();
     try {
       const graph = await api.getKnowledgeGraph();
       setCards(graph.cards);
@@ -124,7 +142,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       setCards((prev) => prev || []);
       showError(err instanceof Error ? err.message : String(err));
     }
-  }, [showError]);
+  }, [showError, loadChanges]);
 
   useEffect(() => {
     void reload();
@@ -494,6 +512,12 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           draftsRef.current.set(cardId, body);
           showError(message);
         }}
+        onUpdateStarted={(id) => {
+          closeAll();
+          showRun(id, 4);
+        }}
+        onMaterialSettled={loadChanges}
+        onError={showError}
       />
     );
   };

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, type LLMProfile, type MaterialSource } from "../../../api";
+import { api, type LLMProfile, type MappingSettings as Saved, type MaterialSource } from "../../../api";
 import { CustomSelect } from "../../../components/CustomSelect";
 import { type IsTabVisible, useModuleName } from "../../../components/framework/materials/useMaterialModules";
 import { useMaterialSources } from "../../../components/framework/materials/useMaterialSources";
@@ -37,6 +37,8 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const [autoConfirm, setAutoConfirm] = useState(true);
   const [reviewUnsureDuplicates, setReviewUnsureDuplicates] = useState(false);
   const [promptWriteAllAfterReview, setPromptWriteAllAfterReview] = useState(true);
+  const [books, setBooks] = useState<Saved["books"]>([]);
+  const [bookNames, setBookNames] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const models = useNoteModels(profiles);
@@ -53,6 +55,8 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
         setProfiles(pool);
         setAutoConfirm(graph.settings.auto_confirm !== "off");
         setReviewUnsureDuplicates(Boolean(graph.settings.review_unsure_duplicates));
+        setBooks(graph.books);
+        setBookNames(graph.settings.book_names ?? {});
         setPromptWriteAllAfterReview(graph.settings.prompt_write_all_after_review !== false);
         setSteps([
           ...own.map((source, i) => ({
@@ -84,7 +88,8 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const save = async () => {
     if (!steps) return;
     try {
-      const patch: Record<string, string | boolean> = {
+      const patch: Parameters<typeof api.saveMappingSettings>[0] = {
+        book_names: bookNames,
         auto_confirm: autoConfirm ? "on" : "off",
         review_unsure_duplicates: reviewUnsureDuplicates,
         prompt_write_all_after_review: promptWriteAllAfterReview,
@@ -178,6 +183,24 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
                   {mt("promptWriteAllSetting")}
                 </label>
                 <div className="muted">{mt("promptWriteAllHint")}</div>
+                {books.length > 0 && (
+                  <fieldset className="map-book-names">
+                    <legend>{mt("bookNames")}</legend>
+                    {books.map((book) => (
+                      <label key={book.id}>
+                        <span>{book.title}</span>
+                        <input
+                          type="text"
+                          maxLength={24}
+                          placeholder={bookNames[book.id] === undefined ? book.short : ""}
+                          value={bookNames[book.id] ?? ""}
+                          onChange={(e) => setBookNames((old) => ({ ...old, [book.id]: e.target.value }))}
+                        />
+                      </label>
+                    ))}
+                    <div className="muted">{mt("bookNamesHint")}</div>
+                  </fieldset>
+                )}
               </>
             )}
           </div>
