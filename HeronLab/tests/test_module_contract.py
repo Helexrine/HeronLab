@@ -237,6 +237,7 @@ _LIST_URLS = {
     "video_notes": "/api/modules/video_notes/workspaces",
     "syllabus": "/api/modules/syllabus",
     "quiz": "/api/modules/quiz/decks",
+    "past_papers": "/api/modules/past_papers/papers",
     "knowledge": "/api/knowledge/graph",
 }
 
