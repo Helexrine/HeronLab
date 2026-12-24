@@ -116,6 +116,8 @@ export interface HeronTabModule {
     /** May contain `{count}`. */
     textKey: TranslationKey;
     actionKey: TranslationKey;
+    /** Where the action lands, given to the page as ``initialWorkspaceId``. Without it, where it was. */
+    opens?: string;
   };
   workspaceContainerClass?: string;
   component: React.FC<HeronModuleProps>;
@@ -192,6 +194,7 @@ export const HERON_TABS: HeronTabModule[] = [
     attention: {
       textKey: "notice.reviewDue",
       actionKey: "notice.reviewGo",
+      opens: "home",
     },
     remembers: ["view", "scroll"],
     component: ReviewPage,

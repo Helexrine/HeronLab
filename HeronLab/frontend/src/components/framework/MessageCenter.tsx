@@ -389,7 +389,7 @@ export const MessageCenter: React.FC<MessageCenterProps> = ({
                   className="primary"
                   onClick={() => {
                     setOpen(false);
-                    onNavigateTab(tab.id);
+                    onNavigateTab(tab.id, texts.opens);
                   }}
                 >
                   {t(texts.actionKey)}
