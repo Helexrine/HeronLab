@@ -516,6 +516,78 @@ def test_finished_questions_are_kept_when_transcribing_stops(env, monkeypatch: p
     assert client.get(f"{api}/papers").json()["papers"][0]["unrecognised_count"] == 1
 
 
+def _choice_paper(client: TestClient, db, extra: str = "") -> None:
+    """The first question becomes a choice question whose own scheme is one table row."""
+    _import_one(client)
+    with db.connect() as conn:
+        conn.execute("UPDATE question_groups SET ms_text = ?, marks = 1 WHERE number = 1", (f"1\nB\n1{extra}",))
+
+
+def _use_engine(db, monkeypatch: pytest.MonkeyPatch, answer) -> None:
+    profile = {"id": "paid", "name": "Fake OCR", "provider_type": "vlm_api", "config": {}}
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: profile)
+    monkeypatch.setattr(db, "get_ocr_profile", lambda _id: profile)
+
+    async def ocr(_profile, src_path: Path, _out, _offset, _report):
+        with pymupdf.open(str(src_path)) as doc:
+            return answer(doc.page_count), {}
+
+    monkeypatch.setattr(service, "run_ocr_with_profile", ocr)
+
+
+def test_choice_answers_missing_from_a_stored_paper_are_read_from_the_pdf(env, monkeypatch) -> None:
+    client, db, _downloads = env
+    asked: list[int] = []
+
+    def answer(pages: int) -> str:
+        asked.append(pages)
+        return _anchored(*["text"] * pages)
+
+    _use_engine(db, monkeypatch, answer)
+    _choice_paper(client, db, "\nAO1.2\nTotal\n15")
+    store.set_transcript(db, Q1, "markdown", "Which gadget?")
+    store.set_transcript(db, Q2, "markdown", "Sketch.")
+    store.set_transcript(db, Q2, "ms_markdown", "B1")
+
+    job = client.post(f"{API}/papers/{PAPER}/recognise", json={}).json()["job"]
+    assert _finish(client, job["id"])["result"]["recognised"] == 1
+    question = store.get_question(db, Q1)
+    assert (question["markdown"], asked) == ("Which gadget?", [])
+    assert question["ms_markdown"].splitlines()[-1] == "| 1 | B | 1 |"
+
+
+@pytest.mark.parametrize("text", ["2\nB\n1", "1\nB\n1\nALLOW 7", "1\nB\n2", "1\nSee below\n1", ""])
+def test_a_scheme_that_says_more_than_the_letter_goes_to_the_engine(text: str) -> None:
+    assert service.choice_scheme({"ms_text": text, "number": 1, "label": "1"}) == ""
+
+
+def test_only_a_real_table_head_is_dropped(folder: Path) -> None:
+    head = "| Question | Answer | Marks | Guidance |\n| --- | --- | --- | --- |"
+    row = "| 1 | B | 1 |\n| --- | --- | --- |"
+    assert service._page_text(head, folder, folder, "ms01-1.png", 1) == ""
+    assert service._page_text(row, folder, folder, "ms01-1.png", 1) == row
+
+
+def test_long_dotted_lines_are_shortened(folder: Path) -> None:
+    text = "Explain.\n" + "." * 200_000 + "\n[3] and 1, 2, ... n"
+    assert service._page_text(text, folder, folder, "q01.png", 1) == "Explain.\n...\n[3] and 1, 2, ... n"
+
+
+def test_questions_without_text_are_named(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _downloads = env
+    # Question 1 has three images and question 2 two; only the first image of each gives text.
+    _use_engine(db, monkeypatch, lambda pages: _anchored("text", *[""] * (pages - 1)))
+    _import_one(client)
+    url = f"{API}/papers/{PAPER}/recognise"
+    result = _finish(client, client.post(url, json={}).json()["job"]["id"])["result"]
+    assert result["recognised"] == 2
+    assert result["note"] == "Fake OCR 没有认全第 1、2 题的评分标准，请看原页"
+
+    _use_engine(db, monkeypatch, lambda pages: _anchored(*[""] * pages))
+    job = _finish(client, client.post(url, json={}).json()["job"]["id"])
+    assert job["status"] == "failed" and "没有返回任何文字：第 1、2 题的评分标准" in job["error"]
+
+
 def test_merged_table_cells_keep_their_columns() -> None:
     table = ocr_providers.html_table_to_gfm(
         "<table><tr><td>Q</td><td>Scheme</td><td>Marks</td></tr>"

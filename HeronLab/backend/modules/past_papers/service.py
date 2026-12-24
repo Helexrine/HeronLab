@@ -26,6 +26,16 @@ PAGE_DPI = 150
 _MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
 _HTML_IMAGE_RE = re.compile(r"""<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>""", re.I)
 _MARKER_RE = re.compile(r'<a\s+id=["\']p\d+["\']\s*>\s*</a>|<!--.*?-->', re.S)
+# A table that says no more than this is only the head of a mark scheme.
+_HEAD_WORDS = frozenset(
+    "question number no part answer answers scheme mark marks guidance notes additional ao aos element and".split()
+)
+# A dotted answer line, which an engine may repeat thousands of times.
+_DOT = r"(?:\.|…|·|\\[cl]?dots?(?![a-z]))"
+_DOTS_RE = re.compile(rf"{_DOT}(?:[ \t]*{_DOT}){{2}}(?:\s*{_DOT}){{3,}}")
+# The mark scheme of a choice question in the PDF's own text: number, letter, one mark.
+_CHOICE_RE = re.compile(r"\s*(\d+)\s*\n\s*([A-D])\s*\n\s*1\s*(?:\n(.*))?", re.S)
+_CHOICE_EXTRA_RE = re.compile(r"(?:(?:AO)?\s*\d\.\d[a-z]?|Total(?:\s*\d+)?|1|\s)*", re.I)
 
 
 def module_dir(db: HeronDB) -> Path:
@@ -107,7 +117,8 @@ async def import_papers(
             report(place + message, *args, **kwargs)
 
         try:
-            await recognise(db, pid, profile, transcribing)
+            if note := (await recognise(db, pid, profile, transcribing))["note"]:
+                problems.append(f"{named(entry)}：{note}")
         except Exception as exc:  # the questions are already usable as images
             if str(exc) == last_error:  # the engine itself does not work
                 problems.append("其余的没有再转写")
@@ -193,11 +204,13 @@ def _crop_figures(folder: Path, name: str, out: Path, page: int) -> str:
 
 
 def _page_text(text: str, out: Path, folder: Path, name: str, page: int) -> str:
-    """One image's transcription, with its pictures; says so when the engine returned only a table head."""
-    text = keep_figures(text, out, folder, Path(name).stem)
+    """One image's transcription, with its pictures; empty when the engine returned only a table head."""
+    text = _DOTS_RE.sub("...", keep_figures(text, out, folder, Path(name).stem))
     figures = _crop_figures(folder, name, out, page)
     lines = [line for line in text.splitlines() if line.strip()]
-    if not figures and len(lines) <= 2 and all(line.startswith("|") for line in lines):
+    if not figures and all(line.startswith("|") for line in lines) and _HEAD_WORDS.issuperset(
+        re.findall(r"\w+", text.lower())
+    ):
         return ""
     return "\n\n".join(part for part in (text, figures) if part)
 
@@ -241,31 +254,53 @@ def _missing_sides(folder: Path, question: dict[str, Any], redo: bool) -> list[t
     return sides
 
 
+def choice_scheme(question: dict[str, Any]) -> str:
+    """The mark scheme of a choice question from the PDF's own text; empty when it says more than the letter.
+
+    Such a scheme is one short table row, which needs no OCR engine. Guidance may
+    hold formulas, which the PDF's text loses, so that is left to the engine.
+    """
+    match = _CHOICE_RE.fullmatch(question["ms_text"] or "")
+    if not match or int(match.group(1)) != question["number"] or not _CHOICE_EXTRA_RE.fullmatch(match.group(3) or ""):
+        return ""
+    return f"| Question | Answer | Marks |\n| --- | --- | --- |\n| {question['label']} | {match.group(2)} | 1 |"
+
+
+def _name_lost(lost: dict[str, list[str]]) -> str:
+    sides = (("markdown", "题目"), ("ms_markdown", "评分标准"))
+    return "，".join(f"第 {'、'.join(lost[column])} 题的{name}" for column, name in sides if lost[column])
+
+
 async def recognise(
     db: HeronDB, pid: str, profile: dict[str, Any], report: Report, question_id: str = ""
-) -> int:
-    """Transcribe questions and mark schemes (formulas become LaTeX); returns the questions filled in.
+) -> dict[str, Any]:
+    """Transcribe questions and mark schemes (formulas become LaTeX).
 
-    One question is sent and stored at a time, so stopping half way keeps the
-    finished ones. For a whole paper only what has no text yet is done, so
-    proofreading is kept. Naming one question redoes it.
+    Returns how many questions were filled in, and a ``note`` naming those the
+    engine gave no text for. One question is sent and stored at a time, so
+    stopping half way keeps the finished ones. For a whole paper only what has
+    no text yet is done, so proofreading is kept. Naming one question redoes it.
     """
     paper = store.get_paper(db, pid)
     if not paper:
         raise ValueError("没有这套卷子")
     folder = paper_dir(db, paper)
-    todo: list[tuple[str, list[tuple[str, list[str]]]]] = []
+    todo: list[tuple[dict[str, Any], list[tuple[str, list[str]]]]] = []
+    filled: set[str] = set()
     for qid in [question_id] if question_id else store.question_ids(db, pid):
         question = store.get_question(db, qid)
         if question and question["paper_id"] == pid:
-            if sides := _missing_sides(folder, question, bool(question_id)):
-                todo.append((qid, sides))
-    if not todo:
-        return 0
+            sides = _missing_sides(folder, question, bool(question_id))
+            if any(column == "ms_markdown" for column, _ in sides) and (answer := choice_scheme(question)):
+                store.set_transcript(db, qid, "ms_markdown", answer)
+                filled.add(qid)
+                sides = [side for side in sides if side[0] != "ms_markdown"]
+            if sides:
+                todo.append((question, sides))
 
-    done = 0
+    lost: dict[str, list[str]] = {column: [] for column in store.SIDES}
     try:
-        for index, (qid, sides) in enumerate(todo):
+        for index, (question, sides) in enumerate(todo):
             def step(message: str, *_args: Any, **_kwargs: Any) -> None:
                 report(
                     f"转写第 {index + 1}/{len(todo)} 题 · {message}", None, "recognizing",
@@ -274,17 +309,18 @@ async def recognise(
 
             step("开始")
             texts = iter(await _transcribe(folder, [name for _, names in sides for name in names], profile, step))
-            stored = False
             for column, names in sides:
                 pages = [next(texts) for _ in names]
+                if not all(pages):
+                    lost[column].append(question["label"])
                 if any(pages):  # a lost page is named, so it is not mistaken for a complete text
                     joined = "\n\n".join(page or "（这一页没有识别出来，请看原页）" for page in pages)
-                    store.set_transcript(db, qid, column, joined)
-                    stored = True
-            done += stored
+                    store.set_transcript(db, question["id"], column, joined)
+                    filled.add(question["id"])
     finally:
         # The page PDFs are large and only needed while the engine runs.
         shutil.rmtree(folder / "ocr", ignore_errors=True)
-    if not done:
-        raise RuntimeError(f"{profile.get('name', 'OCR')} 没有返回任何文字")
-    return done
+    engine, missing = profile.get("name", "OCR"), _name_lost(lost)
+    if missing and not filled:
+        raise RuntimeError(f"{engine} 没有返回任何文字：{missing}")
+    return {"recognised": len(filled), "note": f"{engine} 没有认全{missing}，请看原页" if missing else ""}
