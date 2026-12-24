@@ -24,6 +24,12 @@ export interface Rect {
   height: number;
 }
 
+/** The box of an open item; without a width it is ``READER_WIDTH``. */
+export interface ReaderSize {
+  height: number;
+  width?: number;
+}
+
 export interface MapNode extends Rect {
   /** Path from the centre, because one item can be shown in several places. */
   key: string;
@@ -90,8 +96,8 @@ export function layoutMap(
   items: Map<string, MapItem>,
   centerId: string,
   expanded: Set<string>,
-  /** Heights of the items whose content is open, by node key. */
-  readers: ReadonlyMap<string, number>,
+  /** Sizes of the items whose content is open, by node key. */
+  readers: ReadonlyMap<string, ReaderSize>,
   pins: Readonly<Record<string, Pin>>,
   linkedFromTitle: string
 ): MapLayout | null {
@@ -108,7 +114,7 @@ export function layoutMap(
     item?: MapItem,
     isParent = false
   ): MapNode => {
-    const readerHeight = readers.get(key);
+    const reader = readers.get(key);
     const pin = pins[key];
     // What hangs on a dragged node grows away from the centre on its new side.
     const side = pin ? pin[2] : autoSide;
@@ -124,8 +130,8 @@ export function layoutMap(
       children: [],
       x: 0,
       y: 0,
-      width: readerHeight ? READER_WIDTH : NODE_WIDTH,
-      height: readerHeight ?? (item?.badge ? BADGED_HEIGHT : NODE_HEIGHT),
+      width: reader ? (reader.width ?? READER_WIDTH) : NODE_WIDTH,
+      height: reader?.height ?? (item?.badge ? BADGED_HEIGHT : NODE_HEIGHT),
     };
     nodes.set(key, node);
     return node;

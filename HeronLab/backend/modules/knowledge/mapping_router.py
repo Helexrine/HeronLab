@@ -44,7 +44,7 @@ class ChatDecision(BaseModel):
 
 
 class HomeChange(BaseModel):
-    action: Literal["approve", "remove", "set", "drop", "restore"]
+    action: Literal["approve", "remove", "set", "drop", "restore", "reopen"]
     numbers: list[int]
     cids: list[str] = []
     cid: str = ""
@@ -57,7 +57,7 @@ class NewCardForItems(BaseModel):
 
 class DuplicateChange(BaseModel):
     ids: list[str]
-    action: Literal["approve", "reject", "same", "differs"]
+    action: Literal["approve", "reject", "same", "differs", "reopen"]
 
 
 class DraftRequest(BaseModel):
@@ -72,8 +72,8 @@ class DraftWrite(BaseModel):
     mode: Literal["replace", "append", "keep"]
 
 
-def _start(kind: str, run_id: str, title: str, work: Callable[[], Awaitable[None]]) -> dict[str, Any]:
-    """Run a model step in the background; one step per run at a time."""
+def _start(kind: str, run_id: str, title: str, work: Callable[[], Awaitable[str | None]]) -> dict[str, Any]:
+    """Run a model step in the background; one step per run at a time. What it returns is its last message."""
     for job in job_manager.list_jobs(workspace_id=run_id):
         if job["status"] in ("queued", "running", "cancelling"):
             with _http_errors():
@@ -81,7 +81,8 @@ def _start(kind: str, run_id: str, title: str, work: Callable[[], Awaitable[None
 
     async def _run(job: JobRecord) -> dict[str, Any]:
         job_manager.log(job, title, stage=kind, indeterminate=True)
-        await work()
+        if message := await work():
+            job_manager.log(job, message)
         return {"run_id": run_id}
 
     return job_manager.submit(kind, run_id, title, _run).to_dict()
@@ -197,6 +198,13 @@ def change_homes(run_id: str, payload: HomeChange) -> dict[str, Any]:
     with _http_errors():
         skipped = kg_runs.change_homes(get_db(), run_id, **payload.model_dump())
     return {**_view(run_id), "skipped": skipped}
+
+
+@router.post("/runs/{run_id}/confirm-by-rule")
+def confirm_by_rule(run_id: str) -> dict[str, Any]:
+    with _http_errors():
+        kg_runs.confirm_by_rule(get_db(), run_id)
+    return _view(run_id)
 
 
 @router.post("/runs/{run_id}/new-card")

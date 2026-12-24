@@ -27,6 +27,37 @@ _STATUS_PRIORITY: dict[str, int] = {
 }
 
 
+# ``evidence`` says who confirmed a mapping. Without the mark it was the user, as in all rows from
+# before there was one. ``no_auto`` stays on a pair the user had rejected or taken back.
+AUTO = "auto"
+
+
+def is_auto(row: dict[str, Any]) -> bool:
+    """Whether a mapping was confirmed by the rule, not by the user."""
+    return row["status"] == "confirmed" and row["evidence"].get("confirmed_by") == AUTO
+
+
+def after_decision(row: dict[str, Any], status: str) -> dict[str, Any]:
+    """The evidence of a mapping once the user has given it this status."""
+    evidence = {k: v for k, v in row["evidence"].items() if k != "confirmed_by"}
+    if status == "suggested" and row["status"] in ("confirmed", "rejected"):
+        evidence["no_auto"] = True
+    return evidence
+
+
+def _merge_evidence(
+    old: dict[str, Any], old_is_auto: bool, new: dict[str, Any], status: str, kept: bool
+) -> tuple[dict[str, Any], str]:
+    """What replaces the evidence of a row. The user's word outlives every later proposal."""
+    if old.get("no_auto"):
+        new["no_auto"] = True
+    if kept and not old_is_auto:
+        new.pop("confirmed_by", None)
+    if new.get("no_auto") and new.pop("confirmed_by", None) and status == "confirmed":
+        status = "suggested"
+    return new, status
+
+
 def _parse_evidence(raw: Any) -> dict[str, Any]:
     if raw is None or raw == "":
         return {}
@@ -116,8 +147,8 @@ def upsert_mappings(
     Conflict rules on existing rows:
     - If ``preserve_rejected`` is True and the existing row is ``rejected``, status remains ``rejected``
       (rejected mappings never auto-revive on re-mapping).
-    - Else if ``preserve_confirmed`` is True and the existing row is ``confirmed`` with the same
-      ``source_version``, status remains ``confirmed``.
+    - Else if ``preserve_confirmed`` is True and the user ``confirmed`` the existing row with the same
+      ``source_version``, status remains ``confirmed``. What was confirmed automatically is written anew.
     - Otherwise the incoming ``status`` (default ``suggested``) is applied.
     """
     normalized: list[dict[str, Any]] = []
@@ -210,16 +241,23 @@ def upsert_mappings(
                 mid = str(existing["id"])
                 existing_status = str(existing["status"])
                 existing_version = str(existing["source_version"] or "")
+                old_evidence = _parse_evidence(existing["evidence_json"])
+                was_auto = existing_status == "confirmed" and old_evidence.get("confirmed_by") == AUTO
+                kept = False
                 if preserve_rejected and existing_status == "rejected":
                     next_status = "rejected"
                 elif (
                     preserve_confirmed
                     and existing_status == "confirmed"
+                    and not was_auto
                     and existing_version == entry["source_version"]
                 ):
-                    next_status = "confirmed"
+                    next_status, kept = "confirmed", True
                 else:
                     next_status = entry["status"]
+                evidence, next_status = _merge_evidence(
+                    old_evidence, was_auto, _parse_evidence(entry["evidence_json"]), next_status, kept
+                )
 
                 conn.execute(
                     """
@@ -243,7 +281,7 @@ def upsert_mappings(
                         entry["match_level"],
                         entry["role"],
                         next_status,
-                        entry["evidence_json"],
+                        json.dumps(evidence, ensure_ascii=False),
                         now,
                         mid,
                     ),
@@ -402,7 +440,10 @@ def update_status(
     role: str | None = None,
     evidence_patch: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Update a single mapping's review status (and optionally role or evidence metadata)."""
+    """Update a single mapping's review status (and optionally role or evidence metadata).
+
+    A value of ``None`` in ``evidence_patch`` takes the key away.
+    """
     mid = _require_non_empty(mapping_id, "mapping_id")
     valid_status = _validate_enum(status, VALID_STATUSES, "status")
     valid_role = _validate_enum(role, VALID_ROLES, "role") if role is not None else None
@@ -420,6 +461,7 @@ def update_status(
         if evidence_patch is not None:
             merged_evidence = _parse_evidence(existing["evidence_json"])
             merged_evidence.update(evidence_patch)
+            merged_evidence = {k: v for k, v in merged_evidence.items() if v is not None}
             next_evidence_json = json.dumps(merged_evidence, ensure_ascii=False)
         else:
             next_evidence_json = str(existing["evidence_json"] or "{}")
@@ -686,16 +728,21 @@ def migrate_target(
                 )
                 migrated += 1
             else:
-                src_prio = _STATUS_PRIORITY.get(str(row["status"]), 0)
-                dst_prio = _STATUS_PRIORITY.get(str(conflict["status"]), 0)
+                source, target = _mapping_row(row), _mapping_row(conflict)
+                # Of two confirmed ones the user's counts more than an automatic one.
+                src_prio = (_STATUS_PRIORITY.get(source["status"], 0), not is_auto(source))
+                dst_prio = (_STATUS_PRIORITY.get(target["status"], 0), not is_auto(target))
                 if src_prio > dst_prio:
+                    evidence = {k: v for k, v in target["evidence"].items() if k != "confirmed_by"}
+                    if is_auto(source):
+                        evidence["confirmed_by"] = AUTO
                     conn.execute(
                         """
                         UPDATE knowledge_mappings
-                        SET status = ?, updated_at = ?
+                        SET status = ?, evidence_json = ?, updated_at = ?
                         WHERE id = ?
                         """,
-                        (row["status"], now, conflict["id"]),
+                        (source["status"], json.dumps(evidence, ensure_ascii=False), now, target["id"]),
                     )
                 conn.execute("DELETE FROM knowledge_mappings WHERE id = ?", (row["id"],))
                 deduplicated += 1

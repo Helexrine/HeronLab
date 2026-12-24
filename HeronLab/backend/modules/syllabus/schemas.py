@@ -101,7 +101,7 @@ class SyllabusReviewPayload(BaseModel):
 
 
 class SyllabusHomeChangePayload(BaseModel):
-    action: Literal["approve", "remove", "set", "drop", "restore"]
+    action: Literal["approve", "remove", "set", "drop", "restore", "reopen"]
     numbers: list[int]
     cids: list[str] = Field(default_factory=list)
     cid: str = ""

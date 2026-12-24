@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pymupdf
 import pytest
 
 from backend.core import mapping_store, material_items
@@ -15,6 +16,7 @@ from backend.modules.knowledge import ai as kg_ai
 from backend.modules.knowledge import runs as kg_runs
 from backend.modules.knowledge import store as knowledge_store
 from backend.modules.textbook.items import chunk_text, extract_sections
+from backend.modules.textbook.state import load_state, save_state
 
 BOOK = """<a id="p0513"></a>
 <!-- pdf_page 12 printed_page 513 -->
@@ -60,10 +62,33 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HeronDB:
     return database
 
 
+PRINTED = "<p>The rate of inversion is of the order of 10<sup>9</sup> s<sup>-1</sup>.</p>"
+
+
+def add_pdf(folder: Path, scanned: bool = False) -> None:
+    """The book's own PDF, whose page 514 states the rate as text or only as a picture."""
+    with pymupdf.open() as pdf:
+        for _ in range(13):
+            pdf.new_page()
+        box = (50, 50, 500, 200)
+        pdf[12].insert_htmlbox(box, PRINTED)
+        if scanned:
+            picture = pdf[12].get_pixmap(dpi=50)
+            pdf.delete_page(12)
+            page = pdf.new_page()
+            page.insert_image(page.rect, pixmap=picture)
+            page.insert_htmlbox(box, PRINTED)  # what another recognition made of the picture
+        pdf.save(folder / "book.pdf")
+    state = load_state(folder)
+    state["book"] = {**(state.get("book") or {}), "source_file": str(folder / "book.pdf")}
+    save_state(folder, state)
+
+
 def book(db: HeronDB, tmp_path: Path, title: str) -> dict[str, Any]:
     folder = tmp_path / title
     (folder / "parsed").mkdir(parents=True)
     (folder / "parsed" / "book_full.md").write_text(BOOK, encoding="utf-8")
+    add_pdf(folder)
     return db.create_workspace(
         module_type="textbook", slug=title.lower(), title=title, subject="Chemistry",
         workspace_path=folder, output_path=folder / "output",
@@ -113,7 +138,8 @@ def test_suspected_errors_stay_flagged_until_decided(db: HeronDB, tmp_path: Path
     assert data is not None and len(data["corrections"]) == 2
     fact, rate, reaction = material_items.view(data)
     assert not fact["flagged"]
-    assert "10^9 s^-1" in rate["text"] and rate["flagged"]  # sure: shown corrected, still to confirm
+    assert "10^9 s^-1" in rate["text"] and not rate["flagged"]  # sure, and the PDF says so too
+    assert data["corrections"][0]["auto"]
     assert "NH4 + OH" in reaction["text"] and reaction["flagged"]  # unsure: the book's words
 
     data = material_items.decide(folder, key, "c1", "keep")
@@ -124,6 +150,7 @@ def test_suspected_errors_stay_flagged_until_decided(db: HeronDB, tmp_path: Path
 
 
 def test_book_to_card_text_needs_approval_at_every_step(db: HeronDB, tmp_path: Path) -> None:
+    kg_ai.save_settings(db, {"auto_confirm": "off"})
     books = [book(db, tmp_path, name) for name in ("Greenwood", "Housecroft")]
     refs = [{"workspace_id": w["id"], "key": extract(db, w)} for w in books]
     ammonia = knowledge_store.create_card(db, "氨")

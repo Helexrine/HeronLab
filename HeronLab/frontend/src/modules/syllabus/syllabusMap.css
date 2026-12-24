@@ -116,3 +116,79 @@
   min-height: 0;
   border-width: 2px 0 0;
 }
+
+/* A point and the mapping opened from it, one open node of the map. */
+.syl-map-pair {
+  display: flex;
+  align-items: flex-start;
+}
+
+.syl-map-pair > .kg-reader:first-child {
+  flex: 0 0 auto;
+}
+
+.syl-map-pair:has(.syl-detail-card) > .kg-reader {
+  width: 560px;
+}
+
+.syl-map-pair > .syl-detail-card {
+  position: relative;
+  flex: 0 0 auto;
+  margin-left: 56px;
+}
+
+.syl-detail-card::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  top: 22px;
+  width: 56px;
+  border-top: 2px solid var(--color-border);
+}
+
+.syl-evidence-item {
+  cursor: pointer;
+}
+
+.syl-evidence-item.is-selected {
+  outline: 3px solid var(--color-accent);
+}
+
+.syl-evidence-open {
+  display: flex;
+  gap: 4px;
+  align-items: baseline;
+}
+
+.syl-detail-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.syl-detail-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.syl-detail-body button.syl-detail-page {
+  border: none;
+  background: none;
+  box-shadow: none;
+  transform: none;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+}
+
+.syl-detail-notice {
+  padding: 6px 10px;
+  border: 1.5px solid var(--color-warning);
+}
+
+.syl-detail-body .syl-detail-image {
+  align-self: flex-start;
+}

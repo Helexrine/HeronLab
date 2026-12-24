@@ -79,6 +79,8 @@ before(async () => {
   const book = await app.post("/api/modules/textbook/workspaces", { title: "Housecroft", subject: "Chemistry" });
   await app.post(`/api/modules/textbook/workspaces/${book.id}/book/import-local`, { file_path: source });
   await app.post("/api/knowledge/cards", { title: "氨" });
+  // Approving by hand is what is tested here; auto-confirm.test.mjs has the rest.
+  await app.put("/api/knowledge/mapping/settings", { auto_confirm: "off" });
 });
 
 after(async () => {
@@ -107,21 +109,27 @@ test("sections become items, then cards, approvals and card text", async () => {
   await button("核对").click();
   // One of the three was not reported: the model wrote 157 where the book says 175.
   await page.getByText("可能的识别错误（3）").waitFor();
-  const entry = (text) => page.locator("[data-doubt]", { hasText: text });
+  const entry = (text) => page.locator("[data-doubt]", { has: page.locator(".doubt-word, .doubt-hint", { hasText: text }) });
   const items = page.locator("table").last();
   await entry("157 K").getByText("原文里找不到").waitFor();
   assert.equal(await button("采用", entry("157 K")).count(), 0);
+  // Each doubt shows the line it stands in, with the words asked about marked.
+  assert.equal(await entry("109 s-1").locator(".doubt-context strong").textContent(), "109 s-1");
+  // The model was certain, but a changed number that no text layer confirms is the user's to check.
+  await entry("109 s-1").getByText("改到了数字、符号、单位或公式").waitFor();
+  assert.equal(await page.getByRole("button", { name: /^采用有把握的/ }).count(), 0);
+  await entry("109 s-1").locator(".doubt-context", { hasText: "of the order of" }).waitFor();
   await shot("2-review-items");
   await page.getByLabel("全选").check();
   await button("采用所选（2）").click(); // 157 K has no suggestion
   await items.getByText("Tetrafluoride melts").waitFor();
   await button("撤回所选（2）").click();
   await items.getByText("Tetraf1uoride melts").waitFor();
-  await button("采用有把握的（1）").click();
+  await button("采用", entry("109 s-1")).click();
   await entry("109 s-1").getByText("已采用").waitFor();
   await button("保留原样", entry("109 s-1")).click();
   await items.getByText("of the order of 109 s-1").waitFor();
-  await button("撤回", entry("109 s-1")).click();
+  await button("采用", entry("109 s-1")).click();
   await items.getByText("of the order of 10^9 s-1").waitFor();
   await button("采用", entry("Tetraf1uoride")).click();
   await items.getByText("Tetrafluoride melts").waitFor();
@@ -269,6 +277,31 @@ test("a large book shows its contents first, and the mapping tree folds and sear
   await page.getByText("没能按印刷页码对上").waitFor();
   assert.equal(await page.getByLabel("首页（PDF）").inputValue(), String(row.pdf_start));
   await shot("9-on-demand");
+
+  // The page images zoom by the slider's buttons and Ctrl with the wheel, and are dragged about.
+  const pane = page.locator(".zoom-pane", { has: page.getByRole("img", { name: "PDF 1", exact: true }) }).first();
+  const view = pane.locator(".page-image-scroll");
+  await button("放大", pane).click();
+  await button("125%", pane).waitFor();
+  await view.hover();
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await button("166%", pane).waitFor().catch(async (e) => {
+    throw new Error(`${await pane.locator(".zoom-value").textContent()} ${e.message}`);
+  });
+  const scrolled = () => view.evaluate((el) => [el.scrollLeft, el.scrollTop]);
+  const before = await scrolled();
+  const box = await view.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2 - 30, { steps: 4 });
+  await page.mouse.up();
+  const after = await scrolled();
+  assert.ok(after[0] > before[0] && after[1] > before[1], `${before} to ${after}`);
+  await button("166%", pane).click();
+  await button("100%", pane).waitFor();
 
   // With a chapter table, a book folds to its chapters.
   const housecroft = (await app.get("/api/modules/textbook/workspaces")).find((w) => w.title === "Housecroft");

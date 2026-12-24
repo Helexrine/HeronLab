@@ -19,6 +19,7 @@ manifest 的 `uses` 写 `materials`，`materials=(MaterialSource(...),)`。字�
 | `prepare` | 否 | 把还没准备好的单元变成条目，返回后台任务 |
 | `label`、`unavailable_label`、`hint` | 否 | 选材料窗口里的分组名、用不了的单元的标记和说明，都写成（中文, 英文） |
 | `page_image` | 否 | 原页图片，并框出指定文字 |
+| `item_detail` | 否 | 一条材料的全部内容，按 `core`、`derivation`、`formulas`、`pitfalls` 分段（Markdown）。没有时细粒度条目只显示 `text`，粗映射不显示正文 |
 | `decide_doubt` | 否 | 保存用户对存疑文字的决定；条目带 `doubts` 时要有 |
 | `get_settings`、`save_settings` | 否 | 准备时用的模型和提示词，显示在映射设置里 |
 

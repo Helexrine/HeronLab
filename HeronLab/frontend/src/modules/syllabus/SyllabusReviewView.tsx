@@ -42,6 +42,7 @@ export const SyllabusReviewView: React.FC<Props> = ({
   const [review, setReview] = useState<SyllabusReview | null>(null);
   const [pointId, setPointId] = useState(selection.pointId ?? "");
   const [onlyPending, setOnlyPending] = useState(false);
+  const [onlyAuto, setOnlyAuto] = useState(false);
   // Grows when a model has answered, so that what it was sure about is ticked.
   const [answers, setAnswers] = useState(0);
   const [error, setError] = useState("");
@@ -92,7 +93,8 @@ export const SyllabusReviewView: React.FC<Props> = ({
   const targets = (review?.targets ?? []).map((t) => {
     const mine = homes.filter((h) => h.cids.includes(t.id));
     const pending = mine.filter((h) => !h.approved_cids?.includes(t.id)).length;
-    return { ...t, count: mine.length, pending };
+    const auto = mine.filter((h) => h.auto_cids?.includes(t.id)).length;
+    return { ...t, count: mine.length, pending, auto };
   });
   // Stays on the point the user is at; at first, the first one with something to do.
   const active =
@@ -111,13 +113,18 @@ export const SyllabusReviewView: React.FC<Props> = ({
       <TargetSidebar
         title={rt("sidebar")}
         targets={targets
-          .filter((t) => !onlyPending || t.pending > 0 || t.id === active?.id)
+          .filter((t) => t.id === active?.id || ((!onlyPending || t.pending > 0) && (!onlyAuto || t.auto > 0)))
           .map((t) => ({
             id: t.id,
             title: t.title,
             group: t.group,
             count: t.count,
-            note: t.pending ? rt("pending", { count: t.pending }) : "",
+            note: [
+              t.pending ? rt("pending", { count: t.pending }) : "",
+              t.auto ? rt("auto", { count: t.auto }) : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
           }))}
         activeId={active?.id ?? ""}
         onSelect={setPointId}
@@ -127,6 +134,10 @@ export const SyllabusReviewView: React.FC<Props> = ({
         <label className="map-row">
           <input type="checkbox" checked={onlyPending} onChange={(e) => setOnlyPending(e.target.checked)} />
           {rt("onlyPending")}
+        </label>
+        <label className="map-row">
+          <input type="checkbox" checked={onlyAuto} onChange={(e) => setOnlyAuto(e.target.checked)} />
+          {rt("onlyAuto")}
         </label>
       </TargetSidebar>
       <div className="workbench-main syl-map-page">
@@ -162,6 +173,8 @@ export const SyllabusReviewView: React.FC<Props> = ({
               await show(() => api.changeSyllabusHomes(syllabusId, change));
               return 0;
             }}
+            byRule={review.by_rule}
+            onConfirmByRule={async () => void (await show(() => api.confirmSyllabusByRule(syllabusId)))}
             onTextChanged={async () => void (await load())}
           />
         )}

@@ -128,14 +128,15 @@ SECTION = {"key": "0123456789", "code": "15.5", "title": "Hydrides, EH3", "page_
            "text": "[page 7]\nThe rate is 109 s-1, again 109 s-1. NH4 + OH forms at 25 K.\n[page 8]\nC1 boils."}
 
 
-def _built(*texts: str, suspects: list[dict] | None = None) -> dict:
+def _built(*texts: str, suspects: list[dict] | None = None, **options) -> dict:
     items = [{"kind": "fact", "text": t, "page": 7} for t in texts]
-    return build(SECTION, [{"items": items, "suspects": suspects or []}], "ws", 1)
+    return build(SECTION, [{"items": items, "suspects": suspects or []}], "ws", 1, **options)
 
 
 def test_a_repeated_error_is_marked_everywhere() -> None:
     data = _built("The rate is 109 s-1, again 109 s-1.",
-                  suspects=[{"from": "109", "to": "10^9", "page": 7, "confident": True}])
+                  suspects=[{"from": "109", "to": "10^9", "page": 7, "confident": True}],
+                  layer=lambda page: "The rate is 10 9 s-1, again 10 9 s-1." if page == 7 else "")
     (doubt,) = data["corrections"]
     assert len(doubt["places"]) == 2 and doubt["item_ids"] == [data["items"][0]["id"]]
     assert material_items.view(data)[0]["text"] == "The rate is 10^9 s-1, again 10^9 s-1."
@@ -234,3 +235,18 @@ def test_a_failed_decision_leaves_an_old_file_alone(tmp_path: Path) -> None:
     with pytest.raises(NotesError):
         store.decide(template, 1, "u004", "keep")
     assert (folder / "v0001.json").read_bytes() == before and not (folder / "v0001.v1.json").exists()
+
+
+def test_each_doubt_carries_the_words_around_it_without_storing_them():
+    original = "Intro line\n" + "x" * 80 + " rate is 109 s-1 at $\\mathrm{NH_3}$ surface"
+    doubts = [
+        text_check.new_doubt("c1", "109 s-1", "10^9 s-1", places=[{"block": "b", "at": original.index("109")}]),
+        text_check.new_doubt("c2", "NH_3", places=[{"block": "b", "at": original.index("NH_3")}]),
+        text_check.new_doubt("c3", "lost"),
+    ]
+    first, formula, lost = text_check.in_context(doubts, {"b": original})
+    assert first["context"]["word"] == "109 s-1"
+    assert first["context"]["before"].startswith("…") and first["context"]["before"].endswith("rate is ")
+    assert first["context"]["after"] == " at $\\mathrm{NH_3}$ surface"
+    assert formula["context"]["word"] == "$\\mathrm{NH_3}$"  # a formula is not cut apart
+    assert "context" not in lost and all("context" not in d for d in doubts)

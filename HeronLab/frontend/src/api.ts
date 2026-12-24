@@ -565,6 +565,16 @@ export interface MappingStatusCounts {
   rejected: number;
 }
 
+export interface MaterialItemDetail {
+  module: string;
+  version: string;
+  page: number;
+  chapter_no: string;
+  title: string;
+  container_title: string;
+  sections: { key: "core" | "derivation" | "formulas" | "pitfalls"; markdown: string }[];
+}
+
 export interface CoverageHit {
   mapping_id?: string;
   workspace_id: string;
@@ -642,6 +652,8 @@ export interface SyllabusReview {
   targets: SyllabusReviewTarget[];
   items: RunItem[];
   assignments: Record<string, ItemHome>;
+  /** How much of what waits is certain enough to be confirmed by the rule. */
+  by_rule: number;
   /** After approving: the items left out because their material is gone. */
   skipped?: number;
 }
@@ -716,6 +728,8 @@ export interface SyllabusToolSettings {
   default_ocr_profile_id: string;
   extract_profile_id: string;
   mapping_profile_id: string;
+  /** Whether certain mappings are confirmed without the user. */
+  auto_confirm: "on" | "off";
 }
 
 export interface TextbookToolSettings {
@@ -1525,6 +1539,9 @@ export interface ItemHome {
   stale_cids?: string[];
   rejected_cids?: string[];
   confident_cids?: string[];
+  /** Approved without the user: for the whole item, or by target. */
+  auto?: boolean;
+  auto_cids?: string[];
   /** What the model said about a target, by target. */
   notes?: Record<string, string>;
 }
@@ -1536,7 +1553,11 @@ export interface Duplicate {
   confident: boolean;
   note: string;
   status: "" | "approved" | "rejected";
+  /** Approved without the user. */
+  auto?: boolean;
 }
+
+export type DuplicateAction = "approve" | "reject" | "same" | "differs" | "reopen";
 
 export interface MappingRun {
   id: string;
@@ -1550,6 +1571,8 @@ export interface MappingRun {
   duplicates: Duplicate[];
   items: RunItem[];
   missing: number;
+  /** How much of what waits is certain enough to be confirmed by the rule. */
+  by_rule: number;
   cards: RunCardView[];
 }
 
@@ -2171,12 +2194,13 @@ export const api = {
   assignRunItems: (id: string) => req<JobRecord>(`${runUrl(id)}/assign`, { method: "POST" }),
   changeRunHomes: (
     id: string,
-    body: { action: "approve" | "remove" | "set" | "drop" | "restore"; numbers: number[]; cids?: string[]; cid?: string }
+    body: { action: "approve" | "remove" | "set" | "drop" | "restore" | "reopen"; numbers: number[]; cids?: string[]; cid?: string }
   ) => req<MappingRun>(`${runUrl(id)}/homes`, jsonBody("POST", body)),
   addRunCard: (id: string, title: string, numbers: number[]) =>
     req<MappingRun>(`${runUrl(id)}/new-card`, jsonBody("POST", { title, numbers })),
-  changeRunDuplicates: (id: string, ids: string[], action: "approve" | "reject" | "same" | "differs") =>
+  changeRunDuplicates: (id: string, ids: string[], action: DuplicateAction) =>
     req<MappingRun>(`${runUrl(id)}/duplicates`, jsonBody("POST", { ids, action })),
+  confirmRunByRule: (id: string) => req<MappingRun>(`${runUrl(id)}/confirm-by-rule`, { method: "POST" }),
   writeRunDraft: (id: string, cid: string, feedback = "") =>
     req<JobRecord>(`${runUrl(id)}/drafts/${cid}`, jsonBody("POST", { feedback })),
   editRunDraft: (id: string, cid: string, markdown: string) =>
@@ -2416,6 +2440,11 @@ export const api = {
     req<SyllabusReview>(
       `/api/modules/syllabus/${encodeURIComponent(id)}/mapping/review/homes`,
       jsonBody("POST", body)
+    ),
+  confirmSyllabusByRule: (id: string) =>
+    req<SyllabusReview>(
+      `/api/modules/syllabus/${encodeURIComponent(id)}/mapping/review/confirm-by-rule`,
+      { method: "POST" }
     ),
   listSyllabusMappings: (
     id: string,
@@ -2792,6 +2821,12 @@ export const api = {
   getReviewSettings: () => req<ReviewSettings>("/api/modules/review/settings"),
   saveReviewSettings: (settings: ReviewSettings) =>
     req<ReviewSettings>("/api/modules/review/settings", jsonBody("PUT", settings)),
+  getMaterialItemDetail: (query: {
+    source_type: string;
+    match_level: string;
+    container: string;
+    item: string;
+  }) => req<MaterialItemDetail>(`${MATERIALS_API}/item-detail?${new URLSearchParams(query)}`),
   getReviewOverview: (modules: string[]) =>
     req<ReviewOverview>(`/api/modules/review/overview?${reviewQuery(modules)}`),
   getReviewItems: (modules: string[]) =>
