@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { MaterialContainer, MaterialKind, MaterialUnit } from "../../../api";
+import type { MaterialContainer, MaterialKind, MaterialSource, MaterialUnit } from "../../../api";
+import { useI18n } from "../../../i18n";
 import { useMappingText } from "../../mappingText";
 
 export interface BookGroup {
@@ -36,25 +37,34 @@ function readClosed(): Set<string> {
 }
 
 interface Props {
-  sources: { source: MaterialKind; name: string }[];
+  sources: { source: MaterialSource; name: string }[];
   books: Book[];
   /** The container to show first, unfolded. */
   openAt?: string;
   picked: Set<string>;
   onPick: (ids: string[], on: boolean) => void;
+  /** What the target has to say about a unit, such as how much of it is mapped. */
+  noteOf?: (book: Book, unit: MaterialUnit) => string;
 }
 
 /** Source, group, book, chapter, section: folded to chapters until opened or searched. */
-export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, onPick }) => {
+export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, onPick, noteOf }) => {
   const mt = useMappingText();
+  const { lang } = useI18n();
+  const wording = (pair: [string, string]) => pair[lang === "zh" ? 0 : 1];
+  const sourceOf = (book: Book) =>
+    sources.find((s) => s.source.module === book.source.module && s.source.kind === book.source.kind)?.source;
+  // One container can be listed by several sources, each folded on its own.
+  const foldId = (book: Book) => (sources.length > 1 ? `${book.source.kind}/${book.container.id}` : book.container.id);
   const [query, setQuery] = useState("");
   const [toggled, setToggled] = useState<Set<string>>(new Set());
   const wanted = query.trim().toLowerCase();
   // Groups and books put away stay away the next time.
   const [closed, setClosed] = useState<Set<string>>(() => {
     const next = readClosed();
-    const book = books.find((b) => b.container.id === openAt);
-    if (book) [book.container.id, book.group?.id ?? UNGROUPED].forEach((id) => next.delete(id));
+    books
+      .filter((b) => b.container.id === openAt)
+      .forEach((b) => [foldId(b), b.group?.id ?? UNGROUPED].forEach((id) => next.delete(id)));
     return next;
   });
   const first = useRef<HTMLDivElement | null>(null);
@@ -90,6 +100,8 @@ export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, 
       .filter((u) => u.key)
       .map((u) => unitId(book.source, book.container.id, u.key));
     const on = ids.filter((one) => picked.has(one)).length;
+    const source = sourceOf(book);
+    const note = unit.key ? noteOf?.(book, unit) : "";
     return (
       <React.Fragment key={id}>
         <div className="map-tree-row" style={{ paddingLeft: depth * 22 }}>
@@ -113,13 +125,16 @@ export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, 
           <span className="map-tree-label">
             {unit.label} {unit.page > 0 && <span className="muted">p. {unit.page}</span>}
           </span>
+          {note && <span className="badge">{note}</span>}
           {unit.item_count > 0 ? (
             <>
-              <span className="badge done">{mt("extracted", { count: unit.item_count })}</span>
+              <span className="badge done">
+                {mt(source?.can_prepare ? "extracted" : "nItems", { count: unit.item_count })}
+              </span>
               {unit.pending > 0 && <span className="badge running">{mt("toCheck", { count: unit.pending })}</span>}
             </>
           ) : unit.state === "unavailable" && !ids.length ? (
-            <span className="badge">{mt("unread")}</span>
+            <span className="badge">{(source && wording(source.unavailable_label)) || mt("unread")}</span>
           ) : (
             !unit.children.length && ids.length > 0 && <span className="badge">{mt("notExtracted")}</span>
           )}
@@ -141,10 +156,10 @@ export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, 
 
   const bookRows = (book: Book) => {
     const { id, title } = book.container;
-    const open = Boolean(wanted) || !closed.has(id);
+    const open = Boolean(wanted) || !closed.has(foldId(book));
     return (
       <div key={id} ref={id === openAt ? first : undefined}>
-        {heading("map-tree-book", id, title, open)}
+        {heading("map-tree-book", foldId(book), title, open)}
         {open && book.units.map((unit, i) => row(book, unit, `${id}/${i}`, 1, false))}
       </div>
     );
@@ -191,7 +206,8 @@ export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, 
           return (
             <div key={id}>
               {/* A single source needs no heading of its own. */}
-              {sources.length > 1 && <h4 className="map-tree-source">{name}</h4>}
+              {sources.length > 1 && <h4 className="map-tree-source">{wording(source.label) || name}</h4>}
+              {wording(source.hint) && <div className="muted map-tree-hint">{wording(source.hint)}</div>}
               {sourceRows(members)}
             </div>
           );

@@ -37,3 +37,7 @@ tr.is-selected .md-inline { background: none; }
 .map-split--contents { grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); }
 @media (max-width: 1600px) { .map-split--contents { grid-template-columns: minmax(0, 1fr); } .map-split--contents > :last-child { order: -1; } .map-split--contents .page-image-scroll { max-height: 48vh; } }
 .map-tree-source { margin: 0; padding: 6px 8px; border-bottom: 1px solid var(--color-row-divider); }
+.map-tree-hint { padding: 4px 8px; font-size: 12px; }
+.map-side-group { padding: 8px 2px 4px; font-size: 12px; font-weight: 700; }
+.map-targets { max-height: 46vh; overflow: auto; margin-top: 8px; }
+.map-options { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }

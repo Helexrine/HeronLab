@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { api, type MaterialSource, type MaterialUnitRef } from "../../../api";
+import { api, type MaterialSource, type MaterialUnit, type MaterialUnitRef } from "../../../api";
 import { useMappingText } from "../../mappingText";
 import { ModalDialog } from "../../ModalDialog";
 import type { StartMapping } from "../types";
@@ -20,7 +20,19 @@ interface Props {
   onClose: () => void;
   /** Shown above the material, such as earlier reviews to go on with. */
   children?: React.ReactNode;
+  /** Replaces the line about extracting. */
+  hint?: string;
+  noteOf?: (unit: MaterialUnitRef) => string;
+  /** Told what is ticked, whenever that changes. */
+  onChoose?: (units: MaterialUnitRef[]) => void;
 }
+
+const refOf = (book: Book, unit: MaterialUnit): MaterialUnitRef => ({
+  module: book.source.module,
+  kind: book.source.kind,
+  workspace_id: book.container.id,
+  key: unit.key,
+});
 
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -48,6 +60,9 @@ export const MaterialPicker: React.FC<Props> = ({
   onConfirm,
   onClose,
   children,
+  hint,
+  noteOf,
+  onChoose,
 }) => {
   const mt = useMappingText();
   const nameOf = useModuleName();
@@ -76,10 +91,23 @@ export const MaterialPicker: React.FC<Props> = ({
     if (!sources) return;
     load(sources)
       .then((loaded) => {
-        const book = loaded.find((b) => b.container.id === start?.containerId);
-        if (!book || start?.unitKeys.length) return;
-        const ready = unitsOf(book.units).filter((u) => u.key && u.state === "ready");
-        setPicked(new Set(ready.map((u) => unitId(book.source, book.container.id, u.key))));
+        // Every source of the module the user comes from that holds the container.
+        const mine = loaded.filter((b) => b.container.id === start?.containerId && b.source.module === start.module);
+        const units = mine.flatMap((book) =>
+          unitsOf(book.units).filter((u) => u.key).map((unit) => ({ book, unit }))
+        );
+        // The ticks of the page are kept if they mean something here.
+        const ticked = units.some(
+          ({ book, unit }) => book.source.kind === start?.kind && start.unitKeys.includes(unit.key)
+        );
+        if (!mine.length || ticked) return;
+        setPicked(
+          new Set(
+            units
+              .filter(({ unit }) => unit.state === "ready")
+              .map(({ book, unit }) => unitId(book.source, book.container.id, unit.key))
+          )
+        );
       })
       .catch((e) => setError(message(e)));
   }, [sources]);
@@ -90,6 +118,11 @@ export const MaterialPicker: React.FC<Props> = ({
       .map((unit) => ({ book, unit }))
   );
   const items = chosen.reduce((sum, c) => sum + c.unit.item_count, 0);
+  const units = chosen.map(({ book, unit }) => refOf(book, unit));
+  const stamp = units.map((u) => `${u.kind}/${u.workspace_id}/${u.key}`).join();
+  useEffect(() => {
+    onChoose?.(units);
+  }, [stamp]);
 
   /** Waits for a job; false if the picker was closed meanwhile. */
   const finished = async (jobId: string): Promise<boolean> => {
@@ -113,14 +146,7 @@ export const MaterialPicker: React.FC<Props> = ({
         const job = await api.prepareMaterial(book.source, book.container.id, keys);
         if (!(await finished(job.id))) return;
       }
-      await onConfirm(
-        chosen.map(({ book, unit }) => ({
-          module: book.source.module,
-          kind: book.source.kind,
-          workspace_id: book.container.id,
-          key: unit.key,
-        }))
-      );
+      await onConfirm(units);
     } catch (e) {
       if (!alive.current) return;
       setError(message(e));
@@ -152,7 +178,7 @@ export const MaterialPicker: React.FC<Props> = ({
       }
     >
       {children}
-      <p className="muted">{mt("startHint")}</p>
+      <p className="muted">{hint ?? mt("startHint")}</p>
       {error && <div className="status-inline status-inline--error">{error}</div>}
       {books.length > 0 && (
         <MaterialTree
@@ -160,6 +186,7 @@ export const MaterialPicker: React.FC<Props> = ({
           books={books}
           openAt={start?.containerId}
           picked={picked}
+          noteOf={noteOf && ((book, unit) => noteOf(refOf(book, unit)))}
           onPick={(ids, on) =>
             setPicked((old) => {
               const next = new Set(old);

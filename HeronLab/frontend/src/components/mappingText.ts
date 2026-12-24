@@ -37,6 +37,12 @@ export const MAPPING_TEXT = {
   kind_method: ["方法", "Method"],
   kind_example: ["例题", "Example"],
   kind_other: ["其他", "Other"],
+  kind_kp: ["知识点", "Point"],
+  kind_chapter: ["章节", "Chapter"],
+  outdated: ["待更新", "Out of date"],
+  gone: ["材料已更新", "Material changed"],
+  rejectedCount: ["已驳回 {count}", "Rejected {count}"],
+  findTarget: ["按编号或名称查找", "Find by number or name"],
 
   fromBooks: ["从材料映射", "Map from material"],
   startHint: ["选材料和小节。没提取过的会先提取。", "Choose sections. Unextracted ones are extracted first."],

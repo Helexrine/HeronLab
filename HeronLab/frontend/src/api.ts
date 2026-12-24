@@ -626,30 +626,37 @@ export interface SyllabusCoverage {
   points: SyllabusCoveragePoint[];
 }
 
-export interface AvailableTextbookChapter {
-  chapter_no: string;
+export interface SyllabusReviewTarget {
+  id: string;
   title: string;
-  version: number;
-  source_version: string;
-  kp_count: number;
+  parent: string;
+  /** The part and topic it is under. */
+  group: string;
 }
 
-export interface AvailableTextbookForMapping {
+export interface SyllabusReview {
   id: string;
-  workspace_id: string;
-  slug: string;
-  title: string;
-  subject: string;
-  book_code: string;
-  has_toc: boolean;
-  toc_ready: boolean;
-  chapter_count: number;
-  refined_chapter_count: number;
-  refined_chapters: AvailableTextbookChapter[];
-  total_mappings: number;
-  stale_count: number;
-  coarse_count: number;
-  refined_count: number;
+  syllabus_id: string;
+  everything: boolean;
+  books: string[];
+  targets: SyllabusReviewTarget[];
+  items: RunItem[];
+  assignments: Record<string, ItemHome>;
+  /** After approving: the items left out because their material is gone. */
+  skipped?: number;
+}
+
+export interface SyllabusMappingSummary {
+  total: number;
+  pending: number;
+  stale: number;
+  units: (MaterialUnitRef & {
+    mapped: number;
+    pending: number;
+    stale: number;
+    /** A model has been asked about it, for the route given. */
+    asked: boolean;
+  })[];
 }
 
 export interface SyllabusMappingItem {
@@ -1408,6 +1415,10 @@ export interface MaterialKind {
 export interface MaterialSource extends MaterialKind {
   can_prepare: boolean;
   has_settings: boolean;
+  /** Wording as [Chinese, English]; empty strings if the source has none. */
+  label: [string, string];
+  unavailable_label: [string, string];
+  hint: [string, string];
 }
 
 /** What holds the material, such as a book. */
@@ -1451,6 +1462,8 @@ export interface RunItem extends MaterialItem {
   workspace_id: string;
   book: string;
   short: string;
+  /** Only what the mapping remembers is left of it: it can be rejected but not approved. */
+  gone?: boolean;
 }
 
 export interface RunCard {
@@ -1485,6 +1498,13 @@ export interface ItemHome {
   approved: boolean;
   reason: string;
   dropped: boolean;
+  /** With these, every target of an item is approved or rejected on its own. */
+  approved_cids?: string[];
+  stale_cids?: string[];
+  rejected_cids?: string[];
+  confident_cids?: string[];
+  /** What the model said about a target, by target. */
+  notes?: Record<string, string>;
 }
 
 export interface Duplicate {
@@ -2359,9 +2379,21 @@ export const api = {
         ? `/api/modules/syllabus/${id}/coverage?route_id=${encodeURIComponent(routeId)}`
         : `/api/modules/syllabus/${id}/coverage`
     ),
-  listSyllabusAvailableBooks: (id: string) =>
-    req<AvailableTextbookForMapping[]>(
-      `/api/modules/syllabus/${encodeURIComponent(id)}/available-books`
+  getSyllabusMappingSummary: (id: string, routeId = "") =>
+    req<SyllabusMappingSummary>(
+      `/api/modules/syllabus/${encodeURIComponent(id)}/mapping/summary?route_id=${encodeURIComponent(routeId)}`
+    ),
+  openSyllabusReview: (id: string, body: { units: MaterialUnitRef[]; everything: boolean; route_id: string }) =>
+    req<SyllabusReview>(`/api/modules/syllabus/${encodeURIComponent(id)}/mapping/review`, jsonBody("POST", body)),
+  getSyllabusReview: (id: string) =>
+    req<SyllabusReview>(`/api/modules/syllabus/${encodeURIComponent(id)}/mapping/review`),
+  changeSyllabusHomes: (
+    id: string,
+    body: { action: string; numbers: number[]; cids?: string[]; cid?: string }
+  ) =>
+    req<SyllabusReview>(
+      `/api/modules/syllabus/${encodeURIComponent(id)}/mapping/review/homes`,
+      jsonBody("POST", body)
     ),
   listSyllabusMappings: (
     id: string,
@@ -2392,18 +2424,18 @@ export const api = {
       chapter_nos_by_workspace?: Record<string, string[]>;
       llm_profile_id?: string;
       route_id?: string;
+    } | {
+      /** Only what has not been asked about is, unless `remap`. */
+      units: MaterialUnitRef[];
+      remap: boolean;
+      llm_profile_id: string;
+      route_id: string;
     }
   ) =>
     req<JobRecord>(`/api/modules/syllabus/${encodeURIComponent(id)}/mappings/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        workspace_ids: body.workspace_ids,
-        mode: body.mode,
-        chapter_nos_by_workspace: body.chapter_nos_by_workspace ?? {},
-        llm_profile_id: body.llm_profile_id ?? "",
-        route_id: body.route_id ?? "",
-      }),
+      body: JSON.stringify(body),
     }),
   recomputeStaleMappings: (
     id: string,

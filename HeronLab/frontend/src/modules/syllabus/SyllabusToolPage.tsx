@@ -20,8 +20,9 @@ import { CoverageProgress } from "../../components/CoverageProgress";
 import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
 import { RenameModal } from "../../components/RenameModal";
+import { MapFromButton } from "../../components/framework/materials/MapButtons";
 import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
-import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
+import type { SnapBlockDef, SnapRow, StartMapping } from "../../components/framework/types";
 import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
 import { ItemOutline } from "../../components/framework/map/ItemOutline";
@@ -31,7 +32,9 @@ import { type BrowseTab, type PointsView, SyllabusBrowseView } from "./SyllabusB
 import { SyllabusCoverageEvidenceTable } from "./SyllabusCoverageEvidenceTable";
 import { SyllabusHeaderBar } from "./SyllabusHeaderBar";
 import { SyllabusLogsModal } from "./SyllabusLogsModal";
-import { SyllabusMappingModal } from "./SyllabusMappingModal";
+import { SyllabusMappingStart } from "./SyllabusMappingStart";
+import { type ReviewSelection, SyllabusReviewView } from "./SyllabusReviewView";
+import { useReviewText } from "./reviewText";
 import { SyllabusPagePreviewModal } from "./SyllabusPagePreviewModal";
 import { SyllabusMetaDraft, SyllabusPartEditorPanel } from "./SyllabusPartEditorPanel";
 import { SyllabusPointDeleteModal } from "./SyllabusPointDeleteModal";
@@ -79,8 +82,12 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   registerDirectory,
   onActiveWorkspaceChange,
   reloadToken,
+  isTabVisible,
+  startMapping,
+  onConsumeStartMapping,
 }) => {
   const { t } = useI18n();
+  const rt = useReviewText();
   const [list, setList] = useState<SyllabusSummary[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [activeId, setActiveId] = useState("");
@@ -131,7 +138,9 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [routeModalOpen, setRouteModalOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [logsModalOpen, setLogsModalOpen] = useState(false);
-  const [mappingModalOpen, setMappingModalOpen] = useState(false);
+  /** The picker of material, open for a start from another page or from here. */
+  const [picking, setPicking] = useState<StartMapping | "open" | null>(null);
+  const [reviewing, setReviewing] = useState<ReviewSelection | null>(null);
   const [previewPage, setPreviewPage] = useState<number | null>(null);
   const [deletePointTarget, setDeletePointTarget] = useState<SyllabusPoint | null>(null);
   const [busyMappingId, setBusyMappingId] = useState("");
@@ -283,6 +292,17 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   useEffect(() => {
     void loadList();
   }, [loadList, reloadToken]);
+
+  useEffect(() => {
+    if (!startMapping) return;
+    setReviewing(null);
+    setPicking(startMapping);
+    onConsumeStartMapping?.();
+  }, [startMapping, onConsumeStartMapping]);
+
+  useEffect(() => {
+    setReviewing(null);
+  }, [activeId]);
 
   useEffect(() => {
     if (activeId) void loadDetail(activeId);
@@ -580,7 +600,12 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const mapLabels = useSyllabusMapLabels();
   const mapShown =
     Boolean(mapData) && viewMode === "browse" && browseTab === "points" && pointsView === "map";
-  const outlineShown = mapShown && !showDirectory;
+  const outlineShown = mapShown && !showDirectory && !reviewing;
+  const reviewAll = (pointId?: string) => setReviewing({ everything: true, units: [], routeId: "", pointId });
+  const closeReview = () => {
+    setReviewing(null);
+    if (activeId) void loadDetail(activeId, activeRouteId || undefined);
+  };
 
   const changePointsView = (view: PointsView) => {
     setShowDirectory(false);
@@ -595,8 +620,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   useEffect(() => {
     if (!registerDirectory) return;
-    // The page draws the outline itself, where the directory would be.
-    if (outlineShown) {
+    // The page draws the outline, or the points of a review, where the directory would be.
+    if (outlineShown || reviewing) {
       registerDirectory(null);
       return;
     }
@@ -642,6 +667,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     t,
     loadList,
     outlineShown,
+    reviewing,
   ]);
 
   useEffect(() => {
@@ -848,13 +874,6 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                   <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                     <button
                       type="button"
-                      className="primary"
-                      onClick={() => setMappingModalOpen(true)}
-                    >
-                      {t("syllabus.mapping.openBtn")}
-                    </button>
-                    <button
-                      type="button"
                       disabled={publishingOutline}
                       onClick={() => void handlePublishOutline()}
                     >
@@ -954,6 +973,20 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     t,
   ]);
 
+  if (reviewing && detail) {
+    return (
+      <SyllabusReviewView
+        key={detail.id}
+        syllabusId={detail.id}
+        title={detail.title}
+        selection={reviewing}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onClose={closeReview}
+      />
+    );
+  }
+
   return (
     <>
     {outlineShown && detail && mapData && map.place && (
@@ -1000,6 +1033,17 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         }}
         onDeleteClick={() => setConfirmDelete(true)}
         onEnterMaintain={() => setViewMode("maintain")}
+        extraActions={
+          detail &&
+          (detail.points?.length ?? 0) > 0 && (
+            <>
+              <MapFromButton module="syllabus" isTabVisible={isTabVisible} onClick={() => setPicking("open")} />
+              <button type="button" onClick={() => reviewAll()}>
+                {rt("reviewExisting")}
+              </button>
+            </>
+          )
+        }
       />
 
       {!detail ? (
@@ -1034,6 +1078,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                     onPreviewPage={setPreviewPage}
                     onUpdateMappingStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
                     onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
+                    onReview={reviewAll}
                   />
                 )
               : undefined
@@ -1043,7 +1088,6 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           onSelectRoute={handleSelectRoute}
           onOpenRouteManager={() => setRouteModalOpen(true)}
           onSwitchMdKind={switchMdKind}
-          onOpenMappingModal={() => setMappingModalOpen(true)}
           onRecomputeStale={() => void handleRecomputeStale()}
           onPublishOutline={() => void handlePublishOutline()}
           onUpdateMappingStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
@@ -1127,19 +1171,24 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
             onClose={() => setLogsModalOpen(false)}
           />
 
-          <SyllabusMappingModal
-            open={mappingModalOpen}
-            syllabusId={detail.id}
-            routeId={activeRouteId}
-            routeName={routes.find((r) => r.id === activeRouteId)?.name}
-            llmProfiles={llmProfiles}
-            defaultMappingProfileId={defaultMappingProfileId}
-            onClose={() => setMappingModalOpen(false)}
-            onJobStarted={(startedMsg) => {
-              setMsg(startedMsg);
-              void reloadJobs();
-            }}
-          />
+          {picking && (
+            <SyllabusMappingStart
+              syllabusId={detail.id}
+              title={detail.title}
+              routeId={activeRouteId}
+              routeName={routes.find((r) => r.id === activeRouteId)?.name}
+              start={picking === "open" ? null : picking}
+              isTabVisible={isTabVisible}
+              llmProfiles={llmProfiles}
+              defaultProfileId={defaultMappingProfileId}
+              onClose={() => setPicking(null)}
+              onOpen={(selection) => {
+                setPicking(null);
+                setReviewing(selection);
+                void reloadJobs();
+              }}
+            />
+          )}
         </>
       )}
     </div>

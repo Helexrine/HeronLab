@@ -278,18 +278,17 @@ def test_available_books_multibook_mapping_coverage_and_patch(monkeypatch: pytes
     async def _run() -> None:
         app = create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://heron.local") as c:
-            # 1. available-books sees both unbound books with readiness metadata
-            r_books = await c.get(f"/api/modules/syllabus/{sid}/available-books")
-            assert r_books.status_code == 200
-            books = {b["workspace_id"]: b for b in r_books.json()}
-            assert set(books.keys()) == {ws1["id"], ws2["id"]}
-            assert books[ws1["id"]]["has_toc"] is True
-            assert books[ws1["id"]]["chapter_count"] == 2
-            assert books[ws1["id"]]["refined_chapter_count"] == 1
-            assert books[ws1["id"]]["refined_chapters"][0]["chapter_no"] == "1"
-            assert books[ws1["id"]]["refined_chapters"][0]["kp_count"] == 1
-            assert books[ws1["id"]]["total_mappings"] == 0
-            assert books[ws2["id"]]["refined_chapters"][0]["version"] == 2
+            # 1. both unbound books offer their contents and refined chapters as material
+            r_books = await c.get("/api/materials/textbook/chapter_point/containers")
+            assert {b["id"] for b in r_books.json()["containers"]} == {ws1["id"], ws2["id"]}
+            r_units = await c.get(f"/api/materials/textbook/chapter_point/containers/{ws1['id']}/units")
+            assert [(u["key"], u["state"], u["item_count"]) for u in r_units.json()] == [
+                ("1", "ready", 1), ("", "unavailable", 0),
+            ]
+            r_toc = await c.get(f"/api/materials/textbook/chapter/containers/{ws1['id']}/units")
+            assert [(u["key"], u["item_count"]) for u in r_toc.json()] == [("toc", 2)]
+            r_sum = await c.get(f"/api/modules/syllabus/{sid}/mapping/summary")
+            assert r_sum.json()["total"] == 0 and not any(u["asked"] for u in r_sum.json()["units"])
 
             # 2. Run multi-book mapping (mode="both")
             r_run = await c.post(

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from backend.core import legacy_links
 from backend.core.db import HeronDB, get_db
 
 MODULE_ID = "syllabus"
@@ -15,9 +16,9 @@ DEFAULT_SYLLABUS_SETTINGS: dict[str, Any] = {
 }
 
 
-def _fallback_from_textbook(database: HeronDB) -> dict[str, Any]:
-    """Read legacy defaults from tool_settings['textbook'] on first unread."""
-    tb_cfg = database.get_tool_settings("textbook", {})
+def _former_defaults(database: HeronDB) -> dict[str, Any]:
+    """The defaults of the time before the syllabus had settings of its own."""
+    tb_cfg = legacy_links.former_settings(database)
     default_ocr = str(tb_cfg.get("default_ocr_profile_id") or "").strip()
     extract_pid = str(
         tb_cfg.get("toc_profile_id") or tb_cfg.get("chapter_profile_id") or ""
@@ -48,7 +49,7 @@ def get_syllabus_settings(db: HeronDB | None = None) -> dict[str, Any]:
                 if key in saved:
                     merged[key] = str(saved.get(key) or "").strip()
             return merged
-    return _fallback_from_textbook(database)
+    return _former_defaults(database)
 
 
 def save_syllabus_settings(patch: dict[str, Any], db: HeronDB | None = None) -> dict[str, Any]:

@@ -483,6 +483,36 @@ def mark_chapter_mappings_stale(
         return int(cur.rowcount)
 
 
+def revert_mappings(
+    db: HeronDB,
+    changes: Iterable[tuple[dict[str, Any] | None, dict[str, Any]]],
+) -> int:
+    """Take back writes, given each row as it was (None if it was new) and as it was written.
+
+    A row that no longer is as it was written has been changed by someone else
+    since, and is left as it is.
+    """
+    reverted = 0
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for before, written in changes:
+            row = conn.execute("SELECT * FROM knowledge_mappings WHERE id = ?", (written["id"],)).fetchone()
+            if row is None or _mapping_row(row) != written:
+                continue
+            if before is None:
+                conn.execute("DELETE FROM knowledge_mappings WHERE id = ?", (written["id"],))
+            else:
+                values = {k: v for k, v in before.items() if k not in ("id", "evidence")}
+                values["evidence_json"] = _serialize_evidence(before)
+                assignments = ", ".join(f"{column} = ?" for column in values)
+                conn.execute(
+                    f"UPDATE knowledge_mappings SET {assignments} WHERE id = ?",
+                    (*values.values(), written["id"]),
+                )
+            reverted += 1
+    return reverted
+
+
 def delete_by_target(
     db: HeronDB,
     target_type: str,

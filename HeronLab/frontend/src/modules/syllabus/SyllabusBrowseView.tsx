@@ -42,7 +42,6 @@ export interface SyllabusBrowseViewProps {
   onSelectRoute: (routeId: string) => void;
   onOpenRouteManager: () => void;
   onSwitchMdKind: (kind: MdKind) => void;
-  onOpenMappingModal: () => void;
   onRecomputeStale: () => void;
   onPublishOutline: () => void;
   onUpdateMappingStatus: (mappingId: string, status: MappingStatus) => void;
@@ -67,7 +66,6 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
   onSelectRoute,
   onOpenRouteManager,
   onSwitchMdKind,
-  onOpenMappingModal,
   onRecomputeStale,
   onPublishOutline,
   onUpdateMappingStatus,
@@ -220,9 +218,6 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
                 )}
               </div>
               <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                <button type="button" className="primary" onClick={onOpenMappingModal}>
-                  {t("syllabus.mapping.openBtn")}
-                </button>
                 <button
                   type="button"
                   disabled={publishingOutline}

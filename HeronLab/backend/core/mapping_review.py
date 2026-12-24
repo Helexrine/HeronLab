@@ -154,6 +154,8 @@ def resolve_items(db: HeronDB, run: Run, numbers: set[int] | None = None) -> dic
     units: dict[tuple[str, str, str], dict[str, None]] = {}
     refs = [ref for ref in run["items"] if numbers is None or ref["n"] in numbers]
     for ref in refs:
+        if ref.get("gone"):
+            continue
         units.setdefault((*_source_of(ref), ref["workspace_id"]), {})[ref["key"]] = None
     loaded: dict[tuple[str, str, str], dict[str, materials.MaterialItem]] = {}
     for (module, kind, container_id), keys in units.items():
@@ -166,6 +168,15 @@ def resolve_items(db: HeronDB, run: Run, numbers: set[int] | None = None) -> dic
     result: dict[int, dict[str, Any]] = {}
     for ref in refs:
         module, kind = _source_of(ref)
+        # A reference may carry what is still known of material that is gone.
+        if gone := ref.get("gone"):
+            result[ref["n"]] = {
+                **gone, "n": ref["n"], "id": ref["item_id"], "gone": True, "flagged": False,
+                "blocked": False, "doubts": [], "source": {"module": module, "kind": kind},
+                "workspace_id": ref["workspace_id"], "key": ref["key"],
+                "book": titles[ref["workspace_id"]], "short": short[ref["workspace_id"]],
+            }
+            continue
         item = loaded[module, kind, ref["workspace_id"]].get(ref["item_id"])
         if item is None:
             continue
@@ -222,6 +233,139 @@ class HomesInRun:
     def write(self, db: HeronDB, run: Run, targets: ReviewTargets, homes: dict[str, Home], numbers: set[int]) -> None:
         run["assignments"] = homes
         _sync_mappings(db, run, targets, homes, numbers)
+
+
+def item_key(ref: dict[str, Any]) -> str:
+    """Names one item across runs, for what a run remembers about it."""
+    return f"{ref['workspace_id']}/{ref['item_id']}"
+
+
+class HomesInTable:
+    """The rows of the mapping table are the homes, for targets whose suggestions are stored at once.
+
+    A row that is ``suggested`` or ``stale`` waits for review, ``confirmed`` is
+    approved and ``rejected`` is kept out. Every target of an item has its own
+    state. The run keeps what the table cannot say: ``dropped`` and ``reasons``.
+    A reference to material that is gone names its ``source_type``. ``targets`` is
+    what a review is given.
+    """
+
+    def __init__(self, target_type: str, ids: Callable[[Run], dict[str, str]], scope_id: Callable[[Run], str]) -> None:
+        self._targets = ReviewTargets(target_type, ids, scope_id, homes=self)
+
+    @property
+    def targets(self) -> "ReviewTargets":
+        return self._targets
+
+    def read(self, db: HeronDB, run: Run) -> dict[str, Home]:
+        targets = self._targets
+        cids = {target: cid for cid, target in targets.ids(run).items()}
+        rows = self._rows(db, run)
+        dropped, reasons = set(run.get("dropped") or []), run.get("reasons") or {}
+        homes: dict[str, Home] = {}
+        for ref in run["items"]:
+            mine = [r for r in rows.get((self._source_type(ref), ref["item_id"]), []) if r["target_id"] in cids]
+            live = sorted(
+                (r for r in mine if r["status"] != "rejected"),
+                key=lambda r: (r["role"] != "primary", r["target_id"]),
+            )
+            confident = [cids[r["target_id"]] for r in live if r["evidence"].get("confident") is True]
+            approved = [cids[r["target_id"]] for r in live if r["status"] == "confirmed"]
+            key = item_key(ref)
+            homes[str(ref["n"])] = {
+                "cids": [cids[r["target_id"]] for r in live],
+                "approved_cids": approved,
+                "stale_cids": [cids[r["target_id"]] for r in live if r["status"] == "stale"],
+                "rejected_cids": [cids[r["target_id"]] for r in mine if r["status"] == "rejected"],
+                "confident_cids": confident,
+                "confident": bool(live) and len(confident) == len(live),
+                "approved": bool(live) and len(approved) == len(live),
+                "dropped": not live and key in dropped,
+                "reason": "" if live else reasons.get(key) or ("已移出" if mine else ""),
+                "notes": {
+                    cids[r["target_id"]]: " — ".join(
+                        text for text in (r["evidence"].get("section_label"), r["evidence"].get("note")) if text
+                    )
+                    for r in live
+                },
+            }
+        return homes
+
+    def write(self, db: HeronDB, run: Run, targets: "ReviewTargets", homes: dict[str, Home], numbers: set[int]) -> None:
+        ids, scope = targets.ids(run), targets.scope_id(run)
+        rows = self._rows(db, run)
+        refs = {ref["n"]: ref for ref in run["items"]}
+        items = resolve_items(db, run, numbers)
+        dropped, reasons = set(run.get("dropped") or []), dict(run.get("reasons") or {})
+        changed: list[dict[str, Any]] = []
+        for n in sorted(numbers):
+            ref, home, item = refs[n], homes[str(n)], items.get(n)
+            present = item if item and not item.get("gone") else None
+            source = materials.get_source(*_source_of(ref))
+            existing = {r["target_id"]: r for r in rows.get((self._source_type(ref), ref["item_id"]), [])}
+            has_primary = any(r["role"] == "primary" and r["status"] != "rejected" for r in existing.values())
+            wanted = {ids[c]: c in home["approved_cids"] for c in home["cids"] if c in ids}
+            for target_id, approve in wanted.items():
+                row = existing.get(target_id)
+                if row is None:
+                    if present is None or source is None:
+                        continue  # material that is gone cannot be mapped anew
+                    changed.append(
+                        {
+                            "source_type": source.mapping_source_type,
+                            "source_workspace_id": ref["workspace_id"],
+                            "source_id": ref["item_id"],
+                            "source_version": present["version"],
+                            "source_chapter_no": present["chapter_no"],
+                            "target_type": targets.target_type,
+                            "target_scope_id": scope,
+                            "target_id": target_id,
+                            "match_level": source.match_level,
+                            "role": "secondary" if has_primary else "primary",
+                            "status": "confirmed" if approve else "suggested",
+                            "evidence": present["evidence"],
+                        }
+                    )
+                    has_primary = True
+                    continue
+                status = "confirmed" if approve else row["status"]
+                if status == "rejected":
+                    status = "suggested"
+                if status != row["status"]:
+                    # Approving what is out of date approves the material as it is now.
+                    version = present["version"] if approve and present else row["source_version"]
+                    changed.append({**row, "status": status, "source_version": version})
+            changed += [
+                {**row, "status": "rejected"}
+                for target_id, row in existing.items()
+                if target_id in ids.values() and target_id not in wanted and row["status"] != "rejected"
+            ]
+            key = item_key(ref)
+            if home["dropped"]:
+                dropped.add(key)
+            else:
+                dropped.discard(key)
+            if wanted:
+                reasons.pop(key, None)
+            elif home.get("reason"):
+                reasons[key] = home["reason"]
+        mapping_store.upsert_mappings(db, changed, preserve_rejected=False, preserve_confirmed=False)
+        run["dropped"], run["reasons"] = sorted(dropped), reasons
+
+    def _rows(self, db: HeronDB, run: Run) -> dict[tuple[str, str], list[dict[str, Any]]]:
+        found: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for row in mapping_store.list_by_target(
+            db, target_type=self._targets.target_type, target_scope_id=self._targets.scope_id(run)
+        ):
+            found.setdefault((row["source_type"], row["source_id"]), []).append(row)
+        return found
+
+    @staticmethod
+    def _source_type(ref: dict[str, Any]) -> str:
+        if ref.get("source_type"):
+            return ref["source_type"]
+        source = materials.get_source(*_source_of(ref))
+        return source.mapping_source_type if source else ""
 
 
 def _claims(row: dict[str, Any]) -> list[str]:
@@ -337,38 +481,63 @@ def change_homes(
 ) -> int:
     """Approve, move, take out, discard or restore items.
 
-    Returns how many were not approved because their text is unchecked or gone. An
-    item given a new home by the user counts as approved, unless its text is unchecked.
+    Returns how many were not approved because their text is unchecked or their
+    material is gone. An item given a new home by the user counts as approved,
+    unless its text is unchecked. A home with ``approved_cids`` is approved target
+    by target, and ``cid`` then says which one.
     """
     ids = targets.ids(run)
     homes = targets.homes.read(db, run)
     chosen = {n for n in numbers if str(n) in homes}
     items = resolve_items(db, run, chosen) if action in ("approve", "set") else {}
-    free = {n for n, item in items.items() if not item["blocked"]}
+    gone = {n for n, item in items.items() if item.get("gone")}
+    free = {n for n, item in items.items() if not item["blocked"]} - gone
     skipped = 0
     for n in chosen:
         home = homes[str(n)]
+        per_target = "approved_cids" in home
         if action == "approve":
-            if not home["cids"] or home["approved"]:
-                continue
-            if n in free:
-                home.update(approved=True, dropped=False)
+            if per_target:
+                waiting = [
+                    c for c in home["cids"] if (not cid or c == cid) and c not in home["approved_cids"]
+                ]
             else:
+                waiting = [] if home["approved"] else home["cids"]
+            if not waiting:
+                continue
+            if n not in free:
                 skipped += 1
+            elif per_target:
+                home["approved_cids"] = [*home["approved_cids"], *waiting]
+                home["dropped"] = False
+            else:
+                home.update(approved=True, dropped=False)
         elif action == "remove":
             home["cids"] = [c for c in home["cids"] if c != cid]
             home["approved"] = home["approved"] and bool(home["cids"])
             if not home["cids"]:
                 home["reason"] = "已移出"
         elif action == "set":
+            if n in gone:
+                skipped += 1
+                continue
             wanted = [c for c in dict.fromkeys(cids) if c in ids]
             home.update(cids=wanted, approved=bool(wanted) and n in free, dropped=False, confident=True)
+            if per_target:
+                home["approved_cids"] = list(wanted) if n in free else []
         elif action == "drop":
             home.update(cids=[], approved=False, dropped=True)
         elif action == "restore":
             home.update(dropped=False)
+            # A target that was taken back is suggested again.
+            if cid in home.get("rejected_cids", []):
+                home["cids"] = [*home["cids"], cid]
+                home["rejected_cids"] = [c for c in home["rejected_cids"] if c != cid]
         else:
             raise ValueError(f"Unknown action: {action}")
+        if per_target:
+            home["approved_cids"] = [c for c in home["approved_cids"] if c in home["cids"]]
+            home["approved"] = bool(home["cids"]) and len(home["approved_cids"]) == len(home["cids"])
     targets.homes.write(db, run, targets, homes, chosen)
     return skipped
 

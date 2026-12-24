@@ -17,6 +17,7 @@
 | 读印刷页码、核对章节首末页、给识别页编号 | `page_numbers.py` |
 | 按小节提取条目与识别存疑 | `items.py`（读写在 `backend/core/material_items.py`，规则在 `text_check.py`，见 `frameworks/text_check.md`） |
 | 把条目、页图和存疑交给其它模块映射 | `materials.py`（见 `frameworks/materials.md`） |
+| 把精读知识点和章节目录交给其它模块映射 | `chapter_materials.py` |
 | 精炼格式（Preset） | `settings.py` |
 | 发布到 Obsidian | `mapper.py`（只生成 `output/manifest.json` 并发布，不做考纲映射） |
 | 工作区状态 | `state.py`（实现在 `backend/core/workspace_state.py`） |
@@ -32,7 +33,7 @@
 ## 不能违反的边界
 
 1. **`state.json` 只通过 `save_state()` 写入**，不直接覆盖文件。
-2. **知识点编号必须稳定**：`source_id = tbkp-<工作区>-<章>-<知识点>`，`source_version = vN`。考纲映射靠它们引用教材，改格式会让映射失效。
+2. **知识点编号必须稳定**：`source_id = tbkp-<工作区>-<章>-<知识点>`，`source_version = vN`。章节目录条目是 `tbtoc-<工作区>-<章>`。已有映射靠它们认出材料，改格式会让映射失效。
 3. **精炼结果不带考纲判断**：不写“超纲”标记，也不编造 `syllabus_id`。
 4. **新版本或切换版本后**，对该章调用 `mapping_store.mark_chapter_mappings_stale`；只影响这一章，不恢复用户拒绝过的映射。
 5. **旧版本归档而不是覆盖**：Markdown 与知识点 JSON 成对归档，切换版本时一起换回。

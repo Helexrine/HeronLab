@@ -60,6 +60,8 @@ class MaterialItem:
     version: str = ""
     chapter_no: str = ""
     evidence: dict[str, Any] = field(default_factory=dict)
+    # What else a target may tell a model about the item; not written anywhere.
+    details: dict[str, Any] = field(default_factory=dict)
     # The doubts about this item's text: ``id``, ``from``, ``to``, ``reason``,
     # ``confident``, ``decision``, ``custom``, and ``page`` if known.
     doubts: list[dict[str, Any]] = field(default_factory=list)
@@ -90,6 +92,11 @@ class MaterialSource:
     # ``model``, ``prompt`` and ``default_prompt`` of ``prepare``; saving takes the first two.
     get_settings: Callable[["HeronDB"], dict[str, str]] | None = None
     save_settings: Callable[["HeronDB", dict[str, str]], None] | None = None
+    # Wording for the picker as (Chinese, English): the name of this kind where a module
+    # offers several, what a row that cannot be used is, and what the user can do about it.
+    label: tuple[str, str] = ("", "")
+    unavailable_label: tuple[str, str] = ("", "")
+    hint: tuple[str, str] = ("", "")
 
 
 @dataclass
@@ -123,6 +130,9 @@ def public_sources() -> list[dict[str, Any]]:
             "kind": source.kind,
             "can_prepare": source.prepare is not None,
             "has_settings": source.get_settings is not None and source.save_settings is not None,
+            "label": list(source.label),
+            "unavailable_label": list(source.unavailable_label),
+            "hint": list(source.hint),
         }
         for module, source in list_sources()
     ]
