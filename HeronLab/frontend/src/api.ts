@@ -58,6 +58,72 @@ export interface KnowledgePlacement {
   from_branch_id?: string;
 }
 
+export interface PaperCatalog {
+  spec: string;
+  papers: {
+    series: string;
+    paper_code: string;
+    paper_name: string;
+    has_mark_scheme: boolean;
+    /** Empty until the paper has been downloaded. */
+    paper_id: string;
+  }[];
+}
+
+export interface QuestionPaper {
+  id: string;
+  series: string;
+  paper_code: string;
+  paper_name: string;
+  total_marks: number;
+  warnings: string[];
+  question_count: number;
+  flagged_count: number;
+  /** Questions still missing the text of the question or of its mark scheme. */
+  unrecognised_count: number;
+}
+
+export interface QuestionSummary {
+  id: string;
+  paper_id: string;
+  series: string;
+  paper_code: string;
+  number: number;
+  marks: number;
+  preview: string;
+  /** Start of the transcription, empty until recognised. */
+  markdown: string;
+  recognised: boolean;
+  warnings: string[];
+  reviewed: boolean;
+  matched_parts: string[];
+}
+
+export interface QuestionPart {
+  id: string;
+  label: string;
+  text: string;
+  marks: number;
+}
+
+export interface QuestionDetail {
+  id: string;
+  paper_id: string;
+  series: string;
+  paper_code: string;
+  number: number;
+  marks: number;
+  stem: string;
+  /** Transcriptions with LaTeX formulas; empty until recognised. */
+  markdown: string;
+  ms_markdown: string;
+  image: string;
+  ms_images: string[];
+  warnings: string[];
+  reviewed: boolean;
+  parts: QuestionPart[];
+}
+
 export interface VideoInfo {
   key: string;
   platform: "bilibili" | "youtube" | "local";
@@ -1468,6 +1534,7 @@ const jsonBody = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+const PAPERS_API = "/api/modules/past_papers";
 const VIDEO_API = "/api/modules/video_notes";
 const videoNotesUrl = (id: string, template: string, version: number) =>
   `${VIDEO_API}/workspaces/${id}/notes/${template}/versions/${version}`;
@@ -2545,6 +2612,36 @@ export const api = {
     req<{ deleted: boolean; archived_to?: string }>(`/api/modules/textbook/workspaces/${id}`, {
       method: "DELETE",
     }),
+
+  // Past paper question bank
+  getPaperCatalog: () => req<PaperCatalog>(`${PAPERS_API}/catalog`),
+  refreshPaperCatalog: () =>
+    req<PaperCatalog>(`${PAPERS_API}/catalog/refresh`, { method: "POST" }),
+  importPaper: (series: string, paper_code: string) =>
+    req<{ job: JobRecord }>(`${PAPERS_API}/papers`, jsonBody("POST", { series, paper_code })),
+  /** Without a question, everything in the paper that has no text yet. */
+  recognisePaper: (paperId: string, profile_id: string, question_id = "") =>
+    req<{ job: JobRecord }>(
+      `${PAPERS_API}/papers/${paperId}/recognise`,
+      jsonBody("POST", { profile_id, question_id })
+    ),
+  listQuestionPapers: () =>
+    req<{
+      papers: QuestionPaper[];
+      engines: { id: string; name: string }[];
+      default_engine: string;
+    }>(`${PAPERS_API}/papers`),
+  listQuestions: (filter: { q: string; series: string; paper_code: string; flagged: boolean }) =>
+    req<{ questions: QuestionSummary[] }>(
+      `${PAPERS_API}/questions?${new URLSearchParams({ ...filter, flagged: String(filter.flagged) })}`
+    ),
+  getQuestion: (id: string) => req<QuestionDetail>(`${PAPERS_API}/questions/${id}`),
+  saveQuestion: (
+    id: string,
+    body: Pick<QuestionDetail, "stem" | "markdown" | "ms_markdown" | "reviewed" | "parts">
+  ) => req<QuestionDetail>(`${PAPERS_API}/questions/${id}`, jsonBody("PATCH", body)),
+  paperFileUrl: async (paperId: string, name: string) =>
+    `${await hostBridge.getBackendUrl()}${PAPERS_API}/papers/${paperId}/files/${name}`,
 
   // Video notes
   getVideoNotesSettings: () => req<VideoNotesSettings>(`${VIDEO_API}/settings`),
