@@ -26,7 +26,12 @@ def view(notes: dict[str, Any]) -> dict[str, Any]:
         text, marks = text_check.shown(b["id"], b["text"], notes["doubts"])
         return {**b, "text": text, "marks": marks}
 
-    return {**notes, "sections": [{**s, "blocks": [block(b) for b in s["blocks"]]} for s in notes["sections"]]}
+    originals = {b["id"]: b["text"] for s in notes["sections"] for b in s["blocks"]}
+    return {
+        **notes,
+        "sections": [{**s, "blocks": [block(b) for b in s["blocks"]]} for s in notes["sections"]],
+        "doubts": text_check.in_context(notes["doubts"], originals),
+    }
 
 
 class NotesStore:

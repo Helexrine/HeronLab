@@ -95,7 +95,7 @@ after(async () => {
 
 const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
 const row = (text) => page.locator("tr", { has: page.getByRole("checkbox", { name: text }) });
-const doubt = (text) => page.locator("[data-doubt]", { hasText: text });
+const doubt = (text) => page.locator("[data-doubt]", { has: page.locator(".doubt-word, .doubt-hint", { hasText: text }) });
 
 async function shot(label) {
   if (process.env.HERON_UI_SHOTS) {

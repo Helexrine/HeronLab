@@ -104,7 +104,7 @@ test("checking is asked for, marks formulas and cells, and hides the scheme unti
   assert.equal(/notaton/.test(hidden), false, "the closed mark scheme must not show its doubts");
   await shot("1-question");
 
-  const entry = (words) => page.locator("[data-doubt]", { hasText: words });
+  const entry = (words) => page.locator("[data-doubt]", { has: page.locator(".doubt-word, .doubt-hint", { hasText: words }) });
   // The words in the list are typeset, and a suggestion that is still open is not struck through.
   await entry("平方").locator(".doubt-word .katex").first().waitFor();
   assert.equal(await entry("平方").locator(".doubt-out").count(), 0);

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { doubtWords } from "./doubtWords";
 import "./textDoubts.css";
 
 export type DoubtDecision = "" | "accept" | "keep" | "custom";
@@ -16,6 +17,8 @@ export interface TextDoubt {
   custom: string;
   /** Its place in the text is lost: shown, but no longer to be decided. */
   history?: boolean;
+  /** The words as they read now, with what stands around them; absent if the place is not known. */
+  context?: { before: string; word: string; after: string };
 }
 
 /** What stands in the text now, decided or not. */
@@ -142,14 +145,16 @@ function DoubtRow<T extends TextDoubt>({
   onFocus,
   onDecide,
   renderSource,
-  renderText = (text) => text,
+  renderText,
   confidentIsDone,
   ticked,
   onTick,
 }: TextDoubtListProps<T> & { doubt: T; ticked: boolean; onTick: () => void }) {
   const { t } = useI18n();
   const [text, setText] = useState<string | null>(null);
-  const { decision, confident, history } = doubt;
+  const { decision, confident, history, context } = doubt;
+  const words = renderText ?? ((value: string) => value);
+  const around = renderText ?? doubtWords;
   const replacement = decision === "custom" ? doubt.custom : doubt.to;
   const usesReplacement = replacement !== "" && doubtValue(doubt) === replacement;
   const other = decision || confident ? "doubt-out" : ""; // an open suggestion is not yet refused
@@ -186,16 +191,23 @@ function DoubtRow<T extends TextDoubt>({
           />
         )}
         <button type="button" className="doubt-word" onClick={() => onFocus(doubt)}>
-          <span className={usesReplacement ? other : "doubt-in"}>{renderText(doubt.from)}</span>
+          <span className={usesReplacement ? other : "doubt-in"}>{words(doubt.from)}</span>
           {replacement && (
             <>
               {" → "}
-              <span className={usesReplacement ? "doubt-in" : other}>{renderText(replacement)}</span>
+              <span className={usesReplacement ? "doubt-in" : other}>{words(replacement)}</span>
             </>
           )}
         </button>
         <span className={`badge ${waits ? (confident ? "done" : "running") : ""}`}>{t(state)}</span>
       </div>
+      {context && (
+        <blockquote className="doubt-context" onClick={() => onFocus(doubt)}>
+          {around(context.before)}
+          <strong>{around(context.word)}</strong>
+          {around(context.after)}
+        </blockquote>
+      )}
       <div className="doubt-hint">
         {source}
         {doubt.reason && `${gap}${doubt.reason}`}
