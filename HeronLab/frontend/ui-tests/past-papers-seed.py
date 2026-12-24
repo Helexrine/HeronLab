@@ -4,10 +4,12 @@ No Pearson material: the two questions are invented here. Run with HERON_DATA_RO
 """
 from __future__ import annotations
 
+import json
+
 import pymupdf
 
 from backend.core.db import get_db
-from backend.modules.past_papers import ingestion, store
+from backend.modules.past_papers import ingestion, service, store
 from backend.modules.past_papers.importers import EdexcelImporter
 from backend.modules.past_papers.payload import Answer, Part, Question, QuestionSet, QuestionSetPayload
 
@@ -83,6 +85,13 @@ def main() -> None:
         store.set_transcript(db, f"{pid}-q{number}", "markdown", text)
         store.set_transcript(db, f"{pid}-q{number}", "ms_markdown", scheme)
     ingestion.ingest_pushed(db, PUSHED, "mcp")
+    papers = [
+        {"series": series, "paper_code": code, "paper_name": name, "qp_url": "https://example.invalid/a.pdf",
+         "ms_url": "" if series == "2025-06" and code == "31" else "https://example.invalid/b.pdf"}
+        for series in ("2025-06", "2024-06", "2023-06")
+        for code, name in (("01", "Paper 1: Pure"), ("02", "Paper 2: Pure"), ("31", "Paper 31: Statistics"))
+    ]
+    (service.module_dir(db) / "catalog-9ma0.json").write_text(json.dumps({"papers": papers}), encoding="utf-8")
 
 
 if __name__ == "__main__":

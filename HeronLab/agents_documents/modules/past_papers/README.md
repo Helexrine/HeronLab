@@ -27,6 +27,8 @@
 9MA0：官网试卷页里公开的查询参数 → Algolia 列表 → `catalog-9ma0.json` → 逐套下载 `paper.pdf`、`ms.pdf` → 按版面切题 → `QuestionSetPayload`。
 MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内容用 base64 给，存成 `fig-<文件名>`。
 
+批量下载是一个任务：先把勾选的逐套下载并切好，再逐套转写。一套失败不影响其它；官网拒绝或连不上就停，已完成的保留；中途停止会先做完手上这一套。
+
 入库后：`question_collections` / `question_papers` / `question_groups` / `question_parts` + `question_search`（FTS5）。
 
 ```text
@@ -57,7 +59,6 @@ MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内�
 
 ## Pending
 
-- 按题目集分的侧边栏与勾选批量下载。
 - OCR 化学 A（H432）、物理 A（H556）导入模块。
 - 考纲、知识图谱绑定（`knowledge_mappings`，`source_type = question_part`）。
 - 只核对过 2023 年 6 月试卷 1 和试卷 31 的版式；其它年份下载后看告警。

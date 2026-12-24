@@ -31,6 +31,7 @@ _JOB_KIND = "past_papers"
 
 
 def _busy(key: str) -> bool:
+    """``key`` is a set, or a collection while its papers are being downloaded."""
     return any(
         job["kind"] == _JOB_KIND and job["workspace_id"] == key and job["status"] in ("queued", "running", "cancelling")
         for job in job_manager.list_jobs(key)
@@ -96,47 +97,44 @@ def _auto_ocr_profile() -> dict[str, Any] | None:
     return profile if profile and service.runs_locally(profile) else None
 
 
-class ImportRequest(BaseModel):
-    collection: str
+class PaperKey(BaseModel):
     series: str
     paper_code: str
 
 
+class ImportRequest(BaseModel):
+    collection: str
+    papers: list[PaperKey] = Field(min_length=1, max_length=200)
+
+
 @router.post("/papers")
-async def import_paper(payload: ImportRequest) -> dict[str, Any]:
+async def import_papers(payload: ImportRequest) -> dict[str, Any]:
+    """Download the ticked papers in one job; those already stored are left out."""
+    db = get_db()
     importer = _importer_or_404(payload.collection)
-    entry = next(
-        (p for p in service.read_catalog(get_db(), payload.collection)
-         if p["series"] == payload.series and p["paper_code"] == payload.paper_code),
-        None,
-    )
-    if not entry:
-        raise HTTPException(status_code=404, detail="试卷列表里没有这一套，请先更新列表")
-    key = set_id(payload.collection, payload.series, payload.paper_code)
-    if _busy(key):
-        raise HTTPException(status_code=409, detail="这套卷子正在处理中")
-    # Cutting it again would throw away proofreading.
-    if store.get_paper(get_db(), key):
-        raise HTTPException(status_code=409, detail="这套卷子已经下载过了")
+    # Two downloads at once would only wait for each other, and might fetch the same paper.
+    if _busy(payload.collection):
+        raise HTTPException(status_code=409, detail="这门课正在下载，请等它完成")
+    offered = {(entry["series"], entry["paper_code"]): entry for entry in service.read_catalog(db, payload.collection)}
+    entries: list[Entry] = []
+    for key in dict.fromkeys((paper.series, paper.paper_code) for paper in payload.papers):
+        if key not in offered:
+            raise HTTPException(status_code=404, detail="试卷列表里没有这一套，请先更新列表")
+        # Cutting it again would throw away proofreading.
+        if not store.get_paper(db, set_id(payload.collection, *key)):
+            entries.append(offered[key])
+    if not entries:
+        raise HTTPException(status_code=409, detail="这些卷子已经下载过了")
     profile = _auto_ocr_profile()
 
     async def _run(job: JobRecord) -> dict[str, Any]:
-        report = job_manager.reporter(job)
-        pid = await asyncio.to_thread(
-            service.import_paper, get_db(), importer, payload.collection, entry, report
+        return await service.import_papers(
+            get_db(), importer, payload.collection, entries, profile, job_manager.reporter(job)
         )
-        note = ""
-        if profile:
-            try:
-                await service.recognise(get_db(), pid, profile, report)
-            except Exception as exc:  # the questions are already usable as images
-                note = f"转写没有完成：{exc}"
-                job_manager.log(job, note)
-        return {"paper_id": pid, "note": note}
 
     collection = next(c for c in importer.collections if c.id == payload.collection)
-    title = f"{collection.title} {payload.series} {entry['paper_name']}"
-    return {"job": job_manager.submit(_JOB_KIND, key, title, _run, cancellable=False).to_dict()}
+    name = f"{entries[0]['series']} {entries[0]['paper_name']}" if len(entries) == 1 else f"{len(entries)} 套试卷"
+    return {"job": job_manager.submit(_JOB_KIND, payload.collection, f"下载 {collection.title} {name}", _run).to_dict()}
 
 
 class RecogniseRequest(BaseModel):
@@ -168,7 +166,7 @@ async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str,
     profile = db.get_ocr_profile(payload.profile_id) if payload.profile_id else db.get_default_ocr_profile()
     if not profile:
         raise HTTPException(status_code=400, detail="请先在设置里添加 OCR 模型")
-    if _busy(paper_id):
+    if _busy(paper_id) or _busy(paper["spec"]):
         raise HTTPException(status_code=409, detail="这套卷子正在处理中")
     if payload.question_id and not payload.discard:
         question = store.get_question(db, payload.question_id)
@@ -203,7 +201,7 @@ async def check_paper(paper_id: str, payload: CheckRequest) -> dict[str, Any]:
     model = text_model_name(db, payload.profile_id)
     if not model:
         raise HTTPException(status_code=400, detail="请选择一个可用的模型")
-    if _busy(paper_id):
+    if _busy(paper_id) or _busy(paper["spec"]):
         raise HTTPException(status_code=409, detail="这套卷子正在处理中")
     if payload.again:
         question = store.get_question(db, payload.question_id)
@@ -228,6 +226,11 @@ async def check_paper(paper_id: str, payload: CheckRequest) -> dict[str, Any]:
     return {"job": job_manager.submit(_JOB_KIND, paper_id, title, _run).to_dict()}
 
 
+@router.get("/collections")
+def list_collections() -> dict[str, Any]:
+    return {"collections": store.list_collections(get_db())}
+
+
 @router.get("/papers")
 def list_papers() -> dict[str, Any]:
     db = get_db()
@@ -242,9 +245,10 @@ def list_papers() -> dict[str, Any]:
 
 @router.get("/questions")
 def list_questions(
-    q: str = "", series: str = "", paper_code: str = "", flagged: bool = False, doubtful: bool = False
+    q: str = "", collection: str = "", series: str = "", paper_code: str = "", flagged: bool = False,
+    doubtful: bool = False,
 ) -> dict[str, Any]:
-    return {"questions": store.search_questions(get_db(), q, series, paper_code, flagged, doubtful)}
+    return {"questions": store.search_questions(get_db(), q, collection, series, paper_code, flagged, doubtful)}
 
 
 def _question_or_404(question_id: str) -> dict[str, Any]:

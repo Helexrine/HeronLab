@@ -207,7 +207,7 @@ export const HERON_TABS: HeronTabModule[] = [
     labelKey: "tab.past_papers",
     icon: "bank",
     role: "source",
-    navigationMode: "none",
+    navigationMode: "directory",
     usesAgentDock: false,
     togglable: true,
     remembers: ["item", "scroll"],

@@ -31,8 +31,8 @@ MANIFEST = ModuleManifest(
     api_prefix="/api/modules/past_papers",
     supports_workspaces=False,
     supports_agent_dock=False,
-    supports_directory_sidebar=False,
-    uses=("jobs", "ocr", "text_check"),
+    supports_directory_sidebar=True,
+    uses=("directory", "jobs", "ocr", "text_check"),
     get_routers=_routers,
     prepare_data=_prepare_data,
 )

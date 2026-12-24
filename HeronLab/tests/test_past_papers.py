@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from backend.core.text_models import TextClient
 from backend.main import create_app
 from backend.modules.past_papers import check, ingestion, router, service, store
 from backend.modules.past_papers.importers import edexcel as source, edexcel_split as split
+from backend.modules.past_papers.importers.base import SourceError, SourceUnavailable
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 B = "https://qualifications.pearson.com/content/dam/pdf/A-Level/Mathematics/2017/Exam-materials/"
@@ -210,6 +212,109 @@ def test_client_reads_the_search_settings_and_stops_when_refused(monkeypatch: py
         source.parse_search_settings(html.replace("ABC123XYZ9", "evil.example/"))
 
 
+def _entry(code: str) -> dict:
+    return {"series": "2023-06", "paper_code": code, "paper_name": f"Paper {int(code)}", "qp_url": code, "ms_url": ""}
+
+
+def _start_batch(client: TestClient, db: HeronDB, monkeypatch: pytest.MonkeyPatch, fetch, profile=None) -> dict:
+    monkeypatch.setattr(service, "read_catalog", lambda *_: [_entry(code) for code in ("01", "02", "31")])
+    monkeypatch.setattr(source, "_fetch", fetch)
+    monkeypatch.setattr(router, "_auto_ocr_profile", lambda: profile)
+    papers = [{"series": "2023-06", "paper_code": code} for code in ("01", "02", "31")]
+    return client.post("/api/modules/past_papers/papers", json={"collection": "9ma0", "papers": papers}).json()["job"]
+
+
+def test_one_bad_paper_does_not_stop_the_batch(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+
+    def fetch(url: str, dest: Path) -> None:
+        if url == "02":
+            raise SourceError("made-up failure")
+        dest.write_bytes(_question_paper())
+
+    job = _finish(client, _start_batch(client, db, monkeypatch, fetch)["id"])
+    assert job["result"]["paper_ids"] == ["9ma0-2023-06-p01", "9ma0-2023-06-p31"]
+    assert job["result"]["note"] == "2023-06 Paper 2：made-up failure"
+
+    # Asked again, only the missing one is fetched.
+    asked = []
+    job = _finish(client, _start_batch(
+        client, db, monkeypatch, lambda url, dest: (asked.append(url), dest.write_bytes(_question_paper()))
+    )["id"])
+    assert asked == ["02"] and job["result"]["note"] == ""
+    [collection] = client.get("/api/modules/past_papers/collections").json()["collections"]
+    assert (collection["id"], collection["set_count"]) == ("9ma0", 3)
+
+
+def test_a_refusal_stops_the_batch_and_keeps_what_is_done(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+    asked = []
+
+    def fetch(url: str, dest: Path) -> None:
+        asked.append(url)
+        if url == "02":
+            raise SourceUnavailable("made-up refusal")
+        dest.write_bytes(_question_paper())
+
+    job = _finish(client, _start_batch(client, db, monkeypatch, fetch)["id"])
+    assert asked == ["01", "02"]
+    assert job["result"]["paper_ids"] == ["9ma0-2023-06-p01"]
+    assert job["result"]["note"].endswith("（后面 1 套没有下载）")
+
+
+def test_a_broken_engine_is_not_tried_on_every_paper(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+    tried = []
+
+    async def recognise(_db, pid: str, *_args) -> int:
+        tried.append(pid)
+        raise RuntimeError("no engine")
+
+    monkeypatch.setattr(service, "recognise", recognise)
+    job = _finish(client, _start_batch(
+        client, db, monkeypatch, lambda _url, dest: dest.write_bytes(_question_paper()), {"name": "x"}
+    )["id"])
+    assert len(job["result"]["paper_ids"]) == 3 and len(tried) == 2
+    assert job["result"]["note"] == "2023-06 Paper 1 转写没有完成：no engine；其余的没有再转写"
+
+
+def test_stopping_a_batch_finishes_the_paper_in_hand(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+    begun, go_on = threading.Event(), threading.Event()
+
+    def fetch(url: str, dest: Path) -> None:
+        begun.set()
+        assert go_on.wait(10)
+        dest.write_bytes(_question_paper())
+
+    job = _start_batch(client, db, monkeypatch, fetch)
+    assert begun.wait(10)
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    refused = client.post("/api/modules/past_papers/papers", json={
+        "collection": "9ma0", "papers": [{"series": "2023-06", "paper_code": "01"}]})
+    assert refused.status_code == 409
+    go_on.set()
+    deadline = time.time() + 10
+    while (state := client.get(f"/api/jobs/{job['id']}").json())["status"] == "cancelling" and time.time() < deadline:
+        time.sleep(0.02)
+    assert state["status"] == "cancelled"
+    assert [paper["id"] for paper in store.list_papers(db)] == ["9ma0-2023-06-p01"]
+
+
+def test_collections_can_be_put_into_folders(env) -> None:
+    client, db, _ = env
+    store.ensure_collections(db, [])
+    with db.connect() as conn:
+        store._add_collection(conn, source.EdexcelImporter.collections[0])
+    folder = client.post("/api/folders", json={"module_type": "past_papers", "name": "A level"}).json()
+    client.post("/api/folders/reorder", json={
+        "module_type": "past_papers", "item_orders": [{"id": "9ma0", "folder_id": folder["id"], "sort_order": 3}]})
+    stored = store.list_collections(db)[0]
+    assert (stored["folder_id"], stored["sort_order"]) == (folder["id"], 3)
+    client.delete(f"/api/folders/{folder['id']}")
+    assert store.list_collections(db)[0]["folder_id"] == ""
+
+
 def _finish(client: TestClient, job_id: str) -> dict:
     for _ in range(200):
         job = next(j for j in client.get("/api/jobs").json() if j["id"] == job_id)
@@ -226,7 +331,7 @@ def test_download_search_and_proofread(env, monkeypatch: pytest.MonkeyPatch) -> 
 
     listed = client.post(f"{api}/catalog/9ma0/refresh").json()["papers"]
     assert [(p["series"], p["paper_id"]) for p in listed] == [("2023-06", "")]
-    body = {"collection": "9ma0", "series": "2023-06", "paper_code": "01"}
+    body = {"collection": "9ma0", "papers": [{"series": "2023-06", "paper_code": "01"}]}
     job = _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
     assert job["status"] == "done", job["error"]
 
@@ -268,7 +373,7 @@ def _anchored(*pages: str) -> str:
 def _import_one(client: TestClient) -> None:
     api = "/api/modules/past_papers"
     client.post(f"{api}/catalog/9ma0/refresh")
-    body = {"collection": "9ma0", "series": "2023-06", "paper_code": "01"}
+    body = {"collection": "9ma0", "papers": [{"series": "2023-06", "paper_code": "01"}]}
     job = _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
     assert job["status"] == "done", job["error"]
 

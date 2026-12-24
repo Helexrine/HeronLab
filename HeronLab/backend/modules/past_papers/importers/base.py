@@ -18,6 +18,10 @@ class SourceError(Exception):
     """The list or a file could not be read; the message is shown to the user."""
 
 
+class SourceUnavailable(SourceError):
+    """The website refuses or cannot be reached, so asking for the next paper would be pointless."""
+
+
 class Entry(TypedDict):
     """One paper the website offers. Kept in ``catalog-<collection>.json``."""
 

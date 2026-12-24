@@ -24,7 +24,7 @@ from backend.core.robots import RobotsRules, parse_retry_after
 
 from ..payload import Answer, Collection, Part, Question, QuestionSet, QuestionSetPayload
 from . import edexcel_split as split
-from .base import Entry, QuestionImporter, Report, SourceError
+from .base import Entry, QuestionImporter, Report, SourceError, SourceUnavailable
 
 SITE = "https://qualifications.pearson.com"
 SITE_HOST = "qualifications.pearson.com"
@@ -95,7 +95,7 @@ class Client:
     def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         if self._clock() < self._blocked_until:
             minutes = int((self._blocked_until - self._clock()) // 60) + 1
-            raise SourceError(f"官网刚才拒绝了请求，约 {minutes} 分钟后再试")
+            raise SourceUnavailable(f"官网刚才拒绝了请求，约 {minutes} 分钟后再试")
         if self._last is not None:
             wait = self._last + MIN_INTERVAL_SECONDS - self._clock()
             if wait > 0:
@@ -104,20 +104,20 @@ class Client:
         try:
             response = httpx.request(method, url, headers=headers, timeout=60.0, follow_redirects=False, **kwargs)
         except httpx.HTTPError as exc:
-            raise SourceError(f"连不上 {urlparse(url).hostname}（{type(exc).__name__}）") from exc
+            raise SourceUnavailable(f"连不上 {urlparse(url).hostname}（{type(exc).__name__}）") from exc
         finally:
             self._last = self._clock()
         if response.status_code in _REFUSALS or response.headers.get("cf-mitigated") == "challenge":
             asked = parse_retry_after(response.headers.get("retry-after")) or 0.0
             self._blocked_until = self._clock() + max(asked, COOLDOWN_SECONDS)
-            raise SourceError(f"官网拒绝了请求（HTTP {response.status_code}），已停止")
+            raise SourceUnavailable(f"官网拒绝了请求（HTTP {response.status_code}），已停止")
         return response
 
     def _site_get(self, url: str) -> httpx.Response:
         if self._robots is None:
             robots = self._send("GET", f"{SITE}/robots.txt")
             if robots.status_code != 200:
-                raise SourceError(f"读不到官网的抓取规则（HTTP {robots.status_code}），没有继续")
+                raise SourceUnavailable(f"读不到官网的抓取规则（HTTP {robots.status_code}），没有继续")
             self._robots = RobotsRules(robots.text, ROBOTS_AGENT_TOKEN)
         if not self._robots.allows(url):
             raise SourceError("官网的抓取规则不允许访问这个地址")

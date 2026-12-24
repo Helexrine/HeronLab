@@ -69,6 +69,14 @@ export interface QuestionCollection {
   kind: "past_paper" | "exercise" | "other";
 }
 
+/** One in the sidebar. */
+export interface StoredCollection extends QuestionCollection {
+  folder_id: string;
+  sort_order: number;
+  updated_at: string;
+  set_count: number;
+}
+
 export interface PaperCatalog {
   papers: {
     series: string;
@@ -2729,11 +2737,11 @@ export const api = {
     req<PaperCatalog>(`${PAPERS_API}/catalog/${collection}`),
   refreshPaperCatalog: (collection: string) =>
     req<PaperCatalog>(`${PAPERS_API}/catalog/${collection}/refresh`, { method: "POST" }),
-  importPaper: (collection: string, series: string, paper_code: string) =>
-    req<{ job: JobRecord }>(
-      `${PAPERS_API}/papers`,
-      jsonBody("POST", { collection, series, paper_code })
-    ),
+  /** Downloads them in one job. */
+  importPapers: (collection: string, papers: { series: string; paper_code: string }[]) =>
+    req<{ job: JobRecord }>(`${PAPERS_API}/papers`, jsonBody("POST", { collection, papers })),
+  listQuestionCollections: () =>
+    req<{ collections: StoredCollection[] }>(`${PAPERS_API}/collections`),
   /** Without a question, everything in the paper that has no text yet. */
   recognisePaper: (paperId: string, profile_id: string, question_id = "", discard = false) =>
     req<{ job: JobRecord }>(
@@ -2776,6 +2784,7 @@ export const api = {
     }>(`${PAPERS_API}/papers`),
   listQuestions: (filter: {
     q: string;
+    collection: string;
     series: string;
     paper_code: string;
     flagged: boolean;

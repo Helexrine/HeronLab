@@ -16,7 +16,7 @@ from backend.core.ocr_providers import run_ocr_with_profile
 from backend.core.page_anchors import split_markdown_by_page
 
 from . import ingestion, store
-from .importers.base import Entry, QuestionImporter, Report
+from .importers.base import Entry, QuestionImporter, Report, SourceUnavailable
 from .payload import relative_dir
 
 PAGE_DPI = 150
@@ -64,6 +64,57 @@ def import_paper(
     importer.fetch(entry, folder, report)
     report("切题", 0.55)
     return ingestion.ingest(db, importer.produce(collection_id, entry, folder), importer.source_type)
+
+
+async def import_papers(
+    db: HeronDB, importer: QuestionImporter, collection_id: str, entries: list[Entry],
+    profile: dict[str, Any] | None, report: Report,
+) -> dict[str, Any]:
+    """Download and cut every paper, then transcribe them one by one if there is a ``profile``.
+
+    One that fails does not keep the others from coming in; ``note`` names what did not work.
+    """
+    def named(entry: Entry) -> str:
+        return f"{entry['series']} {entry['paper_name']}"
+
+    stored: list[tuple[str, Entry]] = []
+    problems: list[str] = []
+    for index, entry in enumerate(entries):
+        def step(message: str, progress: float | None = None, *_args: Any, _index: int = index, **_kwargs: Any) -> None:
+            place = f"第 {_index + 1}/{len(entries)} 套 {named(entries[_index])} · " if len(entries) > 1 else ""
+            report(place + message, None if progress is None else (_index + progress) / len(entries))
+
+        work = asyncio.ensure_future(asyncio.to_thread(import_paper, db, importer, collection_id, entry, step))
+        try:
+            stored.append((await asyncio.shield(work), entry))
+        except asyncio.CancelledError:
+            # A thread cannot be stopped; the paper in hand is finished, so the job ends when its work does.
+            await asyncio.wait([work])
+            raise
+        except SourceUnavailable as exc:
+            left = len(entries) - index - 1
+            problems.append(f"{named(entry)}：{exc}" + (f"（后面 {left} 套没有下载）" if left else ""))
+            break
+        except Exception as exc:
+            problems.append(f"{named(entry)}：{exc}")
+    if not stored:
+        raise RuntimeError("；".join(problems))
+
+    last_error = ""
+    for index, (pid, entry) in enumerate(stored if profile else []):
+        def transcribing(message: str, *args: Any, _index: int = index, **kwargs: Any) -> None:
+            place = f"第 {_index + 1}/{len(stored)} 套 {named(stored[_index][1])} · " if len(stored) > 1 else ""
+            report(place + message, *args, **kwargs)
+
+        try:
+            await recognise(db, pid, profile, transcribing)
+        except Exception as exc:  # the questions are already usable as images
+            if str(exc) == last_error:  # the engine itself does not work
+                problems.append("其余的没有再转写")
+                break
+            last_error = str(exc)
+            problems.append(f"{named(entry)} 转写没有完成：{exc}")
+    return {"paper_ids": [pid for pid, _ in stored], "note": "；".join(problems)}
 
 
 def runs_locally(profile: dict[str, Any]) -> bool:
