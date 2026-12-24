@@ -1,41 +1,51 @@
-# 真题题库（`modules/past_papers`）
+# 题库（`modules/past_papers`）
 
-> 从 Edexcel 官网下载 9MA0 试卷和评分标准，切成大题与小问，按关键词搜索，做完再翻评分标准。
+> 收集各种来源的题目和答案：从考试局官网下载试卷并切题，或由外部 AI 推送；按关键词搜索，做完再翻评分标准。
 
-**现状**：下载、切题、搜索、校对、AI 检查转写文字已实现（AI 检查只用假模型测过，未用真实试卷和真实模型试过），下载和切题用 2023 年 6 月试卷 1 跑通；试卷列表查询已对官网验证（2026-12，28 套）；PaddleOCR-VL 在 2023 年 6 月试卷 1 上跑过一遍（约 20 分钟），结果见下；待用户验收。
+**现状**：下载、切题、搜索、校对、AI 检查转写文字已实现（AI 检查只用假模型测过，未用真实试卷和真实模型试过），下载和切题用 2023 年 6 月试卷 1 跑通；试卷列表查询已对官网验证（2026-12，28 套）；PaddleOCR-VL 在 2023 年 6 月试卷 1 上跑过一遍（约 20 分钟），结果见下；待用户验收。题目来源：Edexcel 9MA0（官网下载）、MCP 推送。
 
 ## 从哪里看代码
 
 | 要改什么 | 从这里开始（`backend/modules/past_papers/`） |
 | --- | --- |
 | 模块声明、接口 | `manifest.py`、`router.py` |
-| 官网列表查询、下载限制 | `source.py` |
-| 切题、评分标准分页、告警 | `split.py` |
+| 统一格式 | `payload.py` |
+| 校验、自查、入库 | `ingestion.py` |
+| 新增来源 | `importers/base.py` 的 `QuestionImporter`，登记在 `importers/__init__.py` |
+| 9MA0：官网列表、下载限制；切题与评分标准分页 | `importers/edexcel.py`；`importers/edexcel_split.py` |
+| MCP 推送 | `mcp_service.py`；`scripts/heron_questions_mcp_stdio.py` |
 | 下载→切题→转写的流程 | `service.py` |
 | AI 检查文字（提示词、程序把关、整卷任务） | `check.py`；存疑与决定用 `core/text_check.py` |
 | 表与全文索引 | `store.py`（建表在 `backend/core/db.py`） |
 | 页面 | `frontend/src/modules/past_papers/` |
-| 测试 | `tests/test_past_papers.py`（PDF 在测试里现造，不联网）、`frontend/ui-tests/past-papers.test.mjs` |
+| 测试 | `tests/test_question_import.py`、`tests/test_past_papers.py`（PDF 在测试里现造，不联网）、`frontend/ui-tests/past-papers.test.mjs` |
 
 ## 数据流
 
-官网试卷页里公开的查询参数 → Algolia 列表 → `catalog-9ma0.json` → 逐套下载 `paper.pdf`、`ms.pdf` → 按版面切题 → `question_papers` / `question_groups` / `question_parts` + `question_search`（FTS5）。
+各来源都先变成 `QuestionSetPayload`，再经 `ingestion.py` 自查、入库（`ADR-015`）。
+
+9MA0：官网试卷页里公开的查询参数 → Algolia 列表 → `catalog-9ma0.json` → 逐套下载 `paper.pdf`、`ms.pdf` → 按版面切题 → `QuestionSetPayload`。
+MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内容用 base64 给，存成 `fig-<文件名>`。
+
+入库后：`question_collections` / `question_papers` / `question_groups` / `question_parts` + `question_search`（FTS5）。
 
 ```text
 <母目录>/workspaces/past_papers/
 ├── catalog-9ma0.json          # 上次读到的列表，只在用户点更新时重读
-└── 9ma0/<YYYY-MM>-p<卷号>/    # paper.pdf、ms.pdf、qNN.png、msNN-k.png、ocr/
+└── <题目集>/[<YYYY-MM>-]p<卷号>/   # paper.pdf、ms.pdf、qNN.png、msNN-k.png、fig-*、ocr/
 ```
 
 ## 不能违反的边界
 
 1. **只下公开文件**：`/secure/` 与带锁的条目一律不列、不下载；被拒绝（401/403/429/503）即停并冷却。
 2. **Pearson 的试卷不进仓库**：不作测试夹具、不随软件分发、不贴进 PR。
-3. **切题不调用模型**：边界只认卷面固定文字（`Total for Question N`、`(a)`、右侧分值）。对不上的地方记告警，让人校对。
+3. **切题不调用模型**：边界只认卷面固定文字（`Total for Question N`、`(a)`、右侧分值）。题号、题数、分值、评分标准对不上的地方记告警，没有告警的不用逐题看。
 4. **转写与原页并存**：题目和评分标准经 core 的 OCR 入口（`run_ocr_with_profile`）转写成 Markdown（公式为 LaTeX），原页面图始终保留供对照；文字层只用于搜索和未转写时的列表预览。一题一次请求、完成一题存一题，中途停止不丢已完成的。默认 OCR 在本机（MinerU、PaddleOCR-VL、命令行、本机服务）时下载后自动转写，其它引擎要用户手动点。
-5. **题目 ID 稳定**：`<spec>-<YYYY-MM>-p<卷号>-q<题号>`，以后的考纲、图谱映射挂在上面。
+5. **题目 ID 稳定**：`<题目集>-<YYYY-MM>-p<卷号>-q<题号>`（没有年份就省略，没有卷号时用标题的摘要），以后的考纲、图谱映射挂在上面。
 6. **核对与校对不覆盖原文**：引擎返回的文字另存在 `ocr_markdown` / `ocr_ms_markdown`，只改 `markdown` / `ms_markdown`。整卷转写只补缺的；单题重新转写才覆盖，并清掉该题的存疑和决定（有过决定或手动修改时要确认）。
 7. **模型只在用户点击检查时调用**，且只返回存疑清单，不返回改写后的全文。改动数字、符号、变量或分值的建议，PDF 文字层里也有新内容才算有把握，新增上下标或分数时文字层还要把两部分分开写；碰到图片引用、HTML 标签的丢掉。评分标准没翻开时不显示它的存疑内容。
+8. **来源没有的内容留空**：没有年份、分值、答案都能入库，分值 0 表示未知，不编造。
+9. **已有的整套不覆盖**：重复下载或推送一律拒绝；MCP 只能新增，不能读、改、删。
 
 ## 文字核对
 
@@ -47,7 +57,7 @@
 
 ## Pending
 
-- 用户看过单套效果后再做批量下载。
-- `paddle_vl` 引擎随 OCR 的 PR 合并后才存在；合并前题库只能用现有引擎。
+- 按题目集分的侧边栏与勾选批量下载。
+- OCR 化学 A（H432）、物理 A（H556）导入模块。
 - 考纲、知识图谱绑定（`knowledge_mappings`，`source_type = question_part`）。
-- 只核对过 2023 年 6 月试卷 1 的版式；其它年份和试卷 3 下载后看告警。
+- 只核对过 2023 年 6 月试卷 1 和试卷 31 的版式；其它年份下载后看告警。
