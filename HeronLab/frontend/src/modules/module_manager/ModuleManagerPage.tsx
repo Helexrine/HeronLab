@@ -30,6 +30,9 @@ const FRAMEWORK_LABEL_KEYS: Record<string, TranslationKey> = {
   publish: "modules.framework.publish",
   directory: "modules.framework.directory",
   map: "modules.framework.map",
+  review: "modules.framework.review",
+  materials: "modules.framework.materials",
+  mapping_review: "modules.framework.mapping_review",
   text_check: "modules.framework.text_check",
 };
 

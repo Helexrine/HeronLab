@@ -213,7 +213,12 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
         title={item.title}
         tooltip={tooltip(item)}
         meta={meta}
-        end={below > 0 && <span className="side-row-time">{t("map.belowCount", { count: below })}</span>}
+        end={
+          <>
+            {item.mark}
+            {below > 0 && <span className="side-row-time">{t("map.belowCount", { count: below })}</span>}
+          </>
+        }
         selected={selected}
         onPress={press && ((e) => press(e, item, place))}
         onClick={() => go(item, place)}

@@ -1,4 +1,4 @@
-"""Mapping textbook items onto knowledge cards: runs, approvals, drafts and settings."""
+"""Mapping material onto knowledge cards: runs, approvals, drafts and settings."""
 from __future__ import annotations
 
 from functools import partial
@@ -19,6 +19,10 @@ router = APIRouter(prefix="/api/knowledge/mapping", tags=["knowledge"])
 
 
 class SectionRef(BaseModel):
+    """A unit of a material source; ``workspace_id`` is its container."""
+
+    module: str
+    kind: str
     workspace_id: str
     key: str
 
@@ -191,8 +195,8 @@ async def assign_again(run_id: str) -> dict[str, Any]:
 @router.post("/runs/{run_id}/homes")
 def change_homes(run_id: str, payload: HomeChange) -> dict[str, Any]:
     with _http_errors():
-        kg_runs.change_homes(get_db(), run_id, **payload.model_dump())
-    return _view(run_id)
+        skipped = kg_runs.change_homes(get_db(), run_id, **payload.model_dump())
+    return {**_view(run_id), "skipped": skipped}
 
 
 @router.post("/runs/{run_id}/new-card")

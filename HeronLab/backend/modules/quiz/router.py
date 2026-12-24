@@ -41,16 +41,12 @@ VALID_VISUAL_PLAY_MODES = (
 # A deck may also default to filling in the whole list, which is for text only.
 VALID_DECK_PLAY_MODES = (*VALID_VISUAL_PLAY_MODES, "list_fill")
 
-VALID_ANKI_VIEWS = ("card", "list")
-
 DEFAULT_QUIZ_SETTINGS: dict[str, Any] = {
     "default_shuffle": True,
     "auto_advance_on_locate_correct": True,
     "default_visual_play_mode": "sequential_card",
     "sequential_max_retries": 3,
     "allow_fuzzy_spelling": True,
-    "anki_reminder_enabled": True,
-    "anki_default_view": "card",
 }
 
 router = APIRouter(prefix="/api/modules/quiz", tags=["quiz"])
@@ -97,14 +93,11 @@ class QuizSettingsUpdate(BaseModel):
     default_visual_play_mode: str | None = None
     sequential_max_retries: int | None = None
     allow_fuzzy_spelling: bool | None = None
-    anki_reminder_enabled: bool | None = None
-    anki_default_view: str | None = None
 
     @field_validator(
         "default_shuffle",
         "auto_advance_on_locate_correct",
         "allow_fuzzy_spelling",
-        "anki_reminder_enabled",
         mode="before",
     )
     @classmethod
@@ -122,15 +115,6 @@ class QuizSettingsUpdate(BaseModel):
             raise ValueError(
                 f"default_visual_play_mode must be one of {VALID_VISUAL_PLAY_MODES}"
             )
-        return value
-
-    @field_validator("anki_default_view", mode="before")
-    @classmethod
-    def _validate_anki_view(cls, value: Any) -> Any:
-        if value is None:
-            return None
-        if not isinstance(value, str) or value not in VALID_ANKI_VIEWS:
-            raise ValueError(f"anki_default_view must be one of {VALID_ANKI_VIEWS}")
         return value
 
     @field_validator("sequential_max_retries", mode="before")
@@ -152,10 +136,6 @@ def _load_quiz_settings() -> dict[str, Any]:
     play_mode = (
         raw_mode if isinstance(raw_mode, str) and raw_mode in VALID_VISUAL_PLAY_MODES else "sequential_card"
     )
-    raw_anki_view = raw.get("anki_default_view", "card")
-    anki_view = (
-        raw_anki_view if isinstance(raw_anki_view, str) and raw_anki_view in VALID_ANKI_VIEWS else "card"
-    )
     raw_retries = raw.get("sequential_max_retries", 3)
     try:
         retries = max(0, min(20, int(raw_retries)))
@@ -169,8 +149,6 @@ def _load_quiz_settings() -> dict[str, Any]:
         "default_visual_play_mode": play_mode,
         "sequential_max_retries": retries,
         "allow_fuzzy_spelling": bool(raw.get("allow_fuzzy_spelling", True)),
-        "anki_reminder_enabled": bool(raw.get("anki_reminder_enabled", True)),
-        "anki_default_view": anki_view,
     }
 
 
@@ -187,7 +165,6 @@ def api_update_quiz_settings(payload: QuizSettingsUpdate) -> dict[str, Any]:
         "default_shuffle",
         "auto_advance_on_locate_correct",
         "allow_fuzzy_spelling",
-        "anki_reminder_enabled",
     ):
         if key in payload.model_fields_set:
             val = getattr(payload, key)
@@ -196,9 +173,6 @@ def api_update_quiz_settings(payload: QuizSettingsUpdate) -> dict[str, Any]:
     if "default_visual_play_mode" in payload.model_fields_set:
         if payload.default_visual_play_mode is not None:
             current["default_visual_play_mode"] = payload.default_visual_play_mode
-    if "anki_default_view" in payload.model_fields_set:
-        if payload.anki_default_view is not None:
-            current["anki_default_view"] = payload.anki_default_view
     if "sequential_max_retries" in payload.model_fields_set:
         if payload.sequential_max_retries is not None:
             current["sequential_max_retries"] = int(payload.sequential_max_retries)
@@ -215,10 +189,8 @@ def api_list_decks() -> list[dict[str, Any]]:
         stats = stats_map.get(deck["id"], {})
         deck["item_count"] = stats.get("item_count", 0)
         deck["has_visual"] = stats.get("has_visual", False)
-        deck["enrolled_count"] = stats.get("enrolled_count", 0)
-        deck["active_review_count"] = stats.get("active_review_count", 0)
-        deck["due_count"] = stats.get("due_count", 0)
-        deck["retired_count"] = stats.get("retired_count", 0)
+        deck["review_count"] = stats.get("review_count", 0)
+        deck["paused_count"] = stats.get("paused_count", 0)
         deck["attempt_count"] = stats.get("attempt_count", 0)
         deck["last_attempt_at"] = stats.get("last_attempt_at", "")
     return decks
@@ -248,10 +220,8 @@ def api_create_deck(payload: CreateDeckPayload) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     deck["item_count"] = 0
     deck["has_visual"] = False
-    deck["enrolled_count"] = 0
-    deck["active_review_count"] = 0
-    deck["due_count"] = 0
-    deck["retired_count"] = 0
+    deck["review_count"] = 0
+    deck["paused_count"] = 0
     deck["attempt_count"] = 0
     deck["last_attempt_at"] = ""
     return deck
@@ -284,10 +254,8 @@ def api_get_deck(deck_id: str) -> dict[str, Any]:
     deck["workspace_exists"] = deck_dir is not None
     deck["item_count"] = stats.get("item_count", count_deck_items(db, deck_id))
     deck["has_visual"] = stats.get("has_visual", False)
-    deck["enrolled_count"] = stats.get("enrolled_count", 0)
-    deck["active_review_count"] = stats.get("active_review_count", 0)
-    deck["due_count"] = stats.get("due_count", 0)
-    deck["retired_count"] = stats.get("retired_count", 0)
+    deck["review_count"] = stats.get("review_count", 0)
+    deck["paused_count"] = stats.get("paused_count", 0)
     deck["attempt_count"] = stats.get("attempt_count", 0)
     deck["last_attempt_at"] = stats.get("last_attempt_at", "")
     deck["dimensions"] = get_deck_dimensions(db, deck_id, deck_meta=deck.get("meta"))
@@ -322,10 +290,8 @@ def api_update_deck(deck_id: str, payload: UpdateDeckPayload) -> dict[str, Any]:
     stats = get_deck_stats_map(db, [deck_id]).get(deck_id, {})
     deck["item_count"] = stats.get("item_count", count_deck_items(db, deck_id))
     deck["has_visual"] = stats.get("has_visual", False)
-    deck["enrolled_count"] = stats.get("enrolled_count", 0)
-    deck["active_review_count"] = stats.get("active_review_count", 0)
-    deck["due_count"] = stats.get("due_count", 0)
-    deck["retired_count"] = stats.get("retired_count", 0)
+    deck["review_count"] = stats.get("review_count", 0)
+    deck["paused_count"] = stats.get("paused_count", 0)
     deck["attempt_count"] = stats.get("attempt_count", 0)
     deck["last_attempt_at"] = stats.get("last_attempt_at", "")
     deck["dimensions"] = get_deck_dimensions(db, deck_id, deck_meta=deck.get("meta"))

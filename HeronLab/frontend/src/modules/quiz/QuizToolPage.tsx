@@ -18,12 +18,11 @@ import { QuizCreateForm } from "./QuizCreateForm";
 import { QuizDeckSettingsModal } from "./QuizDeckSettingsModal";
 import { notifyQuizMutated } from "./quizEvents";
 import {
-  PendingAnkiPanel,
   QuizDeckCounts,
-  QuizDueText,
   QuizOverviewPanel,
   QuizTags,
 } from "./QuizHomePanels";
+import { pauseReviewWithUndo } from "./quizUndo";
 import "./quizHub.css";
 import { QuizImportModal, type QuizImportModalTab } from "./QuizImportModal";
 import { QuizPlayerView, type QuizPlayerMode } from "./QuizPlayerView";
@@ -46,7 +45,7 @@ const BOARD_ID = "quiz-home";
 /** Import jobs belong to no deck yet, so they share this id. */
 const IMPORT_JOBS_ID = "quiz-import";
 const DEFAULT_ROWS: SnapRow[] = [
-  { type: "split", left: ["pending-anki", "overview"], right: "quiz-decks", leftShare: 0.27 },
+  { type: "split", left: ["overview"], right: "quiz-decks", leftShare: 0.27 },
 ];
 
 /** Renames a deck, along with its localized title in the current language. */
@@ -80,6 +79,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   reloadToken,
   initialWorkspaceId,
   onConsumeInitialWorkspace,
+  reviewAvailable = false,
 }) => {
   const { lang, t } = useI18n();
   const { decks, folders, pendingDraftCount, loading, error, reload } =
@@ -90,13 +90,19 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
 
   /** The deck that the Agent dock works on. */
   const [activeId, setActiveId] = useState("");
-  const [player, setPlayer] = useState<{ deckId: string; mode: QuizPlayerMode } | null>(null);
+  const [player, setPlayer] = useState<{
+    deckId: string;
+    mode: QuizPlayerMode;
+    /** The question to scroll to in the manage view. */
+    focusItemId?: string;
+  } | null>(null);
   const [settingsDeckId, setSettingsDeckId] = useState("");
   const [creating, setCreating] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [importTab, setImportTab] = useState<QuizImportModalTab | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [notice, setNotice] = useState("");
   const [layoutResetSignal, setLayoutResetSignal] = useState(0);
 
   const [searchText, setSearchText] = useState("");
@@ -125,6 +131,22 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   const activeDeck = playerDeck ?? findDeck(activeId);
   const overviewDeck =
     checkedDecks.length > 1 || selection.folderIds.size > 0 ? null : onlyDeck ?? activeDeck;
+
+  // "item:<id>" comes from another page asking to see where one question lives.
+  useEffect(() => {
+    if (!initialWorkspaceId?.startsWith("item:")) return;
+    const itemId = initialWorkspaceId.slice("item:".length);
+    void api
+      .getQuizItem(itemId)
+      .then(({ deck }) => {
+        setActiveId(deck.id);
+        setPlayer({ deckId: deck.id, mode: "manage", focusItemId: itemId });
+      })
+      .catch((err: unknown) =>
+        setActionError(err instanceof Error ? err.message : String(err))
+      )
+      .finally(() => onConsumeInitialWorkspace?.());
+  }, [initialWorkspaceId, onConsumeInitialWorkspace]);
 
   useEffect(() => {
     if (!initialWorkspaceId || !decks.some((d) => d.id === initialWorkspaceId)) return;
@@ -176,6 +198,8 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       <QuizPlayerView
         deck={playerDeck}
         initialMode={player.mode}
+        focusItemId={player.focusItemId}
+        reviewAvailable={reviewAvailable}
         onBack={() => {
           setPlayer(null);
           notifyQuizMutated();
@@ -251,6 +275,22 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
 
   // Deck library ----------------------------------------------------------
 
+  const checkedIds = () => checkedDecks.map((d) => d.id);
+  const addDecksToReview = async () => {
+    const res = await api.changeQuizReview("add", { deck_ids: checkedIds() });
+    setNotice(
+      res.changed.length > 0
+        ? t("quiz.review.addedCount", { count: res.changed.length })
+        : t("quiz.review.alreadyAdded")
+    );
+    notifyQuizMutated();
+  };
+  const pauseDecks = async () => {
+    await pauseReviewWithUndo(t, "quiz-pause", { deck_ids: checkedIds() });
+    setNotice("");
+    notifyQuizMutated();
+  };
+
   const deckActions = (
     <>
       <button
@@ -261,14 +301,26 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       >
         {t("quiz.home.startQuiz")}
       </button>
-      <button
-        type="button"
-        className="grid-nav-btn"
-        disabled={!onlyDeck || busy}
-        onClick={() => onlyDeck && openPlayer(onlyDeck.id, "anki")}
-      >
-        {t("quiz.mode.anki")}
-      </button>
+      {reviewAvailable && (
+        <>
+          <button
+            type="button"
+            className="grid-nav-btn"
+            disabled={checkedDecks.length === 0 || busy}
+            onClick={() => void run(addDecksToReview)}
+          >
+            {t("quiz.review.addDeck")}
+          </button>
+          <button
+            type="button"
+            className="grid-nav-btn"
+            disabled={!checkedDecks.some((d) => d.review_count) || busy}
+            onClick={() => void run(pauseDecks)}
+          >
+            {t("quiz.review.pauseDeck")}
+          </button>
+        </>
+      )}
       <button
         type="button"
         className="grid-nav-btn"
@@ -377,18 +429,15 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
           <span aria-hidden="true">⚙</span>
         </button>
       )}
-      renderFolderFooter={(list) => (
-        <QuizDueText count={list.reduce((sum, { deck }) => sum + (deck.due_count ?? 0), 0)} />
-      )}
+      renderFolderFooter={(list) => {
+        const reviewing = list.reduce((sum, { deck }) => sum + (deck.review_count ?? 0), 0);
+        return reviewing > 0 ? `${t("quiz.review.inReview")} ${reviewing}` : null;
+      }}
     />
   );
 
   const blocks: SnapBlockDef[] = [
     { id: "quiz-decks", render: () => library },
-    {
-      id: "pending-anki",
-      render: () => <PendingAnkiPanel decks={decks} onOpenDeck={openPlayer} />,
-    },
     {
       id: "overview",
       render: () => (
@@ -447,7 +496,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
             />
           )
         }
-        msg={message && `Error: ${message}`}
+        msg={message ? `Error: ${message}` : notice}
       />
 
       <SnapBoard

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type KnowledgeCard, type KnowledgeGraph } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { useMappingText } from "../../components/mappingText";
+import { MapFromButton } from "../../components/framework/materials/MapButtons";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
+import type { StartMapping } from "../../components/framework/types";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
@@ -14,6 +15,8 @@ import type { ItemDrop } from "../../components/framework/map/useItemDrag";
 import { listedBy, toMapItem } from "./cardItems";
 import { similarCards } from "./cardNames";
 import { CardReader } from "./CardReader";
+import { onCardRestored } from "./knowledgeUndo";
+import { ReviewMark } from "./ReviewMark";
 import { MappingStart } from "./mapping/MappingStart";
 import { MappingView } from "./mapping/MappingView";
 import "./knowledge.css";
@@ -68,12 +71,15 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   reloadToken,
   settings,
   onUpdateSettings,
+  isTabVisible,
+  startMapping,
+  onConsumeStartMapping,
   initialWorkspaceId,
   onConsumeInitialWorkspace,
+  reviewAvailable = false,
 }) => {
   const { t } = useI18n();
-  const mt = useMappingText();
-  const [startingMapping, setStartingMapping] = useState(false);
+  const [startingMapping, setStartingMapping] = useState<StartMapping | "open" | null>(null);
   const [runId, setRunId] = useState("");
   const [cards, setCards] = useState<KnowledgeCard[] | null>(null);
   const [positions, setPositions] = useState<KnowledgeGraph["positions"]>({});
@@ -89,7 +95,16 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
 
   const byId = useMemo(() => new Map((cards || []).map((c) => [c.id, c])), [cards]);
   const ordered = useMemo(() => entrancesFirst(cards || []), [cards]);
-  const items = useMemo(() => new Map((cards || []).map((c) => [c.id, toMapItem(c)])), [cards]);
+  const items = useMemo(
+    () =>
+      new Map(
+        (cards || []).map((c) => [
+          c.id,
+          { ...toMapItem(c), mark: c.review === "active" ? <ReviewMark /> : undefined },
+        ])
+      ),
+    [cards]
+  );
   const orderedItems = useMemo(() => ordered.map((c) => items.get(c.id)!), [ordered, items]);
   const similar = useMemo(() => similarCards(ordered).map((g) => g.map((c) => c.id)), [ordered]);
   const openItems = useMemo(() => openCards.map((c) => ({ key: c.key, id: c.cardId })), [openCards]);
@@ -125,12 +140,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     void reload();
   }, [reload, reloadToken]);
 
-  // Other pages ask for the mapping dialog by jumping here with "mapping".
+  useEffect(() => onCardRestored(() => void reload()), [reload]);
+
   useEffect(() => {
-    if (initialWorkspaceId !== "mapping") return;
-    setStartingMapping(true);
-    onConsumeInitialWorkspace?.();
-  }, [initialWorkspaceId, onConsumeInitialWorkspace]);
+    if (!startMapping) return;
+    setRunId("");
+    setStartingMapping(startMapping);
+    onConsumeStartMapping?.();
+  }, [startMapping, onConsumeStartMapping]);
 
   const closeAll = useCallback(() => {
     openRequestRef.current += 1;
@@ -166,6 +183,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     },
     [closeAll]
   );
+
+  // "item:<id>" comes from another page asking to see one card.
+  useEffect(() => {
+    if (!initialWorkspaceId?.startsWith("item:") || !cards || !place) return;
+    const cardId = initialWorkspaceId.slice("item:".length);
+    if (byId.has(cardId)) goTo({ cardId, expanded: new Set() });
+    onConsumeInitialWorkspace?.();
+  }, [initialWorkspaceId, cards, place, byId, goTo, onConsumeInitialWorkspace]);
 
   // Keep a valid centre card after loading, and after cards were removed.
   useEffect(() => {
@@ -304,6 +329,45 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     }
   };
 
+  const setReview = async (card: KnowledgeCard, action: "add" | "pause") => {
+    try {
+      // A text still being typed decides whether the card can be added.
+      await Promise.all(savingRef.current.values());
+      await change(() => api.setKnowledgeCardReview(card.id, action));
+      window.dispatchEvent(
+        new CustomEvent("heron:workspace-mutated", { detail: { moduleType: "knowledge" } })
+      );
+    } catch (err) {
+      showError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const reviewItem = (card: KnowledgeCard): PageHeaderMenuItem => {
+    const on = card.review === "active";
+    return {
+      id: "review",
+      label: t(on ? "knowledge.review.pause" : "knowledge.review.add"),
+      disabled: !on && !card.has_body,
+      title: !on && !card.has_body ? t("knowledge.review.needText") : undefined,
+      onSelect: () => void setReview(card, on ? "pause" : "add"),
+    };
+  };
+
+  const readerTools = (card: KnowledgeCard) => {
+    const item = reviewItem(card);
+    return (
+      <button
+        type="button"
+        className="kg-reader-btn"
+        disabled={item.disabled}
+        title={item.title}
+        onClick={item.onSelect}
+      >
+        {item.label}
+      </button>
+    );
+  };
+
   const cardMenu = (
     card: KnowledgeCard,
     node?: NodePlace
@@ -318,6 +382,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         label: t("knowledge.addCard"),
         onSelect: () => setDialog({ type: "add", card, onAdded: nodeKey ? showAdded(nodeKey) : undefined }),
       },
+      ...(reviewAvailable ? [reviewItem(card)] : []),
       { id: "names", label: t("knowledge.names"), onSelect: () => setDialog({ type: "names", card }) },
       ...(branch
         ? [
@@ -390,6 +455,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         title={node.title}
         savedBody={open.body}
         draft={open.draft}
+        tools={reviewAvailable && byId.has(cardId) ? readerTools(byId.get(cardId)!) : undefined}
         onEnter={node.key === ROOT_KEY ? undefined : () => enter(cardId)}
         onClose={actions.onClose}
         onHeightChange={actions.onHeight}
@@ -441,6 +507,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     return (
       <MappingView
         runId={runId}
+        isTabVisible={isTabVisible}
         settings={settings}
         onUpdateSettings={onUpdateSettings}
         onClose={() => {
@@ -485,9 +552,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               : undefined
           }
           actions={
-            <button type="button" onClick={() => setStartingMapping(true)}>
-              {mt("fromBooks")}
-            </button>
+            <MapFromButton module="knowledge" isTabVisible={isTabVisible} onClick={() => setStartingMapping("open")} />
           }
           menuItems={center ? menuItems : []}
           msg={msg}
@@ -529,10 +594,12 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         )}
         {startingMapping && (
           <MappingStart
-            onClose={() => setStartingMapping(false)}
+            start={startingMapping === "open" ? null : startingMapping}
+            isTabVisible={isTabVisible}
+            onClose={() => setStartingMapping(null)}
             onOpen={(id) => {
               closeAll();
-              setStartingMapping(false);
+              setStartingMapping(null);
               setRunId(id);
             }}
           />

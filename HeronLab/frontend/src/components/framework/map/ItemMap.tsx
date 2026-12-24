@@ -442,6 +442,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
               </small>
             )}
           </span>
+          {node.item?.mark}
           {node.item?.hasBody && (isRoot || node.expandable) && (
             <svg
               className="kg-node-text-mark"

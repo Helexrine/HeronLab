@@ -1,0 +1,634 @@
+{
+ "note": "Made with the code of 8d1aa74, before mapping review became a framework. Run A is at step 3, run B at step 4; `expected` is what that code wrote after `steps`.",
+ "files": {
+  "Housecroft": {
+   "parsed/book_full.md": "<a id=\"p0513\"></a>\n<!-- pdf_page 12 printed_page 513 -->\n\n## 15.5 Hydrides\n\n### Trihydrides, EH3\n\nThermal stability falls from NH3 to BiH3.\n\n<a id=\"p0514\"></a>\n<!-- pdf_page 13 printed_page 514 -->\n\nThe rate of inversion is of the order of 109 s-1. In water NH3 + H2O gives NH4 + OH.\n\n### Hydrides E2H4\n\nHydrazine is a liquid.\n\n## 15.6 Nitrides\n\nNitrides are many.\n",
+   "parsed/items/cb7b7643b3.json": "{\n \"key\": \"cb7b7643b3\",\n \"code\": \"\",\n \"title\": \"Trihydrides, EH3\",\n \"page_start\": 513,\n \"page_end\": 514,\n \"version\": 1,\n \"items\": [\n  {\n   \"id\": \"tbitem-ws-d2041565-cb7b7643b3-v1-1\",\n   \"kind\": \"fact\",\n   \"text\": \"Thermal stability falls from NH3 to BiH3.\",\n   \"page\": 513\n  },\n  {\n   \"id\": \"tbitem-ws-d2041565-cb7b7643b3-v1-2\",\n   \"kind\": \"data\",\n   \"text\": \"Rate of inversion of NH3 is of the order of 109 s-1.\",\n   \"page\": 514\n  },\n  {\n   \"id\": \"tbitem-ws-d2041565-cb7b7643b3-v1-3\",\n   \"kind\": \"reaction\",\n   \"text\": \"NH3 + H2O gives NH4 + OH.\",\n   \"page\": 514\n  },\n  {\n   \"id\": \"tbitem-ws-d2041565-cb7b7643b3-v1-4\",\n   \"kind\": \"other\",\n   \"text\": \"Hydrides are used widely.\",\n   \"page\": 514\n  }\n ],\n \"corrections\": [\n  {\n   \"id\": \"c1\",\n   \"from\": \"109 s-1\",\n   \"to\": \"10^9 s^-1\",\n   \"page\": 514,\n   \"confident\": true,\n   \"reason\": \"上标\",\n   \"decision\": \"\",\n   \"custom\": \"\",\n   \"item_ids\": [\n    \"tbitem-ws-d2041565-cb7b7643b3-v1-2\"\n   ]\n  },\n  {\n   \"id\": \"c2\",\n   \"from\": \"NH4 + OH\",\n   \"to\": \"NH4+ + OH-\",\n   \"page\": 514,\n   \"confident\": false,\n   \"reason\": \"电荷\",\n   \"decision\": \"\",\n   \"custom\": \"\",\n   \"item_ids\": [\n    \"tbitem-ws-d2041565-cb7b7643b3-v1-3\"\n   ]\n  }\n ],\n \"model\": \"\",\n \"extracted_at\": \"2026-12-23T19:55:28+00:00\"\n}"
+  },
+  "Greenwood": {
+   "parsed/book_full.md": "<a id=\"p0513\"></a>\n<!-- pdf_page 12 printed_page 513 -->\n\n## 15.5 Hydrides\n\n### Trihydrides, EH3\n\nThermal stability falls from NH3 to BiH3.\n\n<a id=\"p0514\"></a>\n<!-- pdf_page 13 printed_page 514 -->\n\nThe rate of inversion is of the order of 109 s-1. In water NH3 + H2O gives NH4 + OH.\n\n### Hydrides E2H4\n\nHydrazine is a liquid.\n\n## 15.6 Nitrides\n\nNitrides are many.\n",
+   "parsed/items/cb7b7643b3.json": "{\n \"key\": \"cb7b7643b3\",\n \"code\": \"\",\n \"title\": \"Trihydrides, EH3\",\n \"page_start\": 513,\n \"page_end\": 514,\n \"version\": 1,\n \"items\": [\n  {\n   \"id\": \"tbitem-ws-269c679a-cb7b7643b3-v1-1\",\n   \"kind\": \"fact\",\n   \"text\": \"Thermal stability falls from NH3 to BiH3.\",\n   \"page\": 513\n  },\n  {\n   \"id\": \"tbitem-ws-269c679a-cb7b7643b3-v1-2\",\n   \"kind\": \"data\",\n   \"text\": \"Rate of inversion of NH3 is of the order of 109 s-1.\",\n   \"page\": 514\n  },\n  {\n   \"id\": \"tbitem-ws-269c679a-cb7b7643b3-v1-3\",\n   \"kind\": \"reaction\",\n   \"text\": \"NH3 + H2O gives NH4 + OH.\",\n   \"page\": 514\n  },\n  {\n   \"id\": \"tbitem-ws-269c679a-cb7b7643b3-v1-4\",\n   \"kind\": \"other\",\n   \"text\": \"Hydrides are used widely.\",\n   \"page\": 514\n  }\n ],\n \"corrections\": [\n  {\n   \"id\": \"c1\",\n   \"from\": \"109 s-1\",\n   \"to\": \"10^9 s^-1\",\n   \"page\": 514,\n   \"confident\": true,\n   \"reason\": \"上标\",\n   \"decision\": \"\",\n   \"custom\": \"\",\n   \"item_ids\": [\n    \"tbitem-ws-269c679a-cb7b7643b3-v1-2\"\n   ]\n  },\n  {\n   \"id\": \"c2\",\n   \"from\": \"NH4 + OH\",\n   \"to\": \"NH4+ + OH-\",\n   \"page\": 514,\n   \"confident\": false,\n   \"reason\": \"电荷\",\n   \"decision\": \"\",\n   \"custom\": \"\",\n   \"item_ids\": [\n    \"tbitem-ws-269c679a-cb7b7643b3-v1-3\"\n   ]\n  }\n ],\n \"model\": \"\",\n \"extracted_at\": \"2026-12-23T19:55:28+00:00\"\n}"
+  }
+ },
+ "tables": {
+  "workspaces": [
+   {
+    "id": "ws-d2041565",
+    "module_type": "textbook",
+    "slug": "housecroft",
+    "title": "Housecroft",
+    "subject": "Chemistry",
+    "workspace_path": "",
+    "output_path": "",
+    "status": "created",
+    "meta_json": "{}",
+    "folder_id": "",
+    "sort_order": 0,
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "ws-269c679a",
+    "module_type": "textbook",
+    "slug": "greenwood",
+    "title": "Greenwood",
+    "subject": "Chemistry",
+    "workspace_path": "",
+    "output_path": "",
+    "status": "created",
+    "meta_json": "{}",
+    "folder_id": "",
+    "sort_order": 0,
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   }
+  ],
+  "kg_cards": [
+   {
+    "id": "kg-c2ceef8acc3e",
+    "title": "Group 15 hydrides A",
+    "body_md": "",
+    "origin": "",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "kg-44a256c11571",
+    "title": "Ammonia A",
+    "body_md": "",
+    "origin": "",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "kg-ae888cc1e08b",
+    "title": "Group 15 hydrides B",
+    "body_md": "",
+    "origin": "",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "kg-c505446bb306",
+    "title": "Ammonia B",
+    "body_md": "",
+    "origin": "",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   }
+  ],
+  "kg_card_names": [
+   {
+    "name_norm": "group 15 hydrides a",
+    "card_id": "kg-c2ceef8acc3e",
+    "name": "Group 15 hydrides A"
+   },
+   {
+    "name_norm": "ammonia a",
+    "card_id": "kg-44a256c11571",
+    "name": "Ammonia A"
+   },
+   {
+    "name_norm": "group 15 hydrides b",
+    "card_id": "kg-ae888cc1e08b",
+    "name": "Group 15 hydrides B"
+   },
+   {
+    "name_norm": "ammonia b",
+    "card_id": "kg-c505446bb306",
+    "name": "Ammonia B"
+   }
+  ],
+  "kg_branches": [
+   {
+    "id": "kgb-e65c06c76bb9",
+    "card_id": "kg-c2ceef8acc3e",
+    "title": "下级",
+    "sort_order": 0,
+    "kind": "child"
+   },
+   {
+    "id": "kgb-15e4325e4530",
+    "card_id": "kg-ae888cc1e08b",
+    "title": "下级",
+    "sort_order": 0,
+    "kind": "child"
+   }
+  ],
+  "kg_branch_items": [
+   {
+    "branch_id": "kgb-e65c06c76bb9",
+    "card_id": "kg-44a256c11571",
+    "sort_order": 0
+   },
+   {
+    "branch_id": "kgb-15e4325e4530",
+    "card_id": "kg-c505446bb306",
+    "sort_order": 0
+   }
+  ],
+  "kg_runs": [
+   {
+    "id": "kgr-84426b0e7a0c",
+    "state_json": "{\"sections\": [{\"workspace_id\": \"ws-d2041565\", \"book\": \"Housecroft\", \"key\": \"cb7b7643b3\", \"code\": \"\", \"title\": \"Trihydrides, EH3\", \"page_start\": 513, \"page_end\": 514, \"count\": 4}], \"items\": [{\"n\": 1, \"workspace_id\": \"ws-d2041565\", \"key\": \"cb7b7643b3\", \"item_id\": \"tbitem-ws-d2041565-cb7b7643b3-v1-1\"}, {\"n\": 2, \"workspace_id\": \"ws-d2041565\", \"key\": \"cb7b7643b3\", \"item_id\": \"tbitem-ws-d2041565-cb7b7643b3-v1-2\"}, {\"n\": 3, \"workspace_id\": \"ws-d2041565\", \"key\": \"cb7b7643b3\", \"item_id\": \"tbitem-ws-d2041565-cb7b7643b3-v1-3\"}, {\"n\": 4, \"workspace_id\": \"ws-d2041565\", \"key\": \"cb7b7643b3\", \"item_id\": \"tbitem-ws-d2041565-cb7b7643b3-v1-4\"}], \"cards\": [{\"cid\": \"k1\", \"title\": \"Group 15 hydrides A\", \"aliases\": [], \"parent\": \"\", \"existing_id\": \"\", \"existing_title\": \"\", \"as_new\": false, \"covers\": \"\", \"ns\": [1], \"include\": true, \"card_id\": \"kg-c2ceef8acc3e\"}, {\"cid\": \"k2\", \"title\": \"Ammonia A\", \"aliases\": [], \"parent\": \"k1\", \"existing_id\": \"\", \"existing_title\": \"\", \"as_new\": false, \"covers\": \"\", \"ns\": [2, 3], \"include\": true, \"card_id\": \"kg-44a256c11571\"}], \"chat\": [{\"role\": \"ai\", \"text\": \"x\"}], \"confirmed\": true, \"assignments\": {\"1\": {\"cids\": [\"k1\", \"k2\"], \"confident\": true, \"approved\": true, \"reason\": \"\", \"dropped\": false}, \"2\": {\"cids\": [\"k2\"], \"confident\": true, \"approved\": false, \"reason\": \"\", \"dropped\": false}, \"3\": {\"cids\": [\"k2\"], \"confident\": false, \"approved\": false, \"reason\": \"\", \"dropped\": false}, \"4\": {\"cids\": [], \"confident\": false, \"approved\": false, \"reason\": \"可能过时\", \"dropped\": false}}, \"duplicates\": [{\"id\": \"d1\", \"ns\": [1, 2], \"type\": \"same\", \"confident\": true, \"note\": \"\", \"status\": \"\"}], \"assigned\": true, \"drafts\": {}}",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "kgr-591344c37d42",
+    "state_json": "{\"sections\": [{\"workspace_id\": \"ws-269c679a\", \"book\": \"Greenwood\", \"key\": \"cb7b7643b3\", \"code\": \"\", \"title\": \"Trihydrides, EH3\", \"page_start\": 513, \"page_end\": 514, \"count\": 4}], \"items\": [{\"n\": 1, \"workspace_id\": \"ws-269c679a\", \"key\": \"cb7b7643b3\", \"item_id\": \"tbitem-ws-269c679a-cb7b7643b3-v1-1\"}, {\"n\": 2, \"workspace_id\": \"ws-269c679a\", \"key\": \"cb7b7643b3\", \"item_id\": \"tbitem-ws-269c679a-cb7b7643b3-v1-2\"}, {\"n\": 3, \"workspace_id\": \"ws-269c679a\", \"key\": \"cb7b7643b3\", \"item_id\": \"tbitem-ws-269c679a-cb7b7643b3-v1-3\"}, {\"n\": 4, \"workspace_id\": \"ws-269c679a\", \"key\": \"cb7b7643b3\", \"item_id\": \"tbitem-ws-269c679a-cb7b7643b3-v1-4\"}], \"cards\": [{\"cid\": \"k1\", \"title\": \"Group 15 hydrides B\", \"aliases\": [], \"parent\": \"\", \"existing_id\": \"\", \"existing_title\": \"\", \"as_new\": false, \"covers\": \"\", \"ns\": [1], \"include\": true, \"card_id\": \"kg-ae888cc1e08b\"}, {\"cid\": \"k2\", \"title\": \"Ammonia B\", \"aliases\": [], \"parent\": \"k1\", \"existing_id\": \"\", \"existing_title\": \"\", \"as_new\": false, \"covers\": \"\", \"ns\": [2, 3], \"include\": true, \"card_id\": \"kg-c505446bb306\"}], \"chat\": [{\"role\": \"ai\", \"text\": \"x\"}], \"confirmed\": true, \"assignments\": {\"1\": {\"cids\": [\"k1\", \"k2\"], \"confident\": true, \"approved\": true, \"reason\": \"\", \"dropped\": false}, \"2\": {\"cids\": [\"k2\"], \"confident\": true, \"approved\": true, \"reason\": \"\", \"dropped\": false}, \"3\": {\"cids\": [\"k2\"], \"confident\": false, \"approved\": true, \"reason\": \"\", \"dropped\": false}, \"4\": {\"cids\": [], \"confident\": false, \"approved\": false, \"reason\": \"可能过时\", \"dropped\": false}}, \"duplicates\": [{\"id\": \"d1\", \"ns\": [1, 2], \"type\": \"same\", \"confident\": true, \"note\": \"\", \"status\": \"approved\"}], \"assigned\": true, \"drafts\": {\"k2\": {\"md\": \"Rate is $10^9$ [#2]. Stability [#1]. Boils at 238.5 K [#3].\", \"model\": \"model\", \"written\": \"\"}}}",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   }
+  ],
+  "knowledge_mappings": [
+   {
+    "id": "km-4e14f4ac4d7a",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-d2041565",
+    "source_id": "tbitem-ws-d2041565-cb7b7643b3-v1-1",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "kg-c2ceef8acc3e",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-84426b0e7a0c\"}",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "km-6d365bd3af4c",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-d2041565",
+    "source_id": "tbitem-ws-d2041565-cb7b7643b3-v1-1",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "kg-44a256c11571",
+    "match_level": "direct",
+    "role": "secondary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-84426b0e7a0c\"}",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "km-0a8fa4d2ff36",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-269c679a",
+    "source_id": "tbitem-ws-269c679a-cb7b7643b3-v1-1",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "kg-ae888cc1e08b",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-591344c37d42\"}",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "km-df1bc3fdee8d",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-269c679a",
+    "source_id": "tbitem-ws-269c679a-cb7b7643b3-v1-1",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "kg-c505446bb306",
+    "match_level": "direct",
+    "role": "secondary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-591344c37d42\"}",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "km-f806adc97204",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-269c679a",
+    "source_id": "tbitem-ws-269c679a-cb7b7643b3-v1-2",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "kg-c505446bb306",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-591344c37d42\"}",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   },
+   {
+    "id": "km-c260c4a0c3dc",
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-269c679a",
+    "source_id": "tbitem-ws-269c679a-cb7b7643b3-v1-3",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "kg-c505446bb306",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-591344c37d42\"}",
+    "created_at": "2026-12-23T19:55:28+00:00",
+    "updated_at": "2026-12-23T19:55:28+00:00"
+   }
+  ]
+ },
+ "steps": [
+  [
+   "change_homes",
+   "kgr-84426b0e7a0c",
+   "approve",
+   [
+    2
+   ],
+   []
+  ],
+  [
+   "change_homes",
+   "kgr-84426b0e7a0c",
+   "remove",
+   [
+    1
+   ],
+   [],
+   "k2"
+  ],
+  [
+   "change_homes",
+   "kgr-84426b0e7a0c",
+   "set",
+   [
+    4
+   ],
+   [
+    "k2",
+    "k1"
+   ]
+  ],
+  [
+   "change_homes",
+   "kgr-84426b0e7a0c",
+   "drop",
+   [
+    4
+   ],
+   []
+  ],
+  [
+   "change_homes",
+   "kgr-84426b0e7a0c",
+   "restore",
+   [
+    4
+   ],
+   []
+  ],
+  [
+   "change_homes",
+   "kgr-84426b0e7a0c",
+   "set",
+   [
+    1
+   ],
+   [
+    "k2"
+   ]
+  ],
+  [
+   "change_duplicates",
+   "kgr-84426b0e7a0c",
+   [
+    "d1"
+   ],
+   "approve"
+  ],
+  [
+   "add_card_for_items",
+   "kgr-84426b0e7a0c",
+   "New card",
+   [
+    4
+   ]
+  ],
+  [
+   "save_draft",
+   "kgr-84426b0e7a0c",
+   "k2",
+   "Stable [#1]. Fast at 10^9 [#2]."
+  ],
+  [
+   "write_draft",
+   "kgr-84426b0e7a0c",
+   "k2",
+   "append"
+  ],
+  [
+   "change_homes",
+   "kgr-591344c37d42",
+   "remove",
+   [
+    2
+   ],
+   [],
+   "k2"
+  ],
+  [
+   "save_draft",
+   "kgr-591344c37d42",
+   "k2",
+   "Stable [#1,3]."
+  ],
+  [
+   "write_draft",
+   "kgr-591344c37d42",
+   "k2",
+   "replace"
+  ]
+ ],
+ "expected": {
+  "mappings": [
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-269c679a",
+    "source_id": "tbitem-ws-269c679a-cb7b7643b3-v1-1",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "Ammonia B",
+    "match_level": "direct",
+    "role": "secondary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-591344c37d42\"}"
+   },
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-269c679a",
+    "source_id": "tbitem-ws-269c679a-cb7b7643b3-v1-1",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "Group 15 hydrides B",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-591344c37d42\"}"
+   },
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-269c679a",
+    "source_id": "tbitem-ws-269c679a-cb7b7643b3-v1-2",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "Ammonia B",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "rejected",
+    "evidence_json": "{\"run_id\": \"kgr-591344c37d42\"}"
+   },
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-269c679a",
+    "source_id": "tbitem-ws-269c679a-cb7b7643b3-v1-3",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "Ammonia B",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-591344c37d42\"}"
+   },
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-d2041565",
+    "source_id": "tbitem-ws-d2041565-cb7b7643b3-v1-1",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "Ammonia A",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-84426b0e7a0c\"}"
+   },
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-d2041565",
+    "source_id": "tbitem-ws-d2041565-cb7b7643b3-v1-1",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "Group 15 hydrides A",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "rejected",
+    "evidence_json": "{\"run_id\": \"kgr-84426b0e7a0c\"}"
+   },
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-d2041565",
+    "source_id": "tbitem-ws-d2041565-cb7b7643b3-v1-2",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "Ammonia A",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-84426b0e7a0c\"}"
+   },
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-d2041565",
+    "source_id": "tbitem-ws-d2041565-cb7b7643b3-v1-4",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "Ammonia A",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "rejected",
+    "evidence_json": "{\"run_id\": \"kgr-84426b0e7a0c\"}"
+   },
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-d2041565",
+    "source_id": "tbitem-ws-d2041565-cb7b7643b3-v1-4",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "Group 15 hydrides A",
+    "match_level": "direct",
+    "role": "secondary",
+    "status": "rejected",
+    "evidence_json": "{\"run_id\": \"kgr-84426b0e7a0c\"}"
+   },
+   {
+    "source_type": "textbook_kp",
+    "source_workspace_id": "ws-d2041565",
+    "source_id": "tbitem-ws-d2041565-cb7b7643b3-v1-4",
+    "source_version": "",
+    "source_chapter_no": "",
+    "target_type": "kg_entry",
+    "target_scope_id": "",
+    "target_id": "New card",
+    "match_level": "direct",
+    "role": "primary",
+    "status": "confirmed",
+    "evidence_json": "{\"run_id\": \"kgr-84426b0e7a0c\"}"
+   }
+  ],
+  "bodies": {
+   "Group 15 hydrides A": "",
+   "Ammonia A": "Stable [H p. 513](#src/ws-d2041565/513). Fast at 10^9 [H p. 514](#src/ws-d2041565/514).",
+   "Group 15 hydrides B": "",
+   "Ammonia B": "Stable [G p. 513](#src/ws-269c679a/513) [G p. 514](#src/ws-269c679a/514).",
+   "New card": ""
+  },
+  "states": {
+   "kgr-84426b0e7a0c": {
+    "sections": [
+     {
+      "workspace_id": "ws-d2041565",
+      "book": "Housecroft",
+      "key": "cb7b7643b3",
+      "code": "",
+      "title": "Trihydrides, EH3",
+      "page_start": 513,
+      "page_end": 514,
+      "count": 4
+     }
+    ],
+    "items": [
+     {
+      "n": 1,
+      "workspace_id": "ws-d2041565",
+      "key": "cb7b7643b3",
+      "item_id": "tbitem-ws-d2041565-cb7b7643b3-v1-1"
+     },
+     {
+      "n": 2,
+      "workspace_id": "ws-d2041565",
+      "key": "cb7b7643b3",
+      "item_id": "tbitem-ws-d2041565-cb7b7643b3-v1-2"
+     },
+     {
+      "n": 3,
+      "workspace_id": "ws-d2041565",
+      "key": "cb7b7643b3",
+      "item_id": "tbitem-ws-d2041565-cb7b7643b3-v1-3"
+     },
+     {
+      "n": 4,
+      "workspace_id": "ws-d2041565",
+      "key": "cb7b7643b3",
+      "item_id": "tbitem-ws-d2041565-cb7b7643b3-v1-4"
+     }
+    ],
+    "duplicates": [
+     {
+      "id": "d1",
+      "ns": [
+       1,
+       2
+      ],
+      "type": "same",
+      "confident": true,
+      "note": "",
+      "status": "approved"
+     }
+    ],
+    "drafts": {
+     "k2": {
+      "md": "Stable [#1]. Fast at 10^9 [#2].",
+      "model": "",
+      "written": "append"
+     }
+    }
+   },
+   "kgr-591344c37d42": {
+    "sections": [
+     {
+      "workspace_id": "ws-269c679a",
+      "book": "Greenwood",
+      "key": "cb7b7643b3",
+      "code": "",
+      "title": "Trihydrides, EH3",
+      "page_start": 513,
+      "page_end": 514,
+      "count": 4
+     }
+    ],
+    "items": [
+     {
+      "n": 1,
+      "workspace_id": "ws-269c679a",
+      "key": "cb7b7643b3",
+      "item_id": "tbitem-ws-269c679a-cb7b7643b3-v1-1"
+     },
+     {
+      "n": 2,
+      "workspace_id": "ws-269c679a",
+      "key": "cb7b7643b3",
+      "item_id": "tbitem-ws-269c679a-cb7b7643b3-v1-2"
+     },
+     {
+      "n": 3,
+      "workspace_id": "ws-269c679a",
+      "key": "cb7b7643b3",
+      "item_id": "tbitem-ws-269c679a-cb7b7643b3-v1-3"
+     },
+     {
+      "n": 4,
+      "workspace_id": "ws-269c679a",
+      "key": "cb7b7643b3",
+      "item_id": "tbitem-ws-269c679a-cb7b7643b3-v1-4"
+     }
+    ],
+    "duplicates": [
+     {
+      "id": "d1",
+      "ns": [
+       1,
+       2
+      ],
+      "type": "same",
+      "confident": true,
+      "note": "",
+      "status": "approved"
+     }
+    ],
+    "drafts": {
+     "k2": {
+      "md": "Stable [#1,3].",
+      "model": "model",
+      "written": "replace"
+     }
+    }
+   }
+  }
+ }
+}

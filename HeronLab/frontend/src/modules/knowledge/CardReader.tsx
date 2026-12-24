@@ -13,6 +13,8 @@ interface CardReaderProps {
   savedBody: string;
   /** Text that could not be saved earlier; it is shown and saved again. */
   draft?: string;
+  /** Extra buttons in the bar, given by the page. */
+  tools?: React.ReactNode;
   /** Missing when the card is already the centre of the map. */
   onEnter?: () => void;
   onClose: () => void;
@@ -29,6 +31,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
   title,
   savedBody,
   draft,
+  tools,
   onEnter,
   onClose,
   onHeightChange,
@@ -120,6 +123,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
             </button>
           ))}
         </div>
+        {tools}
         {onEnter && (
           <button type="button" className="kg-reader-btn" onClick={onEnter}>
             {t("knowledge.enter")}

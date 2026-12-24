@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from fastapi import APIRouter
 
     from .db import HeronDB
+    from .materials import MappingTarget, MaterialSource
 
 
 # Frameworks a module can build on, by the name it lists in ``ModuleManifest.uses``,
@@ -29,7 +30,10 @@ FRAMEWORKS: dict[str, str | None] = {
     "publish": "backend.core.vault_publisher",
     "directory": None,
     "map": None,
+    "review": "backend.core.review",
     "text_check": "backend.core.text_check",
+    "materials": "backend.core.materials",
+    "mapping_review": "backend.core.mapping_review",
 }
 
 
@@ -110,6 +114,31 @@ class ModuleAttention:
 
     count: int = 0
     remind: bool = False
+    # ``count`` split by the module each thing comes from, so that the page can
+    # leave out modules that are switched off.
+    parts: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class ReviewItem:
+    """How one thing under spaced repetition is listed; the module's page shows the rest."""
+
+    title: str
+    group_id: str
+    group_title: str
+    detail: str = ""
+    # The module can also show it as one compact row of a list.
+    listable: bool = False
+
+
+@dataclass
+class ReviewSource:
+    """What a module offers for spaced repetition (``backend.core.review``)."""
+
+    # "recall": look, then judge yourself; "answer": answer first.
+    mode: Literal["recall", "answer"]
+    # Ids that are unknown are left out; they are skipped and keep their schedule.
+    describe: Callable[["HeronDB", list[str]], dict[str, ReviewItem]]
 
 
 @dataclass
@@ -137,7 +166,11 @@ class ModuleManifest:
         Callable[["sqlite3.Connection", Callable[[str], str], str], None] | None
     ) = None
     get_attention: Callable[["HeronDB"], ModuleAttention] | None = None
+    review: ReviewSource | None = None
     agent: ModuleAgentCapability = field(default_factory=ModuleAgentCapability)
+    # The kinds of material the module offers for mapping, and what it maps material onto.
+    materials: tuple["MaterialSource", ...] = ()
+    mapping_target: "MappingTarget | None" = None
     # HTTP routes mounted by ``create_app``.
     get_routers: Callable[[], list["APIRouter"]] | None = None
     # Idempotent setup of the module's files (presets, legacy layouts); runs at
@@ -158,6 +191,15 @@ class ModuleManifest:
             "supports_directory_sidebar": self.supports_directory_sidebar,
             "has_module_settings": self.has_module_settings,
             "togglable": self.togglable,
+            "materials": [source.kind for source in self.materials],
+            "mapping_target": (
+                {
+                    "target_type": self.mapping_target.target_type,
+                    "accepts": list(self.mapping_target.accepts),
+                }
+                if self.mapping_target
+                else None
+            ),
         }
 
 
@@ -172,21 +214,32 @@ def _modules() -> dict[str, ModuleManifest]:
         from backend.modules.builtin import load_builtin_manifests
 
         for manifest in (*load_builtin_manifests(), *_FRAMEWORK_PAGES):
-            _check_uses(manifest)
+            _check_declarations(manifest)
             _MODULES[manifest.id] = manifest
         _builtins_loaded = True
     return _MODULES
 
 
-def _check_uses(manifest: ModuleManifest) -> None:
+def _check_declarations(manifest: ModuleManifest) -> None:
     unknown = [name for name in manifest.uses if name not in FRAMEWORKS]
     if unknown:
         raise ValueError(f"Module '{manifest.id}' uses unknown frameworks: {', '.join(unknown)}")
+    kinds = [source.kind for source in manifest.materials]
+    if len(set(kinds)) < len(kinds):
+        raise ValueError(f"Module '{manifest.id}' declares a kind of material twice")
+    target = manifest.mapping_target
+    for other in _MODULES.values():
+        if (
+            target and other.mapping_target and other.id != manifest.id
+            and other.mapping_target.target_type == target.target_type
+        ):
+            raise ValueError(f"Modules '{other.id}' and '{manifest.id}' both own '{target.target_type}'")
 
 
 def register_module(manifest: ModuleManifest) -> ModuleManifest:
-    _check_uses(manifest)
-    _modules()[manifest.id] = manifest
+    modules = _modules()
+    _check_declarations(manifest)
+    modules[manifest.id] = manifest
     return manifest
 
 

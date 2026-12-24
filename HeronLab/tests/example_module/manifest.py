@@ -13,6 +13,8 @@ from backend.core.module_registry import (
     ModuleManifest,
 )
 
+from .materials import NOTES
+
 if TYPE_CHECKING:
     from fastapi import APIRouter
 
@@ -48,11 +50,13 @@ MANIFEST = ModuleManifest(
     description="Counts words in the background.",
     role="tool",
     api_prefix="/api/modules/example",
-    uses=("jobs",),
+    uses=("jobs", "text_check", "materials"),
     supports_workspaces=False,
     supports_agent_dock=False,
     supports_directory_sidebar=False,
     get_routers=_routers,
+    # Optional: material that other modules can map.
+    materials=(NOTES,),
     # Optional: a badge and reminder bar, and what the module offers to the Agent.
     get_attention=_attention,
     agent=ModuleAgentCapability(

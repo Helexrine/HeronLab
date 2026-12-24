@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type QuizItemRecord, type QuizMatchInputResult } from "../../../api";
 import { useI18n } from "../../../i18n";
-import { resolveDimensionAnswer } from "../components/AnkiCardView";
+import { resolveDimensionAnswer } from "../utils/quizDimensions";
 import { resolveItemPrompt, resolveItemSectionTitle } from "../utils/quizI18n";
 
 interface ListFillPlayerProps {
@@ -11,11 +11,12 @@ interface ListFillPlayerProps {
   activeDimensionKey?: string;
   elapsedSec: number;
   enrolledItemIds: Set<string>;
-  ankiBusy: boolean;
+  enrollBusy: boolean;
   onFirstAnswer: () => void;
   onResetRound: () => void;
   onToggleShuffle: () => void;
-  onEnrollItems: (itemIds: string[]) => void;
+  /** Left out when nothing can be added to review. */
+  onEnrollItems?: (itemIds: string[]) => void;
   onOpenCard: (cardId: string) => void;
   onRecordAttempt: (score: number, total: number, detail: Record<string, unknown>) => void;
 }
@@ -46,7 +47,7 @@ export const ListFillPlayer: React.FC<ListFillPlayerProps> = ({
   activeDimensionKey,
   elapsedSec,
   enrolledItemIds,
-  ankiBusy,
+  enrollBusy,
   onFirstAnswer,
   onResetRound,
   onToggleShuffle,
@@ -274,15 +275,15 @@ export const ListFillPlayer: React.FC<ListFillPlayerProps> = ({
       </div>
       {error && <div className="status-inline status-inline--error">{error}</div>}
 
-      {finished && missedIds.length > 0 && (
+      {onEnrollItems && finished && missedIds.length > 0 && (
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <button
             type="button"
             className="quiz-compact-btn"
-            disabled={ankiBusy || notYetEnrolled.length === 0}
+            disabled={enrollBusy || notYetEnrolled.length === 0}
             onClick={() => onEnrollItems(notYetEnrolled)}
           >
-            {t("quiz.anki.enqueueAllWrong")} ({notYetEnrolled.length})
+            {t("quiz.review.addWrong")} ({notYetEnrolled.length})
           </button>
         </div>
       )}

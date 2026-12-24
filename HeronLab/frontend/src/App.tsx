@@ -16,6 +16,7 @@ import { TopModuleBar } from "./components/framework/TopModuleBar";
 import type {
   ActiveWorkspaceRef,
   DirectorySidebarRegistration,
+  StartMapping,
 } from "./components/framework/types";
 import { SettingsModal, type ModelsSubTab } from "./components/SettingsModal";
 import { TopbarTaskPill } from "./components/TaskProgressCenter";
@@ -74,6 +75,15 @@ const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
         <rect x="15" y="3" width="6" height="6" />
         <rect x="15" y="15" width="6" height="6" />
         <path d="M9 12h3M15 6h-3v12h3" />
+      </svg>
+    );
+  }
+  if (icon === "review") {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+        <path d="M4.5 9a8 8 0 1 1-.5 3" />
+        <path d="M4 4v5h5" />
+        <path d="M12 8v4l3 2" />
       </svg>
     );
   }
@@ -216,6 +226,7 @@ const AppContent: React.FC<{
   const [directoryReg, setDirectoryReg] = useState<DirectorySidebarRegistration | null>(null);
   const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspaceRef | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [pendingMapping, setPendingMapping] = useState<{ tabId: string; start: StartMapping } | null>(null);
   const [pendingWorkspaceJump, setPendingWorkspaceJump] = useState<{
     tabId: string;
     workspaceId: string;
@@ -227,7 +238,7 @@ const AppContent: React.FC<{
   } | null>(null);
   const [activeRuns, setActiveRuns] = useState<AgentActiveRun[]>([]);
   const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
-  const attention = useModuleAttention(reloadToken);
+  const attention = useModuleAttention(reloadToken, settings.hiddenModules);
   const [workspaceSize, setWorkspaceSize] = useState<WorkspaceSize>("wide");
   const workspaceRef = useRef<HTMLElement | null>(null);
 
@@ -313,6 +324,15 @@ const AppContent: React.FC<{
       setPendingWorkspaceJump({ tabId, workspaceId });
     }
     setActiveTab(tabId);
+  }, []);
+
+  const handleStartMapping = useCallback((tabId: string, start: StartMapping) => {
+    setPendingMapping({ tabId, start });
+    setActiveTab(tabId);
+  }, []);
+
+  const handleConsumeStartMapping = useCallback(() => {
+    setPendingMapping(null);
   }, []);
 
   const handleConsumeInitialWorkspace = useCallback(() => {
@@ -447,6 +467,7 @@ const AppContent: React.FC<{
             onUpdateSettings={onUpdateSettings}
             onNavigateTab={handleNavigateTab}
             isTabVisible={isTabVisible}
+            reviewAvailable={visibleOrderedTabs.some((tab) => tab.hostsReview)}
             onOpenModelSettings={openModelSettings}
             registerDirectory={setDirectoryReg}
             onActiveWorkspaceChange={setActiveWorkspace}
@@ -457,6 +478,9 @@ const AppContent: React.FC<{
                 : undefined
             }
             onConsumeInitialWorkspace={handleConsumeInitialWorkspace}
+            onStartMapping={handleStartMapping}
+            startMapping={pendingMapping?.tabId === current.id ? pendingMapping.start : null}
+            onConsumeStartMapping={handleConsumeStartMapping}
             activeRuns={activeRuns}
             initialSessionId={
               pendingSessionJump?.tabId === current.id ? pendingSessionJump.sessionId : undefined

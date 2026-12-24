@@ -1,11 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   api,
   type QuizDeckSummary,
   type QuizDimensionSpec,
   type QuizItemRecord,
-  type QuizReviewCard,
-  type QuizReviewQueueResponse,
+  type ReviewState,
 } from "../../../api";
 import { useGuardedConfirm } from "../../../components/framework/useGuardedConfirm";
 import { useI18n } from "../../../i18n";
@@ -16,22 +15,23 @@ import {
   resolveItemPrompt,
   resolveItemSectionTitle,
 } from "../utils/quizI18n";
-import { resolveDimensionAnswer } from "./AnkiCardView";
+import { resolveDimensionAnswer } from "../utils/quizDimensions";
 import { QuizAssetViewer } from "./QuizAssetViewer";
 
-export type AnkiItemStatus = "due" | "upcoming" | "retired" | "unenrolled";
-type StatusFilter = "all" | AnkiItemStatus;
+type ItemStatus = "due" | "upcoming" | "paused" | "unenrolled";
+type StatusFilter = "all" | ItemStatus;
 
-export interface AnkiManagerViewProps {
+export interface QuizManagerViewProps {
   deck: QuizDeckSummary;
   items: QuizItemRecord[];
-  queueData: QuizReviewQueueResponse | null;
   busy: boolean;
+  /** Without a review module there is nothing to add to, so those parts are hidden. */
+  reviewAvailable: boolean;
+  /** Scrolled into view when the list first shows it. */
+  focusItemId?: string;
   activeDimensionKey?: string;
   activeDimensionLabel?: string;
-  onEnqueueItems: (itemIds: string[] | null, reactivateRetired?: boolean) => void;
-  onRetireItems: (itemIds: string[]) => void;
-  onRestoreItems: (itemIds: string[]) => void;
+  onChangeReview: (action: "add" | "pause" | "resume", itemIds: string[]) => void;
   onItemsChanged: () => void;
   onOpenCard: (cardId: string) => void;
 }
@@ -51,10 +51,11 @@ interface ItemFormDraft {
   dimensions: Record<string, DimensionDraft>;
 }
 
-interface MergedItemRow {
-  item: QuizItemRecord;
-  status: AnkiItemStatus;
-  reviewCard: QuizReviewCard | null;
+function statusOf(review: ReviewState | null | undefined): ItemStatus {
+  if (!review) return "unenrolled";
+  if (review.status === "paused") return "paused";
+  const due = !review.reps || new Date(review.due_at).getTime() <= Date.now();
+  return due ? "due" : "upcoming";
 }
 
 function parseAliasesCsv(raw: string): string[] {
@@ -250,16 +251,15 @@ function buildUpdatedPayload(
   return next;
 }
 
-export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
+export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
   deck,
   items,
-  queueData,
   busy,
+  reviewAvailable,
+  focusItemId,
   activeDimensionKey,
   activeDimensionLabel,
-  onEnqueueItems,
-  onRetireItems,
-  onRestoreItems,
+  onChangeReview,
   onItemsChanged,
   onOpenCard,
 }) => {
@@ -285,67 +285,37 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
 
   const [localError, setLocalError] = useState("");
 
+  const scrolledTo = useRef("");
+  const showFocused = (row: HTMLTableRowElement | null) => {
+    if (!row || scrolledTo.current === focusItemId) return;
+    scrolledTo.current = focusItemId ?? "";
+    row.scrollIntoView({ block: "center" });
+  };
+
   const deckDimensions = useMemo(() => getDeckDimensions(deck, items), [deck, items]);
 
-  const mergedRows = useMemo<MergedItemRow[]>(() => {
-    const dueMap = new Map<string, QuizReviewCard>();
-    const upcomingMap = new Map<string, QuizReviewCard>();
-    const retiredMap = new Map<string, QuizReviewCard>();
-
-    if (queueData) {
-      for (const e of queueData.due_cards || []) {
-        dueMap.set(e.item.id, e.review_card);
-      }
-      for (const e of queueData.upcoming_cards || []) {
-        upcomingMap.set(e.item.id, e.review_card);
-      }
-      for (const e of queueData.retired_cards || []) {
-        retiredMap.set(e.item.id, e.review_card);
-      }
-    }
-
-    return items.map((item) => {
-      const dueCard = dueMap.get(item.id);
-      if (dueCard) {
-        return { item, status: "due", reviewCard: dueCard };
-      }
-      const upcomingCard = upcomingMap.get(item.id);
-      if (upcomingCard) {
-        return { item, status: "upcoming", reviewCard: upcomingCard };
-      }
-      const retiredCard = retiredMap.get(item.id);
-      if (retiredCard) {
-        return { item, status: "retired", reviewCard: retiredCard };
-      }
-      if (item.review_card) {
-        if (item.review_card.status === "retired") {
-          return { item, status: "retired", reviewCard: item.review_card };
-        }
-        if (item.review_card.status === "active") {
-          return { item, status: "upcoming", reviewCard: item.review_card };
-        }
-      }
-      return { item, status: "unenrolled", reviewCard: null };
-    });
-  }, [items, queueData]);
+  const rows = useMemo(
+    () => items.map((item) => ({ item, status: statusOf(item.review) })),
+    [items]
+  );
 
   const statusCounts = useMemo(() => {
     const counts: Record<StatusFilter, number> = {
-      all: mergedRows.length,
+      all: rows.length,
       due: 0,
       upcoming: 0,
-      retired: 0,
+      paused: 0,
       unenrolled: 0,
     };
-    for (const row of mergedRows) {
+    for (const row of rows) {
       counts[row.status] += 1;
     }
     return counts;
-  }, [mergedRows]);
+  }, [rows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return mergedRows.filter((row) => {
+    return rows.filter((row) => {
       if (filter !== "all" && row.status !== filter) return false;
       if (!q) return true;
       const it = row.item;
@@ -362,21 +332,24 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [filter, lang, mergedRows, search]);
+  }, [filter, lang, rows, search]);
 
   const validSelectedIds = useMemo(() => {
     const present = new Set(items.map((it) => it.id));
     return Array.from(selectedIds).filter((id) => present.has(id));
   }, [items, selectedIds]);
 
-  const selectedActiveIds = useMemo(() => {
-    const statusById = new Map<string, AnkiItemStatus>();
-    for (const row of mergedRows) statusById.set(row.item.id, row.status);
-    return validSelectedIds.filter((id) => {
-      const st = statusById.get(id);
-      return st === "due" || st === "upcoming";
-    });
-  }, [mergedRows, validSelectedIds]);
+  // What each batch button would act on, out of the selection.
+  const selected = useMemo(() => {
+    const statusById = new Map(rows.map((row) => [row.item.id, row.status]));
+    const withStatus = (...wanted: ItemStatus[]) =>
+      validSelectedIds.filter((id) => wanted.includes(statusById.get(id) as ItemStatus));
+    return {
+      add: withStatus("unenrolled"),
+      pause: withStatus("due", "upcoming"),
+      resume: withStatus("paused"),
+    };
+  }, [rows, validSelectedIds]);
 
   const allFilteredSelected =
     filteredRows.length > 0 &&
@@ -520,44 +493,35 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
     }
   };
 
-  const getStatusLabel = (st: AnkiItemStatus): string => {
-    if (st === "due") return t("quiz.anki.status.due");
-    if (st === "upcoming") return t("quiz.anki.status.upcoming");
-    if (st === "retired") return t("quiz.anki.retiredLabel");
-    return t("quiz.anki.status.unenrolled");
-  };
+  const statusLabel = (status: ItemStatus) => t(`quiz.manage.status.${status}`);
 
-  const filterOptions: Array<{ key: StatusFilter; label: string }> = [
-    { key: "all", label: t("quiz.anki.status.all") },
-    { key: "due", label: t("quiz.anki.status.due") },
-    { key: "upcoming", label: t("quiz.anki.status.upcoming") },
-    { key: "retired", label: t("quiz.anki.retiredLabel") },
-    { key: "unenrolled", label: t("quiz.anki.status.unenrolled") },
-  ];
+  const filterKeys: StatusFilter[] = ["all", "due", "upcoming", "paused", "unenrolled"];
 
-  const colSpan = 5;
+  const colSpan = reviewAvailable ? 5 : 3;
 
   return (
-    <div className="quiz-anki-manager">
+    <div className="quiz-manager">
       {/* Top toolbar: status filters, search, add button */}
-      <div className="quiz-anki-manager-toolbar">
-        <div className="quiz-segmented-bar quiz-anki-manager-filters">
-          {filterOptions.map((opt) => (
-            <button
-              key={opt.key}
-              type="button"
-              className={filter === opt.key ? "active" : ""}
-              onClick={() => setFilter(opt.key)}
-            >
-              {opt.label} ({statusCounts[opt.key]})
-            </button>
-          ))}
-        </div>
+      <div className="quiz-manager-toolbar">
+        {reviewAvailable && (
+          <div className="quiz-segmented-bar quiz-manager-filters">
+            {filterKeys.map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={filter === key ? "active" : ""}
+                onClick={() => setFilter(key)}
+              >
+                {t(`quiz.manage.status.${key}`)} ({statusCounts[key]})
+              </button>
+            ))}
+          </div>
+        )}
 
-        <div className="quiz-anki-manager-toolbar-right">
+        <div className="quiz-manager-toolbar-right">
           <input
             type="text"
-            className="quiz-anki-manager-search"
+            className="quiz-manager-search"
             value={search}
             placeholder={
               t("quiz.manage.searchPlaceholder")
@@ -566,7 +530,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
           />
           <button
             type="button"
-            className="quiz-anki-manager-btn primary"
+            className="quiz-manager-btn primary"
             disabled={busy}
             onClick={openAddForm}
           >
@@ -585,12 +549,12 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
 
       {/* Inline Add Item form */}
       {showAddForm && (
-        <form className="quiz-anki-manager-form" onSubmit={(e) => void handleSaveNewItem(e)}>
-          <div className="quiz-anki-manager-form-title">
+        <form className="quiz-manager-form" onSubmit={(e) => void handleSaveNewItem(e)}>
+          <div className="quiz-manager-form-title">
             {t("quiz.manage.addTitle")}
           </div>
-          <div className="quiz-anki-manager-form-grid">
-            <label className="quiz-anki-manager-field">
+          <div className="quiz-manager-form-grid">
+            <label className="quiz-manager-field">
               <span>{t("quiz.manage.promptRequired")}</span>
               <input
                 type="text"
@@ -601,7 +565,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                 placeholder={t("quiz.manage.promptPlaceholder")}
               />
             </label>
-            <label className="quiz-anki-manager-field">
+            <label className="quiz-manager-field">
               <span>{t("quiz.manage.section")}</span>
               <input
                 type="text"
@@ -612,7 +576,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                 placeholder={t("quiz.manage.optional")}
               />
             </label>
-            <label className="quiz-anki-manager-field">
+            <label className="quiz-manager-field">
               <span>{t("quiz.manage.answerRequired")}</span>
               <input
                 type="text"
@@ -622,7 +586,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                 }
               />
             </label>
-            <label className="quiz-anki-manager-field">
+            <label className="quiz-manager-field">
               <span>{t("quiz.item.aliasesCsv")}</span>
               <input
                 type="text"
@@ -632,7 +596,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                 }
               />
             </label>
-            <label className="quiz-anki-manager-field">
+            <label className="quiz-manager-field">
               <span>{t("quiz.item.explanation")}</span>
               <input
                 type="text"
@@ -642,7 +606,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                 }
               />
             </label>
-            <label className="quiz-anki-manager-field">
+            <label className="quiz-manager-field">
               <span>{t("quiz.manage.assetRef")}</span>
               <input
                 type="text"
@@ -655,17 +619,17 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
           </div>
 
           {deckDimensions.length > 0 && (
-            <div className="quiz-anki-manager-dims-edit">
-              <div className="quiz-anki-manager-dims-title">
+            <div className="quiz-manager-dims-edit">
+              <div className="quiz-manager-dims-title">
                 {t("quiz.manage.dimensions")}
               </div>
-              <div className="quiz-anki-manager-dims-grid">
+              <div className="quiz-manager-dims-grid">
                 {deckDimensions.map((dim) => {
                   const dimLabel = resolveDimensionLabel(dim, deck.meta, lang);
                   const dd = addDraft.dimensions[dim.key] || { answer: "", aliases: "" };
                   return (
-                    <div key={dim.key} className="quiz-anki-manager-dim-box">
-                      <span className="quiz-anki-manager-dim-label">
+                    <div key={dim.key} className="quiz-manager-dim-box">
+                      <span className="quiz-manager-dim-label">
                         {dimLabel} ({dim.key})
                       </span>
                       <input
@@ -703,10 +667,10 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
             </div>
           )}
 
-          <div className="quiz-anki-manager-form-actions">
+          <div className="quiz-manager-form-actions">
             <button
               type="button"
-              className="quiz-anki-manager-btn"
+              className="quiz-manager-btn"
               disabled={addSaving}
               onClick={() => setShowAddForm(false)}
             >
@@ -714,7 +678,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
             </button>
             <button
               type="submit"
-              className="quiz-anki-manager-btn primary"
+              className="quiz-manager-btn primary"
               disabled={addSaving}
             >
               {addSaving
@@ -726,81 +690,83 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
       )}
 
       {/* Batch action bar */}
-      <div className="quiz-anki-manager-batch-bar">
-        <label className="quiz-anki-manager-batch-count">
-          <input
-            type="checkbox"
-            checked={allFilteredSelected}
-            disabled={filteredRows.length === 0}
-            onChange={toggleSelectAllFiltered}
-          />
-          {validSelectedIds.length > 0
-            ? t("quiz.manage.selected", { count: validSelectedIds.length })
-            : t("quiz.manage.selectAll")}
-        </label>
-        <div className="quiz-anki-manager-batch-actions">
-          <button
-            type="button"
-            className="quiz-anki-manager-btn primary"
-            disabled={busy || validSelectedIds.length === 0}
-            onClick={() => onEnqueueItems(validSelectedIds, true)}
-          >
-            {t("quiz.manage.batchEnroll", { count: validSelectedIds.length })}
-          </button>
-          <button
-            type="button"
-            className="quiz-anki-manager-btn"
-            disabled={busy || selectedActiveIds.length === 0}
-            onClick={() => onRetireItems(selectedActiveIds)}
-          >
-            {t("quiz.manage.batchRetire", { count: selectedActiveIds.length })}
-          </button>
-          <button
-            type="button"
-            className="quiz-anki-manager-btn"
-            disabled={validSelectedIds.length === 0}
-            onClick={() => setSelectedIds(new Set())}
-          >
-            {t("quiz.manage.clearSelection")}
-          </button>
+      {reviewAvailable && (
+        <div className="quiz-manager-batch-bar">
+          <label className="quiz-manager-batch-count">
+            <input
+              type="checkbox"
+              checked={allFilteredSelected}
+              disabled={filteredRows.length === 0}
+              onChange={toggleSelectAllFiltered}
+            />
+            {validSelectedIds.length > 0
+              ? t("quiz.manage.selected", { count: validSelectedIds.length })
+              : t("quiz.manage.selectAll")}
+          </label>
+          <div className="quiz-manager-batch-actions">
+            {(["add", "pause", "resume"] as const).map((action) => (
+              <button
+                key={action}
+                type="button"
+                className={`quiz-manager-btn${action === "add" ? " primary" : ""}`}
+                disabled={busy || selected[action].length === 0}
+                onClick={() => onChangeReview(action, selected[action])}
+              >
+                {t(`quiz.manage.batch.${action}`, { count: selected[action].length })}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="quiz-manager-btn"
+              disabled={validSelectedIds.length === 0}
+              onClick={() => setSelectedIds(new Set())}
+            >
+              {t("quiz.manage.clearSelection")}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Entries table */}
-      <div className="quiz-anki-manager-table-wrap">
-        <table className="quiz-anki-manager-table">
+      <div className="quiz-manager-table-wrap">
+        <table className="quiz-manager-table">
           <thead>
             <tr>
-              <th className="col-check">
-                <input
-                  type="checkbox"
-                  checked={allFilteredSelected}
-                  onChange={toggleSelectAllFiltered}
-                  aria-label={t("quiz.manage.selectAll")}
-                />
-              </th>
+              {reviewAvailable && (
+                <th className="col-check">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredSelected}
+                    onChange={toggleSelectAllFiltered}
+                    aria-label={t("quiz.manage.selectAll")}
+                  />
+                </th>
+              )}
               <th>{t("quiz.manage.colPrompt")}</th>
               <th>
                 <span>{t("quiz.item.answer")}</span>
                 {activeDimensionLabel && (
-                  <span className="quiz-anki-dim-badge quiz-anki-dim-badge--inline">
+                  <span className="quiz-dim-badge quiz-dim-badge--inline">
                     {activeDimensionLabel}
                   </span>
                 )}
               </th>
-              <th className="col-status">{t("quiz.manage.colStatus")}</th>
+              {reviewAvailable && (
+                <th className="col-status">{t("quiz.manage.colStatus")}</th>
+              )}
               <th className="col-actions">{t("common.actions")}</th>
             </tr>
           </thead>
           <tbody>
             {filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={colSpan} className="quiz-anki-manager-empty">
+                <td colSpan={colSpan} className="quiz-manager-empty">
                   {t("quiz.manage.noMatch")}
                 </td>
               </tr>
             ) : (
-              filteredRows.map(({ item, status, reviewCard }) => {
+              filteredRows.map(({ item, status }) => {
+                const schedule = item.review;
                 const isSelected = selectedIds.has(item.id);
                 const isEditing = editingItemId === item.id && editDraft !== null;
                 const isConfirmDelete = confirmDeleteId === item.id;
@@ -815,19 +781,26 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
 
                 return (
                   <React.Fragment key={item.id}>
-                    <tr className={isSelected ? "is-selected" : ""}>
-                      <td className="col-check">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectRow(item.id)}
-                          aria-label={promptText}
-                        />
-                      </td>
+                    <tr
+                      ref={item.id === focusItemId ? showFocused : undefined}
+                      className={
+                        isSelected || item.id === focusItemId ? "is-selected" : ""
+                      }
+                    >
+                      {reviewAvailable && (
+                        <td className="col-check">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectRow(item.id)}
+                            aria-label={promptText}
+                          />
+                        </td>
+                      )}
                       <td>
-                        <div className="quiz-anki-manager-prompt-cell">
+                        <div className="quiz-manager-prompt-cell">
                           {isVisual && (
-                            <div className="quiz-anki-list-thumb">
+                            <div className="quiz-thumb">
                               <QuizAssetViewer
                                 assetRef={item.asset_ref}
                                 payload={item.payload}
@@ -838,79 +811,74 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               />
                             </div>
                           )}
-                          <div className="quiz-anki-manager-prompt-text">
-                            <div className="quiz-anki-manager-prompt-title">{promptText}</div>
+                          <div className="quiz-manager-prompt-text">
+                            <div className="quiz-manager-prompt-title">{promptText}</div>
                             {sectionText && (
-                              <div className="quiz-anki-manager-prompt-meta">{sectionText}</div>
+                              <div className="quiz-manager-prompt-meta">{sectionText}</div>
                             )}
                           </div>
                         </div>
                       </td>
                       <td>
-                        <div className="quiz-anki-manager-answer-main">
+                        <div className="quiz-manager-answer-main">
                           {dimResolved.canonical}
                         </div>
                         {dimResolved.aliases.length > 0 && (
-                          <div className="quiz-anki-manager-answer-aliases">
+                          <div className="quiz-manager-answer-aliases">
                             {dimResolved.aliases.join(", ")}
                           </div>
                         )}
                       </td>
-                      <td className="col-status">
-                        <div className="quiz-anki-manager-status-cell">
-                          <span
-                            className={`quiz-anki-status-badge quiz-anki-status-badge--${status}`}
-                          >
-                            {getStatusLabel(status)}
-                          </span>
-                          {reviewCard && (
-                            <div className="quiz-anki-manager-fsrs-meta">
-                              <span>
-                                reps {reviewCard.reps} · S={reviewCard.stability.toFixed(1)}d
-                              </span>
-                              {reviewCard.due_at && (
-                                <span>{formatDueDate(reviewCard.due_at)}</span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </td>
+                      {reviewAvailable && (
+                        <td className="col-status">
+                          <div className="quiz-manager-status-cell">
+                            <span
+                              className={`quiz-manager-status quiz-manager-status--${status}`}
+                            >
+                              {statusLabel(status)}
+                            </span>
+                            {schedule && schedule.reps > 0 && (
+                              <div className="quiz-manager-fsrs-meta">
+                                <span>
+                                  {t("quiz.manage.reviewed", { count: schedule.reps })}
+                                </span>
+                                <span>{formatDueDate(schedule.due_at)}</span>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      )}
                       <td className="col-actions">
-                        <div className="quiz-anki-manager-row-actions">
-                          {status === "unenrolled" && (
+                        <div className="quiz-manager-row-actions">
+                          {reviewAvailable && (
                             <button
                               type="button"
-                              className="quiz-anki-row-btn"
+                              className="quiz-manager-row-btn"
                               disabled={busy}
-                              onClick={() => onEnqueueItems([item.id], false)}
+                              onClick={() =>
+                                onChangeReview(
+                                  status === "unenrolled"
+                                    ? "add"
+                                    : status === "paused"
+                                      ? "resume"
+                                      : "pause",
+                                  [item.id]
+                                )
+                              }
                             >
-                              {t("quiz.manage.enroll")}
-                            </button>
-                          )}
-                          {(status === "due" || status === "upcoming") && (
-                            <button
-                              type="button"
-                              className="quiz-anki-row-btn"
-                              disabled={busy}
-                              onClick={() => onRetireItems([item.id])}
-                            >
-                              {t("quiz.manage.retire")}
-                            </button>
-                          )}
-                          {status === "retired" && (
-                            <button
-                              type="button"
-                              className="quiz-anki-row-btn"
-                              disabled={busy}
-                              onClick={() => onRestoreItems([item.id])}
-                            >
-                              {t("quiz.manage.restore")}
+                              {t(
+                                status === "unenrolled"
+                                  ? "quiz.review.add"
+                                  : status === "paused"
+                                    ? "quiz.review.resume"
+                                    : "quiz.review.pause"
+                              )}
                             </button>
                           )}
                           {item.card_id && (
                             <button
                               type="button"
-                              className="quiz-anki-row-btn"
+                              className="quiz-manager-row-btn"
                               onClick={() => onOpenCard(item.card_id)}
                             >
                               {t("quiz.manage.card")}
@@ -918,7 +886,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                           )}
                           <button
                             type="button"
-                            className={`quiz-anki-row-btn${isEditing ? " is-active" : ""}`}
+                            className={`quiz-manager-row-btn${isEditing ? " is-active" : ""}`}
                             disabled={busy}
                             onClick={() => handleStartEdit(item)}
                           >
@@ -926,10 +894,10 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               ? t("quiz.manage.collapse")
                               : t("common.edit")}
                           </button>
-                          {/* Deleting is kept apart from "remove from Anki". */}
+                          {/* Deleting is kept apart from pausing review. */}
                           <button
                             type="button"
-                            className={`quiz-anki-row-btn quiz-anki-row-btn--danger quiz-anki-row-btn--delete${
+                            className={`quiz-manager-row-btn quiz-manager-row-btn--danger quiz-manager-row-btn--delete${
                               isConfirmDelete ? " is-confirming" : ""
                             }`}
                             disabled={busy || isDeleting}
@@ -951,11 +919,11 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                     </tr>
 
                     {isEditing && editDraft && (
-                      <tr className="quiz-anki-manager-edit-row">
+                      <tr className="quiz-manager-edit-row">
                         <td colSpan={colSpan}>
-                          <div className="quiz-anki-manager-edit-panel">
-                            <div className="quiz-anki-manager-form-grid">
-                              <label className="quiz-anki-manager-field">
+                          <div className="quiz-manager-edit-panel">
+                            <div className="quiz-manager-form-grid">
+                              <label className="quiz-manager-field">
                                 <span>{t("quiz.manage.promptRequired")}</span>
                                 <input
                                   type="text"
@@ -967,7 +935,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                   }
                                 />
                               </label>
-                              <label className="quiz-anki-manager-field">
+                              <label className="quiz-manager-field">
                                 <span>{t("quiz.manage.section")}</span>
                                 <input
                                   type="text"
@@ -981,7 +949,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                   }
                                 />
                               </label>
-                              <label className="quiz-anki-manager-field">
+                              <label className="quiz-manager-field">
                                 <span>{t("quiz.manage.answerRequired")}</span>
                                 <input
                                   type="text"
@@ -995,7 +963,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                   }
                                 />
                               </label>
-                              <label className="quiz-anki-manager-field">
+                              <label className="quiz-manager-field">
                                 <span>{t("quiz.item.aliasesCsv")}</span>
                                 <input
                                   type="text"
@@ -1007,7 +975,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                   }
                                 />
                               </label>
-                              <label className="quiz-anki-manager-field quiz-anki-manager-field--wide">
+                              <label className="quiz-manager-field quiz-manager-field--wide">
                                 <span>{t("quiz.item.explanation")}</span>
                                 <input
                                   type="text"
@@ -1024,11 +992,11 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                             </div>
 
                             {deckDimensions.length > 0 && (
-                              <div className="quiz-anki-manager-dims-edit">
-                                <div className="quiz-anki-manager-dims-title">
+                              <div className="quiz-manager-dims-edit">
+                                <div className="quiz-manager-dims-title">
                                   {t("quiz.manage.dimensions")}
                                 </div>
-                                <div className="quiz-anki-manager-dims-grid">
+                                <div className="quiz-manager-dims-grid">
                                   {deckDimensions.map((dim) => {
                                     const dimLabel = resolveDimensionLabel(
                                       dim,
@@ -1040,8 +1008,8 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                                       aliases: "",
                                     };
                                     return (
-                                      <div key={dim.key} className="quiz-anki-manager-dim-box">
-                                        <span className="quiz-anki-manager-dim-label">
+                                      <div key={dim.key} className="quiz-manager-dim-box">
+                                        <span className="quiz-manager-dim-label">
                                           {dimLabel} ({dim.key})
                                         </span>
                                         <input
@@ -1095,10 +1063,10 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               </div>
                             )}
 
-                            <div className="quiz-anki-manager-form-actions">
+                            <div className="quiz-manager-form-actions">
                               <button
                                 type="button"
-                                className="quiz-anki-manager-btn"
+                                className="quiz-manager-btn"
                                 disabled={editSaving}
                                 onClick={() => {
                                   setEditingItemId(null);
@@ -1109,7 +1077,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                className="quiz-anki-manager-btn primary"
+                                className="quiz-manager-btn primary"
                                 disabled={editSaving}
                                 onClick={() => void handleSaveEdit(item)}
                               >

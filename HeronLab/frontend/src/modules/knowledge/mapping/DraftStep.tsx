@@ -1,14 +1,14 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type MappingRun } from "../../../api";
-import { useMappingText } from "../../../components/mappingText";
 import { MarkdownBody } from "../../../components/MarkdownReader";
 import { citationAt, PageImageModal, type PageRef } from "../../../components/PageImage";
+import { useCardText } from "./cardText";
 
 interface Props {
   run: MappingRun;
   cid: string;
   busy: boolean;
-  act: (action: () => Promise<MappingRun>) => Promise<void>;
+  act: (action: () => Promise<MappingRun>) => Promise<unknown>;
   onWrite: (feedback: string) => void;
 }
 
@@ -37,7 +37,7 @@ function mark(root: HTMLElement, values: string[]) {
 
 /** Step 4: the draft beside the card's present text; the card changes only when asked to. */
 export const DraftStep: React.FC<Props> = ({ run, cid, busy, act, onWrite }) => {
-  const mt = useMappingText();
+  const mt = useCardText();
   const [editing, setEditing] = useState<string | null>(null);
   const [rewriting, setRewriting] = useState(false);
   const [feedback, setFeedback] = useState("");
