@@ -64,3 +64,5 @@ button.doubt-word:active:not(:disabled) {
 .doubt-mark--changed { border-bottom: 2px solid var(--color-success); }
 .doubt-mark--kept { border-bottom: 2px dashed var(--text-muted); }
 .doubt-mark.is-focused { outline: 2px solid var(--color-secondary); }
+/* A line through the text does not reach into typeset formulas by itself. */
+.doubt-out .katex { background: linear-gradient(currentColor, currentColor) 0 55% / 100% 1px no-repeat; }

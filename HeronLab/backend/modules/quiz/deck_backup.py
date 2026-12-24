@@ -12,10 +12,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from backend.core import review
 from backend.core.db import utc_now
 
 from .importers.json_package import export_deck_as_payload
 from .repository import get_deck
+from .review_items import REVIEW_ID
 from .schema import SCHEMA_VERSION, QuizNotFoundError, QuizValidationError
 from .storage import resolve_deck_dir, write_deck_manifest
 
@@ -181,7 +183,7 @@ def restore_deck_backup(
 
     Always creates a ``pre_restore`` safety backup first, and preserves existing
     ``item_id`` values (matching by id -> payload.item_key -> (prompt, answer_canonical)
-    -> order position) so ``review_cards`` FSRS-5 schedules remain intact.
+    -> order position) so review schedules remain intact.
     """
     deck = get_deck(db, deck_id)
     if deck is None:
@@ -233,7 +235,7 @@ def restore_deck_backup(
         ).fetchall()
         existing_items = [dict(r) for r in existing_rows]
 
-        # Build matching indices to preserve existing item_ids (and thus review_cards)
+        # Build matching indices to preserve existing item_ids (and thus review schedules)
         unused_by_id: dict[str, dict[str, Any]] = {
             str(r["id"]): r for r in existing_items
         }
@@ -438,10 +440,7 @@ def restore_deck_backup(
         stale_ids = list(unused_by_id.keys())
         if stale_ids:
             stale_ph = ", ".join("?" for _ in stale_ids)
-            conn.execute(
-                f"DELETE FROM review_cards WHERE item_id IN ({stale_ph})",
-                tuple(stale_ids),
-            )
+            review.remove(db, REVIEW_ID, stale_ids, conn=conn)
             conn.execute(
                 f"DELETE FROM quiz_items WHERE deck_id = ? AND id IN ({stale_ph})",
                 (deck_id, *stale_ids),

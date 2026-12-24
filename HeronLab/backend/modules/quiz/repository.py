@@ -7,9 +7,11 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from backend.core import review
 from backend.core.archive import move_to_archive, remove_archive_sidecars
 from backend.core.db import utc_now
 
+from .review_items import REVIEW_ID
 from .storage import (
     quiz_archive_root,
     quiz_workspaces_root,
@@ -23,7 +25,6 @@ if TYPE_CHECKING:
 _QUIZ_DECK_CHILD_TABLES = (
     "quiz_items",
     "quiz_attempts",
-    "review_cards",
 )
 
 
@@ -218,8 +219,16 @@ def create_deck(
     return deck
 
 
+def _item_ids(conn: Any, deck_id: str) -> list[str]:
+    return [
+        str(r["id"])
+        for r in conn.execute("SELECT id FROM quiz_items WHERE deck_id = ?", (deck_id,))
+    ]
+
+
 def delete_deck_row(db: "HeronDB", deck_id: str) -> bool:
     with db.connect() as conn:
+        review.remove(db, REVIEW_ID, _item_ids(conn, deck_id), conn=conn)
         for table in _QUIZ_DECK_CHILD_TABLES:
             conn.execute(f"DELETE FROM {table} WHERE deck_id = ?", (deck_id,))
         cur = conn.execute("DELETE FROM quiz_decks WHERE id = ?", (deck_id,))
@@ -236,6 +245,7 @@ def snapshot_deck_children(
                 f"SELECT * FROM {table} WHERE deck_id = ?", (deck_id,)
             ).fetchall()
             snapshot[table] = [dict(r) for r in rows]
+        snapshot["review"] = review.snapshot(db, REVIEW_ID, _item_ids(conn, deck_id), conn=conn)
     return snapshot
 
 
@@ -285,6 +295,7 @@ def restore_deck_row_and_children(
                         f"INSERT OR IGNORE INTO {table} ({col_sql}) VALUES ({placeholders})",
                         tuple(child_row[c] for c in cols),
                     )
+            review.restore(db, children.get("review") or {}, conn=conn)
 
 
 def _replace_ids(value: Any, id_map: dict[str, str]) -> Any:
@@ -300,14 +311,15 @@ def _replace_ids(value: Any, id_map: dict[str, str]) -> Any:
 def restore_deck_children(
     db: "HeronDB", deck_id: str, children: dict[str, Any]
 ) -> None:
-    """Insert archived items, review cards and attempts under ``deck_id``.
+    """Insert archived items, attempts and review schedules under ``deck_id``.
 
     Original ids are kept when free. An id already used by a live row (for
     example the same deck was re-imported from JSON) gets a new one, and review
-    cards and attempt details are re-pointed to it. All rows go in together or
-    not at all.
+    schedules and attempt details are re-pointed to it. All rows go in together
+    or not at all. Archives from before ADR-013 also hold ``review_cards``,
+    which are left out.
     """
-    id_prefixes = {"quiz_items": "item", "quiz_attempts": "att", "review_cards": "rc"}
+    id_prefixes = {"quiz_items": "item", "quiz_attempts": "att"}
     item_id_map: dict[str, str] = {}
     with db.connect() as conn:
         for table in _QUIZ_DECK_CHILD_TABLES:
@@ -326,9 +338,7 @@ def restore_deck_children(
                     row["id"] = f"{id_prefixes[table]}-{uuid.uuid4().hex[:12]}"
                     if table == "quiz_items":
                         item_id_map[old_id] = row["id"]
-                if table == "review_cards":
-                    row["item_id"] = item_id_map.get(row["item_id"], row["item_id"])
-                elif table == "quiz_attempts" and item_id_map:
+                if table == "quiz_attempts" and item_id_map:
                     detail = _replace_ids(
                         _loads_dict(row.get("detail_json")), item_id_map
                     )
@@ -339,6 +349,9 @@ def restore_deck_children(
                     f"VALUES ({', '.join('?' for _ in cols)})",
                     tuple(row[c] for c in cols),
                 )
+        review.restore(
+            db, children.get("review") or {}, conn=conn, id_map=item_id_map
+        )
 
 
 def build_deck_archive_metadata(deck: dict[str, Any]) -> dict[str, Any]:
@@ -364,7 +377,7 @@ def archive_deck(db: "HeronDB", deck_id: str) -> dict[str, Any]:
 
     Follows DATA_SCHEMA.md invariant 3:
     - Moves existing directory into ``workspaces/quiz/ARCHIVED/`` with ``.heron_archive.json``.
-    - Saves items, attempts and review cards in ``.heron_archive_state.json`` for restore.
+    - Saves items, attempts and review schedules in ``.heron_archive_state.json`` for restore.
     - If directory is missing on disk, deletes only the DB row without creating an empty archive.
     - Rolls back the archive move if DB deletion fails.
     - Preserves ``chat_sessions``.

@@ -23,7 +23,7 @@
 │   │   └── ARCHIVED/            # 已归档卡组：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
 │   │       └── <archive>/
 │   │           ├── .heron_archive.json
-│   │           └── .heron_archive_state.json # 题目、作答记录与 FSRS 排程的数据库行
+│   │           └── .heron_archive_state.json # 题目、作答记录与复习排期的数据库行
 │   ├── past_papers/             # 真题题库：catalog-<spec>.json 与 <spec>/<YYYY-MM>-p<卷号>/（PDF、题目图；不归档、不建工作区）
 │   ├── video_notes/
 │   │   ├── <视频 key>/          # raw/、parsed/transcript.json、output/<模板>/vNNNN.{json,md}
@@ -49,7 +49,7 @@
 
 > **归档数据文件 `.heron_archive_state.json`**：仅由 `ModuleRestoreHandler.persist_state_in_archive=True` 的模块写入（目前为 `quiz`），格式 `{"schema_version": 1, "state": {<表名>: [<行>...]}}`。恢复成功后删除；文件缺失（旧归档）时只恢复卡组本身，文件损坏时拒绝恢复（422）且不改动归档。
 
-## 2. SQLite 核心表清单（`heron.db`，35 张表）
+## 2. SQLite 核心表清单（`heron.db`，39 张表）
 
 | 分类 | 表名 | 主键 / 关键关联 | 职责 |
 | --- | --- | --- | --- |
@@ -73,9 +73,10 @@
 | Agent 会话 | `chat_sessions` / `chat_messages` | `chat_sessions(module_type, workspace_id)` | 跨工作区会话与消息（含 `usage_json`）；会话的 `engine_id`（默认 `api`）为对话引擎，`engine_session_id` / `engine_model` 为外部引擎的会话 ID 与实际模型；`reasoning_effort` 为本会话的思考强度，空为跟随设置；`updated_at` 只随消息变化，用于排序 |
 | Memory Quiz | `quiz_decks` / `quiz_items` | `quiz_decks(slug UNIQUE)` / `quiz_items(deck_id, section_order, item_order)` | 卡组元数据与题目条目（`1 Deck = 1 Workspace`） |
 | Memory Quiz | `quiz_cards` / `quiz_card_aliases` | `quiz_cards(id UUID)` / `quiz_card_aliases(alias_norm, card_id)` | 私有知识拓展小卡与别名消歧索引（与 M4 彻底解耦） |
-| Memory Quiz | `quiz_attempts` / `review_cards` | `quiz_attempts(deck_id, created_at)` / `review_cards(item_id UNIQUE)` | 普通 Quiz 作答记录与按题独立的 FSRS-5 排程 |
+| Memory Quiz | `quiz_attempts` / `review_cards` | `quiz_attempts(deck_id, created_at)` / `review_cards(item_id UNIQUE)` | 普通 Quiz 作答记录；`review_cards` 是旧排程，保留但不再读写（`ADR-013`） |
+| 复习 | `review_schedule` / `review_log` | `review_schedule(module_id, item_id)` / `review_log(id)` | 各模块共用的 FSRS-5 排期与逐次评分记录，读写收口在 `backend/core/review.py`；条目删除、合并时由来源模块调用它一并处理 |
 | Memory Quiz | `quiz_drafts` / `quiz_import_audits` | `id` | 通用导入待校对草案与入库/MCP 审计日志 |
-| 真题题库 | `question_papers` / `question_groups` / `question_parts` / `question_search` | `question_papers(id, UNIQUE(spec, series, paper_code))` / `question_groups(paper_id, number)` / `question_parts(group_id, ord)` | 一套卷子、大题、小问与 FTS5 全文索引；大题的 `markdown` / `ms_markdown` 是可校对的转写，`ocr_markdown` / `ocr_ms_markdown` 保留引擎原文；`question_papers.dir` 存相对母目录的路径，迁移母目录无需改写 |
+| 真题题库 | `question_papers` / `question_groups` / `question_parts` / `question_search` | `question_papers(id, UNIQUE(spec, series, paper_code))` / `question_groups(paper_id, number)` / `question_parts(group_id, ord)` | 一套卷子、大题、小问与 FTS5 全文索引；大题的 `markdown` / `ms_markdown` 是现在显示的文字（可校对、供搜索），`ocr_markdown` / `ocr_ms_markdown` 保留引擎原文；`text_check_json` 按题目、评分标准各存一份 AI 检查结果 `{base, doubts, checked_at, model, discarded}`，`markdown` 由 `base` 加用户决定算出；`question_papers.dir` 存相对母目录的路径，迁移母目录无需改写 |
 | 预留 | `question_items` | `id` | 旧的真题占位表，不再使用 |
 
 ## 3. 新增或修改数据/模块时的 5 条铁律（防遗忘门禁）

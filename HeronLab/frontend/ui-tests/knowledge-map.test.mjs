@@ -160,6 +160,15 @@ test("cards are added, moved, taken out and deleted in the map", async () => {
   const find = (title) => cards.find((c) => c.title === title);
   assert.ok(find("碘") && !find("砹"));
   assert.deepEqual(find("溴").branches.map((b) => [b.title, b.card_ids]), [["对比", [find("PCl₃").id]]]);
+
+  // Undo puts the card back where it was.
+  await page.getByText("已删除 1 张卡片").waitFor();
+  await page.getByRole("button", { name: "撤销" }).click();
+  await row("砹").waitFor();
+  const after = (await app.get("/api/knowledge/graph")).cards;
+  const halogens = after.find((c) => c.title === "卤素");
+  const restored = after.find((c) => c.title === "砹");
+  assert.ok(halogens.branches.some((b) => b.card_ids.includes(restored.id)));
 });
 
 test("the outline shows the card in the centre with its branches", async () => {

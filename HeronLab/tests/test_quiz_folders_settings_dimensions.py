@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from backend.core import review
 from backend.core.archive import ARCHIVE_META_FILENAME
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
@@ -27,10 +28,9 @@ from backend.modules.quiz.deck_editor import create_deck_item, delete_deck_item,
 from backend.modules.quiz.plugins.text_recall import TextRecallPlugin
 from backend.modules.quiz.repository import create_deck, get_deck
 from backend.modules.quiz.runtime import (
+    change_review,
     check_item_answer,
-    enqueue_review_items,
     list_deck_items,
-    rate_review_item,
 )
 from backend.modules.quiz.schema import (
     QuizItemInput,
@@ -182,8 +182,6 @@ def test_quiz_settings_defaults_update_and_validation() -> None:
                 "default_visual_play_mode": "sequential_card",
                 "sequential_max_retries": 3,
                 "allow_fuzzy_spelling": True,
-                "anki_reminder_enabled": True,
-                "anki_default_view": "card",
             }
 
             # Partial update
@@ -201,8 +199,6 @@ def test_quiz_settings_defaults_update_and_validation() -> None:
                 "default_visual_play_mode": "visual_grid_recall",
                 "sequential_max_retries": 3,
                 "allow_fuzzy_spelling": True,
-                "anki_reminder_enabled": True,
-                "anki_default_view": "card",
             }
 
             # Persisted on subsequent GET
@@ -214,8 +210,6 @@ def test_quiz_settings_defaults_update_and_validation() -> None:
                 "default_visual_play_mode": "visual_grid_recall",
                 "sequential_max_retries": 3,
                 "allow_fuzzy_spelling": True,
-                "anki_reminder_enabled": True,
-                "anki_default_view": "card",
             }
 
             # Reject non-boolean / invalid play mode values strictly
@@ -443,10 +437,10 @@ def test_deck_backup_create_list_restore_preserves_fsrs() -> None:
         answer_canonical="Ans2",
         payload={"item_key": "k-2"},
     )
-    enqueue_review_items(db, deck["id"])
-    rated = rate_review_item(db, it1["id"], "good")
-    original_stability = rated["review_card"]["stability"]
-    original_reps = rated["review_card"]["reps"]
+    change_review(db, "add", deck_ids=[deck["id"]])
+    rated = review.rate(db, "quiz", it1["id"], 3, review.ReviewOptions())
+    original_stability = rated["stability"]
+    original_reps = rated["reps"]
     assert original_reps == 1
 
     # Create first backup (with unsafe reason characters to verify sanitization)
@@ -464,7 +458,7 @@ def test_deck_backup_create_list_restore_preserves_fsrs() -> None:
     update_deck_item(db, deck["id"], it1["id"], {"prompt": "Q1 Mutated", "answer_canonical": "Wrong"})
     delete_deck_item(db, deck["id"], it2["id"])
     it3 = create_deck_item(db, deck["id"], prompt="Q3 Extra", answer_canonical="Ans3")
-    enqueue_review_items(db, deck["id"], item_ids=[it3["id"]])
+    change_review(db, "add", item_ids=[it3["id"]])
 
     # Path traversal rejected
     with pytest.raises(QuizValidationError):
@@ -491,7 +485,7 @@ def test_deck_backup_create_list_restore_preserves_fsrs() -> None:
     assert "Q3 Extra" not in by_prompt
 
     # FSRS schedule on it1 is 100% preserved!
-    rc1 = by_prompt["Q1"]["review_card"]
+    rc1 = by_prompt["Q1"]["review"]
     assert rc1 is not None
     assert rc1["reps"] == original_reps
     assert rc1["stability"] == pytest.approx(original_stability)

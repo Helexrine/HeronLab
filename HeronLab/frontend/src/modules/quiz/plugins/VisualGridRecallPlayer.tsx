@@ -13,11 +13,12 @@ export interface VisualGridRecallPlayerProps {
   activeDimensionLabel?: string;
   elapsedSec: number;
   enrolledItemIds: Set<string>;
-  ankiBusy: boolean;
+  enrollBusy: boolean;
   onFirstAnswer: () => void;
   onResetRound: () => void;
   onToggleShuffle: () => void;
-  onEnrollItems: (itemIds: string[]) => void;
+  /** Left out when nothing can be added to review. */
+  onEnrollItems?: (itemIds: string[]) => void;
   onOpenCard: (cardId: string) => void;
   onActiveCardChange?: (cardId: string, unlocked: boolean) => void;
   onRecordAttempt: (
@@ -51,7 +52,7 @@ export const VisualGridRecallPlayer: React.FC<VisualGridRecallPlayerProps> = ({
   activeDimensionLabel,
   elapsedSec,
   enrolledItemIds,
-  ankiBusy,
+  enrollBusy,
   onFirstAnswer,
   onResetRound,
   onToggleShuffle,
@@ -408,18 +409,16 @@ export const VisualGridRecallPlayer: React.FC<VisualGridRecallPlayerProps> = ({
             </div>
 
             <div className="quiz-grid-settlement-actions">
-              {missedItems.length > 0 && (
+              {onEnrollItems && missedItems.length > 0 && (
                 <button
                   type="button"
                   className="quiz-compact-btn"
-                  disabled={ankiBusy || unenrolledMissedIds.length === 0}
+                  disabled={enrollBusy || unenrolledMissedIds.length === 0}
                   onClick={() => onEnrollItems(unenrolledMissedIds)}
                 >
                   {unenrolledMissedIds.length === 0
-                    ? t("quiz.anki.inQueue")
-                    : `${
-                        t("quiz.gridRecall.enrollMissed")
-                      } (${unenrolledMissedIds.length})`}
+                    ? t("quiz.review.added")
+                    : `${t("quiz.review.addWrong")} (${unenrolledMissedIds.length})`}
                 </button>
               )}
               <button

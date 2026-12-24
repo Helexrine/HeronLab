@@ -9,9 +9,10 @@
 1. **后端文件夹** `backend/modules/<id>/`：`__init__.py`、`manifest.py`、`router.py`。照 `tests/example_module/` 写。
    - `manifest.py` 只声明，业务代码在函数里再导入，避免循环导入。
    - 接口地址用 `/api/modules/<id>/…`，路由由 `get_routers` 交出，不改 `backend/main.py`。
+   - `supports_workspaces`、`supports_agent_dock`、`supports_directory_sidebar` 默认都是 `True`，没有的要写成 `False`。
 2. **登记后端**：把 `<id>` 加进 `backend/modules/builtin.py` 的 `BUILTIN_MODULE_IDS`，顺序就是模块管理里的显示顺序。
 3. **前端页面** `frontend/src/modules/<id>/`：页面组件接收 `HeronModuleProps`。先读 `ui_design.md`，第 7 节列出了要复用的页头、弹窗和列表组件。
-4. **登记前端**：在 `frontend/src/moduleRegistry.ts` 的 `HERON_TABS` 加一项。`role`、`togglable` 必须与 manifest 相同；`navigationMode` 为 `directory` 时，manifest 的 `supports_directory_sidebar` 必须为 `True`。新图标加在 `HeronTabIcon` 和 `App.tsx` 的 `TabIconSvg`。
+4. **登记前端**：在 `frontend/src/moduleRegistry.ts` 的 `HERON_TABS` 加一项。`role`、`togglable` 必须与 manifest 相同；`navigationMode` 为 `directory` 时，manifest 的 `supports_directory_sidebar` 必须为 `True`；页面自己管导航时用 `none`。新图标加在 `HeronTabIcon` 和 `App.tsx` 的 `TabIconSvg`。
 5. **界面文字**：中英文都写进 `frontend/src/i18n/index.ts`，至少要有 `tab.<id>`。
 6. **数据**（需要时）：先读 `DATA_SCHEMA.md`。新表在 `backend/core/db.py` 用 `CREATE TABLE IF NOT EXISTS` 建；模块自己的设置用 `db.get_tool_settings("<id>", 默认值)`，不建表。
    - 有工作区的模块（`supports_workspaces=True`）还要声明 `list_workspaces`、`resolve_workspace_dir`、`get_archive_root`、`restore_handler`、`rewrite_stored_paths` 和 `agent`。使用 `workspaces` 表的，照 `backend/modules/video_notes/manifest.py` 写最省事。
@@ -23,7 +24,7 @@
 9. **文档**：按 `MAINTENANCE.md` 第 3 节新增模块文档并登记，再按第 2 节收尾。
 10. **打包验收**：按 `RELEASE.md` 第 4 节打包，再交给用户核验。
 
-运行测试的命令见 `project_architecture.md` 第 5 节。
+运行测试的命令见 `project_architecture.md` 第 5 节；界面测试跑的是构建产物，改完前端要先 `npm run build`。
 
 ## 2. 想要某种功能，用哪个框架
 
@@ -34,10 +35,11 @@
 | 我想要 | 写 | 怎么用 | 看哪里的例子 |
 | --- | --- | --- | --- |
 | 耗时操作在后台跑，有进度、能停止 | `jobs` | `job_manager.submit(...)`；用 `job_manager.reporter(job)` 汇报进度；页面用 `JobBanner` 或 `InlineJobProgress` | `tests/example_module/router.py` |
+| 隔几天再看或再答一次 | `review` | 声明 `ReviewSource`，前端提供 `reviewFace`，见 `frameworks/review.md` | `backend/modules/knowledge/manifest.py` |
 | 把扫描件或 PDF 变成文字 | `ocr` | `run_ocr_with_profile(...)`，识别方案由用户在设置里选 | `backend/modules/syllabus/router.py` |
 | 把成稿同步到 Obsidian | `publish` | 写好工作区的 `output/manifest.json`，再调用 `publish_workspace_output(...)`（`ADR-002`） | `backend/modules/textbook/mapper.py` |
-| 让用户核对转写、识别或 AI 改过的文字 | `text_check` | 存疑用 `text_check.new_doubt` 建，页面用 `TextDoubtList`、`MarkedText`；说明见 `frameworks/text_check.md` | `backend/modules/video_notes/notes/` |
 | 把内容画成可缩放的导图，左侧配大纲 | `map` | 把条目转成 `MapItem`，交给 `ItemMap` 和 `ItemOutline`；见 `frameworks/map.md` | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
+| 让用户核对转写、识别或 AI 改过的文字 | `text_check` | 存疑用 `text_check.new_doubt` 建，页面用 `TextDoubtList`、`MarkedText`；说明见 `frameworks/text_check.md` | `backend/modules/video_notes/notes/`、`backend/modules/past_papers/check.py` |
 | 让别的模块映射我的内容，或接收别人的材料 | `materials` | manifest 的 `materials` 或 `mapping_target`，页面用 `MapToButtons`、`MapFromButton`、`MaterialPicker`；说明见 `frameworks/materials.md` | `backend/modules/textbook/materials.py`、`tests/example_module/materials.py` |
 | AI 提议材料归到哪里，用户批准后才算数 | `mapping_review` | 后端用 `mapping_review.py`，页面用 `MappingReview`；说明见 `frameworks/mapping_review.md` | `backend/modules/knowledge/runs.py` |
 | 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |
@@ -54,8 +56,7 @@
 | 模块管理里的设置页 | 前端的 `settingsComponent`，manifest 的 `has_module_settings=True` |
 | 首页用网格而不是目录栏 | `navigationMode: "grid"` 与 `GridNavigator` |
 | 可拖动的分栏面板 | `SnapBoard`（`ADR-003`） |
-
-**还没有抽成框架**：复习排期。它目前写在各自的模块里，计划见[模块框架方案](https://claude.ai/artifact/7SvcKMmtRSTtA8drSjQV7m)。需要时先推进对应的那一步，不要复制代码，也不要导入那个模块。
+| 做完可以撤销的提示 | `components/framework/undo.ts` 的 `offerUndo` |
 
 ## 3. 不能做的事
 

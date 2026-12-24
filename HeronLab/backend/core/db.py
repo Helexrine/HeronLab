@@ -223,6 +223,8 @@ CREATE TABLE IF NOT EXISTS question_papers (
     UNIQUE(spec, series, paper_code)
 );
 
+-- text_check_json: doubts found by checking a text, and the user's decisions, per side of the question.
+-- Keep comments off the line before a table's last column: some SQLite versions cannot drop it then.
 CREATE TABLE IF NOT EXISTS question_groups (
     id TEXT PRIMARY KEY,
     paper_id TEXT NOT NULL,
@@ -238,7 +240,8 @@ CREATE TABLE IF NOT EXISTS question_groups (
     image TEXT NOT NULL DEFAULT '',
     ms_images_json TEXT NOT NULL DEFAULT '[]',
     warnings_json TEXT NOT NULL DEFAULT '[]',
-    reviewed INTEGER NOT NULL DEFAULT 0
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    text_check_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_question_groups_paper ON question_groups(paper_id, number);
 
@@ -403,6 +406,36 @@ CREATE TABLE IF NOT EXISTS review_cards (
 CREATE INDEX IF NOT EXISTS idx_review_cards_deck_due
     ON review_cards(deck_id, status, due_at);
 
+-- Spaced repetition shared by modules (ADR-013); ``review_cards`` above is no longer used
+CREATE TABLE IF NOT EXISTS review_schedule (
+    module_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'new',
+    status TEXT NOT NULL DEFAULT 'active', -- active | paused
+    stability REAL NOT NULL DEFAULT 0,
+    difficulty REAL NOT NULL DEFAULT 0,
+    reps INTEGER NOT NULL DEFAULT 0,
+    lapses INTEGER NOT NULL DEFAULT 0,
+    last_review_at TEXT NOT NULL DEFAULT '',
+    due_at TEXT NOT NULL DEFAULT '', -- empty until the first rating
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (module_id, item_id)
+);
+
+-- One row per rating: today's counts, and undoing the last one
+CREATE TABLE IF NOT EXISTS review_log (
+    id INTEGER PRIMARY KEY,
+    module_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    was_new INTEGER NOT NULL DEFAULT 0,
+    reviewed_at TEXT NOT NULL,
+    previous_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_log_time ON review_log(reviewed_at);
+
 CREATE TABLE IF NOT EXISTS quiz_drafts (
     id TEXT PRIMARY KEY,
     source_type TEXT NOT NULL,
@@ -551,6 +584,13 @@ class HeronDB:
             if "reasoning_effort" not in llm_cols:
                 conn.execute(
                     "ALTER TABLE llm_profiles ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT ''"
+                )
+            question_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(question_groups)").fetchall()
+            }
+            if "text_check_json" not in question_cols:
+                conn.execute(
+                    "ALTER TABLE question_groups ADD COLUMN text_check_json TEXT NOT NULL DEFAULT '{}'"
                 )
             branch_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(kg_branches)").fetchall()

@@ -11,9 +11,21 @@ export interface ModuleAttentionState {
   badges: Record<string, number>;
 }
 
+/** A count made of other modules' items leaves out those that are switched off. */
+function withoutHidden(
+  status: ModuleAttentionStatus,
+  hidden: string[]
+): ModuleAttentionStatus {
+  const off = hidden.reduce((sum, id) => sum + (status.parts?.[id] ?? 0), 0);
+  return off > 0 ? { ...status, count: Math.max(0, status.count - off) } : status;
+}
+
 /** Polls the pending work that modules declare in their backend manifests. */
-export function useModuleAttention(reloadToken: number): ModuleAttentionState {
-  const [statuses, setStatuses] = useState<ModuleAttentionStatus[]>([]);
+export function useModuleAttention(
+  reloadToken: number,
+  hiddenModules: string[]
+): ModuleAttentionState {
+  const [fetched, setStatuses] = useState<ModuleAttentionStatus[]>([]);
 
   const refresh = useCallback(async () => {
     try {
@@ -38,15 +50,15 @@ export function useModuleAttention(reloadToken: number): ModuleAttentionState {
     };
   }, [refresh, reloadToken]);
 
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const statuses = fetched.map((s) => withoutHidden(s, hiddenModules));
+    return {
       statuses,
       badges: Object.fromEntries(
         statuses.filter((s) => s.count > 0).map((s) => [s.module_id, s.count])
       ),
-    }),
-    [statuses]
-  );
+    };
+  }, [fetched, hiddenModules]);
 }
 
 export interface ModuleAttentionBarProps {

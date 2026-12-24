@@ -9,10 +9,12 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from backend.core import text_check
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
+from backend.core.text_models import TextClient, text_model_name
 
-from . import service, source, split, store
+from . import check, service, source, split, store
 
 router = APIRouter(prefix="/api/modules/past_papers", tags=["past_papers"])
 
@@ -108,6 +110,20 @@ class RecogniseRequest(BaseModel):
     # Empty takes the default engine; with a question only that one is redone.
     profile_id: str = ""
     question_id: str = ""
+    # Redoing a question the user has worked on needs a yes.
+    discard: bool = False
+
+
+def _has_user_work(question: dict[str, Any]) -> bool:
+    """Whether transcribing again would throw away a decision or an edit of the user."""
+    for side in store.SIDES:
+        state = question["checks"].get(side)
+        if state and any(doubt["decision"] for doubt in state["doubts"]):
+            return True
+        text = state["base"] if state else question[side]
+        if text and text != question[f"ocr_{side}"]:
+            return True
+    return False
 
 
 @router.post("/papers/{paper_id}/recognise")
@@ -121,6 +137,10 @@ async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str,
         raise HTTPException(status_code=400, detail="请先在设置里添加 OCR 模型")
     if _busy(paper_id):
         raise HTTPException(status_code=409, detail="这套卷子正在处理中")
+    if payload.question_id and not payload.discard:
+        question = store.get_question(db, payload.question_id)
+        if question and _has_user_work(question):
+            raise HTTPException(status_code=409, detail="这道题有核对或校对过的内容，重新转写会丢掉")
 
     async def _run(job: JobRecord) -> dict[str, Any]:
         done = await service.recognise(
@@ -129,6 +149,49 @@ async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str,
         return {"paper_id": paper_id, "recognised": done}
 
     title = f"转写 9MA0 {paper['series']} {source.PAPER_NAMES.get(paper['paper_code'], '')}"
+    return {"job": job_manager.submit(_JOB_KIND, paper_id, title, _run).to_dict()}
+
+
+class CheckRequest(BaseModel):
+    profile_id: str
+    question_id: str = ""
+    # Check one question anew; decisions already made are lost, which needs a yes.
+    again: bool = False
+    discard: bool = False
+
+
+@router.post("/papers/{paper_id}/check")
+async def check_paper(paper_id: str, payload: CheckRequest) -> dict[str, Any]:
+    """Only the user's click starts this: transcribing and downloading never ask a model."""
+    db = get_db()
+    paper = store.get_paper(db, paper_id)
+    if not paper:
+        raise HTTPException(status_code=404, detail="没有这套卷子")
+    model = text_model_name(db, payload.profile_id)
+    if not model:
+        raise HTTPException(status_code=400, detail="请选择一个可用的模型")
+    if _busy(paper_id):
+        raise HTTPException(status_code=409, detail="这套卷子正在处理中")
+    if payload.again:
+        question = store.get_question(db, payload.question_id)
+        if not question or question["paper_id"] != paper_id:
+            raise HTTPException(status_code=400, detail="重新检查只能针对一道题")
+        if not payload.discard and any(check.decisions(question["checks"], side) for side in store.SIDES):
+            raise HTTPException(status_code=409, detail="重新检查会丢掉已经做过的决定")
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        def progress(done: int, total: int, number: int) -> None:
+            job_manager.log(
+                job, f"检查第 {done + 1}/{total} 题", stage="checking", indeterminate=False,
+                current=done, total=total, unit="questions",
+            )
+
+        return await check.run(
+            get_db(), paper_id, client=TextClient(get_db()), profile_id=payload.profile_id, model=model,
+            question_id=payload.question_id, again=payload.again, progress=progress,
+        )
+
+    title = f"检查文字 9MA0 {paper['series']} {source.PAPER_NAMES.get(paper['paper_code'], '')}"
     return {"job": job_manager.submit(_JOB_KIND, paper_id, title, _run).to_dict()}
 
 
@@ -147,8 +210,10 @@ def list_papers() -> dict[str, Any]:
 
 
 @router.get("/questions")
-def list_questions(q: str = "", series: str = "", paper_code: str = "", flagged: bool = False) -> dict[str, Any]:
-    return {"questions": store.search_questions(get_db(), q, series, paper_code, flagged)}
+def list_questions(
+    q: str = "", series: str = "", paper_code: str = "", flagged: bool = False, doubtful: bool = False
+) -> dict[str, Any]:
+    return {"questions": store.search_questions(get_db(), q, series, paper_code, flagged, doubtful)}
 
 
 def _question_or_404(question_id: str) -> dict[str, Any]:
@@ -163,6 +228,14 @@ def get_question(question_id: str) -> dict[str, Any]:
     question = _question_or_404(question_id)
     question.pop("dir", None)
     question.pop("ms_text", None)
+    question["has_user_work"] = _has_user_work(question)
+    question["text_check"] = {}
+    for side, state in question.pop("checks").items():
+        _, marks = text_check.shown(side, state["base"], state["doubts"])
+        question["text_check"][side] = {
+            "marks": marks,
+            **{key: state[key] for key in ("doubts", "model", "checked_at", "discarded")},
+        }
     return question
 
 
@@ -183,7 +256,18 @@ class QuestionEdit(BaseModel):
 
 @router.patch("/questions/{question_id}")
 def edit_question(question_id: str, payload: QuestionEdit) -> dict[str, Any]:
+    with store.lock:
+        dropped = _save_edit(question_id, payload)
+    return {**get_question(question_id), "dropped_doubts": dropped}
+
+
+def _save_edit(question_id: str, payload: QuestionEdit) -> int:
     question = _question_or_404(question_id)
+    checks, dropped = question["checks"], 0
+    for side, state in checks.items():
+        text = getattr(payload, side)
+        if text and text != question[side]:
+            dropped += check.rebase(state, side, text)
     known = {part["id"] for part in question["parts"]}
     if {part.id for part in payload.parts} != known:
         raise HTTPException(status_code=400, detail="小问和这道题对不上，请刷新后再改")
@@ -193,9 +277,53 @@ def edit_question(question_id: str, payload: QuestionEdit) -> dict[str, Any]:
     store.update_question(
         get_db(), question_id, stem=payload.stem, markdown=payload.markdown, ms_markdown=payload.ms_markdown,
         reviewed=payload.reviewed,
-        parts=[part.model_dump() for part in payload.parts], warnings=warnings,
+        parts=[part.model_dump() for part in payload.parts], warnings=warnings, checks=checks,
     )
+    return dropped
+
+
+class Decision(BaseModel):
+    decision: str
+    custom: str = Field(default="", max_length=2000)
+
+
+def _change_doubts(question_id: str, side: str, change: Any) -> dict[str, Any]:
+    def apply(_question: dict[str, Any], checks: dict[str, Any]) -> None:
+        if side not in checks:
+            raise LookupError("这部分文字还没有检查过")
+        change(checks[side]["doubts"])
+
+    try:
+        store.change_text(get_db(), question_id, apply)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return get_question(question_id)
+
+
+@router.post("/questions/{question_id}/doubts/{side}/{doubt_id}")
+def decide_doubt(question_id: str, side: str, doubt_id: str, payload: Decision) -> dict[str, Any]:
+    return _change_doubts(
+        question_id, side, lambda doubts: text_check.decide(doubts, doubt_id, payload.decision, payload.custom)
+    )
+
+
+class Decisions(BaseModel):
+    ids: list[str]
+    decision: str  # accept, or empty to take the decisions back
+
+
+@router.post("/questions/{question_id}/decide-doubts/{side}")
+def decide_doubts(question_id: str, side: str, payload: Decisions) -> dict[str, Any]:
+    return _change_doubts(
+        question_id, side, lambda doubts: text_check.decide_many(doubts, payload.ids, payload.decision)
+    )
+
+
+@router.post("/questions/{question_id}/accept-confident/{side}")
+def accept_confident(question_id: str, side: str) -> dict[str, Any]:
+    return _change_doubts(question_id, side, text_check.accept_confident)
 
 
 @router.get("/papers/{paper_id}/files/{name}")

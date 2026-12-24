@@ -6,7 +6,7 @@ from importlib.util import find_spec
 
 from backend.core.module_registry import ModuleManifest
 
-BUILTIN_MODULE_IDS = ("textbook", "video_notes", "syllabus", "quiz", "past_papers", "knowledge")
+BUILTIN_MODULE_IDS = ("textbook", "video_notes", "syllabus", "quiz", "past_papers", "review", "knowledge")
 
 
 def _is_present(module_id: str) -> bool:

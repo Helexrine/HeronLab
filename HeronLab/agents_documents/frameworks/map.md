@@ -8,7 +8,7 @@
 
 ## 要提供什么
 
-- 条目 `MapItem[]`（`types.ts`）：`id`、`title`、`branches`、`hasBody`，可选 `aliases`、`badge`。用 `useMemo` 生成，否则每次渲染都重新排版。
+- 条目 `MapItem[]`（`types.ts`）：`id`、`title`、`branches`、`hasBody`，可选 `aliases`、`badge`，以及 `mark`（模块自己的小图标，节点和大纲行都显示）。用 `useMemo` 生成，否则每次渲染都重新排版。
 - 界面词 `MapLabels`；`storageKey`，本机记住的内容用它做前缀，定了不要改。
 - 当前中心条目、展开了哪些节点（节点键 `root/<分支>/<id>`）、返回历史都由模块保管。
 - `ItemMap` 和 `ItemOutline`。大纲放在页面里，布局照图谱页。

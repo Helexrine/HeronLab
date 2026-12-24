@@ -76,3 +76,33 @@
   font-size: 14px;
   line-height: 1.6;
 }
+
+.kg-review-mark {
+  flex-shrink: 0;
+  color: var(--color-accent);
+}
+
+/* A card under review (KnowledgeReviewFace) */
+.kg-review {
+  text-align: center;
+}
+
+.kg-review-title {
+  margin: 0 0 10px;
+  font-size: 2.2rem;
+  overflow-wrap: anywhere;
+}
+
+.kg-review.is-revealed {
+  text-align: left;
+}
+
+.kg-review.is-revealed .kg-review-title {
+  font-size: 1.6rem;
+}
+
+.kg-review-body {
+  margin-top: 12px;
+  border: none;
+  text-align: left;
+}

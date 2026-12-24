@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from backend.core import review
 from backend.core.db import HeronDB
 from backend.modules.quiz.deck_editor import (
     create_deck_item,
@@ -12,10 +13,8 @@ from backend.modules.quiz.deck_editor import (
 )
 from backend.modules.quiz.repository import create_deck
 from backend.modules.quiz.runtime import (
-    enqueue_review_items,
+    change_review,
     get_deck_stats_map,
-    rate_review_item,
-    set_review_card_status,
 )
 from backend.modules.quiz.schema import QuizNotFoundError
 
@@ -72,27 +71,24 @@ def test_matching_follows_the_answer_dimension(db):
     assert match_deck_input(db, deck["id"], "Paris", dimension_key="zh")["matches"] == []
 
 
-def test_undoing_a_delete_brings_back_the_item_and_its_anki_record(db):
+def test_undoing_a_delete_brings_back_the_item_and_its_review_schedule(db):
     deck_id, (item,) = _deck(db, "answer")
-    enqueue_review_items(db, deck_id)
-    rate_review_item(db, item, "good")
-    set_review_card_status(db, item, "retired")
-    with db.connect() as conn:
-        before = [
-            dict(conn.execute("SELECT * FROM quiz_items WHERE id = ?", (item,)).fetchone()),
-            dict(conn.execute("SELECT * FROM review_cards WHERE item_id = ?", (item,)).fetchone()),
-        ]
+    change_review(db, "add", deck_ids=[deck_id])
+    review.rate(db, "quiz", item, 3, review.ReviewOptions())
+    change_review(db, "pause", item_ids=[item])
 
+    def saved():
+        with db.connect() as conn:
+            row = dict(conn.execute("SELECT * FROM quiz_items WHERE id = ?", (item,)).fetchone())
+        return row, review.statuses(db, "quiz", [item]), len(review.snapshot(db, "quiz", [item])["log"])
+
+    before = saved()
     token = delete_deck_item(db, deck_id, item)["undo_token"]
-    assert get_deck_stats_map(db, [deck_id])[deck_id]["enrolled_count"] == 0
+    assert review.statuses(db, "quiz", [item]) == {}
+    assert get_deck_stats_map(db, [deck_id])[deck_id]["paused_count"] == 0
     restore_deck_item(db, deck_id, token)
 
-    with db.connect() as conn:
-        after = [
-            dict(conn.execute("SELECT * FROM quiz_items WHERE id = ?", (item,)).fetchone()),
-            dict(conn.execute("SELECT * FROM review_cards WHERE item_id = ?", (item,)).fetchone()),
-        ]
-    assert after == before
+    assert saved() == before and before[2] == 1
     with pytest.raises(QuizNotFoundError):
         restore_deck_item(db, deck_id, token)
 

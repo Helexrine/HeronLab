@@ -3,10 +3,18 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
+from backend.core import text_check
 from backend.core.db import HeronDB
+
+SIDES = ("markdown", "ms_markdown")
+"""The two texts of a question: the question itself and its mark scheme."""
+
+lock = threading.RLock()
+"""Guards every read-change-write of a question's texts."""
 
 
 def _now() -> str:
@@ -71,12 +79,60 @@ def replace_questions(db: HeronDB, pid: str, questions: list[dict[str, Any]]) ->
 
 
 def set_transcript(db: HeronDB, group_id: str, column: str, text: str) -> None:
-    """Store recognised text; ``column`` is ``markdown`` (the question) or ``ms_markdown``."""
-    if column not in ("markdown", "ms_markdown"):
+    """Store recognised text; ``column`` is ``markdown`` (the question) or ``ms_markdown``.
+
+    The doubts about the text that is replaced, and the decisions on them, go with it.
+    """
+    if column not in SIDES:
         raise ValueError(column)
-    with db.connect() as conn:
-        conn.execute(f"UPDATE question_groups SET {column} = ?, ocr_{column} = ? WHERE id = ?", (text, text, group_id))
+    with lock, db.connect() as conn:
+        row = conn.execute("SELECT text_check_json FROM question_groups WHERE id = ?", (group_id,)).fetchone()
+        checks = _checks(row["text_check_json"]) if row else {}
+        checks.pop(column, None)
+        conn.execute(
+            f"UPDATE question_groups SET {column} = ?, ocr_{column} = ?, text_check_json = ? WHERE id = ?",
+            (text, text, json.dumps(checks, ensure_ascii=False), group_id),
+        )
         _index(conn, group_id)
+
+
+def _checks(value: str | None) -> dict[str, Any]:
+    return json.loads(value or "{}")
+
+
+def _write_checks(conn: Any, group_id: str, checks: dict[str, Any]) -> None:
+    """Save the checks; the texts shown follow from them."""
+    for side, state in checks.items():
+        if side not in SIDES:
+            raise ValueError(side)
+        text, _ = text_check.shown(side, state["base"], state["doubts"])
+        conn.execute(f"UPDATE question_groups SET {side} = ? WHERE id = ?", (text, group_id))
+    conn.execute(
+        "UPDATE question_groups SET text_check_json = ? WHERE id = ?",
+        (json.dumps(checks, ensure_ascii=False), group_id),
+    )
+
+
+def change_text(db: HeronDB, group_id: str, change: Callable[[dict[str, Any], dict[str, Any]], Any]) -> Any:
+    """``change(question, checks)`` edits the checks; texts and search index are updated to match."""
+    with lock:
+        question = get_question(db, group_id)
+        if not question:
+            raise LookupError("没有这道题")
+        checks = question["checks"]
+        result = change(question, checks)
+        with db.connect() as conn:
+            _write_checks(conn, group_id, checks)
+            _index(conn, group_id)
+    return result
+
+
+def open_doubts(checks: dict[str, Any], side: str = "") -> int:
+    """Doubts that wait for the user: unsure and undecided. Certain ones already show the suggestion."""
+    return sum(
+        text_check.pending(state["doubts"])["unsure"]
+        for name, state in checks.items() if not side or name == side
+    )
 
 
 # A question still needs recognising while either side has a page but no text.
@@ -98,7 +154,20 @@ def list_papers(db: HeronDB) -> list[dict[str, Any]]:
                FROM question_papers p LEFT JOIN question_groups g ON g.paper_id = p.id
                GROUP BY p.id ORDER BY p.series DESC, p.paper_code"""
         ).fetchall()
-    return [_paper(row) for row in rows]
+        texts = conn.execute(
+            "SELECT paper_id, markdown != '' AS q, ms_markdown != '' AS ms, text_check_json FROM question_groups"
+        ).fetchall()
+    papers = [_paper(row) for row in rows]
+    for paper in papers:
+        own = [(row, _checks(row["text_check_json"])) for row in texts if row["paper_id"] == paper["id"]]
+        unchecked = [
+            sum(bool(row[key]) and side not in checks for key, side in zip(("q", "ms"), SIDES))
+            for row, checks in own
+        ]
+        paper["doubtful_count"] = sum(open_doubts(checks) > 0 for _, checks in own)
+        paper["unchecked_count"] = sum(count > 0 for count in unchecked)
+        paper["check_calls"] = sum(unchecked)
+    return papers
 
 
 def get_paper(db: HeronDB, pid: str) -> dict[str, Any] | None:
@@ -120,7 +189,8 @@ def _match_query(text: str) -> str:
 
 
 def search_questions(
-    db: HeronDB, query: str = "", series: str = "", paper_code: str = "", flagged: bool = False, limit: int = 200
+    db: HeronDB, query: str = "", series: str = "", paper_code: str = "", flagged: bool = False,
+    doubtful: bool = False, limit: int = 200
 ) -> list[dict[str, Any]]:
     where, args = [], []
     matched: dict[str, list[str]] = {}
@@ -151,13 +221,13 @@ def search_questions(
             where.append("g.reviewed = 0 AND g.warnings_json != '[]'")
         rows = conn.execute(
             f"""SELECT g.id, g.paper_id, g.number, g.marks, g.stem, g.warnings_json, g.reviewed, g.markdown,
-                       NOT {_UNRECOGNISED} AS recognised,
+                       NOT {_UNRECOGNISED} AS recognised, g.text_check_json,
                        p.series, p.paper_code,
                        (SELECT text FROM question_parts WHERE group_id = g.id ORDER BY ord LIMIT 1) AS first_text
                 FROM question_groups g JOIN question_papers p ON p.id = g.paper_id
                 {'WHERE ' + ' AND '.join(where) if where else ''}
                 ORDER BY p.series DESC, p.paper_code, g.number LIMIT ?""",
-            (*args, limit),
+            (*args, -1 if doubtful else limit),  # doubts are counted below, so none may be cut off first
         ).fetchall()
     results = []
     for row in rows:
@@ -169,8 +239,10 @@ def search_questions(
         data["recognised"] = bool(data["recognised"])
         data["markdown"] = data["markdown"][:240]
         data["matched_parts"] = matched.get(data["id"], [])
-        results.append(data)
-    return results
+        data["open_doubts"] = open_doubts(_checks(data.pop("text_check_json")))
+        if not doubtful or data["open_doubts"]:
+            results.append(data)
+    return results[:limit]
 
 
 def get_question(db: HeronDB, group_id: str) -> dict[str, Any] | None:
@@ -186,6 +258,7 @@ def get_question(db: HeronDB, group_id: str) -> dict[str, Any] | None:
     data = dict(row)
     data["warnings"] = json.loads(data.pop("warnings_json") or "[]")
     data["ms_images"] = json.loads(data.pop("ms_images_json") or "[]")
+    data["checks"] = _checks(data.pop("text_check_json"))
     data["reviewed"] = bool(data["reviewed"])
     data["parts"] = [dict(part) for part in parts]
     return data
@@ -193,9 +266,9 @@ def get_question(db: HeronDB, group_id: str) -> dict[str, Any] | None:
 
 def update_question(
     db: HeronDB, group_id: str, *, stem: str, markdown: str, ms_markdown: str, reviewed: bool,
-    parts: list[dict[str, Any]], warnings: list[str],
+    parts: list[dict[str, Any]], warnings: list[str], checks: dict[str, Any],
 ) -> None:
-    with db.connect() as conn:
+    with lock, db.connect() as conn:
         conn.execute(
             # An empty text is a form opened before transcribing finished, not a wish to delete it.
             """UPDATE question_groups SET stem = ?, markdown = COALESCE(NULLIF(?, ''), markdown),
@@ -208,4 +281,5 @@ def update_question(
                 "UPDATE question_parts SET label = ?, text = ?, marks = ? WHERE id = ? AND group_id = ?",
                 (part["label"], part["text"], part["marks"], part["id"], group_id),
             )
+        _write_checks(conn, group_id, checks)
         _index(conn, group_id)

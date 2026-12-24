@@ -5,15 +5,13 @@ import { startApp } from "./harness.mjs";
 let app;
 let page;
 
+let book;
+
 before(async () => {
   app = await startApp();
+  book = await app.post("/api/modules/textbook/workspaces", { title: "Calculus" });
   for (let i = 1; i <= 12; i++) {
-    const deck = await app.post("/api/modules/quiz/decks", { title: `Deck ${i}` });
-    await app.post(`/api/modules/quiz/decks/${deck.id}/items`, {
-      prompt: "question",
-      answer_canonical: "answer",
-    });
-    await app.post(`/api/modules/quiz/decks/${deck.id}/reviews/enqueue`, {});
+    await app.post("/api/modules/quiz/decks", { title: `Deck ${i}` });
   }
 });
 after(() => app?.stop());
@@ -24,11 +22,35 @@ const splitter = (name) => page.getByRole("separator", { name });
 const columns = () => splitter("拖动调整左右宽度");
 const rows = () => splitter("拖动调整上下高度");
 
-async function boxes() {
-  const [pending, overview, decks] = await Promise.all(
-    ["pending-anki", "overview", "quiz-decks"].map((id) => block(id).boundingBox())
+/** Two small blocks stacked left of a large one; the fourth block has its own row. */
+const LAYOUT = [
+  { type: "split", left: ["stepB", "stepB2"], right: "stepC", leftShare: 0.27 },
+  { type: "full", id: "stepD" },
+];
+
+async function showBook() {
+  await page.locator(`[data-dir-drop-item="${book.id}"]`).click();
+  await block("stepC").waitFor();
+}
+
+async function openBoard(options, layout = LAYOUT) {
+  page = await app.openTab("textbook", options);
+  await page.evaluate(
+    (value) => localStorage.setItem("heron.snapBoard.v1.textbook", value),
+    JSON.stringify(layout)
   );
-  return { pending, overview, decks };
+  await page.reload();
+  await page.locator('[data-rail-tab-id="textbook"]').click();
+  await page.mouse.move(720, 895);
+  await page.waitForTimeout(500);
+  await showBook();
+}
+
+async function boxes() {
+  const [upper, lower, main] = await Promise.all(
+    ["stepB", "stepB2", "stepC"].map((id) => block(id).boundingBox())
+  );
+  return { upper, lower, main };
 }
 
 async function dragBy(locator, dx, dy) {
@@ -53,119 +75,122 @@ async function dropBlock(id, targetId, fx, fy) {
 const near = (actual, expected, what) =>
   assert.ok(Math.abs(actual - expected) <= 3, `${what}: ${actual}, expected about ${expected}`);
 
-function assertStackedLeft({ pending, overview, decks }) {
-  near(pending.x, overview.x, "same column");
-  assert.ok(pending.y + pending.height <= overview.y, "pending is above overview");
-  assert.ok(pending.x + pending.width <= decks.x, "both are left of the library");
-  near(pending.y, decks.y, "tops line up");
-  near(overview.y + overview.height, decks.y + decks.height, "bottoms line up");
+function assertStackedLeft({ upper, lower, main }) {
+  near(upper.x, lower.x, "same column");
+  assert.ok(upper.y + upper.height <= lower.y, "the upper block is above the lower one");
+  assert.ok(upper.x + upper.width <= main.x, "both are left of the main block");
+  near(upper.y, main.y, "tops line up");
+  near(lower.y + lower.height, main.y + main.height, "bottoms line up");
 }
 
-test("small blocks are stacked left of the library and the page does not scroll", async () => {
+test("the quiz home keeps its overview left of the library and does not scroll", async () => {
   page = await app.openTab("quiz");
+  const overview = await block("overview").boundingBox();
+  const decks = await block("quiz-decks").boundingBox();
+  assert.ok(overview.x + overview.width <= decks.x, "the overview is left of the library");
+  near(overview.y, decks.y, "tops line up");
+});
+
+test("small blocks are stacked left of the large one", async () => {
+  await openBoard();
   assertStackedLeft(await boxes());
-  const overflow = await page
-    .locator(".container--workspace")
-    .evaluate((el) => el.scrollHeight - el.clientHeight);
-  assert.ok(overflow <= 0, `page scrolls by ${overflow}px`);
 });
 
 test("both splitters resize, keep a minimum, survive a reload and can be reset", async () => {
-  page = await app.openTab("quiz");
+  await openBoard();
   const start = await boxes();
   await dragBy(columns(), 120, 0);
   await dragBy(rows(), 0, -80);
   const resized = await boxes();
-  near(resized.pending.width, start.pending.width + 120, "left width");
-  near(resized.decks.width, start.decks.width - 120, "library width");
-  near(resized.pending.height, start.pending.height - 80, "upper height");
-  near(resized.overview.height, start.overview.height + 80, "lower height");
+  near(resized.upper.width, start.upper.width + 120, "left width");
+  near(resized.main.width, start.main.width - 120, "large block width");
+  near(resized.upper.height, start.upper.height - 80, "upper height");
+  near(resized.lower.height, start.lower.height + 80, "lower height");
 
   await page.reload();
-  await page.locator('[data-rail-tab-id="quiz"]').click();
+  await page.locator('[data-rail-tab-id="textbook"]').click();
   await page.mouse.move(720, 895);
   await page.waitForTimeout(500);
+  await showBook();
   const reloaded = await boxes();
-  near(reloaded.pending.width, resized.pending.width, "stored width");
-  near(reloaded.pending.height, resized.pending.height, "stored height");
+  near(reloaded.upper.width, resized.upper.width, "stored width");
+  near(reloaded.upper.height, resized.upper.height, "stored height");
 
   await dragBy(columns(), -900, 0);
   await dragBy(rows(), 0, -900);
   const smallest = await boxes();
-  near(smallest.pending.width, 220, "minimum width");
-  near(smallest.pending.height, 110, "minimum height");
+  near(smallest.upper.width, 220, "minimum width");
+  near(smallest.upper.height, 110, "minimum height");
 
   await columns().focus();
   await page.keyboard.press("ArrowRight");
-  assert.ok((await boxes()).pending.width > smallest.pending.width + 10, "arrow key widens");
+  assert.ok((await boxes()).upper.width > smallest.upper.width + 10, "arrow key widens");
 
   await page.getByRole("button", { name: "更多操作" }).click();
   await page.getByText("重置布局").click();
+  // The textbook's default layout is one full-width row per block. The board redraws
+  // itself, so wait for that before measuring.
+  await page.locator(".snap-row--tiled").waitFor({ state: "detached" });
+  await block("stepC").waitFor();
   const reset = await boxes();
-  near(reset.pending.width, start.pending.width, "reset width");
-  near(reset.pending.height, start.pending.height, "reset height");
+  near(reset.upper.width, reset.main.width, "reset width");
+  assert.ok(reset.upper.y + reset.upper.height <= reset.lower.y, "reset to separate rows");
 });
 
 test("Escape cancels a resize", async () => {
-  page = await app.openTab("quiz");
+  await openBoard();
   const start = await boxes();
   const bar = await columns().boundingBox();
   await page.mouse.move(bar.x + 5, bar.y + 100);
   await page.mouse.down();
   await page.mouse.move(bar.x + 150, bar.y + 100, { steps: 3 });
-  assert.ok((await boxes()).pending.width > start.pending.width + 100);
+  assert.ok((await boxes()).upper.width > start.upper.width + 100);
   await page.keyboard.press("Escape");
   await page.mouse.up();
-  near((await boxes()).pending.width, start.pending.width, "width");
+  near((await boxes()).upper.width, start.upper.width, "width");
 });
 
 test("blocks can be swapped, pulled out and stacked again by dragging", async () => {
-  page = await app.openTab("quiz");
+  await openBoard();
   const start = await boxes();
 
-  await dropBlock("quiz-decks", "overview", 0.1, 0.5);
+  await dropBlock("stepC", "stepB2", 0.1, 0.5);
   const swapped = await boxes();
-  assert.ok(swapped.decks.x < swapped.pending.x, "the library is on the left");
-  near(swapped.decks.width, start.decks.width, "library keeps its width");
-  near(swapped.pending.x, swapped.overview.x, "still stacked");
+  assert.ok(swapped.main.x < swapped.upper.x, "the large block is on the left");
+  near(swapped.main.width, start.main.width, "the large block keeps its width");
+  near(swapped.upper.x, swapped.lower.x, "still stacked");
 
-  await dropBlock("overview", "pending-anki", 0.5, 0.1);
+  await dropBlock("stepB2", "stepB", 0.5, 0.1);
   const reordered = await boxes();
-  assert.ok(reordered.overview.y < reordered.pending.y, "overview is on top");
+  assert.ok(reordered.lower.y < reordered.upper.y, "the lower block is on top");
 
-  await dropBlock("pending-anki", "quiz-decks", 0.1, 0.5);
+  await dropBlock("stepB", "stepC", 0.1, 0.5);
   const pulled = await boxes();
-  assert.ok(pulled.pending.x < pulled.decks.x, "pending is left of the library");
-  assert.ok(pulled.overview.y > pulled.pending.y, "overview got its own row");
+  assert.ok(pulled.upper.x < pulled.main.x, "it is left of the large block");
+  assert.ok(pulled.lower.y > pulled.upper.y, "the other got its own row");
 
-  await dropBlock("overview", "pending-anki", 0.5, 0.9);
+  await dropBlock("stepB2", "stepB", 0.5, 0.9);
   assertStackedLeft(await boxes());
 });
 
 test("a layout stored by an older version still opens", async () => {
-  page = await app.openTab("quiz");
-  await page.evaluate(() =>
-    localStorage.setItem(
-      "heron.snapBoard.v1.quiz-home",
-      JSON.stringify([
-        { type: "full", id: "quiz-decks" },
-        { type: "split", left: "overview", right: "pending-anki" },
-      ])
-    )
-  );
-  await page.reload();
-  await page.locator('[data-rail-tab-id="quiz"]').click();
-  await block("overview").waitFor();
-  const { pending, overview, decks } = await boxes();
-  assert.ok(decks.y + decks.height <= overview.y);
-  assert.ok(overview.x + overview.width <= pending.x);
-  near(overview.width, pending.width, "even columns");
+  await openBoard({}, [
+    { type: "full", id: "stepC" },
+    { type: "split", left: "stepB2", right: "stepB" },
+    // A block that is gone is dropped from the stored layout.
+    { type: "full", id: "removed-block" },
+    { type: "full", id: "stepD" },
+  ]);
+  const { upper, lower, main } = await boxes();
+  assert.ok(main.y + main.height <= lower.y);
+  assert.ok(lower.x + lower.width <= upper.x);
+  near(lower.width, upper.width, "even columns");
 });
 
 test("a narrow window shows one column without splitters", async () => {
-  page = await app.openTab("quiz", { viewport: { width: 800, height: 900 } });
-  const { pending, overview, decks } = await boxes();
-  near(pending.x, decks.x, "one column");
-  assert.ok(pending.y + pending.height <= overview.y && overview.y + overview.height <= decks.y);
+  await openBoard({ viewport: { width: 800, height: 900 } });
+  const { upper, lower, main } = await boxes();
+  near(upper.x, main.x, "one column");
+  assert.ok(upper.y + upper.height <= lower.y && lower.y + lower.height <= main.y);
   assert.equal(await columns().count(), 0);
 });

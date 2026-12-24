@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from backend.core import review
 from backend.core import agent_harness
 from backend.core.agent_run_manager import AgentRunState, agent_run_manager
 from backend.core.agent_tools import execute_tool, get_openai_tools
@@ -26,7 +27,10 @@ from backend.modules.quiz.mcp_service import (
     handle_mcp_jsonrpc,
 )
 from backend.modules.quiz.repository import get_deck
-from backend.modules.quiz.runtime import enqueue_review_items, list_deck_items, rate_review_item
+from backend.modules.quiz.runtime import (
+    change_review,
+    list_deck_items,
+)
 from backend.modules.quiz.schema import MCP_WHITELIST_TOOLS
 from backend.modules.quiz.storage import read_deck_manifest, resolve_deck_dir
 
@@ -289,10 +293,9 @@ def test_quiz_edit_deck_approved_auto_backup_partial_payload_and_fsrs_preserved(
         france_id = items[0]["id"]
         italy_id = items[2]["id"]
 
-        # Enroll and review France so it has an active FSRS-5 review_card
-        enqueue_review_items(db, deck_id, item_ids=[france_id])
-        rev_res = rate_review_item(db, france_id, rating=3)
-        card_before = rev_res["review_card"]
+        # Enroll and review France so it has an active review schedule
+        change_review(db, "add", item_ids=[france_id])
+        card_before = review.rate(db, "quiz", france_id, 3, review.ReviewOptions())
         assert card_before["reps"] == 1
         assert card_before["stability"] > 0
 
@@ -366,7 +369,7 @@ def test_quiz_edit_deck_approved_auto_backup_partial_payload_and_fsrs_preserved(
         manifest = read_deck_manifest(deck_dir)
         assert manifest is not None and manifest["title"] == "European Capitals (Bilingual)"
 
-        # Verify France kept its item_id, merged payload (item_key + en + zh), AND preserved FSRS review_card!
+        # Verify France kept its item_id, merged payload (item_key + en + zh), AND preserved review schedule!
         after_items = {it["id"]: it for it in list_deck_items(db, deck_id)}
         assert len(after_items) == 3
         assert italy_id not in after_items
@@ -374,10 +377,10 @@ def test_quiz_edit_deck_approved_auto_backup_partial_payload_and_fsrs_preserved(
         assert fr["payload"]["item_key"] == "fr"
         assert fr["payload"]["answer_dimensions"]["en"]["answer"] == "Paris"
         assert fr["payload"]["answer_dimensions"]["zh"]["answer"] == "巴黎"
-        assert fr["review_card"] is not None
-        assert fr["review_card"]["reps"] == card_before["reps"]
-        assert fr["review_card"]["stability"] == card_before["stability"]
-        assert fr["review_card"]["due_at"] == card_before["due_at"]
+        assert fr["review"] is not None
+        assert fr["review"]["reps"] == card_before["reps"]
+        assert fr["review"]["stability"] == card_before["stability"]
+        assert fr["review"]["due_at"] == card_before["due_at"]
     finally:
         reset_db_singleton(None)
 
@@ -387,9 +390,8 @@ def test_quiz_restore_backup_approval_and_rollback() -> None:
     try:
         deck_id, deck_dir, items = _seed_deck(db)
         france_id = items[0]["id"]
-        enqueue_review_items(db, deck_id, item_ids=[france_id])
-        rev_res = rate_review_item(db, france_id, rating=4)
-        card_before = rev_res["review_card"]
+        change_review(db, "add", item_ids=[france_id])
+        card_before = review.rate(db, "quiz", france_id, 3, review.ReviewOptions())
 
         # Edit once (auto-creates pre_agent_edit backup)
         with patch.object(agent_harness, "request_tool_approval", AsyncMock(return_value=True)):
@@ -444,7 +446,7 @@ def test_quiz_restore_backup_approval_and_rollback() -> None:
             assert mock_reject.await_count == 1
             assert get_deck(db, deck_id)["title"] == "Mutated Title"
 
-        # Approved restore rolls back to original state and preserves FSRS card
+        # Approved restore rolls back to original state and preserves the schedule
         with patch.object(agent_harness, "request_tool_approval", AsyncMock(return_value=True)):
             restored = json.loads(
                 execute_tool(
@@ -466,7 +468,7 @@ def test_quiz_restore_backup_approval_and_rollback() -> None:
         assert deck_after is not None and deck_after["title"] == "European Capitals"
         items_after = {it["id"]: it for it in list_deck_items(db, deck_id)}
         assert items_after[france_id]["answer_canonical"] == "Paris"
-        assert items_after[france_id]["review_card"]["stability"] == card_before["stability"]
+        assert items_after[france_id]["review"]["stability"] == card_before["stability"]
     finally:
         reset_db_singleton(None)
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.core import mapping_store
+from backend.core import mapping_store, review
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
 from backend.modules.knowledge import store
@@ -244,3 +244,86 @@ def test_dragged_positions_last_until_their_node_is_gone(env) -> None:
     client.put(url, json={"node_key": keys[0], "dx": 1, "dy": 1, "side": "down"})
     client.delete(f"/api/knowledge/cards/{group}")
     assert store.get_graph(db)["positions"] == {}
+
+
+_CARD_TABLES = (
+    "kg_cards", "kg_card_names", "kg_branches", "kg_branch_items", "kg_positions",
+    "knowledge_mappings", "review_schedule", "review_log",
+)
+
+
+def _tables(db: HeronDB) -> dict[str, list]:
+    """Every row a card can own, without the log's own numbering."""
+    with db.connect() as conn:
+        return {
+            table: sorted(
+                tuple(sorted((k, v) for k, v in dict(r).items() if (table, k) != ("review_log", "id")))
+                for r in conn.execute(f"SELECT * FROM {table}")
+            )
+            for table in _CARD_TABLES
+        }
+
+
+def test_a_deleted_card_comes_back_as_it_was(env) -> None:
+    client, db = env
+    owner, card, first, last = (store.create_card(db, t) for t in ("owner", "card", "first", "last"))
+    store.save_card_body(db, card, "text")
+    store.rename_card(db, card, "card", ["alias"])
+    store.place_card(db, owner, card_id=first, branch_title="parts")
+    store.place_card(db, owner, card_id=card, branch_title="parts")
+    store.place_card(db, owner, card_id=last, branch_title="parts")
+    store.place_card(db, card, card_id=last, branch_title="below")
+    store.save_position(db, card, f"x/{card}", 1.0, 2.0, "right")
+    store.save_position(db, owner, f"b/{card}", 3.0, 4.0, "left")
+    mapping_store.upsert_mappings(
+        db,
+        [{"source_type": "textbook_kp", "source_workspace_id": "w", "source_id": "kp",
+          "target_type": "kg_entry", "target_id": card, "match_level": "refined"}],
+    )
+    store.set_review(db, card, "add")
+    review.rate(db, "knowledge", card, 3, review.ReviewOptions())
+    before = _tables(db)
+
+    token = client.delete(f"/api/knowledge/cards/{card}").json()["undo_token"]
+    assert card not in {c["id"] for c in store.get_graph(db)["cards"]}
+    assert _tables(db)["knowledge_mappings"] == [] and _tables(db)["review_log"] == []
+
+    # Its name is taken in the meantime: nothing comes back.
+    other = store.create_card(db, "Alias")
+    meanwhile = _tables(db)
+    refused = client.post("/api/knowledge/cards/restore", json={"undo_token": token})
+    assert (refused.status_code, refused.json()["detail"]) == (409, "name_taken:alias")
+    assert _tables(db) == meanwhile
+    store.delete_card(db, other)
+
+    assert client.post("/api/knowledge/cards/restore", json={"undo_token": token}).status_code == 200
+    assert _tables(db) == before
+    assert client.post("/api/knowledge/cards/restore", json={"undo_token": token}).status_code == 404
+
+
+def test_undoing_a_delete_cannot_make_a_loop(env) -> None:
+    _, db = env
+    top, middle, low = (store.create_card(db, t) for t in ("top", "middle", "low"))
+    store.place_card(db, top, card_id=middle, branch_title="parts")
+    store.place_card(db, middle, card_id=low, branch_title="parts")
+    token = store.delete_card(db, middle)
+    store.place_card(db, low, card_id=top, branch_title="parts")
+    before = _tables(db)
+
+    with pytest.raises(store.RestoreBlockedError, match="rearranged"):
+        store.restore_card(db, token)
+    assert _tables(db) == before
+
+
+def test_cards_deleted_one_after_another_all_come_back(env) -> None:
+    _, db = env
+    top, low = store.create_card(db, "top"), store.create_card(db, "low")
+    store.place_card(db, top, card_id=low, branch_title="parts")
+    before = _tables(db)
+
+    # Undone newest first, whichever of the two ends of a link went first.
+    for order in ((top, low), (low, top)):
+        tokens = [store.delete_card(db, card_id) for card_id in order]
+        for token in reversed(tokens):
+            store.restore_card(db, token)
+        assert _tables(db) == before

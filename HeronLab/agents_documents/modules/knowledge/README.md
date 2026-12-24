@@ -11,6 +11,8 @@
 | 模块声明 | `backend/modules/knowledge/manifest.py` |
 | 卡片、分支、名称查重、短文、格子位置 | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
 | 示例卡片 | `sample.py` |
+| 加入复习、复习时怎么显示 | `store.py`；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
+| 删除卡片与撤销 | `store.delete_card`、`restore_card`；前端 `knowledgeUndo.ts` |
 | 一次映射的卡片清单、草稿与出处检查 | `runs.py`（归属与重复的规则在 `backend/core/mapping_review.py`，见 `frameworks/mapping_review.md`）；接口在 `mapping_router.py`（`/api/knowledge/mapping/*`） |
 | 提示词、模型调用、映射设置 | `ai.py` |
 | 页面：当前卡片、展开状态、返回历史 | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
@@ -32,13 +34,15 @@
 3. **AI 只提议**：没有用户确认的内容不进入图谱和 `knowledge_mappings`。
 4. **名称全局唯一**：标题与别名归一后登记在 `kg_card_names`，建卡前先查重。
 5. **引用可以成环**：遍历时按需展开，不能无限递归；上下级（`child`）不允许成环。
-6. **删除卡片时一并清理它的映射**；合并时迁移映射。
+6. **删除卡片时一并清理它的映射和复习排期**，撤销时一起恢复；合并时两者都迁移。
 7. **表名、接口地址、设置键 `knowledge` 和 `kg_entry` 不能改**，旧数据靠它们打开（`tests/test_knowledge_module_move.py`）。
 
 ## 已知坑点
 
 - 左侧大纲与会话管理共用侧栏组件，改动要验两处（见 `project_architecture.md`）。
 - 一张卡片的短文同一时间只在一处打开，避免两处编辑互相覆盖。
+- 只有写了短文的卡片能加入复习。
+- 删除卡片的撤销数据只存在后端内存里，重启后无法撤销。
 - 其他页面经 `MapToButtons` 打开映射窗口，图谱用 `startMapping` 接收所选的书和小节。
 
 ## Pending
