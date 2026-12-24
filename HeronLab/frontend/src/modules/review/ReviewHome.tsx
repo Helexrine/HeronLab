@@ -9,6 +9,7 @@ const SECONDS_PER_ITEM = 28;
 
 export interface ReviewHomeProps {
   sources: HeronTabModule[];
+  tabs: React.ReactNode;
   reloadToken?: number;
   onStart: (only?: { module: string; group: string }) => void;
   onOpenSettings: () => void;
@@ -34,6 +35,7 @@ const Progress: React.FC<{ label: string; done: number; total: number }> = ({
 
 export const ReviewHome: React.FC<ReviewHomeProps> = ({
   sources,
+  tabs,
   reloadToken,
   onStart,
   onOpenSettings,
@@ -95,6 +97,7 @@ export const ReviewHome: React.FC<ReviewHomeProps> = ({
         msg={error}
         actions={
           <>
+            {tabs}
             <button type="button" onClick={onOpenSettings}>
               ⚙ {t("review.settings.title")}
             </button>

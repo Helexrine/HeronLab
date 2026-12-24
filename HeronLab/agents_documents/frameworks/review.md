@@ -12,6 +12,7 @@
    - `ReviewItem.listable=True` 表示这一项能在列表里占一行。
    - `ReviewItem.tile=True`（同时 `listable`）表示这一项带图片，列表视图按分组排成图片网格。
 2. 加入与暂停：模块自己的接口调用 `backend/core/review.py` 的 `add`、`pause`、`resume`。编号用模块 id 和条目 id 这一对。
+   - 复习的管理页也用 `describe` 取标题和分组（按标题搜索靠它），几千项时要快。
 3. 前端 `HERON_TABS` 里声明 `reviewFace`，属性见 `ReviewFaceProps`：
    - 按 `itemId` 用自己的接口读内容；`revealed` 为假时不能露出答案。
    - 作答类在用户提交后调用 `onSuggest(1|2|3)` 和 `onReveal()`。

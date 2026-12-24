@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
@@ -31,6 +31,11 @@ class Undo(BaseModel):
     # Set while only one group is being reviewed: ``module`` and ``group`` name it.
     module: str = ""
     group: str | None = None
+
+
+class Batch(BaseModel):
+    action: Literal["pause", "resume", "remove", "due_today"]
+    items: list[Item]
 
 
 @contextmanager
@@ -100,3 +105,19 @@ def pause(body: Item) -> dict[str, bool]:
 @router.post("/resume")
 def resume(body: Item) -> dict[str, bool]:
     return {"changed": bool(review.resume(get_db(), body.module_id, [body.item_id]))}
+
+
+@router.get("/items")
+def get_items(modules: list[str] = Query(default=[])) -> dict[str, Any]:
+    return {"items": service.items(get_db(), modules)}
+
+
+@router.post("/batch")
+def batch(body: Batch) -> dict[str, Any]:
+    return service.batch(get_db(), body.action, [(i.module_id, i.item_id) for i in body.items])
+
+
+@router.post("/batch/undo")
+def undo_batch(body: service.Undo) -> dict[str, bool]:
+    service.undo_batch(get_db(), body)
+    return {"undone": True}

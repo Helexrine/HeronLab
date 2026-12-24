@@ -516,3 +516,40 @@ def test_old_review_rows_are_never_read_or_written(client: TestClient, db: Heron
     )
     assert res.status_code == 200, res.text
     assert old_rows() == before and review.statuses(db, "quiz") == {}
+
+
+def test_management_lists_items_and_batch_changes_can_be_undone(
+    client: TestClient, db: HeronDB
+) -> None:
+    deck = create_deck(db, title="Words")
+    car = create_deck_item(db, deck["id"], prompt="car", answer_canonical="汽车")["id"]
+    bus = create_deck_item(db, deck["id"], prompt="bus", answer_canonical="公交")["id"]
+    change_review(db, "add", item_ids=[car, bus])
+    base = "/api/modules/review"
+    client.post(f"{base}/rate", json={"module_id": "quiz", "item_id": car, "rating": 3, "reps": 0})
+
+    def listed() -> dict[str, dict]:
+        rows = client.get(f"{base}/items", params={"modules": ["quiz"]}).json()["items"]
+        return {r["item_id"]: r for r in rows}
+
+    def queued() -> list[str]:
+        items = client.get(f"{base}/queue", params={"modules": ["quiz"]}).json()["items"]
+        return sorted(i["item_id"] for i in items)
+
+    before = listed()
+    assert before[car]["due_in"] > 0 and before[car]["reps"] == 1
+    assert before[bus]["due_in"] is None and before[bus]["group_title"] == "Words"
+
+    both = [{"module_id": "quiz", "item_id": i} for i in (car, bus)]
+    for action, changed in (("pause", 2), ("remove", 2), ("due_today", 1)):
+        done = client.post(f"{base}/batch", json={"action": action, "items": both}).json()
+        assert done["changed"] == changed, action
+        if action == "due_today":
+            # Also an item that was rated today comes back.
+            assert queued() == sorted([car, bus])
+        assert client.post(f"{base}/batch/undo", json=done["undo"]).json() == {"undone": True}
+        assert listed() == before, action
+
+    client.post(f"{base}/batch", json={"action": "pause", "items": both})
+    done = client.post(f"{base}/batch", json={"action": "resume", "items": both}).json()
+    assert done["changed"] == 2 and {r["status"] for r in listed().values()} == {"active"}
