@@ -20,6 +20,7 @@ import {
   NODE_HEIGHT,
   type Pin,
   pinOf,
+  type ReaderSize,
   ROOT_KEY,
   type Side,
   subtreeOf,
@@ -61,7 +62,8 @@ interface ItemMapProps {
   /** Without it, clicking an item enters it. */
   renderOpen?: (
     node: MapNode,
-    actions: { onHeight: (height: number) => void; onClose: () => void }
+    /** ``onHeight`` also takes the width of content wider than one reader. */
+    actions: { onHeight: (height: number, width?: number) => void; onClose: () => void }
   ) => React.ReactNode;
   openItems?: OpenItem[];
   onOpen?: (key: string, id: string) => void;
@@ -110,7 +112,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<Viewport>({ x: 0, y: 0, scale: 1 });
   const [dragging, setDragging] = useState(false);
-  const [readerHeights, setReaderHeights] = useState<ReadonlyMap<string, number>>(new Map());
+  const [readerSizes, setReaderSizes] = useState<ReadonlyMap<string, ReaderSize>>(new Map());
   const autoZoomKey = `${storageKey}.autoZoom.v1`;
   const [autoZoom, setAutoZoom] = useState(() => readAutoZoom(autoZoomKey));
   const autoZoomRef = useRef(autoZoom);
@@ -120,8 +122,11 @@ export const ItemMap: React.FC<ItemMapProps> = ({
   const beforeOpenRef = useRef<{ key: string; view: Viewport } | null>(null);
 
   const readers = useMemo(
-    () => new Map(openItems.map(({ key }) => [key, readerHeights.get(key) ?? NODE_HEIGHT])),
-    [openItems, readerHeights]
+    () =>
+      new Map<string, ReaderSize>(
+        openItems.map(({ key }) => [key, readerSizes.get(key) ?? { height: NODE_HEIGHT }])
+      ),
+    [openItems, readerSizes]
   );
   const parents = useMemo(() => listedBy(items.values(), "child"), [items]);
   const [held, setHeld] = useState<{ key: string; pin: Pin; overTrash: boolean } | null>(null);
@@ -168,7 +173,11 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     // The item that was just opened, or whose text just changed its height.
     const changed =
       [...openKeys].find((key) => !shown?.openKeys.has(key)) ??
-      [...openKeys].find((key) => before(key)?.height !== layout.nodes.get(key)?.height);
+      [...openKeys].find(
+        (key) =>
+          before(key)?.height !== layout.nodes.get(key)?.height ||
+          before(key)?.width !== layout.nodes.get(key)?.width
+      );
     const openNode = changed ? layout.nodes.get(changed) : undefined;
     const openBefore = changed ? before(changed) : undefined;
     if (openNode) {
@@ -345,9 +354,14 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     window.addEventListener("keydown", onKey);
   };
 
-  const setReaderHeight = useCallback(
-    (key: string, height: number) =>
-      setReaderHeights((all) => (all.get(key) === height ? all : new Map(all).set(key, height))),
+  const setReaderSize = useCallback(
+    (key: string, height: number, width?: number) =>
+      setReaderSizes((all) => {
+        const old = all.get(key);
+        return old?.height === height && old.width === width
+          ? all
+          : new Map(all).set(key, { height, width });
+      }),
     []
   );
 
@@ -375,7 +389,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
       return (
         <div key={node.key} className="kg-node kg-node--open" style={style}>
           {renderOpen(node, {
-            onHeight: (height) => setReaderHeight(node.key, height),
+            onHeight: (height, width) => setReaderSize(node.key, height, width),
             onClose: () => close(node.key),
           })}
         </div>

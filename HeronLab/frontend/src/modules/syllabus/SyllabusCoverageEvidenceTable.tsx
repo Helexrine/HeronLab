@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import type { MappingStatus, SyllabusCoveragePoint } from "../../api";
+import type { CoverageHit, MappingStatus, SyllabusCoveragePoint } from "../../api";
 import { useI18n } from "../../i18n";
+import { MappingDialog } from "./MappingDetail";
 import { groupByBook, PointEvidence } from "./PointEvidence";
 import { formatPointCode, pointCoverageStatusClass } from "./SyllabusShared";
 
@@ -11,6 +12,7 @@ export interface SyllabusCoverageEvidenceTableProps {
   busyMappingId?: string;
   onUpdateStatus: (mappingId: string, status: MappingStatus) => void;
   onRecomputeChapter: (workspaceId: string, chapterNo: string) => void;
+  onOpenSource: (moduleId: string, containerId: string) => void;
 }
 
 export const SyllabusCoverageEvidenceTable: React.FC<SyllabusCoverageEvidenceTableProps> = ({
@@ -20,9 +22,12 @@ export const SyllabusCoverageEvidenceTable: React.FC<SyllabusCoverageEvidenceTab
   busyMappingId = "",
   onUpdateStatus,
   onRecomputeChapter,
+  onOpenSource,
 }) => {
   const { t } = useI18n();
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+
+  const [shown, setShown] = useState<CoverageHit | null>(null);
 
   const togglePoint = (key: string) => {
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -111,6 +116,7 @@ export const SyllabusCoverageEvidenceTable: React.FC<SyllabusCoverageEvidenceTab
                         busyMappingId={busyMappingId}
                         onUpdateStatus={onUpdateStatus}
                         onRecomputeChapter={onRecomputeChapter}
+                        onSelect={setShown}
                       />
                     </td>
                   </tr>
@@ -120,6 +126,9 @@ export const SyllabusCoverageEvidenceTable: React.FC<SyllabusCoverageEvidenceTab
           })}
         </tbody>
       </table>
+      {shown && (
+        <MappingDialog hit={shown} onClose={() => setShown(null)} onOpenSource={onOpenSource} />
+      )}
     </div>
   );
 };

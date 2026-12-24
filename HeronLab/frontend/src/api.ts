@@ -565,6 +565,16 @@ export interface MappingStatusCounts {
   rejected: number;
 }
 
+export interface MaterialItemDetail {
+  module: string;
+  version: string;
+  page: number;
+  chapter_no: string;
+  title: string;
+  container_title: string;
+  sections: { key: "core" | "derivation" | "formulas" | "pitfalls"; markdown: string }[];
+}
+
 export interface CoverageHit {
   mapping_id?: string;
   workspace_id: string;
@@ -2789,6 +2799,12 @@ export const api = {
   getReviewSettings: () => req<ReviewSettings>("/api/modules/review/settings"),
   saveReviewSettings: (settings: ReviewSettings) =>
     req<ReviewSettings>("/api/modules/review/settings", jsonBody("PUT", settings)),
+  getMaterialItemDetail: (query: {
+    source_type: string;
+    match_level: string;
+    container: string;
+    item: string;
+  }) => req<MaterialItemDetail>(`${MATERIALS_API}/item-detail?${new URLSearchParams(query)}`),
   getReviewOverview: (modules: string[]) =>
     req<ReviewOverview>(`/api/modules/review/overview?${reviewQuery(modules)}`),
   getReviewQueue: (modules: string[], only?: { module: string; group: string }) =>
