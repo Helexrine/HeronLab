@@ -64,4 +64,15 @@ test("schedules are filtered, changed together and put back", async () => {
   await page.reload();
   await page.locator('[data-rail-tab-id="review"]').click();
   await page.getByPlaceholder("搜索标题或分组").waitFor();
+
+  // Coming from a message, it is today's page, whether the module was open or not.
+  const fromMessage = async () => {
+    await page.locator(".message-trigger").click();
+    await page.getByRole("button", { name: "去复习" }).click();
+    await page.getByRole("button", { name: /^开始复习/ }).waitFor();
+  };
+  await fromMessage();
+  await page.getByRole("button", { name: "管理", exact: true }).click();
+  await page.locator('[data-rail-tab-id="quiz"]').click();
+  await fromMessage();
 });
