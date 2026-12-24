@@ -46,6 +46,7 @@ export interface SyllabusBrowseViewProps {
   onPublishOutline: () => void;
   onUpdateMappingStatus: (mappingId: string, status: MappingStatus) => void;
   onRecomputeChapter: (workspaceId: string, chapterNo: string) => void;
+  onOpenSource: (moduleId: string, containerId: string) => void;
 }
 
 export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
@@ -70,6 +71,7 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
   onPublishOutline,
   onUpdateMappingStatus,
   onRecomputeChapter,
+  onOpenSource,
 }) => {
   const { t } = useI18n();
   const [collapsedParts, setCollapsedParts] = useState<Record<string, boolean>>({});
@@ -297,6 +299,7 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
                           busyMappingId={busyMappingId}
                           onUpdateStatus={onUpdateMappingStatus}
                           onRecomputeChapter={onRecomputeChapter}
+                          onOpenSource={onOpenSource}
                         />
                       </>
                     )}
@@ -311,6 +314,7 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
               busyMappingId={busyMappingId}
               onUpdateStatus={onUpdateMappingStatus}
               onRecomputeChapter={onRecomputeChapter}
+              onOpenSource={onOpenSource}
             />
           )}
         </div>

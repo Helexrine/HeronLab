@@ -18,6 +18,7 @@
 | 按小节提取条目与识别存疑 | `items.py`（读写在 `backend/core/material_items.py`，规则在 `text_check.py`，见 `frameworks/text_check.md`） |
 | 把条目、页图和存疑交给其它模块映射 | `materials.py`（见 `frameworks/materials.md`） |
 | 把精读知识点和章节目录交给其它模块映射 | `chapter_materials.py` |
+| 用 PDF 文字层查证 AI 改过的数字和符号 | `text_layer.py`（整页是图的扫描页不取） |
 | 精炼格式（Preset） | `settings.py` |
 | 发布到 Obsidian | `mapper.py`（只生成 `output/manifest.json` 并发布，不做考纲映射） |
 | 工作区状态 | `state.py`（实现在 `backend/core/workspace_state.py`） |
@@ -46,6 +47,7 @@
 - 按需识别依赖原 PDF 留在导入时的位置。
 - 条目只与小节原文比对数字、单位和化学式，因为 AI 会拆句、补主语；找不到的列为没有建议的存疑。旧小节文件没有 `places`，不做这项比对。
 - 小节条目按小节版本编号（`tbitem-…`），重新提取会把旧映射标为过期。
+- 模型常在 JSON 里写单个反斜杠的 LaTeX，`\t`、`\f`、`\n` 开头的命令会被静默读坏；统一由 `llm_client.extract_json_payload` 补齐，模型回答不要绕过它解析。
 - PaddleOCR-VL 依赖用户本机环境，测试用假的 `paddleocr` 包跑真实的工作进程脚本；HeronLab 只读那个目录，输出写在工作区内。
 - PaddleOCR 工作进程全局只有一个（`backend/core/paddle_service.py`），模型常驻、闲置 5 分钟后结束；任务取消、出错或应用退出时一起结束。
 

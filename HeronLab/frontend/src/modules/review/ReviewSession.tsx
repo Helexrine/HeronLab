@@ -24,6 +24,22 @@ interface Row {
 const keyOf = (item: { module_id: string; item_id: string }) =>
   `${item.module_id}:${item.item_id}`;
 const rowFor = (item: ReviewQueueItem, round = 0): Row => ({ item, revealed: false, round });
+const gridKey = (item: ReviewQueueItem) => `${item.module_id}:${item.group_id}`;
+
+/** Image items, one grid to a group, in the order the groups first appear. */
+function gridsOf(rows: Row[]): [string, Row[]][] {
+  const grids = new Map<string, Row[]>();
+  for (const row of rows.filter((r) => r.item.tile)) {
+    grids.set(gridKey(row.item), [...(grids.get(gridKey(row.item)) ?? []), row]);
+  }
+  return [...grids];
+}
+
+/** The order a list shows: text rows first, then one image grid after another. */
+const inListOrder = (rows: Row[]) => [
+  ...rows.filter((r) => !r.item.tile),
+  ...gridsOf(rows).flatMap(([, grid]) => grid),
+];
 
 function intervalText(t: Translate, seconds: number): string {
   if (seconds < 3600) return t("review.in.minutes", { count: Math.max(1, Math.round(seconds / 60)) });
@@ -136,9 +152,11 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
   // A batch starts from what is listable now and keeps its rows until it is finished.
   useEffect(() => {
     if (!queue || view !== "list" || batch.length > 0) return;
-    const rows = queue.items
-      .filter((i) => i.listable)
-      .map((i) => rowFor(i, rounds.current[keyOf(i)] ?? 0));
+    const rows = inListOrder(
+      queue.items
+        .filter((i) => i.listable)
+        .map((i) => rowFor(i, rounds.current[keyOf(i)] ?? 0))
+    );
     if (rows.length === 0) return;
     setBatch(rows);
     focusRow(keyOf(rows[0].item));
@@ -157,21 +175,29 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
     setBatch((rows) => rows.map((r) => (keyOf(r.item) === key ? { ...r, ...patch } : r)));
   }, []);
 
+  const batchRef = useRef(batch);
+  batchRef.current = batch;
+
   const unrated = batch.filter((r) => !r.rated);
   const active = asList
     ? (unrated.find((r) => keyOf(r.item) === activeKey) ?? unrated[0])
     : (card ?? undefined);
 
-  const rate = (row: Row, rating: Rating) =>
+  const rateRows = (rows: { row: Row; rating: Rating }[]) =>
     run(async () => {
-      const { item } = row;
+      const rated = new Set<string>();
       try {
-        await api.rateReview({
-          module_id: item.module_id,
-          item_id: item.item_id,
-          rating,
-          reps: item.reps,
-        });
+        for (const { row, rating } of rows) {
+          const { item } = row;
+          await api.rateReview({
+            module_id: item.module_id,
+            item_id: item.item_id,
+            rating,
+            reps: item.reps,
+          });
+          if (asList) patchRow(keyOf(item), { rated: rating });
+          rated.add(keyOf(item));
+        }
       } catch (err) {
         // Another window or a double press got there first: show what is true now.
         setBatch([]);
@@ -180,9 +206,11 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
         throw err;
       }
       if (asList) {
-        const index = batch.findIndex((r) => keyOf(r.item) === keyOf(item));
-        const next = [...batch.slice(index + 1), ...batch.slice(0, index)].find((r) => !r.rated);
-        patchRow(keyOf(item), { rated: rating });
+        const last = keyOf(rows[rows.length - 1].row.item);
+        const index = batch.findIndex((r) => keyOf(r.item) === last);
+        const next = [...batch.slice(index + 1), ...batch.slice(0, index)].find(
+          (r) => !r.rated && !rated.has(keyOf(r.item))
+        );
         if (next) {
           setActiveKey(keyOf(next.item));
           focusRow(keyOf(next.item));
@@ -191,6 +219,33 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
       notifyReviewChanged();
       await reload();
     });
+
+  const rate = (row: Row, rating: Rating) => rateRows([{ row, rating }]);
+
+  /** A judged tile hands the typing on to the next one that is still closed. */
+  const revealRow = (row: Row) => {
+    const key = keyOf(row.item);
+    patchRow(key, { revealed: true });
+    if (!asList || !row.item.tile) return;
+    const current = batchRef.current;
+    const index = current.findIndex((r) => keyOf(r.item) === key);
+    const next = [...current.slice(index + 1), ...current.slice(0, index)].find(
+      (r) => r.item.tile && !r.revealed && !r.rated
+    );
+    // Leave the focus alone when the user has already moved somewhere else.
+    const focused = document.activeElement;
+    if (focused && focused !== document.body) {
+      if (focused.closest<HTMLElement>("[data-review-row]")?.dataset.reviewRow !== key) return;
+    }
+    if (next) {
+      setActiveKey(keyOf(next.item));
+      focusRow(keyOf(next.item));
+    } else {
+      window.requestAnimationFrame(() =>
+        listRef.current?.querySelector<HTMLElement>(`[data-rate-grid="${gridKey(row.item)}"]`)?.focus()
+      );
+    }
+  };
 
   const undo = () =>
     run(async () => {
@@ -290,7 +345,7 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
           e.key.length === 1 && (e.key !== " " || (target as HTMLInputElement).value !== "");
         if (editable && (e.key === "Enter" || typed)) return;
         e.preventDefault();
-        patchRow(keyOf(row.item), { revealed: true });
+        revealRow(row);
         return;
       }
       if (editable) return;
@@ -359,7 +414,7 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
     </div>
   );
 
-  const face = (row: Row, layout: "card" | "row") => {
+  const face = (row: Row, layout: "card" | "row" | "tile") => {
     const Face = sourceOf(row.item.module_id)?.reviewFace;
     const key = keyOf(row.item);
     if (!Face) return null;
@@ -369,9 +424,46 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
         itemId={row.item.item_id}
         revealed={row.revealed}
         layout={layout}
-        onReveal={() => patchRow(key, { revealed: true })}
+        onReveal={() => revealRow(row)}
         onSuggest={(suggestion) => patchRow(key, { suggestion })}
       />
+    );
+  };
+
+  const listRow = (row: Row, layout: "row" | "tile") => {
+    const key = keyOf(row.item);
+    return (
+      <div
+        key={key}
+        data-review-row={key}
+        className={`${layout === "tile" ? "rv-tile" : "rv-row"}${
+          active && keyOf(active.item) === key ? " is-active" : ""
+        }${row.rated ? ` is-rated is-rated--${row.rated}` : ""}`}
+        onFocus={() => setActiveKey(key)}
+        onClick={() => setActiveKey(key)}
+      >
+        {layout === "row" && (
+          <div className="rv-row-meta">
+            <span className="rv-chip">{labelOf(row.item.module_id)}</span>
+            <span>{crumbs(row.item)}</span>
+          </div>
+        )}
+        {face(row, layout)}
+        <div className="rv-row-actions">
+          {row.rated ? (
+            <span className="rv-row-result">
+              {t(`review.rating.${row.rated}`)} ·{" "}
+              {intervalText(t, row.item.intervals[String(row.rated)])}
+            </span>
+          ) : row.revealed ? (
+            ratingButtons(row, true)
+          ) : (
+            <button type="button" className="btn-compact" onClick={() => revealRow(row)}>
+              {t("review.session.reveal")}
+            </button>
+          )}
+        </div>
+      </div>
     );
   };
 
@@ -479,41 +571,30 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
 
       {asList && (
         <section className="panel rv-list" ref={listRef}>
-          {batch.map((row) => {
-            const key = keyOf(row.item);
+          {batch
+            .filter((row) => !row.item.tile)
+            .map((row) => listRow(row, "row"))}
+          {gridsOf(batch).map(([key, rows]) => {
+            const suggested = rows.filter((r) => r.revealed && r.suggestion && !r.rated);
+            const { item } = rows[0];
             return (
-              <div
-                key={key}
-                data-review-row={key}
-                className={`rv-row${active && keyOf(active.item) === key ? " is-active" : ""}${
-                  row.rated ? ` is-rated is-rated--${row.rated}` : ""
-                }`}
-                onFocus={() => setActiveKey(key)}
-                onClick={() => setActiveKey(key)}
-              >
-                <div className="rv-row-meta">
-                  <span className="rv-chip">{labelOf(row.item.module_id)}</span>
-                  <span>{crumbs(row.item)}</span>
+              <div key={key} className="rv-grid-group">
+                <div className="rv-grid-head">
+                  <span className="rv-chip">{labelOf(item.module_id)}</span>
+                  <span>{item.group_title}</span>
+                  <button
+                    type="button"
+                    className="btn-compact rv-grid-rate"
+                    data-rate-grid={key}
+                    disabled={working || suggested.length === 0}
+                    onClick={() =>
+                      void rateRows(suggested.map((row) => ({ row, rating: row.suggestion! })))
+                    }
+                  >
+                    {t("review.session.rateSuggested", { count: suggested.length })}
+                  </button>
                 </div>
-                {face(row, "row")}
-                <div className="rv-row-actions">
-                  {row.rated ? (
-                    <span className="rv-row-result">
-                      {t(`review.rating.${row.rated}`)} ·{" "}
-                      {intervalText(t, row.item.intervals[String(row.rated)])}
-                    </span>
-                  ) : row.revealed ? (
-                    ratingButtons(row, true)
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn-compact"
-                      onClick={() => patchRow(key, { revealed: true })}
-                    >
-                      {t("review.session.reveal")}
-                    </button>
-                  )}
-                </div>
+                <div className="rv-grid">{rows.map((row) => listRow(row, "tile"))}</div>
               </div>
             );
           })}

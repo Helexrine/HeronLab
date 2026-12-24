@@ -27,6 +27,18 @@
 
 左侧目标多时给 `group`，`TargetSidebar` 和“改归属”按组显示；超过 12 个目标时“改归属”可以搜索。
 
+## 自动确认
+
+`store_proposal(..., auto_confirm=True)` 在存下提议后调用 `confirm_by_rule()`；自己写映射表的模块逐行用 `passes_rule()`。要同时满足：
+
+- 模型有把握；不是粗映射；材料还在且是当前版本；文字没有待核对的存疑。
+- 用户没有驳回或撤回过这一对。
+- 重复条目：有把握且判为“相同”。
+
+状态仍是 `confirmed`，`evidence.confirmed_by: "auto"`；没有这个字段的都是用户确认。用户批准后去掉标记；`reopen` 恢复待审，并在 `evidence.no_auto` 记住。判断用 `mapping_store.is_auto()`，不要把所有 `confirmed` 当成用户的决定。
+
+页面把 `count_by_rule()` 的数字传给 `byRule`，大于 0 时出现“按规则处理已有的”。任务结束的说明用 `outcome()`。
+
 ## 文字核对的规则
 
 - 有**没把握且没决定**的存疑：不预先勾选，不能批准，显示“先核对文字”。后端同样拦截。
@@ -39,11 +51,12 @@
 
 - 归属存在审核记录里：`backend/modules/knowledge/runs.py`、`frontend/src/modules/knowledge/mapping/MappingView.tsx`
 - 以映射表为准：`backend/modules/syllabus/review.py`、`frontend/src/modules/syllabus/SyllabusReviewView.tsx`
-- 测试：`tests/test_materials_and_review.py`、`frontend/ui-tests/mapping-review.test.mjs`
+- 测试：`tests/test_materials_and_review.py`、`tests/test_auto_confirm.py`、`frontend/ui-tests/mapping-review.test.mjs`、`auto-confirm.test.mjs`
 
 ## 常见的坑
 
 - 审核记录里的字段名不能改，用户的旧记录靠它们打开（`tests/fixtures/mapping_runs_before_framework.json` 由改动前的程序生成，不要重新生成）。
 - 旧记录没有写来源模块，由 `_FORMER_SOURCE` 补上，这是框架里唯一允许出现模块名的地方。
 - 一次审核只改自己批准过的映射（`evidence.run_id`），其它审核或手动建立的不动。
+- 归属存在审核记录里时，移走还没批准过的条目会在映射表留一行 `rejected`，以后的审核靠它知道用户不要这一对。
 - 文字核对后要重新读取审核记录（`onTextChanged`），勾选和数量才会跟着变。

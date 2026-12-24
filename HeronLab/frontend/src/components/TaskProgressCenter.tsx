@@ -7,18 +7,6 @@ const ACTIVE = new Set(["queued", "running", "cancelling"]);
 
 export const isActiveJob = (j: JobRecord) => ACTIVE.has(j.status);
 
-/** Ticks every second while `enabled` is true so elapsed timers stay live. */
-export function useTickNow(enabled: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!enabled) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [enabled]);
-  return now;
-}
-
 /** Polls the backend job list; fires onFinished when a tracked job leaves the running state. */
 export function useJobs(
   workspaceId?: string,
@@ -60,7 +48,7 @@ export function useJobs(
 
   useEffect(() => {
     if (!enabled) return;
-    const timer = setInterval(reload, hasActive ? 1500 : 5000);
+    const timer = setInterval(reload, hasActive ? 1000 : 5000);
     return () => clearInterval(timer);
   }, [reload, hasActive, enabled]);
 
@@ -104,13 +92,26 @@ function useStageLabel() {
   };
 }
 
-export function formatJobElapsed(job: JobRecord, nowMs: number): string {
-  if (!job.started_at) return "";
-  const start = Date.parse(job.started_at);
-  if (Number.isNaN(start)) return "";
-  const end = job.finished_at ? Date.parse(job.finished_at) : nowMs;
-  const s = Math.max(0, Math.round((end - start) / 1000));
+function formatSeconds(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
   return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+}
+
+/** Time the job has been running; waiting for another job does not count. */
+export function formatJobElapsed(job: JobRecord): string {
+  return formatSeconds(job.run_seconds ?? 0);
+}
+
+/** "Waited 12s · for another recognition" while a job is queued, else "". */
+export function useJobWaitText() {
+  const { t } = useI18n();
+  return (job: JobRecord) => {
+    if (job.status !== "queued") return "";
+    const waited = t("job.waited", { time: formatSeconds(job.wait_seconds ?? 0) });
+    return job.wait_reason
+      ? `${waited} · ${t(`job.wait.${job.wait_reason}` as TranslationKey)}`
+      : waited;
+  };
 }
 
 export function formatJobProgressSummary(job: JobRecord): string {
@@ -259,39 +260,65 @@ const ProgressBar: React.FC<{
   );
 };
 
-const JobRow: React.FC<{
+export const JobRow: React.FC<{
   job: JobRecord;
-  nowMs: number;
   compact?: boolean;
   cancellingId: string | null;
   onStop: (job: JobRecord) => void;
-}> = ({ job, nowMs, compact, cancellingId, onStop }) => {
-  const { lang, t } = useI18n();
-  const isZh = lang === "zh";
+  /** Opens the page the job belongs to; offered for failed jobs. */
+  onView?: (job: JobRecord) => void;
+  /** Takes a finished job off the list; its results stay. */
+  onDismiss?: (job: JobRecord) => void;
+}> = ({ job, compact, cancellingId, onStop, onView, onDismiss }) => {
+  const { t } = useI18n();
   const stageLabel = useStageLabel();
+  const waitText = useJobWaitText();
   const [showLogs, setShowLogs] = useState(false);
   const active = isActiveJob(job);
+  const queued = job.status === "queued";
   const isStopping = job.status === "cancelling" || cancellingId === job.id;
-  const elapsedText = formatJobElapsed(job, nowMs);
   const pct = Math.round(Math.max(0, Math.min(1, job.progress)) * 100);
   const showCount =
+    !queued &&
     !(active && job.indeterminate) &&
     job.progress_current != null &&
     job.progress_total != null &&
     job.progress_total > 0;
+  const message = [active && job.stage ? stageLabel(job.stage) : "", job.message]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className="job-row">
       <div className="job-row-head">
-        <span className={`badge ${job.status}`}>{job.status}</span>
+        <span className={`badge ${job.status}`}>{t(`job.status.${job.status}`)}</span>
         <strong className="job-row-title" title={job.title}>
           {job.title}
         </strong>
-        <span className="muted job-row-meta">
-          {showCount ? <span className="job-row-count">{job.progress_current}/{job.progress_total}</span> : null}
-          {active && job.indeterminate ? "" : active || job.status === "done" ? `${pct}%` : ""}{" "}
-          {elapsedText}
-        </span>
+        {!queued && (
+          <span className="muted job-row-meta">
+            {showCount && (
+              <span className="job-row-count">{job.progress_current}/{job.progress_total}</span>
+            )}
+            {active && !job.indeterminate ? `${pct}% ` : ""}
+            {active ? formatJobElapsed(job) : t("job.took", { time: formatJobElapsed(job) })}
+          </span>
+        )}
+        {(!compact || job.status === "failed") && (
+          <button
+            type="button"
+            className="job-log-toggle"
+            aria-expanded={showLogs}
+            onClick={() => setShowLogs((v) => !v)}
+          >
+            {showLogs ? t("job.hideLogs") : t("job.logs")}
+          </button>
+        )}
+        {onView && job.status === "failed" && (
+          <button type="button" className="job-log-toggle" onClick={() => onView(job)}>
+            {t("msg.view")}
+          </button>
+        )}
         {active && job.cancellable !== false && (
           <button
             type="button"
@@ -299,25 +326,28 @@ const JobRow: React.FC<{
             disabled={isStopping}
             onClick={() => onStop(job)}
           >
-            {isStopping ? (isZh ? "终止中…" : "Stopping…") : isZh ? "终止" : "Stop"}
+            {isStopping ? t("job.stopping") : t("job.stop")}
+          </button>
+        )}
+        {!active && onDismiss && (
+          <button
+            type="button"
+            className="job-stop-btn"
+            aria-label={t("common.close")}
+            title={t("common.close")}
+            onClick={() => onDismiss(job)}
+          >
+            ×
           </button>
         )}
       </div>
-      {(active || job.status === "failed") && (
+      {((active && !queued) || job.status === "failed") && (
         <ProgressBar value={job.progress} status={job.status} indeterminate={job.indeterminate} />
       )}
-      <div className="job-row-msg muted" title={job.message}>
-        {active && job.stage ? `${stageLabel(job.stage)} · ` : ""}
-        {job.message}
+      <div className="job-row-msg muted" title={queued ? waitText(job) : job.message}>
+        {queued ? waitText(job) : message}
       </div>
-      {!compact || job.status === "failed" ? (
-        <>
-          <button type="button" className="job-log-toggle" onClick={() => setShowLogs((v) => !v)}>
-            {showLogs ? t("job.hideLogs") : t("job.logs")}
-          </button>
-          {showLogs && <div className="mono-box job-log-box">{job.logs.join("\n")}</div>}
-        </>
-      ) : null}
+      {showLogs && <div className="mono-box job-log-box">{job.logs.join("\n")}</div>}
     </div>
   );
 };
@@ -331,7 +361,6 @@ export const InlineJobProgress: React.FC<{
   const relevant = jobs.filter((j) => kinds.includes(j.kind));
   const active = relevant.filter(isActiveJob);
   const shown = active.length > 0 ? active : relevant.slice(0, 1);
-  const nowMs = useTickNow(active.length > 0);
   const cancel = useJobCancelAction(onReload);
   if (shown.length === 0) return null;
   return (
@@ -340,106 +369,11 @@ export const InlineJobProgress: React.FC<{
         <JobRow
           key={j.id}
           job={j}
-          nowMs={nowMs}
           compact
           cancellingId={cancel.cancellingId}
           onStop={cancel.requestStop}
         />
       ))}
-      <CancelJobConfirmModal
-        job={cancel.confirmJob}
-        busy={cancel.confirmJob !== null && cancel.cancellingId === cancel.confirmJob.id}
-        onKeepAndStop={(j) => void cancel.executeCancel(j, false)}
-        onRollbackAndStop={(j) => void cancel.executeCancel(j, true)}
-        onClose={cancel.closeConfirm}
-      />
-    </div>
-  );
-};
-
-/** Topbar pill: always visible; expands into a drawer listing every job with progress and logs. */
-export const TopbarTaskPill: React.FC = () => {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const { jobs, reload } = useJobs(undefined);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  const active = jobs.filter(isActiveJob);
-  const nowMs = useTickNow(active.length > 0);
-  const cancel = useJobCancelAction(() => {
-    void reload();
-  });
-
-  const determinateActive = active.filter((j) => !j.indeterminate);
-  const pillIndeterminate = active.length > 0 && determinateActive.length === 0;
-  const avg = determinateActive.length
-    ? determinateActive.reduce((a, j) => a + j.progress, 0) / determinateActive.length
-    : 0;
-  const leadElapsed = active.length > 0 ? formatJobElapsed(active[0], nowMs) : "";
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (cancel.confirmJob) return;
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !cancel.confirmJob) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, cancel.confirmJob]);
-
-  return (
-    <div className="task-pill-wrap" ref={wrapRef}>
-      <button
-        type="button"
-        className={`task-pill ${active.length ? "is-active" : ""}`}
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span aria-hidden="true">{active.length ? "\u25D4" : "\u2630"}</span>
-        {active.length ? (
-          <>
-            <span className="task-pill-count">{active.length}</span>
-            <span className={`task-pill-bar${pillIndeterminate ? " is-indeterminate" : ""}`}>
-              <span style={pillIndeterminate ? undefined : { width: `${Math.round(avg * 100)}%` }} />
-            </span>
-            <span>{pillIndeterminate ? leadElapsed || "…" : `${Math.round(avg * 100)}%`}</span>
-          </>
-        ) : (
-          <span>{t("job.pill.idle")}</span>
-        )}
-      </button>
-      {open && (
-        <div className="task-drawer" role="dialog" aria-label={t("job.drawer.title")}>
-          <div className="task-drawer-head">
-            <strong>{t("job.drawer.title")}</strong>
-            <button type="button" className="modal-close-btn" aria-label={t("common.close")} onClick={() => setOpen(false)}>
-              {"\u00D7"}
-            </button>
-          </div>
-          <div className="task-drawer-body">
-            {jobs.length === 0 ? (
-              <div className="muted">{t("job.empty")}</div>
-            ) : (
-              jobs.slice(0, 20).map((j) => (
-                <JobRow
-                  key={j.id}
-                  job={j}
-                  nowMs={nowMs}
-                  cancellingId={cancel.cancellingId}
-                  onStop={cancel.requestStop}
-                />
-              ))
-            )}
-          </div>
-        </div>
-      )}
       <CancelJobConfirmModal
         job={cancel.confirmJob}
         busy={cancel.confirmJob !== null && cancel.cancellingId === cancel.confirmJob.id}

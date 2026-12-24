@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, LLMProfile, OCRProfile, SyllabusToolSettings } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
+import { useMappingText } from "../../components/mappingText";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
+import "../../components/mapping.css";
 
 export const SyllabusSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
   const { t } = useI18n();
+  const mt = useMappingText();
   const [settings, setSettings] = useState<SyllabusToolSettings | null>(null);
   const [ocrProfiles, setOcrProfiles] = useState<OCRProfile[]>([]);
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([]);
@@ -110,6 +113,18 @@ export const SyllabusSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
             onChange={(val) => setSettings({ ...settings, mapping_profile_id: val })}
           />
         </label>
+      </div>
+
+      <div>
+        <label className="map-row">
+          <input
+            type="checkbox"
+            checked={settings.auto_confirm !== "off"}
+            onChange={(e) => setSettings({ ...settings, auto_confirm: e.target.checked ? "on" : "off" })}
+          />
+          {mt("autoSetting")}
+        </label>
+        <div className="muted">{mt("autoSettingHint")}</div>
       </div>
 
       <div>

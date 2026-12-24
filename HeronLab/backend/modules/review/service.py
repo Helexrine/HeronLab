@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import TYPE_CHECKING, Any
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
 from backend.core import review
 from backend.core.module_registry import ModuleAttention
+from backend.core.review_fsrs import format_utc_iso, parse_utc_iso
 
 if TYPE_CHECKING:
     from backend.core.db import HeronDB
@@ -152,6 +154,7 @@ def queue(
                 "group_title": e.item.group_title,
                 "detail": e.item.detail,
                 "listable": e.item.listable,
+                "tile": e.item.tile,
                 "reps": e.row["reps"],
                 "intervals": review.preview(e.row, opts),
             }
@@ -160,3 +163,97 @@ def queue(
         ],
         "done": sum(1 for e in plan.done if wanted(e)),
     }
+
+
+# ---- The management page ----
+def items(db: "HeronDB", module_ids: list[str]) -> list[dict[str, Any]]:
+    """Every scheduled item of these modules, with its title, soonest due first."""
+    offered = review.sources(module_ids)
+    hour = get_settings(db).day_start_hour
+    now = datetime.now(timezone.utc)
+    today, _ = review.day_bounds(now, hour)
+    rows = {
+        (module_id, item_id): row
+        for module_id in offered
+        for item_id, row in review.statuses(db, module_id).items()
+    }
+    found = review.describe(db, offered, rows)
+
+    out = []
+    for key, item in found.items():
+        row = rows[key]
+        due = parse_utc_iso(row["due_at"]) if row["reps"] else None
+        # Whole review days from today; below zero is overdue.
+        due_in = None
+        if due is not None:
+            day, _ = review.day_bounds(due, hour)
+            due_in = round((day - today).total_seconds() / 86400)
+        out.append({
+            "module_id": key[0],
+            "item_id": key[1],
+            "title": item.title,
+            "group_id": item.group_id,
+            "group_title": item.group_title,
+            "status": row["status"],
+            "due_at": row["due_at"] if due else None,
+            "due_in": due_in,
+            "reps": row["reps"],
+            "lapses": row["lapses"],
+        })
+    out.sort(key=lambda i: (i["due_in"] is None, i["due_in"] or 0, i["group_title"].casefold()))
+    return out
+
+
+class Undo(BaseModel):
+    """What puts a batch change back, as ``batch`` returned it."""
+
+    action: Literal["pause", "resume", "remove", "due_today"]
+    ids: dict[str, list[str]] = {}
+    due: dict[str, dict[str, str | None]] = {}
+    removed: dict[str, dict[str, list[dict[str, Any]]]] = {}
+
+
+def batch(
+    db: "HeronDB",
+    action: Literal["pause", "resume", "remove", "due_today"],
+    wanted: list[tuple[str, str]],
+) -> dict[str, Any]:
+    """Change the schedules of several items in one transaction. Items are not touched."""
+    by_module: dict[str, list[str]] = {}
+    for module_id, item_id in wanted:
+        by_module.setdefault(module_id, []).append(item_id)
+    undo = Undo(action=action)
+    changed = 0
+    now = format_utc_iso(datetime.now(timezone.utc))
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for module_id, item_ids in by_module.items():
+            if action in ("pause", "resume"):
+                switch = review.pause if action == "pause" else review.resume
+                ids = switch(db, module_id, item_ids, conn=conn)
+                undo.ids[module_id] = ids
+            else:
+                rows = review.statuses(db, module_id, item_ids, conn=conn)
+                if action == "remove":
+                    ids = list(rows)
+                    undo.removed[module_id] = review.snapshot(db, module_id, ids, conn=conn)
+                    review.remove(db, module_id, ids, conn=conn)
+                else:
+                    # A new item has no due time: the daily limit decides when it comes.
+                    ids = [i for i, r in rows.items() if r["reps"]]
+                    undo.due[module_id] = {i: rows[i]["due_at"] for i in ids}
+                    review.set_due(db, module_id, dict.fromkeys(ids, now), conn=conn)
+            changed += len(ids)
+    return {"changed": changed, "undo": undo.model_dump()}
+
+
+def undo_batch(db: "HeronDB", undo: Undo) -> None:
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for module_id, ids in undo.ids.items():
+            back = review.resume if undo.action == "pause" else review.pause
+            back(db, module_id, ids, conn=conn)
+        for module_id, due in undo.due.items():
+            review.set_due(db, module_id, due, conn=conn)
+        for saved in undo.removed.values():
+            review.restore(db, saved, conn=conn)

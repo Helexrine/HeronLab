@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { picked as ticked, useDragPick } from "../../components/framework/useDragPick";
 import { api, type BookSection, type JobRecord } from "../../api";
 import { MapToButtons } from "../../components/framework/materials/MapButtons";
 import type { StartMapping } from "../../components/framework/types";
@@ -64,6 +65,9 @@ export const SectionItemsPanel: React.FC<Props> = ({
     });
   };
 
+  // A box ticks the rows it crosses, not what belongs below them.
+  const dragPick = useDragPick((keys, on) => setPicked((old) => ticked(old, keys, on)));
+
   const chosen = sections.filter((s) => picked.has(s.key) && s.has_text).map((s) => s.key);
   const extract = async () => {
     try {
@@ -84,6 +88,7 @@ export const SectionItemsPanel: React.FC<Props> = ({
             module="textbook"
             containerId={workspaceId}
             unitKeys={chosen}
+            kinds={["text_item"]}
             isTabVisible={isTabVisible}
             onStartMapping={onStartMapping}
           />
@@ -97,7 +102,7 @@ export const SectionItemsPanel: React.FC<Props> = ({
       {sections.length === 0 ? (
         <div className="muted">{mt("noSections")}</div>
       ) : (
-        <div style={{ maxHeight: 520, overflow: "auto" }}>
+        <div ref={dragPick} style={{ maxHeight: 520, overflow: "auto" }}>
           <table>
             <thead>
               <tr>
@@ -113,7 +118,7 @@ export const SectionItemsPanel: React.FC<Props> = ({
                 const end = Math.max(...family.map((f) => f.page_end));
                 const partly = !s.item_count && family.some((f) => f.item_count);
                 return (
-                  <tr key={s.key}>
+                  <tr key={s.key} data-pick-id={s.key}>
                     <td>
                       <input
                         type="checkbox"

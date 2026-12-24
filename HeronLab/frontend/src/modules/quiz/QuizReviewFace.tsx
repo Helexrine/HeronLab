@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   api,
   type QuizAnswerCheckResult,
@@ -44,6 +45,7 @@ export const QuizReviewFace: React.FC<ReviewFaceProps> = ({
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [cardOpen, setCardOpen] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -125,6 +127,52 @@ export const QuizReviewFace: React.FC<ReviewFaceProps> = ({
   );
 
   const errorLine = error && <div className="status-inline status-inline--error">{error}</div>;
+
+  if (layout === "tile") {
+    const picture = data && (
+      <QuizAssetViewer
+        assetRef={data.item.asset_ref}
+        payload={data.item.payload}
+        deckId={data.deck.id}
+        alt={prompt}
+        hideErrorRef
+      />
+    );
+    return (
+      <div className="quiz-review-tile">
+        <button
+          type="button"
+          className="quiz-review-tile-image"
+          title={t("quiz.review.enlarge")}
+          aria-label={t("quiz.review.enlarge")}
+          onClick={() => setZoomed(true)}
+        >
+          {picture}
+        </button>
+        <div className="quiz-review-tile-prompt">{prompt}</div>
+        {spec && data && (
+          <div className="muted">{resolveDimensionLabel(spec, data.deck.meta, lang)}</div>
+        )}
+        {form}
+        {verdict}
+        {errorLine}
+        {zoomed &&
+          createPortal(
+            <button
+              type="button"
+              autoFocus
+              className="quiz-review-zoom"
+              aria-label={t("common.close")}
+              onClick={() => setZoomed(false)}
+              onKeyDown={(e) => e.key === "Escape" && setZoomed(false)}
+            >
+              {picture}
+            </button>,
+            document.body
+          )}
+      </div>
+    );
+  }
 
   if (layout === "row") {
     return (

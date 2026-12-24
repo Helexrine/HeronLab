@@ -192,6 +192,8 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
             onHomes={async (change) => (await act(() => api.changeRunHomes(run.id, change)))?.skipped ?? 0}
             duplicates={run.duplicates}
             onDuplicates={async (ids, action) => void (await act(() => api.changeRunDuplicates(run.id, ids, action)))}
+            byRule={run.by_rule}
+            onConfirmByRule={async () => void (await act(() => api.confirmRunByRule(run.id)))}
             onNewTarget={async (title, numbers) => void (await act(() => api.addRunCard(run.id, title, numbers)))}
             onTextChanged={load}
           >

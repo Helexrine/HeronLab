@@ -33,7 +33,7 @@
 
 ## 常见的坑
 
-- `renderOpen` 的内容放在 `.kg-reader` 框里（样式在 `map.css`），滚动区用 `.kg-reader-body`，否则滚轮会变成缩放。
+- `renderOpen` 的内容放在 `.kg-reader` 框里（样式在 `map.css`），滚动区用 `.kg-reader-body`，否则滚轮会变成缩放。打开的内容比一张卡片宽时（并排两张），`onHeight` 的第二个参数给出总宽度。
 - 根节点即使 `hasBody` 为假也会调用 `onOpen`；没有内容可开的条目，模块忽略即可。
 - 换了一整套内容（换一本、换一个目录）时，给 `ItemMap` 和 `ItemOutline` 换 `key`。
 - 展开状态由模块决定，想默认展开就在进入条目时填好节点键。

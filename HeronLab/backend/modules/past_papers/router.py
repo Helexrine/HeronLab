@@ -265,7 +265,8 @@ def get_question(question_id: str) -> dict[str, Any]:
         _, marks = text_check.shown(side, state["base"], state["doubts"])
         question["text_check"][side] = {
             "marks": marks,
-            **{key: state[key] for key in ("doubts", "model", "checked_at", "discarded")},
+            **{key: state[key] for key in ("model", "checked_at", "discarded")},
+            "doubts": text_check.in_context(state["doubts"], {side: state["base"]}),
         }
     return question
 

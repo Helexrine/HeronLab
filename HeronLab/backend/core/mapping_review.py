@@ -201,6 +201,98 @@ def resolve_items(db: HeronDB, run: Run, numbers: set[int] | None = None) -> dic
     return result
 
 
+# ---- what needs no approval ----
+def _is_sure(row: dict[str, Any]) -> bool:
+    """Whether a proposed mapping may be confirmed without the user, as far as the mapping itself says.
+
+    A match with a whole chapter is too rough, and what the user turned down stays with the user.
+    """
+    evidence = row["evidence"]
+    return evidence.get("confident") is True and not evidence.get("no_auto") and row["match_level"] != "coarse"
+
+
+def passes_rule(row: dict[str, Any], item: materials.MaterialItem | None) -> bool:
+    """The whole rule: also the material is there, is still the same, and its text has been settled."""
+    return (
+        _is_sure(row) and item is not None and item.version == row["source_version"] and not is_blocked(item.doubts)
+    )
+
+
+def _by_rule(
+    db: HeronDB, run: Run, targets: "ReviewTargets", homes: dict[str, Home], items: dict[int, dict[str, Any]]
+) -> dict[int, list[str]]:
+    """The targets the rule would confirm for the items of a review that wait."""
+    found: dict[int, list[str]] = {}
+    turned_down: set[tuple[str, str, str]] | None = None
+    ids = targets.ids(run)
+    for ref in run["items"]:
+        n, home = ref["n"], homes.get(str(ref["n"])) or {}
+        item = items.get(n)
+        if not item or item.get("gone") or item["blocked"]:
+            continue
+        if "sure_versions" in home:
+            cids = [c for c, version in home["sure_versions"].items() if version == item["version"]]
+        else:
+            source = materials.get_source(*_source_of(ref))
+            if (
+                not home.get("confident") or home["approved"] or home["dropped"] or home.get("no_auto")
+                or source is None or source.match_level == "coarse"
+            ):
+                continue
+            if turned_down is None:
+                turned_down = {
+                    (r["source_type"], r["source_id"], r["target_id"])
+                    for r in mapping_store.list_by_target(
+                        db, target_type=targets.target_type, target_scope_id=targets.scope_id(run)
+                    )
+                    if r["status"] == "rejected" or r["evidence"].get("no_auto")
+                }
+            # Such a home is approved as a whole, so one doubtful target is enough to leave it.
+            cids = home["cids"]
+            if any((source.mapping_source_type, ref["item_id"], ids.get(c)) in turned_down for c in cids):
+                continue
+        if cids:
+            found[n] = cids
+    return found
+
+
+def _repeats_by_rule(run: Run, items: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        d for d in run.get("duplicates") or []
+        if d["type"] == "same" and d["confident"] and not d["status"] and not d.get("no_auto")
+        and all(n in items and not items[n]["blocked"] for n in d["ns"])
+    ]
+
+
+def outcome(auto: int, waiting: int) -> str:
+    """What a mapping job says at its end."""
+    return f"自动确认 {auto} 条，待审 {waiting} 条"
+
+
+def count_by_rule(
+    db: HeronDB, run: Run, targets: "ReviewTargets", homes: dict[str, Home], items: dict[int, dict[str, Any]]
+) -> int:
+    """How much of what waits ``confirm_by_rule`` would confirm."""
+    return sum(map(len, _by_rule(db, run, targets, homes, items).values())) + len(_repeats_by_rule(run, items))
+
+
+def confirm_by_rule(db: HeronDB, run: Run, targets: "ReviewTargets") -> None:
+    """Approve what is certain, marked as automatic, so that the user can tell it apart and take it back."""
+    homes, items = targets.homes.read(db, run), resolve_items(db, run)
+    chosen = _by_rule(db, run, targets, homes, items)
+    for n, cids in chosen.items():
+        home = homes[str(n)]
+        if "approved_cids" in home:
+            home["approved_cids"] = [*home["approved_cids"], *cids]
+            home["auto_cids"] = [*home["auto_cids"], *cids]
+        else:
+            home.update(approved=True, auto=True)
+    for duplicate in _repeats_by_rule(run, items):
+        duplicate.update(status="approved", auto=True)
+    if chosen:
+        targets.homes.write(db, run, targets, homes, set(chosen))
+
+
 # ---- homes ----
 class HomeRecord(Protocol):
     """Where the homes of a run's items are kept. Replace it if they are not kept in the run."""
@@ -271,10 +363,15 @@ class HomesInTable:
             )
             confident = [cids[r["target_id"]] for r in live if r["evidence"].get("confident") is True]
             approved = [cids[r["target_id"]] for r in live if r["status"] == "confirmed"]
+            auto = [cids[r["target_id"]] for r in live if mapping_store.is_auto(r)]
             key = item_key(ref)
             homes[str(ref["n"])] = {
                 "cids": [cids[r["target_id"]] for r in live],
                 "approved_cids": approved,
+                "auto_cids": auto,
+                "sure_versions": {
+                    cids[r["target_id"]]: r["source_version"] for r in live if r["status"] == "suggested" and _is_sure(r)
+                },
                 "stale_cids": [cids[r["target_id"]] for r in live if r["status"] == "stale"],
                 "rejected_cids": [cids[r["target_id"]] for r in mine if r["status"] == "rejected"],
                 "confident_cids": confident,
@@ -305,6 +402,7 @@ class HomesInTable:
             existing = {r["target_id"]: r for r in rows.get((self._source_type(ref), ref["item_id"]), [])}
             has_primary = any(r["role"] == "primary" and r["status"] != "rejected" for r in existing.values())
             wanted = {ids[c]: c in home["approved_cids"] for c in home["cids"] if c in ids}
+            automatic = {ids[c] for c in home["auto_cids"] if c in ids}
             for target_id, approve in wanted.items():
                 row = existing.get(target_id)
                 if row is None:
@@ -329,14 +427,19 @@ class HomesInTable:
                     has_primary = True
                     continue
                 status = "confirmed" if approve else row["status"]
-                if status == "rejected":
+                if status == "rejected" or (status == "confirmed" and not approve):
                     status = "suggested"
-                if status != row["status"]:
+                by_rule = approve and target_id in automatic
+                if status != row["status"] or by_rule != mapping_store.is_auto(row):
                     # Approving what is out of date approves the material as it is now.
                     version = present["version"] if approve and present else row["source_version"]
-                    changed.append({**row, "status": status, "source_version": version})
+                    evidence = (
+                        {**row["evidence"], "confirmed_by": mapping_store.AUTO} if by_rule
+                        else mapping_store.after_decision(row, status)
+                    )
+                    changed.append({**row, "status": status, "source_version": version, "evidence": evidence})
             changed += [
-                {**row, "status": "rejected"}
+                {**row, "status": "rejected", "evidence": mapping_store.after_decision(row, "rejected")}
                 for target_id, row in existing.items()
                 if target_id in ids.values() and target_id not in wanted and row["status"] != "rejected"
             ]
@@ -394,13 +497,21 @@ def _sync_mappings(
             if home.get("approved") and not home.get("dropped")
             else []
         )
+        refused = {ids[c] for c in home.get("refused", []) if c in ids}
         shared: dict[str, list[str]] = {}
+        by_user: set[str] = set()
+        known: set[str] = set()
         for row in mapping_store.list_by_source(
             db, source_workspace_id=ref["workspace_id"], source_id=ref["item_id"],
             target_type=targets.target_type, target_scope_id=scope,
         ):
-            if row["status"] == "rejected" or (source and row["source_type"] != source.mapping_source_type):
+            if source and row["source_type"] != source.mapping_source_type:
                 continue
+            known.add(row["target_id"])
+            if row["status"] == "rejected":
+                continue
+            if row["status"] == "confirmed" and not mapping_store.is_auto(row):
+                by_user.add(row["target_id"])
             runs = _claims(row)
             others = [r for r in runs if r != run["id"]]
             if row["target_id"] in wanted:
@@ -409,34 +520,49 @@ def _sync_mappings(
                 # Another run approved it too, so it stays, without this one.
                 evidence = {k: v for k, v in row["evidence"].items() if k not in ("run_id", "run_ids")}
                 mapping_store.upsert_mappings(
-                    db, [{**row, "evidence": {**evidence, **_claimed_by(others)}}], preserve_rejected=False
+                    db, [{**row, "evidence": {**evidence, **_claimed_by(others)}}],
+                    preserve_rejected=False, preserve_confirmed=False,
                 )
             elif run["id"] in runs:
-                mapping_store.update_status(db, row["id"], "rejected")
+                mapping_store.update_status(db, row["id"], "rejected", evidence_patch={"confirmed_by": None})
         item = items.get(n)
         if item is None or source is None:
             continue  # material that is gone cannot be mapped anew
+        mapping = {
+            "source_type": source.mapping_source_type,
+            "source_workspace_id": ref["workspace_id"],
+            "source_id": ref["item_id"],
+            "source_version": item["version"],
+            "source_chapter_no": item["chapter_no"],
+            "target_type": targets.target_type,
+            "target_scope_id": scope,
+            "match_level": source.match_level,
+        }
         rows += [
             {
-                "source_type": source.mapping_source_type,
-                "source_workspace_id": ref["workspace_id"],
-                "source_id": ref["item_id"],
-                "source_version": item["version"],
-                "source_chapter_no": item["chapter_no"],
-                "target_type": targets.target_type,
-                "target_scope_id": scope,
+                **mapping,
                 "target_id": target_id,
-                "match_level": source.match_level,
                 "role": "primary" if order == 0 else "secondary",
                 "status": "confirmed",
-                "evidence": {**item["evidence"], **_claimed_by([*shared.get(target_id, []), run["id"]])},
+                "evidence": {
+                    **item["evidence"],
+                    **_claimed_by([*shared.get(target_id, []), run["id"]]),
+                    **({"confirmed_by": mapping_store.AUTO} if home.get("auto") and target_id not in by_user else {}),
+                },
             }
             for order, target_id in enumerate(wanted)
+        ]
+        # A proposal that was turned down before it was ever approved is remembered for later reviews.
+        rows += [
+            {**mapping, "target_id": target_id, "status": "rejected", "evidence": item["evidence"]}
+            for target_id in sorted(refused - known - set(wanted))
         ]
     mapping_store.upsert_mappings(db, rows, preserve_rejected=False)
 
 
-def store_proposal(db: HeronDB, run: Run, targets: ReviewTargets, answer: dict[str, Any]) -> None:
+def store_proposal(
+    db: HeronDB, run: Run, targets: ReviewTargets, answer: dict[str, Any], *, auto_confirm: bool = False
+) -> None:
     """The model's homes and repeats. Every item is kept, with a home or without."""
     ids = targets.ids(run)
     numbers = {i["n"] for i in run["items"]}
@@ -474,12 +600,14 @@ def store_proposal(db: HeronDB, run: Run, targets: ReviewTargets, answer: dict[s
         )
     run["duplicates"], run["assigned"] = duplicates, True
     targets.homes.write(db, run, targets, homes, numbers)
+    if auto_confirm:
+        confirm_by_rule(db, run, targets)
 
 
 def change_homes(
     db: HeronDB, run: Run, targets: ReviewTargets, action: str, numbers: list[int], cids: list[str], cid: str = ""
 ) -> int:
-    """Approve, move, take out, discard or restore items.
+    """Approve, move, take out, discard or restore items, or let approved ones wait again (``reopen``).
 
     Returns how many were not approved because their text is unchecked or their
     material is gone. An item given a new home by the user counts as approved,
@@ -496,22 +624,32 @@ def change_homes(
     for n in chosen:
         home = homes[str(n)]
         per_target = "approved_cids" in home
+        before = list(home["cids"])
         if action == "approve":
             if per_target:
                 waiting = [
-                    c for c in home["cids"] if (not cid or c == cid) and c not in home["approved_cids"]
+                    c for c in home["cids"]
+                    if (not cid or c == cid) and (c not in home["approved_cids"] or c in home["auto_cids"])
                 ]
             else:
-                waiting = [] if home["approved"] else home["cids"]
+                waiting = [] if home["approved"] and not home.get("auto") else home["cids"]
             if not waiting:
                 continue
             if n not in free:
                 skipped += 1
             elif per_target:
-                home["approved_cids"] = [*home["approved_cids"], *waiting]
+                home["approved_cids"] = list(dict.fromkeys([*home["approved_cids"], *waiting]))
+                home["auto_cids"] = [c for c in home["auto_cids"] if c not in waiting]
                 home["dropped"] = False
             else:
                 home.update(approved=True, dropped=False)
+                home.pop("auto", None)
+        elif action == "reopen":
+            if per_target:
+                home["approved_cids"] = [c for c in home["approved_cids"] if cid and c != cid]
+            elif home["approved"]:
+                home.update(approved=False, no_auto=True)
+                home.pop("auto", None)
         elif action == "remove":
             home["cids"] = [c for c in home["cids"] if c != cid]
             home["approved"] = home["approved"] and bool(home["cids"])
@@ -523,10 +661,13 @@ def change_homes(
                 continue
             wanted = [c for c in dict.fromkeys(cids) if c in ids]
             home.update(cids=wanted, approved=bool(wanted) and n in free, dropped=False, confident=True)
+            home.pop("auto", None)
             if per_target:
-                home["approved_cids"] = list(wanted) if n in free else []
+                home["approved_cids"] = [c for c in wanted if n in free or c in home["approved_cids"]]
+                home["auto_cids"] = []
         elif action == "drop":
             home.update(cids=[], approved=False, dropped=True)
+            home.pop("auto", None)
         elif action == "restore":
             home.update(dropped=False)
             # A target that was taken back is suggested again.
@@ -538,6 +679,13 @@ def change_homes(
         if per_target:
             home["approved_cids"] = [c for c in home["approved_cids"] if c in home["cids"]]
             home["approved"] = bool(home["cids"]) and len(home["approved_cids"]) == len(home["cids"])
+        else:
+            refused = [
+                c for c in dict.fromkeys([*home.pop("refused", []), *before])
+                if c not in home["cids"]
+            ]
+            if refused:
+                home["refused"] = refused
     targets.homes.write(db, run, targets, homes, chosen)
     return skipped
 
@@ -552,5 +700,8 @@ def change_duplicates(run: Run, ids: list[str], action: str) -> None:
             duplicate["status"] = "rejected"
         elif action in ("same", "differs"):
             duplicate["type"], duplicate["status"] = action, ""
+        elif action == "reopen":
+            duplicate["status"], duplicate["no_auto"] = "", True
         else:
             raise ValueError(f"Unknown action: {action}")
+        duplicate.pop("auto", None)
