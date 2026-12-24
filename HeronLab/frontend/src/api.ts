@@ -1584,7 +1584,7 @@ export interface MappingRunSummary {
 }
 
 export interface MappingSettings {
-  settings: Record<string, string>;
+  settings: Record<string, string | boolean>;
   defaults: Record<"card" | "assign" | "draft", string>;
 }
 
@@ -2140,8 +2140,8 @@ export const api = {
       `${sectionUrl(ws, key)}/corrections/${encodeURIComponent(id)}`,
       jsonBody("POST", { decision, custom })
     ),
-  /** Accepts the chosen corrections, or takes their decisions back. */
-  decideCorrections: (ws: string, key: string, ids: string[], decision: "accept" | "") =>
+  /** Accepts or keeps the chosen corrections, or takes their decisions back. */
+  decideCorrections: (ws: string, key: string, ids: string[], decision: "accept" | "keep" | "") =>
     req<SectionItems>(`${sectionUrl(ws, key)}/decide-corrections`, jsonBody("POST", { ids, decision })),
   acceptConfident: (ws: string, key: string) =>
     req<SectionItems>(`${sectionUrl(ws, key)}/accept-confident`, { method: "POST" }),
@@ -2176,7 +2176,7 @@ export const api = {
 
   // Mapping material onto knowledge cards
   getMappingSettings: () => req<MappingSettings>(`${MAPPING_API}/settings`),
-  saveMappingSettings: (patch: Record<string, string>) =>
+  saveMappingSettings: (patch: Record<string, string | boolean>) =>
     req<MappingSettings>(`${MAPPING_API}/settings`, jsonBody("PUT", patch)),
   listMappingRuns: () => req<MappingRunSummary[]>(`${MAPPING_API}/runs`),
   createMappingRun: (sections: MaterialUnitRef[]) =>
@@ -2714,8 +2714,8 @@ export const api = {
       `${PAPERS_API}/questions/${questionId}/doubts/${side}/${doubtId}`,
       jsonBody("POST", { decision, custom })
     ),
-  /** Accepts the chosen doubts, or takes their decisions back. */
-  decidePaperDoubts: (questionId: string, side: QuestionSide, ids: string[], decision: "accept" | "") =>
+  /** Accepts or keeps the chosen doubts, or takes their decisions back. */
+  decidePaperDoubts: (questionId: string, side: QuestionSide, ids: string[], decision: "accept" | "keep" | "") =>
     req<QuestionDetail>(
       `${PAPERS_API}/questions/${questionId}/decide-doubts/${side}`,
       jsonBody("POST", { ids, decision })
@@ -2786,13 +2786,13 @@ export const api = {
       `${videoNotesUrl(id, template, version)}/doubts/${doubtId}`,
       jsonBody("POST", { decision, custom })
     ),
-  /** Accepts the chosen doubts, or takes their decisions back. */
+  /** Accepts or keeps the chosen doubts, or takes their decisions back. */
   decideVideoDoubts: (
     id: string,
     template: string,
     version: number,
     ids: string[],
-    decision: "accept" | ""
+    decision: "accept" | "keep" | ""
   ) =>
     req<VideoNotes>(
       `${videoNotesUrl(id, template, version)}/decide-doubts`,

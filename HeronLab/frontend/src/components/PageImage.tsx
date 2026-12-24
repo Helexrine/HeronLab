@@ -67,7 +67,62 @@ export const PageImage: React.FC<{
 export interface PageRef {
   workspaceId: string;
   page: number;
+  find?: string;
 }
+
+/** A compact clickable preview of a page with `find` outlined. */
+export const PageThumb: React.FC<{
+  workspaceId: string;
+  page: number;
+  find?: string;
+  label?: string;
+  onOpen: (ref: PageRef) => void;
+}> = ({ workspaceId, page, find = "", label, onOpen }) => {
+  const mt = useMappingText();
+  const [data, setData] = useState<PageImageData | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    setData(null);
+    setError("");
+    api
+      .getMaterialPage(workspaceId, page, find)
+      .then((next) => !cancelled && setData(next))
+      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId, page, find]);
+
+  if (error) return <div className="muted map-thumb-fallback">{error}</div>;
+  if (!data) return <div className="muted map-thumb-fallback">…</div>;
+  return (
+    <button
+      type="button"
+      className="map-thumb-btn"
+      title={label || mt("pageImage")}
+      aria-label={label || mt("pageNo", { page: data.page })}
+      onClick={() => onOpen({ workspaceId, page: data.page, find })}
+    >
+      <span className="page-image-sheet">
+        <img src={data.image} alt={mt("pageNo", { page: data.page })} />
+        {data.boxes.map(([x0, y0, x1, y1], i) => (
+          <span
+            key={i}
+            className="page-image-box"
+            style={{
+              left: `${x0 * 100}%`,
+              top: `${y0 * 100}%`,
+              width: `${(x1 - x0) * 100}%`,
+              height: `${(y1 - y0) * 100}%`,
+            }}
+          />
+        ))}
+      </span>
+    </button>
+  );
+};
 
 /** The page behind a citation link (`#src/<workspace>/<page>`), if the click was on one. */
 export function citationAt(event: React.MouseEvent): PageRef | null {
@@ -88,7 +143,12 @@ export const PageImageModal: React.FC<{ source: PageRef | null; onClose: () => v
   if (!source || !page) return null;
   return (
     <ModalDialog open title={mt("pageImage")} onClose={onClose}>
-      <PageImage workspaceId={source.workspaceId} page={page} onPage={setPage} />
+      <PageImage
+        workspaceId={source.workspaceId}
+        page={page}
+        find={page === source.page ? source.find : ""}
+        onPage={setPage}
+      />
     </ModalDialog>
   );
 };

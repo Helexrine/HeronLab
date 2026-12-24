@@ -163,6 +163,7 @@ test("cards: certain text, homes and repeats need nobody, the rest waits", async
   await button("确认清单：新建 1 张，并入 0 张").click();
   // The power of ten cannot be checked against this book, so its item waits.
   await page.getByText("自动确认 3 条，待审 1 条；重复：自动确认 1 组，待审 0 组").waitFor();
+  await page.getByRole("button", { name: /^Ammonia/ }).click();
   assert.equal(await badges("自动确认").count(), 3);
   await button("先核对文字").click();
   const doubt = page.locator("[data-doubt]", { hasText: "109 s-1" });
@@ -193,10 +194,15 @@ test("the switch is on from the start and is kept", async () => {
   await button("⚙ 映射设置").click();
   await page.getByRole("dialog").getByRole("button", { name: /^3 / }).click();
   const box = page.getByLabel("有把握的自动确认");
+  const dupBox = page.getByLabel("重复条目拿不准时也要我看");
   assert.equal(await box.isChecked(), true);
+  assert.equal(await dupBox.isChecked(), false);
   await shot("9-映射设置-开关", page.getByRole("dialog"));
   await box.uncheck();
+  await dupBox.check();
   await button("✓").click();
   await box.waitFor({ state: "detached" });
-  assert.equal((await app.get("/api/knowledge/mapping/settings")).settings.auto_confirm, "off");
+  const settings = (await app.get("/api/knowledge/mapping/settings")).settings;
+  assert.equal(settings.auto_confirm, "off");
+  assert.equal(settings.review_unsure_duplicates, true);
 });

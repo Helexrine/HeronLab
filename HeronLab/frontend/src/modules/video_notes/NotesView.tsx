@@ -35,7 +35,7 @@ export interface NotesViewProps {
   url: string;
   busy: boolean;
   onDecide: (doubt: VideoDoubt, decision: DoubtDecision, custom?: string) => void;
-  onDecideMany: (doubts: VideoDoubt[], decision: "accept" | "") => void;
+  onDecideMany: (doubts: VideoDoubt[], decision: "accept" | "keep" | "") => void;
   onAcceptConfident: () => void;
 }
 

@@ -312,7 +312,7 @@ def decide_doubt(question_id: str, side: str, doubt_id: str, payload: Decision) 
 
 class Decisions(BaseModel):
     ids: list[str]
-    decision: str  # accept, or empty to take the decisions back
+    decision: str  # accept, keep, or empty to take the decisions back
 
 
 @router.post("/questions/{question_id}/decide-doubts/{side}")

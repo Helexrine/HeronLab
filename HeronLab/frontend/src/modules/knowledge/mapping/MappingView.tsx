@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, type JobRecord, type MappingRun } from "../../../api";
-import { MappingReview } from "../../../components/framework/mapping/MappingReview";
+import { ATTENTION_ID, MappingReview } from "../../../components/framework/mapping/MappingReview";
+import { attentionSummary } from "../../../components/framework/mapping/AttentionView";
 import { TargetSidebar } from "../../../components/framework/mapping/TargetSidebar";
 import type { IsTabVisible } from "../../../components/framework/materials/useMaterialModules";
 import { InlineJobProgress, useJobs } from "../../../components/TaskProgressCenter";
@@ -27,9 +28,21 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
   const mt = useCardText();
   const [run, setRun] = useState<MappingRun | null>(null);
   const [step, setStep] = useState(0);
-  const [cid, setCid] = useState("");
+  const [cid, setCid] = useState(ATTENTION_ID);
   const [error, setError] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [reviewUnsureDuplicates, setReviewUnsureDuplicates] = useState(false);
+
+  const loadSettings = useCallback(() => {
+    api
+      .getMappingSettings()
+      .then((res) => setReviewUnsureDuplicates(Boolean(res.settings.review_unsure_duplicates)))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   // Answers can overtake each other: one asked for earlier never replaces a later one.
   const asked = useRef(0);
@@ -93,27 +106,60 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
   if (!run) return <div className="panel muted">{error || "…"}</div>;
 
   const cards = cardTree(run.cards.filter((c) => c.include && c.card_id)).map((t) => t.card);
-  const active = cards.some((c) => c.cid === cid) ? cid : cards[0]?.cid ?? "";
+  const activeCard = cards.some((c) => c.cid === cid) ? cid : cards[0]?.cid ?? "";
+  const active = step === 3 && (cid === ATTENTION_ID || !cid) ? ATTENTION_ID : activeCard;
   const count = (id: string) => Object.values(run.assignments).filter((h) => h.cids.includes(id)).length;
+  const summary = attentionSummary(
+    run.items,
+    run.assignments,
+    run.duplicates,
+    cards.map((c) => c.cid),
+    reviewUnsureDuplicates
+  );
   const meta = run.sections.map((s) => `${s.book} ${s.code || s.title}`).join(" · ");
   const labels = [mt("step1"), mt("step2"), mt("step3"), mt("step4")];
   const reachable = [false, true, run.confirmed, run.assigned];
   const waiting = !run.confirmed ? !run.cards.length : !run.assigned;
+
+  const sidebarTargets = [
+    ...(step === 3 && run.assigned
+      ? [
+          {
+            id: ATTENTION_ID,
+            title: mt("needsYouAll"),
+            count: summary.total,
+            status: summary.total > 0 ? mt("watchN", { count: summary.total }) : "✓",
+            statusKind: (summary.total > 0 ? "pending" : "done") as "pending" | "done",
+            pinned: true,
+          },
+        ]
+      : []),
+    ...cards.map((c) => {
+      const cardNeeds = summary.byCard[c.cid] ?? 0;
+      return {
+        id: c.cid,
+        title: c.title,
+        count: count(c.cid),
+        ...(step === 3 && run.assigned
+          ? {
+              status: cardNeeds > 0 ? mt("watchN", { count: cardNeeds }) : "✓",
+              statusKind: (cardNeeds > 0 ? "pending" : "done") as "pending" | "done",
+            }
+          : {}),
+        note: `${mt("nItems", { count: count(c.cid) })} · ${
+          c.existing_id && !c.as_new ? mt("mergeInto", { title: c.existing_title }) : mt("isNew")
+        }${c.draft?.written ? ` · ${mt(`written_${c.draft.written}`)}` : ""}`,
+      };
+    }),
+  ];
 
   return (
     <>
       {step >= 3 && (
         <TargetSidebar
           title={mt("thisRun")}
-          targets={cards.map((c) => ({
-            id: c.cid,
-            title: c.title,
-            count: count(c.cid),
-            note: `${c.existing_id && !c.as_new ? mt("mergeInto", { title: c.existing_title }) : mt("isNew")}${
-              c.draft?.written ? ` · ${mt(`written_${c.draft.written}`)}` : ""
-            }`,
-          }))}
-          activeId={active}
+          targets={sidebarTargets}
+          activeId={step === 3 ? active : activeCard}
           onSelect={setCid}
           settings={settings}
           onUpdateSettings={onUpdateSettings}
@@ -188,10 +234,12 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
             targets={cards.map((c) => ({ id: c.cid, title: c.title, parent: c.parent }))}
             targetId={active}
             targetWord={mt("cardWord")}
+            changeTargetLabel={mt("changeCard")}
             homes={run.assignments}
             onHomes={async (change) => (await act(() => api.changeRunHomes(run.id, change)))?.skipped ?? 0}
             duplicates={run.duplicates}
             onDuplicates={async (ids, action) => void (await act(() => api.changeRunDuplicates(run.id, ids, action)))}
+            reviewUnsureDuplicates={reviewUnsureDuplicates}
             byRule={run.by_rule}
             onConfirmByRule={async () => void (await act(() => api.confirmRunByRule(run.id)))}
             onNewTarget={async (title, numbers) => void (await act(() => api.addRunCard(run.id, title, numbers)))}
@@ -207,14 +255,22 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
         {step === 4 && (
           <DraftStep
             run={run}
-            cid={active}
+            cid={activeCard}
             busy={busy}
             act={act}
-            onWrite={(feedback) => void start(() => api.writeRunDraft(run.id, active, feedback))}
+            onWrite={(feedback) => void start(() => api.writeRunDraft(run.id, activeCard, feedback))}
           />
         )}
       </div>
-      {showSettings && <MappingSettings isTabVisible={isTabVisible} onClose={() => setShowSettings(false)} />}
+      {showSettings && (
+        <MappingSettings
+          isTabVisible={isTabVisible}
+          onClose={() => {
+            setShowSettings(false);
+            loadSettings();
+          }}
+        />
+      )}
     </>
   );
 };

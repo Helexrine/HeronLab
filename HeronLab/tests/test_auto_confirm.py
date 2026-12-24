@@ -54,6 +54,16 @@ from backend.modules.video_notes.notes import NotesStore
     ("10<sup>9</sup>", "109", "", False),
     ("10 9", "109", "", False),
     ("$x²$", "$x^{2}$", "", True),
+    ("s⁻¹", "s^{-1}", "", True),
+    ("SO₄²⁻", "SO_4^{2-}", "", True),
+    ("10⁻⁵", "$10^{-5}$", "", True),
+    ("107°", "107^\\circ", "", True),
+    ("107°", "107\\degree", "", True),
+    ("10\u201020", "10-20", "", True),
+    ("decom-\nposes", "decomposes", "", True),
+    ("Na-\nCl", "NaCl", "", False),
+    ("109 s-1", "10^9 s^-1", "", False),
+    ("NH3", "NH_3", "", False),
     # A picture is not text.
     ("![a](fig-1.png)", "![a](fig-2.png)", "fig-2.png", False),
 ])
@@ -432,3 +442,15 @@ def test_the_switch_of_the_cards_turns_it_off(cards: HeronDB, tmp_path: Path) ->
     workspace = book(cards, tmp_path, "Housecroft")
     run_id, said = _run(cards, workspace, extract(cards, workspace, ITEMS))
     assert _homes(cards, run_id) == [(False, False)] * 3 and said.startswith("自动确认 0 条，待审 3 条")
+
+
+def test_review_unsure_duplicates_setting_defaults_false(cards: HeronDB) -> None:
+    assert kg_ai.get_settings(cards)["review_unsure_duplicates"] is False
+    kg_ai.save_settings(cards, {"review_unsure_duplicates": True})
+    assert kg_ai.get_settings(cards)["review_unsure_duplicates"] is True
+    kg_ai.save_settings(cards, {"review_unsure_duplicates": False})
+    assert kg_ai.get_settings(cards)["review_unsure_duplicates"] is False
+    kg_ai.save_settings(cards, {"review_unsure_duplicates": "on"})
+    assert kg_ai.get_settings(cards)["review_unsure_duplicates"] is True
+    kg_ai.save_settings(cards, {"review_unsure_duplicates": "off"})
+    assert kg_ai.get_settings(cards)["review_unsure_duplicates"] is False

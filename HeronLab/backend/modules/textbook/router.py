@@ -940,7 +940,7 @@ def api_decide_correction(
 
 class CorrectionsDecision(BaseModel):
     ids: list[str]
-    decision: str  # accept, or empty to take the decisions back
+    decision: str  # accept, keep, or empty to take the decisions back
 
 
 @router.post("/workspaces/{workspace_id}/sections/{key}/decide-corrections")

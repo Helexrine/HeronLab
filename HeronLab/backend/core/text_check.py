@@ -80,11 +80,11 @@ def _set(doubt: Doubt, decision: str, custom: str = "") -> None:
 
 
 def decide_many(doubts: list[Doubt], ids: list[str], decision: str) -> int:
-    """Accept the chosen suggestions together, or with an empty decision take their decisions back.
+    """Accept or keep the chosen doubts together, or with an empty decision take their decisions back.
 
-    Those it cannot apply to, because nothing is suggested or their place is lost, stay as they are.
+    Those it cannot apply to, because nothing is suggested (for ``accept``) or their place is lost, stay as they are.
     """
-    if decision not in ("", "accept"):
+    if decision not in ("", "accept", "keep"):
         raise ValueError(f"Not possible for several at once: {decision}")
     by_id = {d["id"]: d for d in doubts}
     if missing := [i for i in ids if i not in by_id]:
@@ -92,7 +92,9 @@ def decide_many(doubts: list[Doubt], ids: list[str], decision: str) -> int:
     chosen = [by_id[i] for i in ids]
     changed = [
         d for d in chosen
-        if not d.get("history") and (d.get("decision") != decision or d.get("auto")) and (d["to"] or not decision)
+        if not d.get("history")
+        and (d.get("decision") != decision or d.get("auto"))
+        and (d["to"] or decision != "accept")
     ]
     for doubt in changed:
         _set(doubt, decision)
@@ -561,11 +563,24 @@ _COMMAND = re.compile(r"\\([A-Za-z]+)|\\.")
 _SIGNS = {
     "times": "×", "cdot": "·", "div": "÷", "pm": "±", "mp": "∓", "le": "≤", "leq": "≤", "ge": "≥",
     "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "infty": "∞", "int": "∫", "sum": "∑", "sqrt": "√",
-    "to": "→", "rightarrow": "→", "circ": "°", "lt": "<", "gt": ">",
+    "to": "→", "rightarrow": "→", "circ": "°", "degree": "°", "lt": "<", "gt": ">",
 }
 _LAYOUT = frozenset(
     "frac dfrac tfrac left right mathrm text mathbf mathit displaystyle quad qquad limits begin end".split()
 )
+_DASHES = str.maketrans({
+    "−": "-", "–": "-", "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u00ad": "",
+})
+
+
+def _script_kind(char: str) -> str:
+    """``<super>`` or ``<sub>`` when ``char`` is a Unicode super- or subscript, else empty."""
+    decomp = unicodedata.decomposition(char)
+    if decomp.startswith("<super>"):
+        return "<super>"
+    if decomp.startswith("<sub>"):
+        return "<sub>"
+    return ""
 
 
 def _command_text(name: str) -> str:
@@ -600,13 +615,15 @@ def _skeleton(text: str) -> tuple[str, list[int], dict[int, str]]:
             piece, end = _command_text(command.group(1)) if command.group(1) else "", command.end()
         else:
             piece, end = unicodedata.normalize("NFKC", text[i]), i + 1
-            raised = unicodedata.decomposition(text[i])
-            if raised.startswith(("<super>", "<sub>")) and not (i and unicodedata.decomposition(text[i - 1]) == raised):
-                layout[len(chars)] = "^" if raised.startswith("<super>") else "_"
-        for char in piece.replace("−", "-").replace("–", "-"):
+            kind = _script_kind(text[i])
+            if kind and not (i and _script_kind(text[i - 1]) == kind):
+                layout[len(chars)] = "^" if kind == "<super>" else "_"
+        for char in piece.translate(_DASHES):
             if char in "^_":
                 layout[len(chars)] = char
             elif not char.isspace() and char not in "{}$&":
+                if char == "°" and layout.get(len(chars)) == "^":
+                    del layout[len(chars)]
                 chars.append(char)
                 origins.append(i)
         i = end
@@ -668,6 +685,9 @@ def in_formula(text: str, spans: Iterable[tuple[int, int]]) -> bool:
     return any(a < stop and start < b for a, b in spans for start, stop in formulas)
 
 
+_WRAPPED_WORD = re.compile(r"([A-Za-zÀ-ɏ]{2,})[-‐‑]\s*\n\s*([A-Za-zÀ-ɏ]{2,})")
+
+
 def is_certain(old: str, new: str, layer: str = "", *, in_formula: bool = False) -> bool:
     """Whether a change the model is sure about may be made without the user.
 
@@ -678,15 +698,31 @@ def is_certain(old: str, new: str, layer: str = "", *, in_formula: bool = False)
     if PROTECTED.findall(old) != PROTECTED.findall(new):
         return False
     old, new = PROTECTED.sub(" ", old), PROTECTED.sub(" ", new)  # unchanged, and not in the layer
-    if not in_formula and "$" not in old + new and "\\" not in old + new and _only_words(old, new):
-        return True
+    plain = not in_formula and "$" not in old + new and "\\" not in old + new
+    if plain:
+        old, new = (
+            _WRAPPED_WORD.sub(lambda m: m[1] + m[2] if _is_ordinary(m[1] + m[2]) else m[0], t)
+            for t in (old, new)
+        )
+        if _only_words(old, new):
+            return True
     before, _, old_layout = _skeleton(old)
     after, _, new_layout = _skeleton(new)
     if before == after:
         if old_layout == new_layout:
             # Only the way it is written differs, unless a number was joined or cut.
-            numbers = [re.findall(r"\d+(?:[.,]\d+)*", unicodedata.normalize("NFKC", t)) for t in (old, new)]
-            return numbers[0] == numbers[1] or _stated(after, layer)
+            def _numbers(t: str) -> list[str]:
+                parts: list[str] = []
+                prev = ""
+                for ch in t:
+                    kind = _script_kind(ch)
+                    if kind != prev and (kind or prev):
+                        parts.append(" ")
+                    parts.append(unicodedata.normalize("NFKC", ch))
+                    prev = kind
+                return re.findall(r"\d+(?:[.,]\d+)*", "".join(parts))
+
+            return _numbers(old) == _numbers(new) or _stated(after, layer)
         changed = {n for n in old_layout.keys() | new_layout.keys() if old_layout.get(n) != new_layout.get(n)}
         if any(n in old_layout and n in new_layout for n in changed):
             return False  # a superscript turned into a subscript: plain text cannot tell them apart

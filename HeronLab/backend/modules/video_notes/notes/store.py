@@ -112,10 +112,10 @@ class NotesStore:
     def decide_many(
         self, template_id: str, version: int, ids: list[str], decision: str
     ) -> dict[str, Any]:
-        """Accept several doubts, or take their decisions back; those without a place are left out."""
+        """Accept or keep several doubts, or take their decisions back; those without a place cannot be accepted."""
 
         def change(doubts: list[text_check.Doubt]) -> None:
-            lost = {d["id"] for d in doubts if decision and not d["places"]}
+            lost = {d["id"] for d in doubts if decision == "accept" and not d["places"]}
             text_check.decide_many(doubts, [i for i in ids if i not in lost], decision)
 
         return self._change(template_id, version, change)

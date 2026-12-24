@@ -66,16 +66,31 @@ class ChatClient(Protocol):
     async def chat_json(self, profile_id: str, system_prompt: str, user_prompt: str, **kwargs: Any) -> Any: ...
 
 
-def get_settings(db: HeronDB) -> dict[str, str]:
-    defaults = {f"{step}_{key}": "" for step in STEPS for key in ("profile_id", "prompt")}
+def get_settings(db: HeronDB) -> dict[str, Any]:
+    defaults: dict[str, Any] = {f"{step}_{key}": "" for step in STEPS for key in ("profile_id", "prompt")}
     defaults["auto_confirm"] = "on"
-    return db.get_tool_settings(MODULE_ID, defaults)
+    defaults["review_unsure_duplicates"] = False
+    settings = db.get_tool_settings(MODULE_ID, defaults)
+    raw = settings.get("review_unsure_duplicates")
+    if isinstance(raw, str):
+        settings["review_unsure_duplicates"] = raw.strip().lower() in ("on", "true", "1")
+    else:
+        settings["review_unsure_duplicates"] = bool(raw)
+    return settings
 
 
-def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, str]:
+def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, Any]:
     current = get_settings(db)
     for key, value in patch.items():
-        if key in current and isinstance(value, str):
+        if key not in current:
+            continue
+        if key == "review_unsure_duplicates":
+            if isinstance(value, bool):
+                current[key] = value
+            elif isinstance(value, str) and value.strip().lower() in ("on", "off", "true", "false"):
+                current[key] = value.strip().lower() in ("on", "true")
+            continue
+        if isinstance(value, str):
             step, _, field = key.partition("_")
             value = value.strip()
             # The built-in text is not stored, so that later improvements to it still arrive.
