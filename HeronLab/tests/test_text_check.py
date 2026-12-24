@@ -82,19 +82,19 @@ def test_chosen_doubts_are_accepted_kept_and_taken_back_together() -> None:
     ids = ["c1", "c2", "c3", "c4"]
     assert text_check.decide_many(doubts, ids, "accept") == 2
     assert [d["decision"] for d in doubts] == ["accept", "accept", "", "keep", ""] and not doubts[1]["custom"]
-    assert text_check.decide_many(doubts, ids, "keep") == 3
-    assert [d["decision"] for d in doubts] == ["keep", "keep", "keep", "keep", ""]
+    assert text_check.decide_many(doubts, ids, "keep") == 1  # the accepted ones stay accepted
+    assert [d["decision"] for d in doubts] == ["accept", "accept", "keep", "keep", ""]
     assert text_check.decide_many(doubts, ids, "keep") == 0
     assert text_check.decide_many(doubts, ids, "") == 3
     assert [d["decision"] for d in doubts] == ["", "", "", "keep", ""]
     doubts[0].update(decision="accept", auto=True)
-    assert text_check.decide_many(doubts, ["c1"], "keep") == 1
-    assert doubts[0]["decision"] == "keep" and "auto" not in doubts[0] and doubts[0]["no_auto"]
+    assert text_check.decide_many(doubts, ["c1"], "keep") == 0
+    assert doubts[0]["decision"] == "accept" and doubts[0]["auto"]
     with pytest.raises(LookupError):
         text_check.decide_many(doubts, ["c1", "c9"], "accept")
     with pytest.raises(ValueError):
         text_check.decide_many(doubts, ["c1"], "custom")
-    assert doubts[0]["decision"] == "keep"
+    assert doubts[0]["decision"] == "accept"
 
 
 def test_a_number_is_not_found_inside_another() -> None:
@@ -256,3 +256,51 @@ def test_each_doubt_carries_the_words_around_it_without_storing_them():
     assert first["context"]["after"] == " at $\\mathrm{NH_3}$ surface"
     assert formula["context"]["word"] == "$\\mathrm{NH_3}$"  # a formula is not cut apart
     assert "context" not in lost and all("context" not in d for d in doubts)
+
+
+# Spellings of a book read by OCR, and what a model makes of them.
+BOOK_SPELLINGS = (
+    "Liquid NH 3 boils at 240 K. (NH 4 ) 2 SO 4 and HSO 4 - are formed, as are [Co(NH 3 ) 6 ] 3+ and N 2 H 4. "
+    "The rate is 2 × 10<sup>9</sup> s<sup>-1</sup> and ΔH = − 46 kJ mol -1; E = −0.33 V. CO 2 and NH 4 + remain. "
+    "The yield is 10 9 units, between 10-20 °C. It gives PO 4 3-."
+)
+
+
+@pytest.mark.parametrize("text", [
+    "NH3 boils at 240 K.", "$\\mathrm{NH_3}$ is a liquid.", "(NH4)2SO4 is formed.", "HSO₄⁻ is formed.",
+    "[Co(NH3)6]3+ is formed.", "N₂H₄ is formed.", "The rate is $2 \\times 10^{9}$ s$^{-1}$.",
+    "ΔH is −46 kJ/mol.", "E = -0.33 V", "CO2 and NH4+ remain.", "kJ mol−1 gives −46 kJ mol-1.", "Between 10 and 20 °C.",
+])
+def test_the_same_fact_written_differently_is_not_doubted(text: str) -> None:
+    assert unstated(text, BOOK_SPELLINGS) == []
+
+
+@pytest.mark.parametrize("text, wrong", [
+    ("The rate is 2 × 109 s-1.", "109 s-1"),
+    ("The yield is 10^8 units.", "10^8"),
+    ("The yield is 109 units.", "109"),
+    ("HSO₃⁻ is formed.", "HSO₃⁻"),
+    ("ΔH is 46 kJ mol-1.", "46 kJ mol-1"),
+    ("E = 0.33 V", "0.33 V"),
+    ("It boils at −240 K.", "240 K"),
+    ("PO4 remains.", "PO4"),
+    ("NH2 is a liquid.", "NH2"),
+])
+def test_a_real_error_is_still_doubted(text: str, wrong: str) -> None:
+    assert [text[a:b] for a, b in unstated(text, BOOK_SPELLINGS)] == [wrong]
+
+
+def test_a_section_extracted_before_is_compared_again(tmp_path: Path) -> None:
+    (tmp_path / "parsed").mkdir()
+    (tmp_path / "parsed" / "book_full.md").write_text("## 1.1 A\n\nNH 3 boils at 240 K.\n", encoding="utf-8")
+    (section,) = material_items.read_sections(tmp_path)
+    item = {"id": "i1", "kind": "fact", "text": "NH3 boils at 250 K.", "page": 1}
+    doubts = [
+        new_doubt("c1", "NH3", places=_places(0, block="i1"), item_ids=["i1"]),
+        new_doubt("c2", "250 K", places=_places(13, block="i1"), item_ids=["i1"]),
+        {**new_doubt("c3", "boils", places=_places(4, block="i1"), item_ids=["i1"]), "decision": "keep"},
+    ]
+    material_items.save(tmp_path, {"key": section["key"], "items": [item], "corrections": doubts})
+    data = material_items.load(tmp_path, section["key"])
+    assert data is not None and [d["id"] for d in data["corrections"]] == ["c2", "c3"]
+    assert data["rules"] == material_items.CHECK_RULES
