@@ -42,6 +42,7 @@
 | 让用户核对转写、识别或 AI 改过的文字 | `text_check` | 存疑用 `text_check.new_doubt` 建，页面用 `TextDoubtList`、`MarkedText`；说明见 `frameworks/text_check.md` | `backend/modules/video_notes/notes/`、`backend/modules/past_papers/check.py` |
 | 让别的模块映射我的内容，或接收别人的材料 | `materials` | manifest 的 `materials` 或 `mapping_target`，页面用 `MapToButtons`、`MapFromButton`、`MaterialPicker`；说明见 `frameworks/materials.md` | `backend/modules/textbook/materials.py`、`tests/example_module/materials.py` |
 | AI 提议材料归到哪里，用户批准后才算数 | `mapping_review` | 后端用 `mapping_review.py`，页面用 `MappingReview`；说明见 `frameworks/mapping_review.md` | `backend/modules/knowledge/runs.py` |
+| 从外面导入内容，来源可以单独停用 | `import_sources` | manifest 的 `import_sources`，入口调 `require_enabled`，页面用 `ImportDialog`；说明见 `frameworks/import_sources.md` | `backend/modules/past_papers/manifest.py` |
 | 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |
 
 ### 不用声明、直接可用的

@@ -181,7 +181,7 @@ test("the sidebar switches subjects, and ticked papers go out in one request", a
     sent = route.request().postDataJSON();
     await route.fulfill({ status: 409, json: { detail: "测试到此为止" } });
   });
-  await button("添加试卷").first().click();
+  await button("导入").first().click();
   const dialog = page.getByRole("dialog");
   const boxes = dialog.locator(".pp-catalog input[type=checkbox]");
   await boxes.first().waitFor();
@@ -197,18 +197,81 @@ test("the sidebar switches subjects, and ticked papers go out in one request", a
   assert.equal(sent.collection, "9ma0");
   assert.deepEqual(sent.papers.map((p) => `${p.series} ${p.paper_code}`), ["2025-06 01", "2025-06 02", "2024-06 01"]);
 
-  await dialog.getByRole("button", { name: "来源" }).click();
-  await page.getByRole("option", { name: "OCR H432 · 化学 A" }).click();
+  // A box drawn from the empty part of a row ticks every row it crosses.
+  await dialog.getByRole("button", { name: "OCR H432" }).click();
   await dialog.getByText("Paper 2 Gears").first().waitFor();
-  await dialog.getByRole("button", { name: "来源" }).click();
-  await page.getByRole("option", { name: "OCR H556 · 物理 A" }).waitFor();
-  await shot("8-sources");
-  await page.getByRole("option", { name: "OCR H432 · 化学 A" }).click();
   assert.equal(await dialog.getByText("Paper 31: Statistics").count(), 0);
-  sent = undefined;
-  await boxes.first().check();
-  await shot("9-ocr-batch");
+  const rows = dialog.locator(".pp-catalog li");
+  const [first, second] = [await rows.nth(0).boundingBox(), await rows.nth(1).boundingBox()];
+  await page.mouse.move(first.x + first.width - 200, first.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(second.x + second.width - 60, second.y + second.height - 6, { steps: 6 });
+  await shot("8-drag");
+  await page.mouse.up();
+  await dialog.getByText("已选 2 套").waitFor();
+  await shot("9-ticked");
+  await page.unroute("**/api/modules/past_papers/papers");
+});
+
+test("a download is followed in the window up to what the checks found", async () => {
+  const dialog = page.getByRole("dialog");
+  const job = {
+    id: "job-1", kind: "past_papers", workspace_id: "ocr-h432", title: "下载 OCR H432 2 套试卷",
+    status: "running", progress: 0.4, message: "第 1/2 套 · 切题", logs: [], result: {},
+  };
+  // The made-up paper that is already stored stands for the one that came in.
+  const { papers } = await app.get("/api/modules/past_papers/papers");
+  const stored = papers.find((p) => p.spec === "9ma0");
+  let state = job;
+  await page.route("**/api/jobs*", (route) => route.fulfill({ json: [state] }));
+  await page.route("**/api/modules/past_papers/papers", async (route) => {
+    if (route.request().method() === "POST") return route.fulfill({ json: { job } });
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const paper of body.papers) {
+      if (paper.id === stored.id) Object.assign(paper, { flagged_count: 1, warnings: ["整卷应为 8 分，各题合计 6 分"] });
+    }
+    await route.fulfill({ json: body });
+  });
   await button("下载所选", dialog).click();
-  await dialog.getByText("测试到此为止").waitFor();
-  assert.deepEqual([sent.collection, sent.papers.length], ["ocr-h432", 1]);
+  await dialog.getByText("第 1/2 套 · 切题").waitFor();
+  assert.equal(await dialog.locator("[aria-current=step]").innerText(), "2 检查");
+  await shot("10-running");
+  state = { ...job, status: "done", progress: 1, result: { paper_ids: [stored.id], note: "" } };
+  await dialog.getByText("已导入 1 套").waitFor();
+  assert.equal(await dialog.locator("[aria-current=step]").innerText(), "3 完成");
+  await dialog.getByText("1 题需要看一下").waitFor();
+  await shot("11-done");
+
+  await button("待处理（1）", dialog).click();
+  await button("知道了", dialog).waitFor();
+  await shot("12-pending");
+  await button("查看", dialog).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByLabel(/^只看可疑的/).waitFor();
+  assert.equal(await page.getByLabel(/^只看可疑的/).isChecked(), true);
+  await page.unroute("**/api/jobs*");
+  await page.unroute("**/api/modules/past_papers/papers");
+});
+
+test("a source switched off leaves the window, and the module settings show the same", async () => {
+  await button("导入").first().click();
+  const dialog = page.getByRole("dialog");
+  const nav = dialog.locator(".import-nav");
+  await nav.getByText("OCR H556").waitFor();
+  await button("管理来源", dialog).click();
+  await dialog.getByRole("switch", { name: "OCR H556 · 物理 A" }).click();
+  await nav.getByText("OCR H556").waitFor({ state: "detached" });
+  await dialog.locator("tr.is-off").waitFor();
+  await shot("13-manage");
+  await page.keyboard.press("Escape");
+
+  await page.locator('[data-rail-tab-id="modules"]').click();
+  await page.locator("main").getByText("题库", { exact: true }).click();
+  const off = page.getByRole("switch", { name: "OCR H556 · 物理 A" });
+  await off.waitFor();
+  assert.equal(await off.getAttribute("aria-checked"), "false");
+  await shot("14-settings");
+  await off.click();
+  await page.waitForFunction(() => !document.querySelector("tr.is-off"));
 });

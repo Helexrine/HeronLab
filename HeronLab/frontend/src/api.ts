@@ -77,6 +77,21 @@ export interface StoredCollection extends QuestionCollection {
   set_count: number;
 }
 
+export interface QuestionBankSettings {
+  /** Empty follows the default engine of the app. */
+  ocr_profile: string;
+  check_model: string;
+}
+
+/** A way content comes into a module, by the id both sides know it under. */
+export interface ImportSourceState {
+  id: string;
+  enabled: boolean;
+  count: number;
+  /** Empty when nothing has come in through it. */
+  last_used: string;
+}
+
 export interface PaperCatalog {
   papers: {
     series: string;
@@ -2731,7 +2746,22 @@ export const api = {
       method: "DELETE",
     }),
 
+  // Import sources of a module
+  listImportSources: (module: string) =>
+    req<{ sources: ImportSourceState[] }>(`/api/import-sources/${module}`),
+  setImportSource: (module: string, source: string, enabled: boolean) =>
+    req<{ sources: ImportSourceState[] }>(
+      `/api/import-sources/${module}/${source}`,
+      jsonBody("PUT", { enabled })
+    ),
+
   // Past paper question bank
+  getQuestionBankSettings: () => req<QuestionBankSettings>(`${PAPERS_API}/settings`),
+  /** Fields left out keep their value. */
+  saveQuestionBankSettings: (patch: Partial<QuestionBankSettings>) =>
+    req<QuestionBankSettings>(`${PAPERS_API}/settings`, jsonBody("PUT", patch)),
+  dismissPaperWarnings: (paperId: string) =>
+    req<{ ok: boolean }>(`${PAPERS_API}/papers/${paperId}/dismiss-warnings`, { method: "POST" }),
   listPaperSources: () => req<{ sources: QuestionCollection[] }>(`${PAPERS_API}/sources`),
   getPaperCatalog: (collection: string) =>
     req<PaperCatalog>(`${PAPERS_API}/catalog/${collection}`),

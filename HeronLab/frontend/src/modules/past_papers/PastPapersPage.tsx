@@ -14,11 +14,12 @@ import { PageHeader } from "../../components/framework/PageHeader";
 import { isActiveJob, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
-import { CatalogDialog } from "./CatalogDialog";
+import { BankImportDialog } from "./BankImportDialog";
 import { CheckDialog, type CheckTarget } from "./CheckDialog";
 import { QuestionList } from "./QuestionList";
 import { QuestionView } from "./QuestionView";
 import { paperShortName, seriesName, setName } from "./names";
+import { takeFormerSettings } from "./formerSettings";
 import { usePref } from "./usePref";
 import "./pastPapers.css";
 
@@ -36,8 +37,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
   const [chosen, setChosen] = usePref("collection", "");
   const [allPapers, setPapers] = useState<QuestionPaper[] | null>(null);
   const [engines, setEngines] = useState<{ id: string; name: string }[]>([]);
-  const [defaultEngine, setDefaultEngine] = useState("");
-  const [chosenEngine, setChosenEngine] = usePref("engine", "");
+  const [engine, setEngine] = useState("");
   const [images, setImages] = usePref("images", false);
   const [questions, setQuestions] = useState<QuestionSummary[]>([]);
   const [query, setQuery] = useState("");
@@ -63,6 +63,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
 
   const loadPapers = useCallback(async () => {
     try {
+      await takeFormerSettings();
       const [data, stored, folderList] = await Promise.all([
         api.listQuestionPapers(),
         api.listQuestionCollections(),
@@ -72,7 +73,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
       setFolders(folderList);
       setPapers(data.papers);
       setEngines(data.engines);
-      setDefaultEngine(data.default_engine);
+      setEngine(data.default_engine);
     } catch (err) {
       fail(err);
     }
@@ -191,8 +192,6 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
   const doubtfulCount = papers?.reduce((sum, p) => sum + p.doubtful_count, 0) ?? 0;
   const seriesList = [...new Set(papers?.map((p) => p.series).filter(Boolean) ?? [])];
   const codeList = [...new Set(papers?.filter((p) => p.series).map((p) => p.paper_code) ?? [])].sort();
-  // A remembered engine that has since been removed falls back to the default one.
-  const engine = engines.some((e) => e.id === chosenEngine) ? chosenEngine : defaultEngine;
   const busy = ownJobs.some(isActiveJob);
   const transcribe = async (paperId: string, questionId = "", discard = false) => {
     try {
@@ -202,20 +201,33 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
       fail(err);
     }
   };
+  // The same choice as in the module settings.
+  const chooseEngine = (id: string) => {
+    setEngine(id);
+    api.saveQuestionBankSettings({ ocr_profile: id }).catch(fail);
+  };
   const engineSelect = engines.length > 0 && (
     <div className="pp-select" title={t("papers.engine")}>
       <CustomSelect
         value={engine}
-        onChange={setChosenEngine}
+        onChange={chooseEngine}
         options={engines.map((e) => ({ value: e.id, label: e.name }))}
       />
     </div>
   );
-  const started = (id: string) => {
-    setAdding(false);
+  const started = async (id: string) => {
     if (id !== collectionId) select(id);
-    setMsg(t("papers.started"));
-    void reloadJobs();
+    await reloadJobs();
+  };
+  /** Shows one set from the import window; if some of its questions need a look, only those. */
+  const openSet = (paper: QuestionPaper) => {
+    setAdding(false);
+    select(paper.spec);
+    if (paper.series) {
+      setSeries(paper.series);
+      setPaperCode(paper.paper_code);
+    }
+    setFlagged(paper.flagged_count > 0);
   };
   const startCheck = async (target: CheckTarget, profileId: string) => {
     setCheckTarget(null);
@@ -363,14 +375,18 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
         )}
       </div>
 
-      <CatalogDialog
-        open={adding}
-        collection={collectionId}
-        jobs={ownJobs}
-        revision={revision}
-        onClose={() => setAdding(false)}
-        onStarted={started}
-      />
+      {adding && (
+        <BankImportDialog
+          collection={collectionId}
+          jobs={ownJobs}
+          papers={allPapers ?? []}
+          revision={revision}
+          onStarted={started}
+          onOpen={openSet}
+          onChanged={() => setRevision((n) => n + 1)}
+          onClose={() => setAdding(false)}
+        />
+      )}
       {checkDialog}
     </>
   );

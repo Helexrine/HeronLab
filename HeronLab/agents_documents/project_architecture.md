@@ -24,6 +24,7 @@
 | `text_check.py` | 文字核对：存疑的统一格式、决定与显示文字、AI 没说的改动；只处理内存数据（`frameworks/text_check.md`）。 |
 | `materials.py` & `materials_api.py` | 材料接口：来源模块声明 `MaterialSource`，目标模块声明 `MappingTarget`，统一经 `/api/materials/*` 读取（`frameworks/materials.md`、`ADR-014`）。 |
 | `mapping_review.py` | 映射审核：审核记录的存取、AI 提议、批准规则与写入映射表（`frameworks/mapping_review.md`）。 |
+| `import_sources.py` | 导入来源：模块声明有哪些来源，用户可逐个停用，停用后不再接收新内容（`frameworks/import_sources.md`）。 |
 | `material_items.py` | 教材小节、条目与识别存疑的文件读写，由教材模块使用；其它模块经材料接口读取。 |
 | `review.py` & `review_fsrs.py` | 各模块共用的间隔复习排期（`ADR-013`，用法见 `frameworks/review.md`）：FSRS-5、每日上限、今天的队列、撤销，以及随条目删除、合并、换编号的处理。 |
 | `paddle_service.py` & `paddle_vl_worker.py` | 全应用共用一个常驻的 PaddleOCR 工作进程：模型只加载一次，串行处理，闲置自动结束，取消、出错或退出时一起结束。脚本由用户的 PaddleOCR 环境里的 Python 运行，不导入任何 HeronLab 代码，打包时作为数据文件带上。 |

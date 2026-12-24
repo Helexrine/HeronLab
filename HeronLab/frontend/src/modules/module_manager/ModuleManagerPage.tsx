@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Switch } from "../../components/Switch";
 import { usePlaceState } from "../../components/framework/place";
 import {
   api,
@@ -35,6 +36,7 @@ const FRAMEWORK_LABEL_KEYS: Record<string, TranslationKey> = {
   materials: "modules.framework.materials",
   mapping_review: "modules.framework.mapping_review",
   text_check: "modules.framework.text_check",
+  import_sources: "modules.framework.import_sources",
 };
 
 function formatDateTime(raw: string): string {
@@ -301,29 +303,15 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     const isVisible = !togglable || !isHidden;
 
     return (
-      <button
-        type="button"
-        role="switch"
-        aria-checked={isVisible}
-        aria-label={getModuleTitle(mod)}
+      <Switch
+        checked={isVisible}
+        label={getModuleTitle(mod)}
         disabled={!togglable}
-        className={`mm-switch${isVisible ? " is-on" : ""}${!togglable ? " is-locked" : ""}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          handleToggleVisibility(mod);
-        }}
-      >
-        <span className="mm-switch-track" aria-hidden="true">
-          <span className="mm-switch-thumb" />
-        </span>
-        <span className="mm-switch-label">
-          {!togglable
-            ? t("modules.navLocked")
-            : isVisible
-              ? t("modules.navVisible")
-              : t("modules.navHidden")}
-        </span>
-      </button>
+        text={t(
+          !togglable ? "modules.navLocked" : isVisible ? "modules.navVisible" : "modules.navHidden"
+        )}
+        onChange={() => handleToggleVisibility(mod)}
+      />
     );
   };
 

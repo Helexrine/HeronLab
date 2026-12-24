@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from backend.core import text_check
+from backend.core import import_sources, text_check
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.mcp import http_router
@@ -45,6 +45,24 @@ def _importer_or_404(collection_id: str) -> QuestionImporter:
     return importer
 
 
+def _require_enabled(collection_id: str) -> None:
+    try:
+        import_sources.require_enabled(get_db(), "past_papers", collection_id)
+    except import_sources.SourceDisabledError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _settings() -> dict[str, str]:
+    """``ocr_profile`` is empty while the question bank follows the default engine of the app."""
+    return get_db().get_tool_settings("past_papers", {"ocr_profile": "", "check_model": ""})
+
+
+def _ocr_profile() -> dict[str, Any] | None:
+    """The engine chosen for the question bank; one that was removed falls back to the app's default."""
+    db, chosen = get_db(), _settings()["ocr_profile"]
+    return (db.get_ocr_profile(chosen) if chosen else None) or db.get_default_ocr_profile()
+
+
 def _catalog_view(collection_id: str, papers: list[Entry]) -> dict[str, Any]:
     stored = {paper["id"] for paper in store.list_papers(get_db())}
     view = []
@@ -77,6 +95,7 @@ def get_catalog(collection_id: str) -> dict[str, Any]:
 @router.post("/catalog/{collection_id}/refresh")
 async def refresh_catalog(collection_id: str) -> dict[str, Any]:
     importer = _importer_or_404(collection_id)
+    _require_enabled(collection_id)
     try:
         papers = await asyncio.to_thread(service.refresh_catalog, get_db(), importer, collection_id)
     except SourceError as exc:
@@ -92,8 +111,8 @@ def _title(paper: dict[str, Any]) -> str:
 
 
 def _auto_ocr_profile() -> dict[str, Any] | None:
-    """Text is transcribed without asking only when the default engine runs on this computer."""
-    profile = get_db().get_default_ocr_profile()
+    """Text is transcribed without asking only when the engine in use runs on this computer."""
+    profile = _ocr_profile()
     return profile if profile and service.runs_locally(profile) else None
 
 
@@ -112,6 +131,7 @@ async def import_papers(payload: ImportRequest) -> dict[str, Any]:
     """Download the ticked papers in one job; those already stored are left out."""
     db = get_db()
     importer = _importer_or_404(payload.collection)
+    _require_enabled(payload.collection)
     # Two downloads at once would only wait for each other, and might fetch the same paper.
     if _busy(payload.collection):
         raise HTTPException(status_code=409, detail="这门课正在下载，请等它完成")
@@ -163,7 +183,7 @@ async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str,
     paper = store.get_paper(db, paper_id)
     if not paper:
         raise HTTPException(status_code=404, detail="没有这套卷子")
-    profile = db.get_ocr_profile(payload.profile_id) if payload.profile_id else db.get_default_ocr_profile()
+    profile = db.get_ocr_profile(payload.profile_id) if payload.profile_id else _ocr_profile()
     if not profile:
         raise HTTPException(status_code=400, detail="请先在设置里添加 OCR 模型")
     if _busy(paper_id) or _busy(paper["spec"]):
@@ -234,13 +254,36 @@ def list_collections() -> dict[str, Any]:
 @router.get("/papers")
 def list_papers() -> dict[str, Any]:
     db = get_db()
-    default = db.get_default_ocr_profile()
+    default = _ocr_profile()
     papers = store.list_papers(db)
     return {
         "papers": papers,
         "engines": [{"id": p["id"], "name": p["name"]} for p in db.list_ocr_profiles()],
         "default_engine": (default or {}).get("id", ""),
     }
+
+
+@router.post("/papers/{paper_id}/dismiss-warnings")
+def dismiss_warnings(paper_id: str) -> dict[str, bool]:
+    if not store.dismiss_warnings(get_db(), paper_id):
+        raise HTTPException(status_code=404, detail="没有这套卷子")
+    return {"ok": True}
+
+
+class Settings(BaseModel):
+    ocr_profile: str = ""
+    check_model: str = ""
+
+
+@router.get("/settings")
+def get_settings() -> dict[str, str]:
+    return _settings()
+
+
+@router.put("/settings")
+def save_settings(payload: Settings) -> dict[str, str]:
+    """Fields left out of the request keep their value."""
+    return get_db().save_tool_settings("past_papers", _settings() | payload.model_dump(exclude_unset=True))
 
 
 @router.get("/questions")

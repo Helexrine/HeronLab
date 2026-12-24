@@ -19,7 +19,7 @@
 | 下载→切题→转写的流程 | `service.py` |
 | AI 检查文字（提示词、程序把关、整卷任务） | `check.py`；存疑与决定用 `core/text_check.py` |
 | 表与全文索引 | `store.py`（建表在 `backend/core/db.py`） |
-| 页面 | `frontend/src/modules/past_papers/` |
+| 页面；导入窗口与设置 | `frontend/src/modules/past_papers/`；`BankImportDialog.tsx`、`WebsiteImport.tsx`、`PastPapersSettingsPanel.tsx`（框架见 `frameworks/import_sources.md`） |
 | 测试 | `tests/test_question_import.py`、`tests/test_past_papers.py`（PDF 在测试里现造，不联网）、`frontend/ui-tests/past-papers.test.mjs` |
 
 ## 数据流
@@ -31,6 +31,8 @@ OCR：课程的 assessment 页（一次请求含全部场次，只取 A level �
 MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内容用 base64 给，存成 `fig-<文件名>`。
 
 批量下载是一个任务：先把勾选的逐套下载并切好，再逐套转写。一套失败不影响其它；官网拒绝或连不上就停，已完成的保留；中途停止会先做完手上这一套。
+
+导入来源：官网的每门课是一个来源（id 即题目集），MCP 是 `mcp`；停用后拒绝下载和推送。「待处理」是有可疑题或整套告警的套数，整套告警点「知道了」即清除。
 
 入库后：`question_collections` / `question_papers` / `question_groups` / `question_parts` + `question_search`（FTS5）。
 
@@ -45,7 +47,7 @@ MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内�
 1. **只下公开文件**：`/secure/` 与带锁的条目一律不列、不下载；被拒绝（401/403/429/503）即停并冷却。
 2. **Pearson、OCR 的试卷不进仓库**：不作测试夹具、不随软件分发、不贴进 PR。
 3. **切题不调用模型**：边界只认卷面固定文字（`Total for Question N`、`(a)`、右侧分值）。题号、题数、分值、评分标准对不上的地方记告警，没有告警的不用逐题看。
-4. **转写与原页并存**：题目和评分标准经 core 的 OCR 入口（`run_ocr_with_profile`）转写成 Markdown（公式为 LaTeX），原页面图始终保留供对照；文字层只用于搜索和未转写时的列表预览。一题一次请求、完成一题存一题，中途停止不丢已完成的。选择题的评分标准只有一个字母时直接取 PDF 文字层，不经 OCR；没有认出来的题在任务结果里写明题号；一长串答题点压成 `...`。默认 OCR 在本机（MinerU、PaddleOCR-VL、命令行、本机服务）时下载后自动转写，其它引擎要用户手动点。
+4. **转写与原页并存**：题目和评分标准经 core 的 OCR 入口（`run_ocr_with_profile`）转写成 Markdown（公式为 LaTeX），原页面图始终保留供对照；文字层只用于搜索和未转写时的列表预览。一题一次请求、完成一题存一题，中途停止不丢已完成的。选择题的评分标准只有一个字母时直接取 PDF 文字层，不经 OCR；没有认出来的题在任务结果里写明题号；一长串答题点压成 `...`。转写引擎取模块设置，没选就跟随全局默认；它在本机（MinerU、PaddleOCR-VL、命令行、本机服务）时下载后自动转写，其它引擎要用户手动点。
 5. **题目 ID 稳定**：`<题目集>-<YYYY-MM>-p<卷号>-q<题号>`（没有年份就省略，没有卷号时用标题的摘要），以后的考纲、图谱映射挂在上面。
 6. **核对与校对不覆盖原文**：引擎返回的文字另存在 `ocr_markdown` / `ocr_ms_markdown`，只改 `markdown` / `ms_markdown`。整卷转写只补缺的；单题重新转写才覆盖，并清掉该题的存疑和决定（有过决定或手动修改时要确认）。
 7. **模型只在用户点击检查时调用**，且只返回存疑清单，不返回改写后的全文。改动数字、符号、变量或分值的建议，PDF 文字层里也有新内容才算有把握，新增上下标或分数时文字层还要把两部分分开写；碰到图片引用、HTML 标签的丢掉。评分标准没翻开时不显示它的存疑内容。
