@@ -235,11 +235,38 @@ def test_a_draft_is_checked_against_the_text_as_it_reads_now(db: HeronDB, tmp_pa
         ("The rate constant is 10^9 s-1.", "It is 109 s-1.", True),
         ("The enthalpy is −46 kJ.", "The enthalpy is 46 kJ.", True),
         ("NH4+ forms in water.", "NH4− forms in water.", True),
+        ("FNO2 -166", "FNO2 166", True),
+        ("Fe(II) salts are green.", "Fe(III) salts are green.", True),
+        ("The value is -46.1 kJ.", "The value is 46.1 kJ.", True),
         ("The rate constant is $10^{9}$ s-1.", "It is 10⁹ s-1.", False),
     ],
 )
 def test_a_lost_power_or_sign_is_flagged(source: str, draft: str, flagged: bool) -> None:
     assert bool(kg_runs.unsupported(draft, [{"text": source}])) is flagged
+
+
+@pytest.mark.parametrize(
+    ("source", "draft"),
+    [
+        ("ΔfH(FNO2) = −166 kJ mol−1.", "FNO2 -166 kJ mol−1."),
+        ("| FNO2 | −166 |", "For FNO2 -166 is listed."),
+        ("FNO2 -166", "The value of FNO2 is $-166$."),
+        ("ΔfH/kJ mol⁻¹: −46.1", "ΔfH/kJ mol⁻¹ -46.1"),
+        ("The bond order is 1/2 or 3/2.", "Bond orders are $\\frac{1}{2}$ and $\\dfrac{3}{2}$."),
+        ("Iron(III) and copper(I) salts.", "Fe(III) and Cu(I) salts."),
+        ("FeCl3 and CuCl are known.", "Fe(III) and Cu(I) occur in FeCl3 and CuCl."),
+    ],
+)
+def test_text_copied_faithfully_is_not_flagged(source: str, draft: str) -> None:
+    assert kg_runs.unsupported(draft, [{"text": source}]) == []
+
+
+def test_a_range_of_citations_is_read_as_citations() -> None:
+    items = {n: {"workspace_id": "w", "page": 500 + n, "short": "H"} for n in range(184, 189)}
+    draft = "They are stable [#184–188]."
+    assert kg_runs.unsupported(draft, [{"text": "They are stable."}]) == []
+    assert kg_runs._cited(draft) == [184, 185, 186, 187, 188]
+    assert kg_runs.render_citations(draft, items).count("](#src/w/") == 5
 
 
 def test_a_draft_says_what_replacing_the_text_would_lose(db: HeronDB, tmp_path: Path) -> None:

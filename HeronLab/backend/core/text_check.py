@@ -409,6 +409,10 @@ def _fold(text: str) -> tuple[str, list[tuple[int, int]]]:
 
     i, raised = 0, False
     while i < len(text):
+        if text.startswith("}{", i):  # the two halves of a fraction are two numbers
+            put(" ", i, i + 2)
+            i, raised = i + 2, False
+            continue
         if match := _MARKUP.match(text, i):
             command, end = match.group("cmd"), match.end()
             if command and command not in _FONTS:
@@ -520,8 +524,13 @@ def _sign(folded: str, start: int) -> str | None:
         return None if spaced or previous else "-"
     if previous in _BEFORE_SIGN:
         return "-"
-    if previous.isdigit() or not head.endswith(" "):
+    if not head.endswith(" "):
         return "+"  # a range such as 10-20, or the hyphen of C-3
+    if previous.isdigit():
+        if spaced:
+            return "+"  # "10 - 20"
+        # "FNO2 -166" and "mol^-1 -46" end in a digit that is no quantity; "10 -20" may be either.
+        return None if re.fullmatch(r"[\d.,]+", head.split()[-1]) else "-"
     return None if spaced else "-"
 
 

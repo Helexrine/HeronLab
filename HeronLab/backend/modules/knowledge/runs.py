@@ -341,7 +341,9 @@ def change_duplicates(db: HeronDB, run_id: str, ids: list[str], action: str) -> 
 
 
 # ---- drafts ----
-_MARK = re.compile(r"\[#\s*(\d+(?:\s*,\s*#?\s*\d+)*)\s*\]")
+_MARK = re.compile(r"\[#\s*(\d+(?:\s*[,\-–—]\s*#?\s*\d+)*)\s*\]")
+_RANGE = re.compile(r"(\d+)(?:\s*[\-–—]\s*#?\s*(\d+))?")
+_STATE = re.compile(r"(?<![A-Za-z])([A-Z][a-z]?)(\s?\((?:VIII|VII|VI|V|IV|IX|X|III|II|I)\))")
 
 
 def card_material(db: HeronDB, run: dict[str, Any], cid: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -361,8 +363,17 @@ def card_material(db: HeronDB, run: dict[str, Any], cid: str) -> tuple[list[dict
     return mine, [g for g in groups if len(g["ns"]) > 1]
 
 
+def _numbers(group: str) -> list[int]:
+    """The item numbers of one citation, "3, 7" or "184–188"."""
+    numbers: list[int] = []
+    for first, last in _RANGE.findall(group):
+        start, end = int(first), int(last or first)
+        numbers += range(start, end + 1) if start <= end < start + 200 else (start, end)
+    return numbers
+
+
 def _cited(markdown: str) -> list[int]:
-    return [int(n) for group in _MARK.findall(markdown) for n in re.findall(r"\d+", group)]
+    return [n for group in _MARK.findall(markdown) for n in _numbers(group)]
 
 
 def render_citations(markdown: str, items: dict[int, dict[str, Any]]) -> str:
@@ -370,7 +381,7 @@ def render_citations(markdown: str, items: dict[int, dict[str, Any]]) -> str:
 
     def links(match: re.Match[str]) -> str:
         places: dict[tuple[str, int], str] = {}
-        for n in map(int, re.findall(r"\d+", match.group(1))):
+        for n in _numbers(match.group(1)):
             item = items.get(n)
             if item:
                 # Material without pages is only named.
@@ -389,8 +400,27 @@ def unsupported(markdown: str, items: list[dict[str, Any]]) -> list[str]:
     """Numbers and formulas in a draft that none of its items contains."""
     body = _MARK.sub(" ", markdown)
     body = re.sub(r"(?m)^\s*(?:#{1,6}\s*)?\d+[.)]\s", " ", body)  # list and heading numbers
-    spans = text_check.unstated(body, "\n".join(i["text"] for i in items))
+    source = "\n".join(i["text"] for i in items)
+    body = _without_new_states(body, source)
+    spans = text_check.unstated(body, source)
     return list(dict.fromkeys(body[start:end] for start, end in spans))
+
+
+def _without_new_states(body: str, source: str) -> str:
+    """Oxidation states are not compared as formulas: "Fe(III)" is not the compound FeIII.
+
+    One stays, and is flagged, only where the items give that element other states and never this one.
+    """
+    stated = {(m[1], m[2].strip()) for m in _STATE.finditer(source)}
+    elements = {element for element, _ in stated}
+
+    def state(match: re.Match[str]) -> str:
+        element, written = match[1], match[2]
+        if element in elements and (element, written.strip()) not in stated:
+            return match[0]
+        return element + " " * len(written)
+
+    return _STATE.sub(state, body)
 
 
 def material_outside(db: HeronDB, card_id: str, items: list[dict[str, Any]]) -> int:
