@@ -385,6 +385,7 @@ def draft_view(db: HeronDB, run: dict[str, Any], cid: str) -> dict[str, Any] | N
     by_number = {i["n"]: i for i in mine}
     return {
         **draft,
+        "read": bool(draft.get("read", False)),
         "rendered": render_citations(draft["md"], by_number),
         "unused": [i for i in mine if i["n"] not in cited],
         "unsupported": unsupported(draft["md"], mine),
@@ -400,7 +401,20 @@ def save_draft(db: HeronDB, run_id: str, cid: str, markdown: str, model: str | N
             "md": markdown,
             "model": old.get("model", "") if model is None else model,
             "written": "",
+            "read": bool(old.get("read", False)) if model is None else False,
         }
+
+    return update_run(db, run_id, change)
+
+
+def mark_draft_read(db: HeronDB, run_id: str, cid: str, read: bool = True) -> dict[str, Any]:
+    """Mark a card draft as read or unread."""
+
+    def change(run: dict[str, Any]) -> None:
+        draft = run["drafts"].get(cid)
+        if cid not in _included(run) or not draft:
+            raise knowledge_store.NotFoundError("There is no draft for this card")
+        draft["read"] = bool(read)
 
     return update_run(db, run_id, change)
 
@@ -429,6 +443,35 @@ def write_draft(db: HeronDB, run_id: str, cid: str, mode: str) -> dict[str, Any]
         draft["written"] = mode
 
     return update_run(db, run_id, change)
+
+
+def write_drafts_many(db: HeronDB, run_id: str, cids: list[str]) -> tuple[int, list[str]]:
+    """Write selected drafts into empty cards, skipping cards that already have text."""
+    written_count = 0
+    skipped_existing: list[str] = []
+
+    def change(run: dict[str, Any]) -> None:
+        nonlocal written_count
+        included = _included(run)
+        for cid in dict.fromkeys(cids):
+            card = included.get(cid)
+            draft = run["drafts"].get(cid)
+            if not card or not draft or draft.get("written"):
+                continue
+            current = knowledge_store.get_card_body(db, card["card_id"])
+            if current is None:
+                continue
+            if current.strip():
+                skipped_existing.append(cid)
+                continue
+            mine, _ = card_material(db, run, cid)
+            text = render_citations(draft["md"], {i["n"]: i for i in mine})
+            knowledge_store.save_card_body(db, card["card_id"], text)
+            draft["written"] = "replace"
+            written_count += 1
+
+    update_run(db, run_id, change)
+    return written_count, skipped_existing
 
 
 def view(db: HeronDB, run_id: str) -> dict[str, Any]:

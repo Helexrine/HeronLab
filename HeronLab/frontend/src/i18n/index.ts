@@ -705,6 +705,7 @@ const zh = {
   "job.stage.binding": "绑定考纲",
   "job.stage.toc": "提取目录",
   "job.stage.wordbook_extract": "抽取词条",
+  "job.stage.kg_draft": "写短文",
 
   // Syllabus Deconstruction Tool
   "syllabus.newBtn": "新建考纲",
@@ -2432,6 +2433,7 @@ const en: Record<TranslationKey, string> = {
   "job.stage.binding": "Binding syllabus",
   "job.stage.toc": "Extracting TOC",
   "job.stage.wordbook_extract": "Extracting words",
+  "job.stage.kg_draft": "Writing drafts",
 
   // Syllabus Deconstruction Tool
   "syllabus.newBtn": "New Syllabus",

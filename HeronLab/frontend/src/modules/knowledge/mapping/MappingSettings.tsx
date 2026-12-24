@@ -35,6 +35,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [autoConfirm, setAutoConfirm] = useState(true);
   const [reviewUnsureDuplicates, setReviewUnsureDuplicates] = useState(false);
+  const [promptWriteAllAfterReview, setPromptWriteAllAfterReview] = useState(true);
   const [error, setError] = useState("");
   const models = useNoteModels(profiles);
 
@@ -50,6 +51,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
         setProfiles(pool);
         setAutoConfirm(graph.settings.auto_confirm !== "off");
         setReviewUnsureDuplicates(Boolean(graph.settings.review_unsure_duplicates));
+        setPromptWriteAllAfterReview(graph.settings.prompt_write_all_after_review !== false);
         setSteps([
           ...own.map((source, i) => ({
             id: `${source.module}/${source.kind}`,
@@ -81,6 +83,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
       const patch: Record<string, string | boolean> = {
         auto_confirm: autoConfirm ? "on" : "off",
         review_unsure_duplicates: reviewUnsureDuplicates,
+        prompt_write_all_after_review: promptWriteAllAfterReview,
       };
       for (const { id, source, model, prompt } of steps) {
         if (source) await api.saveMaterialSettings(source, { model, prompt });
@@ -170,6 +173,19 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
                   {mt("reviewUnsureDupsSetting")}
                 </label>
                 <div className="muted">{mt("reviewUnsureDupsHint")}</div>
+              </>
+            )}
+            {step.id === "draft" && (
+              <>
+                <label className="map-row" style={{ marginTop: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={promptWriteAllAfterReview}
+                    onChange={(e) => setPromptWriteAllAfterReview(e.target.checked)}
+                  />
+                  {mt("promptWriteAllSetting")}
+                </label>
+                <div className="muted">{mt("promptWriteAllHint")}</div>
               </>
             )}
           </div>

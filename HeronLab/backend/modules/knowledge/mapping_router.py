@@ -64,6 +64,16 @@ class DraftRequest(BaseModel):
     feedback: str = ""
 
 
+class DraftBatchRequest(BaseModel):
+    cids: list[str] = []
+    feedback: str = ""
+    only_missing: bool = False
+
+
+class DraftApplyMany(BaseModel):
+    cids: list[str]
+
+
 class DraftText(BaseModel):
     markdown: str
 
@@ -72,7 +82,9 @@ class DraftWrite(BaseModel):
     mode: Literal["replace", "append", "keep"]
 
 
-def _start(kind: str, run_id: str, title: str, work: Callable[[], Awaitable[str | None]]) -> dict[str, Any]:
+def _start_with_job(
+    kind: str, run_id: str, title: str, work: Callable[[JobRecord], Awaitable[str | None]]
+) -> dict[str, Any]:
     """Run a model step in the background; one step per run at a time. What it returns is its last message."""
     for job in job_manager.list_jobs(workspace_id=run_id):
         if job["status"] in ("queued", "running", "cancelling"):
@@ -81,11 +93,15 @@ def _start(kind: str, run_id: str, title: str, work: Callable[[], Awaitable[str 
 
     async def _run(job: JobRecord) -> dict[str, Any]:
         job_manager.log(job, title, stage=kind, indeterminate=True)
-        if message := await work():
+        if message := await work(job):
             job_manager.log(job, message)
         return {"run_id": run_id}
 
     return job_manager.submit(kind, run_id, title, _run).to_dict()
+
+
+def _start(kind: str, run_id: str, title: str, work: Callable[[], Awaitable[str | None]]) -> dict[str, Any]:
+    return _start_with_job(kind, run_id, title, lambda _job: work())
 
 
 def _view(run_id: str) -> dict[str, Any]:
@@ -221,6 +237,35 @@ def change_duplicates(run_id: str, payload: DuplicateChange) -> dict[str, Any]:
     return _view(run_id)
 
 
+@router.post("/runs/{run_id}/drafts/write-batch")
+async def write_drafts_batch(run_id: str, payload: DraftBatchRequest) -> dict[str, Any]:
+    db = get_db()
+    with _http_errors():
+        kg_ai.model_for(db, "draft")
+        kg_runs.get_run(db, run_id)
+
+    async def work(job: JobRecord) -> str:
+        return await kg_ai.write_cards_batch(
+            db,
+            TextClient(db),
+            run_id,
+            cids=payload.cids,
+            feedback=payload.feedback,
+            only_missing=payload.only_missing,
+            report=job_manager.reporter(job),
+            cancel_event=job.cancel_event,
+        )
+
+    return _start_with_job("kg_draft", run_id, "AI 批量写短文", work)
+
+
+@router.post("/runs/{run_id}/drafts/apply-many")
+def apply_many_drafts(run_id: str, payload: DraftApplyMany) -> dict[str, Any]:
+    with _http_errors():
+        written_count, skipped_existing = kg_runs.write_drafts_many(get_db(), run_id, payload.cids)
+    return {**_view(run_id), "written_count": written_count, "skipped_existing": skipped_existing}
+
+
 @router.post("/runs/{run_id}/drafts/{cid}")
 async def write_draft_with_model(run_id: str, cid: str, payload: DraftRequest) -> dict[str, Any]:
     db = get_db()
@@ -235,6 +280,13 @@ async def write_draft_with_model(run_id: str, cid: str, payload: DraftRequest) -
 def edit_draft(run_id: str, cid: str, payload: DraftText) -> dict[str, Any]:
     with _http_errors():
         kg_runs.save_draft(get_db(), run_id, cid, payload.markdown)
+    return _view(run_id)
+
+
+@router.post("/runs/{run_id}/drafts/{cid}/read")
+def mark_draft_read(run_id: str, cid: str) -> dict[str, Any]:
+    with _http_errors():
+        kg_runs.mark_draft_read(get_db(), run_id, cid, True)
     return _view(run_id)
 
 

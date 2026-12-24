@@ -1522,6 +1522,7 @@ export interface RunCardView extends RunCard {
     md: string;
     model: string;
     written: "" | "replace" | "append" | "keep";
+    read?: boolean;
     rendered: string;
     unused: RunItem[];
     unsupported: string[];
@@ -2203,8 +2204,19 @@ export const api = {
   confirmRunByRule: (id: string) => req<MappingRun>(`${runUrl(id)}/confirm-by-rule`, { method: "POST" }),
   writeRunDraft: (id: string, cid: string, feedback = "") =>
     req<JobRecord>(`${runUrl(id)}/drafts/${cid}`, jsonBody("POST", { feedback })),
+  writeRunDraftsBatch: (
+    id: string,
+    body: { cids?: string[]; feedback?: string; only_missing?: boolean } = {}
+  ) => req<JobRecord>(`${runUrl(id)}/drafts/write-batch`, jsonBody("POST", body)),
+  applyManyDrafts: (id: string, cids: string[]) =>
+    req<MappingRun & { written_count: number; skipped_existing: string[] }>(
+      `${runUrl(id)}/drafts/apply-many`,
+      jsonBody("POST", { cids })
+    ),
   editRunDraft: (id: string, cid: string, markdown: string) =>
     req<MappingRun>(`${runUrl(id)}/drafts/${cid}`, jsonBody("PUT", { markdown })),
+  markDraftRead: (id: string, cid: string) =>
+    req<MappingRun>(`${runUrl(id)}/drafts/${cid}/read`, { method: "POST" }),
   decideRunDraft: (id: string, cid: string, mode: "replace" | "append" | "keep") =>
     req<MappingRun>(`${runUrl(id)}/drafts/${cid}/write`, jsonBody("POST", { mode })),
 
