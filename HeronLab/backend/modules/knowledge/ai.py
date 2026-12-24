@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any, Callable, Protocol
 
 from backend.core.db import HeronDB
@@ -118,11 +119,12 @@ def model_for(db: HeronDB, step: str) -> tuple[str, str]:
 async def _ask(
     db: HeronDB, client: ChatClient, step: str, user_prompt: str, label: str,
     check: Callable[[Any], str],
-) -> tuple[dict[str, Any], str]:
+) -> tuple[dict[str, Any], str, float]:
     """One call plus at most one repair."""
     model_id, name = model_for(db, step)
     system = f"{get_settings(db)[f'{step}_prompt'] or DEFAULT_PROMPTS[step]}\n{_FORMATS[step]}"
     request = user_prompt
+    started = time.monotonic()
     for attempt in range(2):
         try:
             answer = await client.chat_json(model_id, system, request, label=label, module_type=MODULE_ID)
@@ -132,7 +134,7 @@ async def _ask(
             continue
         problem = check(answer) if isinstance(answer, dict) else "The answer must be a JSON object."
         if not problem:
-            return answer, name
+            return answer, name, time.monotonic() - started
         request = f"{user_prompt}\n\nYour previous answer was rejected: {problem}"
     raise ValueError(f"模型的回答两次都不合要求：{problem}")
 
@@ -150,11 +152,12 @@ async def propose_cards(db: HeronDB, client: ChatClient, run_id: str) -> None:
     items = kg_runs.resolve_items(db, run)
     existing = json.dumps(kg_runs.existing_cards(db), ensure_ascii=False)
     user = f"=== EXISTING CARDS ===\n{existing}\n\n=== ITEMS ===\n{_item_lines(list(items.values()))}"
-    answer, _ = await _ask(db, client, "card", user, "Card list", _has_list("cards"))
+    answer, model, seconds = await _ask(db, client, "card", user, "Card list", _has_list("cards"))
     cards = kg_runs.build_cards(db, answer["cards"], set(items))
 
     def change(state: dict[str, Any]) -> None:
         if not state["confirmed"]:
+            kg_runs.note_step(state, "card", model, seconds)
             state["cards"] = cards
             state["chat"] = [{"role": "ai", "text": str(answer.get("reply") or "").strip()}]
 
@@ -181,7 +184,7 @@ async def discuss_cards(db: HeronDB, client: ChatClient, run_id: str, message: s
         f"=== CONVERSATION ===\n{talk}\n\n=== REQUEST ===\n{message}\n\n"
         "Return the whole changed list, and in `reply` say briefly what changes."
     )
-    answer, _ = await _ask(db, client, "card", user, "Card list: discussion", _has_list("cards"))
+    answer, _, _ = await _ask(db, client, "card", user, "Card list: discussion", _has_list("cards"))
     proposal = kg_runs.build_cards(db, answer["cards"], set(items))
 
     def change(state: dict[str, Any]) -> None:
@@ -207,9 +210,13 @@ async def assign_items(db: HeronDB, client: ChatClient, run_id: str) -> str:
         for c in cards
     )
     user = f"=== CARDS ===\n{listing}\n\n=== ITEMS ===\n{_item_lines(list(items.values()))}"
-    answer, _ = await _ask(db, client, "assign", user, "Homes and duplicates", _has_list("assignments"))
+    answer, model, seconds = await _ask(
+        db, client, "assign", user, "Homes and duplicates", _has_list("assignments")
+    )
     auto_confirm = get_settings(db)["auto_confirm"] != "off"
-    return kg_runs.outcome(kg_runs.store_proposal(db, run_id, answer, auto_confirm=auto_confirm))
+    result = kg_runs.outcome(kg_runs.store_proposal(db, run_id, answer, auto_confirm=auto_confirm))
+    kg_runs.update_run(db, run_id, lambda state: kg_runs.note_step(state, "assign", model, seconds))
+    return result
 
 
 async def write_card(db: HeronDB, client: ChatClient, run_id: str, cid: str, feedback: str = "") -> None:
@@ -229,11 +236,12 @@ async def write_card(db: HeronDB, client: ChatClient, run_id: str, cid: str, fee
         ]
         parts.append("=== REPEATED ITEMS ===\n" + "\n".join(lines))
     parts.append(f"=== ITEMS ===\n{_item_lines(mine)}")
-    answer, model = await _ask(
+    answer, model, seconds = await _ask(
         db, client, "draft", "\n\n".join(parts), f"Draft: {card['title']}"[:80],
         lambda a: "" if isinstance(a.get("markdown"), str) and a["markdown"].strip() else "`markdown` is missing.",
     )
     kg_runs.save_draft(db, run_id, cid, answer["markdown"].strip(), model)
+    kg_runs.update_run(db, run_id, lambda state: kg_runs.note_step(state, "draft", model, seconds))
 
 
 async def write_cards_batch(

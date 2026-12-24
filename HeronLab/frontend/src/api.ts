@@ -1634,6 +1634,15 @@ export interface MappingRunSummary {
   created_at: string;
   sections: string[];
   confirmed: boolean;
+  items: number;
+  cards: number;
+  assigned: boolean;
+  /** Items with a proposed home that nobody approved yet. */
+  waiting: number;
+  drafts: number;
+  written: number;
+  /** The model and time of the last call of each step; empty for passes from before this was kept. */
+  steps: Partial<Record<"card" | "assign" | "draft", { model: string; seconds: number }>>;
 }
 
 export interface MappingSettings {

@@ -228,6 +228,28 @@ test("sections become items, then cards, approvals and card text", async () => {
   assert.match(body, /H p\. 514/);
 });
 
+test("a pass comes back where it was left, and is listed in the records", async () => {
+  await page.keyboard.press("Escape"); // the settings dialog
+  const tab = (id) => page.locator(`[data-rail-tab-id="${id}"]`);
+  await page.getByRole("button", { name: /2 卡片清单$/ }).click();
+  await tab("textbook").click();
+  await tab("knowledge").click();
+  await page.getByText("并入「氨」").waitFor();
+  await button("返回导图").click();
+
+  await button("映射记录 1").click();
+  const row = page.locator("tbody tr", { hasText: "Housecroft 15.5" });
+  await shot("10-records");
+  await row.getByText("审核：待审 1").waitFor();
+  await row.getByText(/写短文：.+用时/).waitFor();
+  await shot("10-records");
+  await button("卡片清单", row).click();
+  await page.getByText("并入「氨」").waitFor();
+  await button("返回导图").click();
+  await button("导图").click();
+  await button("映射记录 1").waitFor();
+});
+
 test("switching the graph off hides its tab and the textbook button, and keeps its content", async () => {
   const content = async () => ({
     graph: await app.get("/api/knowledge/graph"),

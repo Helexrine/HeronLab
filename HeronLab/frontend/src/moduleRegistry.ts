@@ -225,7 +225,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: false,
     togglable: true,
     workspaceContainerClass: "container--knowledge",
-    remembers: ["item"],
+    remembers: ["item", "view", "run", "step", "card"],
     component: KnowledgePage,
     reviewFace: KnowledgeReviewFace,
   },

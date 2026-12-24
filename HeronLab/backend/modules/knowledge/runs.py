@@ -26,15 +26,32 @@ delete_run = _STORE.delete
 
 
 def list_runs(db: HeronDB) -> list[dict[str, Any]]:
-    return [
-        {
+    """Every pass that was not forgotten, with how far it got and what each step did."""
+    result = []
+    for run in _STORE.list(db):
+        homes = [h for h in run["assignments"].values() if h["cids"] and not h.get("dropped")]
+        drafts = run.get("drafts", {}).values()
+        result.append({
             "id": run["id"],
             "created_at": run["created_at"],
             "sections": [f"{s['book']} {s['code'] or s['title']}".strip() for s in run["sections"]],
             "confirmed": run["confirmed"],
-        }
-        for run in _STORE.list(db)
-    ]
+            "items": len(run["items"]),
+            "cards": sum(bool(c["include"]) for c in run["cards"]),
+            "assigned": run["assigned"],
+            "waiting": sum(not h["approved"] for h in homes),
+            "drafts": len(drafts),
+            "written": sum(d.get("written") in ("replace", "append") for d in drafts),
+            "steps": run.get("steps", {}),
+        })
+    return result
+
+
+def note_step(run: dict[str, Any], step: str, model: str, seconds: float) -> None:
+    """What the last model call of a step was; drafts are written one by one, so their time adds up."""
+    steps = run.setdefault("steps", {})
+    before = steps.get(step, {}).get("seconds", 0) if step == "draft" else 0
+    steps[step] = {"model": model, "seconds": round(before + seconds, 1)}
 
 
 def create_run(db: HeronDB, sections: list[dict[str, str]]) -> dict[str, Any]:

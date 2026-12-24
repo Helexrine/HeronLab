@@ -15,7 +15,7 @@
 | 删除卡片与撤销 | `store.delete_card`、`restore_card`；前端 `knowledgeUndo.ts` |
 | 一次映射的卡片清单、草稿与出处检查 | `runs.py`（归属与重复的规则在 `backend/core/mapping_review.py`，见 `frameworks/mapping_review.md`）；接口在 `mapping_router.py`（`/api/knowledge/mapping/*`） |
 | 提示词、模型调用、映射设置（含自动确认的开关 `auto_confirm`） | `ai.py` |
-| 页面：当前卡片、展开状态、返回历史 | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
+| 页面：当前卡片、展开状态、返回历史、导图与映射记录切换（记录页 `mapping/MappingRecords.tsx`） | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
 | 导图和大纲（画布、布局、分组、拖动、节点菜单） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目在 `cardItems.ts` |
 | 增删改的弹窗、短文阅读与编辑 | `CardDialogs.tsx`、`CardReader.tsx` |
 | 「从材料映射」的各步界面 | `mapping/`；选材料和审核是共用部件，在 `frontend/src/components/framework/{materials,mapping}/` |
