@@ -251,6 +251,52 @@ export const ReviewSettingsPanel: React.FC<HeronModuleSettingsProps> = ({
                 onChange={(on) => void save({ mix: on })}
               />
             </Row>
+            <Row
+              title={t("review.settings.showSuggestedScoring")}
+              hint={t("review.settings.showSuggestedScoringHint")}
+            >
+              <Switch
+                label={t("review.settings.showSuggestedScoring")}
+                on={settings.show_suggested_scoring}
+                onChange={(on) => void save({ show_suggested_scoring: on })}
+              />
+            </Row>
+            <Row
+              title={t("review.settings.suggestOnCorrect")}
+              hint={t("review.settings.suggestOnCorrectHint")}
+            >
+              <div className="rv-suggest-select">
+                <CustomSelect
+                  value={settings.suggest_on_correct}
+                  ariaLabel={t("review.settings.suggestOnCorrect")}
+                  onChange={(value) =>
+                    void save({ suggest_on_correct: value as ReviewSettings["suggest_on_correct"] })
+                  }
+                  options={[
+                    { value: "good", label: t("review.rating.3") },
+                    { value: "hard", label: t("review.rating.2") },
+                  ]}
+                />
+              </div>
+            </Row>
+            <Row
+              title={t("review.settings.suggestOnWrong")}
+              hint={t("review.settings.suggestOnWrongHint")}
+            >
+              <div className="rv-suggest-select">
+                <CustomSelect
+                  value={settings.suggest_on_wrong}
+                  ariaLabel={t("review.settings.suggestOnWrong")}
+                  onChange={(value) =>
+                    void save({ suggest_on_wrong: value as ReviewSettings["suggest_on_wrong"] })
+                  }
+                  options={[
+                    { value: "again", label: t("review.rating.1") },
+                    { value: "hard", label: t("review.rating.2") },
+                  ]}
+                />
+              </div>
+            </Row>
             <Row title={t("review.settings.shortcuts")} hint={t("review.settings.shortcutsHint")}>
               {SHORTCUTS.map((key) => (
                 <button

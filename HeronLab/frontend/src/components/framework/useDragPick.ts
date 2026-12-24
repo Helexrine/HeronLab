@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import "./dragPick.css";
 
 /*
@@ -13,6 +13,78 @@ const THRESHOLD = 5;
 const EDGE = 40;
 const CONTROLS = "button, input, textarea, select, a, summary, [role=button], [contenteditable=true]";
 const CHECKBOX = "input[type=checkbox]";
+
+function isVisible(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+
+function isRowPicked(row: HTMLElement): boolean {
+  const tick = row.querySelector<HTMLInputElement>(CHECKBOX);
+  return Boolean(tick && tick.checked && !tick.indeterminate);
+}
+
+function isFlush(prev: HTMLElement, next: HTMLElement): boolean {
+  const prevRect = prev.getBoundingClientRect();
+  const nextRect = next.getBoundingClientRect();
+  // Cards separated by vertical margin stay as separate frames instead of broken side borders.
+  return nextRect.top - prevRect.bottom <= 2;
+}
+
+/** Whether two visible pickable rows meet with no visible non-pickable row or gap between them. */
+function isAdjacent(prev: HTMLElement, next: HTMLElement, box: HTMLElement): boolean {
+  if (prev.tagName === "TR" && next.tagName === "TR") {
+    if (prev.parentElement !== next.parentElement) return false;
+    for (let el = prev.nextElementSibling; el && el !== next; el = el.nextElementSibling) {
+      if (isVisible(el)) return false;
+    }
+    return isFlush(prev, next);
+  }
+  let node: Element | null = prev;
+  while (node && node !== box) {
+    let sib: Element | null = node.nextElementSibling;
+    while (sib) {
+      if (sib === next) return isFlush(prev, next);
+      if (sib.contains(next)) {
+        sib = sib.firstElementChild;
+        continue;
+      }
+      if (isVisible(sib)) return false;
+      sib = sib.nextElementSibling;
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+/** Marks contiguous checked (non-indeterminate) runs with single/top/mid/bottom for a merged frame. */
+function syncPicked(box: HTMLElement): void {
+  const rows = Array.from(box.querySelectorAll<HTMLElement>("[data-pick-id]"));
+  const rowSet = new Set(rows);
+  for (const stale of Array.from(box.querySelectorAll<HTMLElement>("[data-picked]"))) {
+    if (!rowSet.has(stale)) stale.removeAttribute("data-picked");
+  }
+  const visible = rows.filter((row) => {
+    if (!isVisible(row)) {
+      if (row.hasAttribute("data-picked")) row.removeAttribute("data-picked");
+      return false;
+    }
+    return true;
+  });
+  const flags = visible.map(isRowPicked);
+  for (let i = 0; i < visible.length; i++) {
+    const row = visible[i];
+    if (!flags[i]) {
+      if (row.hasAttribute("data-picked")) row.removeAttribute("data-picked");
+      continue;
+    }
+    const prevSame = i > 0 && flags[i - 1] && isAdjacent(visible[i - 1], row, box);
+    const nextSame = i < visible.length - 1 && flags[i + 1] && isAdjacent(row, visible[i + 1], box);
+    const value =
+      prevSame && nextSame ? "mid" : prevSame ? "bottom" : nextSame ? "top" : "single";
+    if (row.getAttribute("data-picked") !== value) row.setAttribute("data-picked", value);
+  }
+}
 
 /** Whether the point is on a letter, where a press selects text instead. */
 function onText(x: number, y: number): boolean {
@@ -164,15 +236,45 @@ export function useDragPick(
 ): (box: HTMLElement | null) => void | (() => void) {
   const latest = useRef(onPick);
   latest.current = onPick;
+  const boxRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (boxRef.current) syncPicked(boxRef.current);
+  });
+
   return useCallback((box: HTMLElement | null) => {
+    boxRef.current = box;
     if (!box) return;
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        syncPicked(box);
+      });
+    };
     const down = (e: PointerEvent) => {
       if (e.button !== 0 || e.pointerType === "touch" || e.defaultPrevented) return;
       if (!mayStart(e.target as Element, e.clientX, e.clientY)) return;
       track(box, e, (ids, checked) => latest.current(ids, checked));
     };
+    const observer = new MutationObserver(schedule);
+    observer.observe(box, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["checked", "disabled", "data-pick-id", "style", "class", "hidden"],
+    });
     box.addEventListener("pointerdown", down);
-    return () => box.removeEventListener("pointerdown", down);
+    box.addEventListener("change", schedule);
+    syncPicked(box);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+      box.removeEventListener("pointerdown", down);
+      box.removeEventListener("change", schedule);
+      if (boxRef.current === box) boxRef.current = null;
+    };
   }, []);
 }
 

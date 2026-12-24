@@ -51,19 +51,21 @@
   border-color: var(--color-border);
 }
 
-.job-stop-btn {
+button.job-stop-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   height: 22px;
   padding: 0 8px;
   margin: 0;
-  font-size: 11px;
-  font-weight: 600;
+  border-radius: 0;
+  font-size: 11.5px;
+  font-weight: 700;
   line-height: 1;
   color: var(--color-danger-text, #b91c1c);
   background: var(--bg-surface);
-  border: 1px solid var(--color-danger, #dc2626);
+  border: 2px solid var(--color-danger, #dc2626);
   box-shadow: none;
   transform: none;
   cursor: pointer;
@@ -71,13 +73,20 @@
   flex-shrink: 0;
 }
 
-.job-stop-btn:hover:not(:disabled) {
+button.job-stop-btn.job-stop-btn--square {
+  width: 22px;
+  padding: 0;
+  font-size: 14px;
+}
+
+button.job-stop-btn:hover:not(:disabled),
+button.job-stop-btn:active:not(:disabled) {
   background: var(--color-danger-bg, rgba(220, 38, 38, 0.12));
   box-shadow: none;
   transform: none;
 }
 
-.job-stop-btn:disabled {
+button.job-stop-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }

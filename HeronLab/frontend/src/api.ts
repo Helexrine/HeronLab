@@ -819,6 +819,9 @@ export interface ReviewSettings {
   maximum_interval: number;
   reminder_enabled: boolean;
   mix: boolean;
+  show_suggested_scoring: boolean;
+  suggest_on_correct: "good" | "hard";
+  suggest_on_wrong: "again" | "hard";
   disabled_sources: string[];
 }
 
