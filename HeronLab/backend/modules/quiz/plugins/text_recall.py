@@ -128,6 +128,26 @@ class TextRecallPlugin(QuestionTypePlugin):
             text = _strip_diacritics(text).lower()
         return text
 
+    def accepted_answers(
+        self,
+        *,
+        answer_canonical: str,
+        aliases: list[str] | None = None,
+        payload: dict[str, Any] | None = None,
+        dimension_key: str | None = None,
+    ) -> tuple[str, list[str]]:
+        """Return the canonical answer and aliases that count for a dimension."""
+        dim_key = str(dimension_key or "").strip()
+        dims = (payload or {}).get("answer_dimensions")
+        if dim_key and isinstance(dims, dict):
+            dim_spec = dims.get(dim_key)
+            if isinstance(dim_spec, dict):
+                dim_answer = str(dim_spec.get("answer") or "").strip()
+                if dim_answer:
+                    raw = dim_spec.get("aliases")
+                    return dim_answer, [str(a) for a in raw] if isinstance(raw, list) else []
+        return answer_canonical, list(aliases or [])
+
     def check_answer(
         self,
         user_input: str,
@@ -139,24 +159,12 @@ class TextRecallPlugin(QuestionTypePlugin):
         allow_fuzzy: bool = True,
     ) -> AnswerCheckResult:
         opts = payload or {}
-        effective_canonical = answer_canonical
-        effective_aliases: list[str] | None = aliases
-
-        dim_key = str(dimension_key or "").strip()
-        if dim_key:
-            dims = opts.get("answer_dimensions")
-            if isinstance(dims, dict):
-                dim_spec = dims.get(dim_key)
-                if isinstance(dim_spec, dict):
-                    dim_answer = str(dim_spec.get("answer") or "").strip()
-                    if dim_answer:
-                        effective_canonical = dim_answer
-                        raw_dim_aliases = dim_spec.get("aliases")
-                        effective_aliases = (
-                            [str(a) for a in raw_dim_aliases]
-                            if isinstance(raw_dim_aliases, list)
-                            else []
-                        )
+        effective_canonical, effective_aliases = self.accepted_answers(
+            answer_canonical=answer_canonical,
+            aliases=aliases,
+            payload=opts,
+            dimension_key=dimension_key,
+        )
 
         case_sensitive = bool(opts.get("case_sensitive", False))
         norm_input = self.normalize_answer(user_input, payload=opts)

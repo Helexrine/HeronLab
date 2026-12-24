@@ -12,6 +12,8 @@
 | 导入与入库 | `ingestion.py`（唯一写入口）、`drafts.py`、`schema.py`（`QuizImportPayload` v1） |
 | 各种来源的导入器 | `importers/`；JetPunk 联网只走 `importers/polite_fetch.py` |
 | 题型 | 后端 `plugins/`，前端 `frontend/src/modules/quiz/plugins/` |
+| 玩法（逐题、整表填写、图片网格） | `modes/registry.ts`；整表填写是 `plugins/ListFillPlayer.tsx`，匹配走 `match-input` |
+| 删除与移出的撤销 | `quizUndo.ts`，后端 `deck_editor.restore_deck_item` |
 | 作答与复习排程 | `runtime.py`、`scheduler.py` |
 | 数据库读写与归档恢复 | `repository.py`、`storage.py` |
 | Agent 编辑卡组、备份与恢复 | `mcp_service.py`、`deck_editor.py`、`deck_backup.py` |
@@ -38,6 +40,8 @@
 - 桌面端选文件必须走 Tauri `pick_file` + 后端 `import-local`，不能只用 HTML `<input type=file>`。
 - JetPunk 由 Cloudflare 保护：2026-12-22 在用户电脑上实测，如实标识的请求连 `robots.txt` 都被要求人机验证。URL 导入不保证可用，本地「网页，全部」HTML 才可靠。禁止用浏览器 UA、Cookie 或重试绕过；测试必须模拟请求。
 - 卡组变更后调用 `quizEvents.notifyQuizMutated`，否则首页与角标不会刷新。
+- 删除题目的撤销数据只存在后端内存里，重启后无法撤销。
+- 界面上的类型（文字、图片、地图）由 `question_type` 和 `has_visual` 推出，不是数据库字段。
 - 首页布局的 `BOARD_ID` 是 `quiz-home`；改名会丢掉用户保存的布局。
 - 单词书导入是可取消的后台任务，完成后从 `result.draft_id` 取得待校对草案。
 

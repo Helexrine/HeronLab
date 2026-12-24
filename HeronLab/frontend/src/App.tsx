@@ -6,6 +6,7 @@ import heronWordmark from "./assets/brand/heron-wordmark.svg";
 import { AgentDockPanel } from "./components/framework/AgentDockPanel";
 import { DirectorySidebar } from "./components/framework/DirectorySidebar";
 import { GlobalNoticeBar } from "./components/framework/GlobalNoticeBar";
+import { UndoToastHost } from "./components/framework/UndoToastHost";
 import { LeftModuleRail } from "./components/framework/LeftModuleRail";
 import {
   ModuleAttentionBar,
@@ -489,6 +490,8 @@ const AppContent: React.FC<{
           />
         )}
       </div>
+
+      <UndoToastHost />
 
       <SettingsModal
         open={settingsOpen}

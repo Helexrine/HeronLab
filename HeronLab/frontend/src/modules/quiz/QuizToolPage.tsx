@@ -33,8 +33,9 @@ import {
   resolveDeckDescription,
   resolveDeckTitle,
 } from "./utils/quizI18n";
+import { getDeckKind, QUIZ_KIND_LABEL_KEYS, type QuizKind } from "./utils/quizKind";
 
-type GroupByOption = "none" | "question_type" | "source_type";
+type GroupByOption = "none" | "kind" | "source_type";
 
 interface DeckNavItem extends NavigationItem {
   deck: QuizDeckSummary;
@@ -110,10 +111,10 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         title: resolveDeckTitle(deck, lang),
         folderId: deck.folder_id ?? "",
         sortOrder: deck.sort_order ?? 0,
-        badgeText: deck.question_type,
+        badgeText: t(QUIZ_KIND_LABEL_KEYS[getDeckKind(deck)]),
         deck,
       })),
-    [decks, lang]
+    [decks, lang, t]
   );
   const [selection, setSelection] = useGridSelection(items, folders);
 
@@ -189,7 +190,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   const query = searchText.trim().toLowerCase();
   const isFiltering = query !== "" || typeFilter !== "all" || tagFilter !== "all";
   const matchesDeck = ({ deck }: DeckNavItem) => {
-    if (typeFilter !== "all" && deck.question_type !== typeFilter) return false;
+    if (typeFilter !== "all" && getDeckKind(deck) !== typeFilter) return false;
     if (tagFilter !== "all" && !(deck.tags ?? []).includes(tagFilter)) return false;
     const i18n = getDeckI18nMap(deck.meta);
     return [
@@ -203,7 +204,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     ].some((text) => (text ?? "").toLowerCase().includes(query));
   };
   const unique = (values: string[]) => Array.from(new Set(values.filter(Boolean))).sort();
-  const allTypes = unique(decks.map((d) => d.question_type));
+  const allKinds = unique(decks.map(getDeckKind)) as QuizKind[];
   const allTags = unique(decks.flatMap((d) => d.tags ?? []));
 
   const filterBar = (
@@ -221,7 +222,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         ariaLabel={t("quiz.filter.allTypes")}
         options={[
           { value: "all", label: t("quiz.filter.allTypes") },
-          ...allTypes.map((type) => ({ value: type, label: type })),
+          ...allKinds.map((kind) => ({ value: kind, label: t(QUIZ_KIND_LABEL_KEYS[kind]) })),
         ]}
       />
       {allTags.length > 0 && (
@@ -241,7 +242,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         ariaLabel={t("quiz.group.none")}
         options={[
           { value: "none", label: t("quiz.group.none") },
-          { value: "question_type", label: t("quiz.group.byType") },
+          { value: "kind", label: t("quiz.group.byType") },
           { value: "source_type", label: t("quiz.group.bySource") },
         ]}
       />
@@ -332,8 +333,8 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         groupBy === "none"
           ? undefined
           : ({ deck }) =>
-              groupBy === "question_type"
-                ? deck.question_type || "unknown"
+              groupBy === "kind"
+                ? t(QUIZ_KIND_LABEL_KEYS[getDeckKind(deck)])
                 : deck.source_type || "manual"
       }
       filterBar={filterBar}
@@ -358,7 +359,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
       renderCardFooter={({ deck }) => <QuizDeckCounts deck={deck} />}
       renderRowMeta={({ deck }) => (
         <>
-          {deck.question_type} · <QuizDeckCounts deck={deck} />
+          {t(QUIZ_KIND_LABEL_KEYS[getDeckKind(deck)])} · <QuizDeckCounts deck={deck} />
         </>
       )}
       renderItemTools={({ id }) => (

@@ -7,7 +7,9 @@ import {
   type QuizReviewCard,
   type QuizReviewQueueResponse,
 } from "../../../api";
+import { useGuardedConfirm } from "../../../components/framework/useGuardedConfirm";
 import { useI18n } from "../../../i18n";
+import { deleteItemWithUndo } from "../quizUndo";
 import {
   resolveDimensionLabel,
   resolveItemExplanation,
@@ -279,6 +281,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const deleteGuard = useGuardedConfirm();
 
   const [localError, setLocalError] = useState("");
 
@@ -487,15 +490,17 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
     }
   };
 
-  const handleDeleteClick = async (itemId: string) => {
+  const handleDeleteClick = async (itemId: string, click: { detail: number }) => {
     if (confirmDeleteId !== itemId) {
-      setConfirmDeleteId(itemId);
+      if (deleteGuard.arm(click)) setConfirmDeleteId(itemId);
       return;
     }
+    if (!deleteGuard.confirm(click)) return;
     setDeletingId(itemId);
     setLocalError("");
     try {
-      await api.deleteQuizDeckItem(deck.id, itemId);
+      await deleteItemWithUndo(t, deck.id, itemId);
+      deleteGuard.done();
       setConfirmDeleteId(null);
       if (editingItemId === itemId) {
         setEditingItemId(null);
@@ -721,38 +726,45 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
       )}
 
       {/* Batch action bar */}
-      {validSelectedIds.length > 0 && (
-        <div className="quiz-anki-manager-batch-bar">
-          <span className="quiz-anki-manager-batch-count">
-            {t("quiz.manage.selected", { count: validSelectedIds.length })}
-          </span>
-          <div className="quiz-anki-manager-batch-actions">
-            <button
-              type="button"
-              className="quiz-anki-manager-btn primary"
-              disabled={busy}
-              onClick={() => onEnqueueItems(validSelectedIds, true)}
-            >
-              {t("quiz.manage.batchEnroll")}
-            </button>
-            <button
-              type="button"
-              className="quiz-anki-manager-btn"
-              disabled={busy || selectedActiveIds.length === 0}
-              onClick={() => onRetireItems(selectedActiveIds)}
-            >
-              {t("quiz.manage.batchRetire", { count: selectedActiveIds.length })}
-            </button>
-            <button
-              type="button"
-              className="quiz-anki-manager-btn"
-              onClick={() => setSelectedIds(new Set())}
-            >
-              {t("quiz.manage.clearSelection")}
-            </button>
-          </div>
+      <div className="quiz-anki-manager-batch-bar">
+        <label className="quiz-anki-manager-batch-count">
+          <input
+            type="checkbox"
+            checked={allFilteredSelected}
+            disabled={filteredRows.length === 0}
+            onChange={toggleSelectAllFiltered}
+          />
+          {validSelectedIds.length > 0
+            ? t("quiz.manage.selected", { count: validSelectedIds.length })
+            : t("quiz.manage.selectAll")}
+        </label>
+        <div className="quiz-anki-manager-batch-actions">
+          <button
+            type="button"
+            className="quiz-anki-manager-btn primary"
+            disabled={busy || validSelectedIds.length === 0}
+            onClick={() => onEnqueueItems(validSelectedIds, true)}
+          >
+            {t("quiz.manage.batchEnroll", { count: validSelectedIds.length })}
+          </button>
+          <button
+            type="button"
+            className="quiz-anki-manager-btn"
+            disabled={busy || selectedActiveIds.length === 0}
+            onClick={() => onRetireItems(selectedActiveIds)}
+          >
+            {t("quiz.manage.batchRetire", { count: selectedActiveIds.length })}
+          </button>
+          <button
+            type="button"
+            className="quiz-anki-manager-btn"
+            disabled={validSelectedIds.length === 0}
+            onClick={() => setSelectedIds(new Set())}
+          >
+            {t("quiz.manage.clearSelection")}
+          </button>
         </div>
-      )}
+      </div>
 
       {/* Entries table */}
       <div className="quiz-anki-manager-table-wrap">
@@ -914,13 +926,14 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               ? t("quiz.manage.collapse")
                               : t("common.edit")}
                           </button>
+                          {/* Deleting is kept apart from "remove from Anki". */}
                           <button
                             type="button"
-                            className={`quiz-anki-row-btn quiz-anki-row-btn--danger${
+                            className={`quiz-anki-row-btn quiz-anki-row-btn--danger quiz-anki-row-btn--delete${
                               isConfirmDelete ? " is-confirming" : ""
                             }`}
                             disabled={busy || isDeleting}
-                            onClick={() => void handleDeleteClick(item.id)}
+                            onClick={(e) => void handleDeleteClick(item.id, e)}
                             onBlur={() => {
                               if (isConfirmDelete && !isDeleting) {
                                 setConfirmDeleteId(null);
@@ -931,7 +944,7 @@ export const AnkiManagerView: React.FC<AnkiManagerViewProps> = ({
                               ? t("quiz.manage.deleting")
                               : isConfirmDelete
                                 ? t("quiz.manage.confirmDelete")
-                                : t("common.delete")}
+                                : t("quiz.manage.delete")}
                           </button>
                         </div>
                       </td>

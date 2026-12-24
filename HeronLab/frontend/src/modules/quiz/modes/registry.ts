@@ -9,6 +9,7 @@ export type { QuizPlayModeId };
 
 export type QuizPlayModeLabelKey =
   | "quiz.player.styleCard"
+  | "quiz.player.styleList"
   | "quiz.player.styleVisualGrid"
   | "quiz.player.styleVisualGridRecall";
 
@@ -41,6 +42,14 @@ export const QUIZ_PLAY_MODES: readonly QuizPlayModeDescriptor[] = [
     isAvailable: (deck) => deck.question_type === "text_recall",
   },
   {
+    id: "list_fill",
+    labelKey: "quiz.player.styleList",
+    isAvailable: (deck, items) =>
+      deck.question_type === "text_recall" &&
+      items.length > 0 &&
+      !items.some(isVisualAssetItem),
+  },
+  {
     id: "visual_grid_match",
     labelKey: "quiz.player.styleVisualGrid",
     isAvailable: (deck, items) => hasVisualAssetItems(deck, items),
@@ -62,6 +71,7 @@ export function getAvailablePlayModes(
 function isValidPlayModeId(value: unknown): value is QuizPlayModeId {
   return (
     value === "sequential_card" ||
+    value === "list_fill" ||
     value === "visual_grid_match" ||
     value === "visual_grid_recall"
   );
@@ -82,6 +92,9 @@ export function resolveInitialPlayMode(
   if (isValidPlayModeId(deckOverride) && availableIds.has(deckOverride)) {
     return deckOverride;
   }
+
+  // Word lists and other plain text decks open as one list unless the deck says otherwise.
+  if (availableIds.has("list_fill")) return "list_fill";
 
   const globalDefault = settings.default_visual_play_mode;
   if (isValidPlayModeId(globalDefault) && availableIds.has(globalDefault)) {
