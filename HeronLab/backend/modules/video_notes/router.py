@@ -43,7 +43,7 @@ class DoubtDecision(BaseModel):
 
 class DoubtsDecision(BaseModel):
     ids: list[str]
-    decision: str  # accept, or empty to take the decisions back
+    decision: str  # accept, keep, or empty to take the decisions back
 
 
 def _require(workspace_id: str) -> dict[str, Any]:

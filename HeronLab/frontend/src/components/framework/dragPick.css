@@ -11,3 +11,48 @@ body.is-drag-picking * { user-select: none; }
 tr[data-drag-picking="add"] > td { background: color-mix(in srgb, var(--color-accent) 30%, transparent); }
 [data-drag-picking="remove"],
 tr[data-drag-picking="remove"] > td { background: color-mix(in srgb, var(--color-danger-text) 14%, transparent); }
+
+/* Contiguous checked rows merge into a single 2px yellow border block. */
+tbody > tr[data-picked="single"] > td,
+tbody > tr[data-picked="top"] > td {
+  border-top: 2px solid var(--color-accent);
+}
+tbody > tr[data-picked="single"] > td,
+tbody > tr[data-picked="bottom"] > td {
+  border-bottom: 2px solid var(--color-accent);
+}
+tbody > tr[data-picked] > td:first-child {
+  border-left: 2px solid var(--color-accent);
+}
+tbody > tr[data-picked] > td:last-child {
+  border-right: 2px solid var(--color-accent);
+}
+/* Overrule thead th's 2px bottom border when the first body row is picked. */
+table:has(> tbody > tr:first-child[data-picked="single"]) > thead > tr > th,
+table:has(> tbody > tr:first-child[data-picked="top"]) > thead > tr > th {
+  border-bottom-color: var(--color-accent);
+}
+
+[data-picked]:not(tr) {
+  position: relative;
+}
+[data-picked]:not(tr)::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  pointer-events: none;
+  z-index: 2;
+  border-left: 2px solid var(--color-accent);
+  border-right: 2px solid var(--color-accent);
+}
+[data-picked="single"]:not(tr)::after,
+[data-picked="top"]:not(tr)::after {
+  border-top: 2px solid var(--color-accent);
+}
+[data-picked="single"]:not(tr)::after,
+[data-picked="bottom"]:not(tr)::after {
+  border-bottom: 2px solid var(--color-accent);
+}

@@ -45,6 +45,9 @@ test("a chosen chapter shows its page by the offset, and a typed number goes the
   await app.post(`${root}/${book.id}/book/slice-toc`, { chapters, page_offset: 5 });
 
   const page = await app.openTab("textbook");
+  // Tall enough that reaching a box never scrolls the chosen row out of sight, which would rightly
+  // hand the preview back to the scrolling.
+  await page.setViewportSize({ width: 1440, height: 1300 });
   await page.getByText("Scanned", { exact: true }).first().click();
   const number = page.getByLabel("跳到 PDF 页码");
   // Nothing is chosen and no contents were read: the first chapter holds the place.
@@ -70,6 +73,35 @@ test("a chosen chapter shows its page by the offset, and a typed number goes the
   await number.press("Enter");
   await page.getByRole("img", { name: "PDF 80" }).waitFor();
   assert.equal(await number.inputValue(), "80");
+
+  // Under 1600px the preview stays above the table without overlapping rows.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const scrollBox = page.locator(".chapter-table-scroll");
+  await scrollBox.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await page.waitForTimeout(500);
+  const previewRect = await page.locator(".chapter-preview").boundingBox();
+  const tableRect = await scrollBox.boundingBox();
+  assert.ok(previewRect && tableRect, "preview and table boxes exist");
+  assert.ok(
+    previewRect.y + previewRect.height <= tableRect.y + 2,
+    `preview overlaps table: preview bottom=${previewRect.y + previewRect.height}, table top=${tableRect.y}`
+  );
+
+  // Scrolling the table updates the preview to a later visible chapter page.
+  await scrollBox.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await page.waitForTimeout(600);
+  const scrolledPage = Number(await number.inputValue());
+  assert.ok(scrolledPage > 6, `expected preview page to advance on scroll, got ${scrolledPage}`);
+
+  // Clicking a chapter jumps immediately and does not bounce back after settling.
+  await page.getByRole("checkbox", { name: "5 Part 5" }).click();
+  await page.getByRole("img", { name: "PDF 47", exact: true }).waitFor();
+  await page.waitForTimeout(700);
+  assert.equal(await number.inputValue(), "47");
 
   if (SHOTS) {
     await page.getByRole("checkbox", { name: "7 Part 7" }).click();

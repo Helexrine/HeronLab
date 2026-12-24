@@ -1,26 +1,43 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRememberedScroll } from "../../components/framework/place";
-import { api, type JobRecord, type QuestionPaper, type QuestionSummary } from "../../api";
+import {
+  api,
+  type FolderItem,
+  type JobRecord,
+  type QuestionPaper,
+  type QuestionSummary,
+  type StoredCollection,
+} from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { isActiveJob, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
-import { CatalogDialog } from "./CatalogDialog";
+import { BankImportDialog } from "./BankImportDialog";
 import { CheckDialog, type CheckTarget } from "./CheckDialog";
 import { QuestionList } from "./QuestionList";
 import { QuestionView } from "./QuestionView";
-import { paperShortName, seriesName } from "./names";
+import { paperShortName, seriesName, setName } from "./names";
+import { takeFormerSettings } from "./formerSettings";
 import { usePref } from "./usePref";
 import "./pastPapers.css";
 
-export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken }) => {
+export const PastPapersPage: React.FC<HeronModuleProps> = ({
+  place,
+  reloadToken,
+  registerDirectory,
+  settings,
+  onUpdateSettings,
+}) => {
   const { t } = useI18n();
-  const [papers, setPapers] = useState<QuestionPaper[] | null>(null);
+  const [collections, setCollections] = useState<StoredCollection[]>([]);
+  const [folders, setFolders] = useState<FolderItem[]>([]);
+  // Kept even while it has no papers yet, so it opens by itself once its first one is in.
+  const [chosen, setChosen] = usePref("collection", "");
+  const [allPapers, setPapers] = useState<QuestionPaper[] | null>(null);
   const [engines, setEngines] = useState<{ id: string; name: string }[]>([]);
-  const [defaultEngine, setDefaultEngine] = useState("");
-  const [chosenEngine, setChosenEngine] = usePref("engine", "");
+  const [engine, setEngine] = useState("");
   const [images, setImages] = usePref("images", false);
   const [questions, setQuestions] = useState<QuestionSummary[]>([]);
   const [query, setQuery] = useState("");
@@ -46,10 +63,17 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
 
   const loadPapers = useCallback(async () => {
     try {
-      const data = await api.listQuestionPapers();
+      await takeFormerSettings();
+      const [data, stored, folderList] = await Promise.all([
+        api.listQuestionPapers(),
+        api.listQuestionCollections(),
+        api.listFolders("past_papers"),
+      ]);
+      setCollections(stored.collections);
+      setFolders(folderList);
       setPapers(data.papers);
       setEngines(data.engines);
-      setDefaultEngine(data.default_engine);
+      setEngine(data.default_engine);
     } catch (err) {
       fail(err);
     }
@@ -59,16 +83,74 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
     void loadPapers();
   }, [loadPapers, reloadToken, revision]);
 
+  const collection = collections.find((c) => c.id === chosen) ?? collections[0];
+  const collectionId = collection?.id ?? "";
+  const papers = useMemo(
+    () => allPapers && allPapers.filter((p) => p.spec === collectionId),
+    [allPapers, collectionId]
+  );
+
+  const setChosenRef = useRef(setChosen);
+  setChosenRef.current = setChosen;
+  const select = useCallback((id: string) => {
+    setChosenRef.current(id);
+    setOpenId("");
+    setSeries("");
+    setPaperCode("");
+    setFlagged(false);
+    setDoubtful(false);
+  }, []);
+
   useEffect(() => {
+    registerDirectory?.({
+      moduleType: "past_papers",
+      title: t("papers.title"),
+      items: collections.map((c) => ({
+        id: c.id,
+        title: c.title,
+        subtitle: [c.subject, t("papers.sets", { count: c.set_count })].filter(Boolean).join(" · "),
+        tooltip: c.title,
+        folderId: c.folder_id,
+        sortOrder: c.sort_order,
+        updatedAt: c.updated_at,
+      })),
+      folders,
+      activeId: collectionId,
+      emptyText: t("papers.empty"),
+      sortMode: settings.workspaceSortMode,
+      onSortModeChange: (mode) => onUpdateSettings({ workspaceSortMode: mode }),
+      onSelect: select,
+      onCreateItemClick: () => setAdding(true),
+      createItemTitle: t("papers.add"),
+      onFoldersChanged: loadPapers,
+    });
+  }, [
+    registerDirectory,
+    collections,
+    folders,
+    collectionId,
+    settings.workspaceSortMode,
+    onUpdateSettings,
+    select,
+    loadPapers,
+    t,
+  ]);
+  useEffect(() => () => registerDirectory?.(null), [registerDirectory]);
+
+  useEffect(() => {
+    if (!collectionId) {
+      setQuestions([]);
+      return;
+    }
     const request = ++listRequest.current;
     const timer = window.setTimeout(() => {
       api
-        .listQuestions({ q: query, series, paper_code: paperCode, flagged, doubtful })
+        .listQuestions({ q: query, collection: collectionId, series, paper_code: paperCode, flagged, doubtful })
         .then((data) => request === listRequest.current && setQuestions(data.questions))
         .catch((err) => request === listRequest.current && fail(err));
     }, query ? 250 : 0);
     return () => window.clearTimeout(timer);
-  }, [query, series, paperCode, flagged, doubtful, reloadToken, revision, fail]);
+  }, [query, collectionId, series, paperCode, flagged, doubtful, reloadToken, revision, fail]);
 
   // The question left open comes back once the list shows that it is still there.
   const resumed = useRef(false);
@@ -108,10 +190,8 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
   const flaggedCount = papers?.reduce((sum, p) => sum + p.flagged_count, 0) ?? 0;
   const questionCount = papers?.reduce((sum, p) => sum + p.question_count, 0) ?? 0;
   const doubtfulCount = papers?.reduce((sum, p) => sum + p.doubtful_count, 0) ?? 0;
-  const seriesList = [...new Set(papers?.map((p) => p.series) ?? [])];
-  const codeList = [...new Set(papers?.map((p) => p.paper_code) ?? [])].sort();
-  // A remembered engine that has since been removed falls back to the default one.
-  const engine = engines.some((e) => e.id === chosenEngine) ? chosenEngine : defaultEngine;
+  const seriesList = [...new Set(papers?.map((p) => p.series).filter(Boolean) ?? [])];
+  const codeList = [...new Set(papers?.filter((p) => p.series).map((p) => p.paper_code) ?? [])].sort();
   const busy = ownJobs.some(isActiveJob);
   const transcribe = async (paperId: string, questionId = "", discard = false) => {
     try {
@@ -121,18 +201,33 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
       fail(err);
     }
   };
+  // The same choice as in the module settings.
+  const chooseEngine = (id: string) => {
+    setEngine(id);
+    api.saveQuestionBankSettings({ ocr_profile: id }).catch(fail);
+  };
   const engineSelect = engines.length > 0 && (
     <div className="pp-select" title={t("papers.engine")}>
       <CustomSelect
         value={engine}
-        onChange={setChosenEngine}
+        onChange={chooseEngine}
         options={engines.map((e) => ({ value: e.id, label: e.name }))}
       />
     </div>
   );
-  const started = () => {
-    setMsg(t("papers.started"));
-    void reloadJobs();
+  const started = async (id: string) => {
+    if (id !== collectionId) select(id);
+    await reloadJobs();
+  };
+  /** Shows one set from the import window; if some of its questions need a look, only those. */
+  const openSet = (paper: QuestionPaper) => {
+    setAdding(false);
+    select(paper.spec);
+    if (paper.series) {
+      setSeries(paper.series);
+      setPaperCode(paper.paper_code);
+    }
+    setFlagged(paper.flagged_count > 0);
   };
   const startCheck = async (target: CheckTarget, profileId: string) => {
     setCheckTarget(null);
@@ -176,8 +271,8 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
   return (
     <>
       <PageHeader
-        title={t("papers.title")}
-        meta={[t("papers.meta", { papers: papers?.length ?? 0, questions: questionCount })]}
+        title={collection?.title ?? t("papers.title")}
+        meta={[...(collection?.subject ? [collection.subject] : []), t("papers.meta", { papers: papers?.length ?? 0, questions: questionCount })]}
         actions={
           <>
             {engineSelect}
@@ -203,26 +298,30 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
                 aria-label={t("papers.search")}
                 onChange={(e) => setQuery(e.target.value)}
               />
-              <div className="pp-select">
-                <CustomSelect
-                  value={series}
-                  onChange={setSeries}
-                  options={[
-                    { value: "", label: t("papers.allSeries") },
-                    ...seriesList.map((s) => ({ value: s, label: seriesName(s, t) })),
-                  ]}
-                />
-              </div>
-              <div className="pp-select">
-                <CustomSelect
-                  value={paperCode}
-                  onChange={setPaperCode}
-                  options={[
-                    { value: "", label: t("papers.allPapers") },
-                    ...codeList.map((c) => ({ value: c, label: paperShortName(c) })),
-                  ]}
-                />
-              </div>
+              {seriesList.length > 0 && (
+                <>
+                  <div className="pp-select">
+                    <CustomSelect
+                      value={series}
+                      onChange={setSeries}
+                      options={[
+                        { value: "", label: t("papers.allSeries") },
+                        ...seriesList.map((s) => ({ value: s, label: seriesName(s, t) })),
+                      ]}
+                    />
+                  </div>
+                  <div className="pp-select">
+                    <CustomSelect
+                      value={paperCode}
+                      onChange={setPaperCode}
+                      options={[
+                        { value: "", label: t("papers.allPapers") },
+                        ...codeList.map((c) => ({ value: c, label: paperShortName(c) })),
+                      ]}
+                    />
+                  </div>
+                </>
+              )}
               <div className="pp-switch">
                 <button type="button" aria-pressed={!images} onClick={() => setImages(false)}>
                   {t("papers.viewList")}
@@ -257,7 +356,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
               ?.filter((p) => p.warnings.length > 0)
               .map((p) => (
                 <div key={p.id} className="status-inline status-inline--error">
-                  {`${seriesName(p.series, t)} ${paperShortName(p.paper_code)}：${p.warnings.join("；")}`}
+                  {`${setName(p, t)}：${p.warnings.join("；")}`}
                 </div>
               ))}
 
@@ -276,13 +375,18 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken 
         )}
       </div>
 
-      <CatalogDialog
-        open={adding}
-        jobs={ownJobs}
-        revision={revision}
-        onClose={() => setAdding(false)}
-        onStarted={started}
-      />
+      {adding && (
+        <BankImportDialog
+          collection={collectionId}
+          jobs={ownJobs}
+          papers={allPapers ?? []}
+          revision={revision}
+          onStarted={started}
+          onOpen={openSet}
+          onChanged={() => setRevision((n) => n + 1)}
+          onClose={() => setAdding(false)}
+        />
+      )}
       {checkDialog}
     </>
   );

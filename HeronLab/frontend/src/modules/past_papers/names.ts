@@ -9,5 +9,11 @@ export function seriesName(series: string, t: Translate): string {
 
 /** "01" → "Paper 1", "31" → "Paper 31", matching the codes printed on the papers. */
 export function paperShortName(code: string): string {
-  return `Paper ${Number(code)}`;
+  return /^\d+$/.test(code) ? `Paper ${Number(code)}` : code;
+}
+
+/** A set's own title, or for exam papers the sitting and the paper. */
+export function setName(set: { title: string; series: string; paper_code: string }, t: Translate): string {
+  if (set.title) return set.title;
+  return `${seriesName(set.series, t)} · ${paperShortName(set.paper_code)}`;
 }

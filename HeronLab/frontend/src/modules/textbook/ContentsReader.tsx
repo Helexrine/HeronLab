@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { ZoomPane } from "../../components/framework/ZoomPane";
@@ -92,11 +92,14 @@ export const ContentsReader: React.FC<Props> = ({
 };
 
 /** A page of the source PDF, opened at ``pages[0]`` and turned by the arrows or a typed number. */
-export const ContentsImage: React.FC<{ workspaceId: string; pages: number[]; pageCount?: number }> = ({
-  workspaceId,
-  pages,
-  pageCount,
-}) => {
+export const ContentsImage: React.FC<{
+  workspaceId: string;
+  pages: number[];
+  pageCount?: number;
+  onUserPage?: () => void;
+  /** Scrolling on beyond the end of a page turns to the next one, and back likewise. */
+  wheelTurns?: boolean;
+}> = ({ workspaceId, pages, pageCount, onUserPage, wheelTurns }) => {
   const { t } = useI18n();
   const [page, setPage] = useState(pages[0]);
   const [typed, setTyped] = useState(String(pages[0]));
@@ -105,9 +108,37 @@ export const ContentsImage: React.FC<{ workspaceId: string; pages: number[]; pag
   useEffect(() => setPage(pages[0]), [workspaceId, pages[0]]);
   useEffect(() => setTyped(String(page)), [page]);
   const last = pageCount || Number.MAX_SAFE_INTEGER;
+  const turnTo = (wanted: number) => {
+    onUserPage?.();
+    setPage(wanted);
+  };
+  const root = useRef<HTMLDivElement | null>(null);
+  const turned = useRef(0);
+  const wheel = useRef<(e: WheelEvent) => void>(() => undefined);
+  wheel.current = (e: WheelEvent) => {
+    const view = root.current?.querySelector<HTMLElement>(".page-image-scroll");
+    if (!view || e.ctrlKey || e.metaKey || !e.deltaY || !view.contains(e.target as Node)) return;
+    const down = e.deltaY > 0;
+    const atEnd = down ? view.scrollTop + view.clientHeight >= view.scrollHeight - 2 : view.scrollTop <= 0;
+    if (!atEnd || (down ? page >= last : page <= 1)) return;
+    e.preventDefault();
+    // One turn of the wheel sends many events.
+    if (Date.now() - turned.current < 500) return;
+    turned.current = Date.now();
+    view.scrollTop = 0;
+    turnTo(page + (down ? 1 : -1));
+  };
+  // React's own wheel listener cannot keep the window from scrolling.
+  useEffect(() => {
+    const box = root.current;
+    if (!wheelTurns || !box) return;
+    const onWheel = (e: WheelEvent) => wheel.current(e);
+    box.addEventListener("wheel", onWheel, { passive: false });
+    return () => box.removeEventListener("wheel", onWheel);
+  }, [wheelTurns]);
   const goToTyped = () => {
     const wanted = Math.min(Math.round(Number(typed)), last);
-    if (wanted >= 1) setPage(wanted);
+    if (wanted >= 1 && wanted !== page) turnTo(wanted);
     setTyped(String(wanted >= 1 ? wanted : page));
   };
   useEffect(() => {
@@ -123,9 +154,9 @@ export const ContentsImage: React.FC<{ workspaceId: string; pages: number[]; pag
   }, [workspaceId, page]);
 
   return (
-    <div>
+    <div ref={root}>
       <div className="page-image-bar">
-        <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+        <button type="button" disabled={page <= 1} onClick={() => turnTo(page - 1)}>
           ‹
         </button>
         <label className="page-image-number">
@@ -146,7 +177,7 @@ export const ContentsImage: React.FC<{ workspaceId: string; pages: number[]; pag
               : t("textbook.contents.pdfAfter")}
           </span>
         </label>
-        <button type="button" disabled={page >= last} onClick={() => setPage(page + 1)}>
+        <button type="button" disabled={page >= last} onClick={() => turnTo(page + 1)}>
           ›
         </button>
       </div>

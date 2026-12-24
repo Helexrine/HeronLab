@@ -34,6 +34,8 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [autoConfirm, setAutoConfirm] = useState(true);
+  const [reviewUnsureDuplicates, setReviewUnsureDuplicates] = useState(false);
+  const [promptWriteAllAfterReview, setPromptWriteAllAfterReview] = useState(true);
   const [error, setError] = useState("");
   const models = useNoteModels(profiles);
 
@@ -48,6 +50,8 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
       .then(([pool, graph, prepare]) => {
         setProfiles(pool);
         setAutoConfirm(graph.settings.auto_confirm !== "off");
+        setReviewUnsureDuplicates(Boolean(graph.settings.review_unsure_duplicates));
+        setPromptWriteAllAfterReview(graph.settings.prompt_write_all_after_review !== false);
         setSteps([
           ...own.map((source, i) => ({
             id: `${source.module}/${source.kind}`,
@@ -60,8 +64,8 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
           ...CARD_STEPS.map((s) => ({
             id: s,
             label: mt(`s_${s}`),
-            model: graph.settings[`${s}_profile_id`] || "",
-            prompt: graph.settings[`${s}_prompt`] || graph.defaults[s],
+            model: String(graph.settings[`${s}_profile_id`] || ""),
+            prompt: String(graph.settings[`${s}_prompt`] || graph.defaults[s]),
             builtin: graph.defaults[s],
           })),
         ]);
@@ -76,7 +80,11 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const save = async () => {
     if (!steps) return;
     try {
-      const patch: Record<string, string> = { auto_confirm: autoConfirm ? "on" : "off" };
+      const patch: Record<string, string | boolean> = {
+        auto_confirm: autoConfirm ? "on" : "off",
+        review_unsure_duplicates: reviewUnsureDuplicates,
+        prompt_write_all_after_review: promptWriteAllAfterReview,
+      };
       for (const { id, source, model, prompt } of steps) {
         if (source) await api.saveMaterialSettings(source, { model, prompt });
         else Object.assign(patch, { [`${id}_profile_id`]: model, [`${id}_prompt`]: prompt });
@@ -156,6 +164,28 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
                   {mt("autoSetting")}
                 </label>
                 <div className="muted">{mt("autoSettingHint")}</div>
+                <label className="map-row" style={{ marginTop: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={reviewUnsureDuplicates}
+                    onChange={(e) => setReviewUnsureDuplicates(e.target.checked)}
+                  />
+                  {mt("reviewUnsureDupsSetting")}
+                </label>
+                <div className="muted">{mt("reviewUnsureDupsHint")}</div>
+              </>
+            )}
+            {step.id === "draft" && (
+              <>
+                <label className="map-row" style={{ marginTop: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={promptWriteAllAfterReview}
+                    onChange={(e) => setPromptWriteAllAfterReview(e.target.checked)}
+                  />
+                  {mt("promptWriteAllSetting")}
+                </label>
+                <div className="muted">{mt("promptWriteAllHint")}</div>
               </>
             )}
           </div>

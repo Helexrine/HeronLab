@@ -80,11 +80,11 @@ def _set(doubt: Doubt, decision: str, custom: str = "") -> None:
 
 
 def decide_many(doubts: list[Doubt], ids: list[str], decision: str) -> int:
-    """Accept the chosen suggestions together, or with an empty decision take their decisions back.
+    """Accept or keep the chosen doubts together, or with an empty decision take their decisions back.
 
-    Those it cannot apply to, because nothing is suggested or their place is lost, stay as they are.
+    Those it cannot apply to, because nothing is suggested (for ``accept``) or their place is lost, stay as they are.
     """
-    if decision not in ("", "accept"):
+    if decision not in ("", "accept", "keep"):
         raise ValueError(f"Not possible for several at once: {decision}")
     by_id = {d["id"]: d for d in doubts}
     if missing := [i for i in ids if i not in by_id]:
@@ -92,7 +92,11 @@ def decide_many(doubts: list[Doubt], ids: list[str], decision: str) -> int:
     chosen = [by_id[i] for i in ids]
     changed = [
         d for d in chosen
-        if not d.get("history") and (d.get("decision") != decision or d.get("auto")) and (d["to"] or not decision)
+        if not d.get("history")
+        and (d.get("decision") != decision or d.get("auto"))
+        and (d["to"] or decision != "accept")
+        # Keeping is for what waits: it never overrules what was accepted or written by hand.
+        and (decision != "keep" or not d.get("decision"))
     ]
     for doubt in changed:
         _set(doubt, decision)
@@ -380,8 +384,11 @@ _UNIT = (
     r"|min|h|atm|Torr|mmHg|ppm|ppb|Å|amu)"
 )
 _POWER = r"(?:\^?-\d|\^\d|(?<=m)[23])"
+_UNIT_POWER = rf"(?:\s?(?=\^?-){_POWER}|{_POWER})"  # "mol-1", and "mol -1" as OCR writes it
 _END = r"(?![A-Za-z0-9^+\-])"
-_UNITS = re.compile(rf"{_UNIT}{_POWER}?{_END}(?:\s?[/·×]\s?{_UNIT}{_POWER}?{_END}|\s{_UNIT}{_POWER}{_END})*")
+_UNITS = re.compile(
+    rf"{_UNIT}{_UNIT_POWER}?{_END}(?:\s?[/·×]\s?{_UNIT}{_UNIT_POWER}?{_END}|\s{_UNIT}{_UNIT_POWER}{_END})*"
+)
 _LONE_POWER = re.compile(rf"(?<![A-Za-z0-9]){_UNIT}{_POWER}{_END}")
 _QUANTITY = re.compile(r"(?<![\d.])(\d{1,3}(?:[ ,]\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?)(\^[+\-]?\d+)?")
 _COMPOUND = re.compile(r"(?<![A-Za-z])(?:[A-Z][a-z]?\d*|[\[\]()](?=[A-Z\[\]()\d^+\-])\d*)+(?:\^?\d*[+\-](?![A-Za-z0-9]))?")
@@ -454,10 +461,10 @@ def find_folded(word: str, text: str) -> list[tuple[int, int]]:
 def _unit_key(written: str) -> frozenset[tuple[str, int]]:
     """``kJ/mol``, ``kJ mol-1`` and ``kJ mol^-1`` are the same unit."""
     key, below = set(), 1
-    for part in re.finditer(rf"([/·×\s]*)({_UNIT})({_POWER})?", written):
+    for part in re.finditer(rf"([/·×\s]*)({_UNIT})({_UNIT_POWER})?", written):
         if "/" in part.group(1):
             below = -1
-        power = int(part.group(3).replace("^", "")) if part.group(3) else 1
+        power = int(part.group(3).replace("^", "").strip()) if part.group(3) else 1
         key.add((re.sub(r"\s", "", part.group(2)), below * power))
     return frozenset(key)
 
@@ -498,20 +505,73 @@ def _statements(folded: str) -> list[tuple[str, Any, int, int]]:
     return result
 
 
+_BEFORE_SIGN = "=(:<>≈±×≤≥/[,|;"
+
+
+def _sign(folded: str, start: int) -> str | None:
+    """``-`` or ``+`` for the number at ``start``; None where a dash there may be either."""
+    before = folded[:start].rstrip(" ")
+    if not before.endswith("-"):
+        return "+"
+    spaced = len(before) < start
+    head = before[:-1]
+    previous = head.rstrip(" ")[-1:]
+    if previous == "^" or not previous:
+        return None if spaced or previous else "-"
+    if previous in _BEFORE_SIGN:
+        return "-"
+    if previous.isdigit() or not head.endswith(" "):
+        return "+"  # a range such as 10-20, or the hyphen of C-3
+    return None if spaced else "-"
+
+
+def _written(statement: str, known: str, kind: str) -> list[int]:
+    """Where ``known`` has a statement, whatever the spaces between its characters.
+
+    A space between two digits counts: it is how a lost superscript looks, "10 9" for 10^9.
+    """
+    pattern, previous, spaced = "", "", False
+    for char in statement:
+        if char.isspace():
+            spaced = True
+            continue
+        if previous:
+            digits = previous.isdigit() and char.isdigit()
+            pattern += (r"\s+" if spaced else "") if digits else r"\s*"
+        # OCR loses the raising of a charge: "HSO 4 -" is HSO4^-.
+        pattern += r"\^?" if char == "^" and kind == "formula" else re.escape(char)
+        previous, spaced = char, False
+    first, last = statement.strip()[:1], previous
+    head = r"(?<![A-Za-z])" if first.isalpha() else r"(?<![\d.^])" if first.isdigit() else ""
+    tail = ""
+    if last.isdigit():
+        tail = r"(?!\d|\.\d)"
+    elif last.isalpha():
+        # CO is not the CO 2 of the book, and m is not its mol or m 2.
+        tail = r"(?![a-z]|\s*\d)" if kind == "formula" else r"(?![A-Za-z^]|-\d)"
+    if kind == "formula" and last.isalnum():
+        # nor is the ion NH4+ the group NH4; a sign with a species after it is an addition
+        tail += r"(?![+\-](?![A-Za-z0-9])|\s*\^?\d*[+\-](?!\s*[A-Za-z0-9(\[]))"
+    return [m.start() for m in re.finditer(head + pattern + tail, known)]
+
+
 def unstated(text: str, source: str) -> list[tuple[int, int]]:
     """Spans of ``text`` with a number, unit or chemical formula that ``source`` does not have.
 
     Only these are compared, because a model may split sentences and name their subject again. The
-    way they are written does not matter, except that a power such as 10^9 is not the number 109.
+    way they are written does not matter (sub- and superscripts, spaces, the layout of formulas),
+    except that a power such as 10^9 is not the number 109 and that a minus sign counts.
     """
     known = _fold(source)[0]
     formulas: set[str] = set()
     numbers: dict[str, set[Any]] = {}
-    for kind, key, _, _ in _statements(known):
+    signs: dict[str, set[str | None]] = {}
+    for kind, key, start, _ in _statements(known):
         if kind == "formula":
             formulas.add(key)
         else:
             numbers.setdefault(key[0], set()).add(key[1])
+            signs.setdefault(key[0], set()).add(_sign(known, start))
     # "between 10 and 20 kJ" and a table heading "E / kJ" give a unit to numbers that stand apart from it.
     units = {_unit_key(m.group()) for m in re.finditer(rf"(?<![A-Za-z]){_UNITS.pattern}", known)}
 
@@ -529,6 +589,11 @@ def unstated(text: str, source: str) -> list[tuple[int, int]]:
             if stated and unit:
                 beside = numbers.get(number, set()) - {None}
                 stated = unit in beside or (not beside and unit in units)
+        if not stated:
+            stated = bool(_written(folded[start:end], known, kind))
+        if stated and kind == "quantity" and (sign := _sign(folded, start)):
+            there = signs.get(key[0])
+            stated = not there or sign in there or None in there
         if not stated and (span := _raw_span(text, spans[start][0], spans[end - 1][1])):
             found.append(span)
     return sorted(found)
@@ -561,11 +626,24 @@ _COMMAND = re.compile(r"\\([A-Za-z]+)|\\.")
 _SIGNS = {
     "times": "×", "cdot": "·", "div": "÷", "pm": "±", "mp": "∓", "le": "≤", "leq": "≤", "ge": "≥",
     "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "infty": "∞", "int": "∫", "sum": "∑", "sqrt": "√",
-    "to": "→", "rightarrow": "→", "circ": "°", "lt": "<", "gt": ">",
+    "to": "→", "rightarrow": "→", "circ": "°", "degree": "°", "lt": "<", "gt": ">",
 }
 _LAYOUT = frozenset(
     "frac dfrac tfrac left right mathrm text mathbf mathit displaystyle quad qquad limits begin end".split()
 )
+_DASHES = str.maketrans({
+    "−": "-", "–": "-", "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u00ad": "",
+})
+
+
+def _script_kind(char: str) -> str:
+    """``<super>`` or ``<sub>`` when ``char`` is a Unicode super- or subscript, else empty."""
+    decomp = unicodedata.decomposition(char)
+    if decomp.startswith("<super>"):
+        return "<super>"
+    if decomp.startswith("<sub>"):
+        return "<sub>"
+    return ""
 
 
 def _command_text(name: str) -> str:
@@ -600,13 +678,15 @@ def _skeleton(text: str) -> tuple[str, list[int], dict[int, str]]:
             piece, end = _command_text(command.group(1)) if command.group(1) else "", command.end()
         else:
             piece, end = unicodedata.normalize("NFKC", text[i]), i + 1
-            raised = unicodedata.decomposition(text[i])
-            if raised.startswith(("<super>", "<sub>")) and not (i and unicodedata.decomposition(text[i - 1]) == raised):
-                layout[len(chars)] = "^" if raised.startswith("<super>") else "_"
-        for char in piece.replace("−", "-").replace("–", "-"):
+            kind = _script_kind(text[i])
+            if kind and not (i and _script_kind(text[i - 1]) == kind):
+                layout[len(chars)] = "^" if kind == "<super>" else "_"
+        for char in piece.translate(_DASHES):
             if char in "^_":
                 layout[len(chars)] = char
             elif not char.isspace() and char not in "{}$&":
+                if char == "°" and layout.get(len(chars)) == "^":
+                    del layout[len(chars)]
                 chars.append(char)
                 origins.append(i)
         i = end
@@ -668,6 +748,9 @@ def in_formula(text: str, spans: Iterable[tuple[int, int]]) -> bool:
     return any(a < stop and start < b for a, b in spans for start, stop in formulas)
 
 
+_WRAPPED_WORD = re.compile(r"([A-Za-zÀ-ɏ]{2,})[-‐‑]\s*\n\s*([A-Za-zÀ-ɏ]{2,})")
+
+
 def is_certain(old: str, new: str, layer: str = "", *, in_formula: bool = False) -> bool:
     """Whether a change the model is sure about may be made without the user.
 
@@ -678,15 +761,31 @@ def is_certain(old: str, new: str, layer: str = "", *, in_formula: bool = False)
     if PROTECTED.findall(old) != PROTECTED.findall(new):
         return False
     old, new = PROTECTED.sub(" ", old), PROTECTED.sub(" ", new)  # unchanged, and not in the layer
-    if not in_formula and "$" not in old + new and "\\" not in old + new and _only_words(old, new):
-        return True
+    plain = not in_formula and "$" not in old + new and "\\" not in old + new
+    if plain:
+        old, new = (
+            _WRAPPED_WORD.sub(lambda m: m[1] + m[2] if _is_ordinary(m[1] + m[2]) else m[0], t)
+            for t in (old, new)
+        )
+        if _only_words(old, new):
+            return True
     before, _, old_layout = _skeleton(old)
     after, _, new_layout = _skeleton(new)
     if before == after:
         if old_layout == new_layout:
             # Only the way it is written differs, unless a number was joined or cut.
-            numbers = [re.findall(r"\d+(?:[.,]\d+)*", unicodedata.normalize("NFKC", t)) for t in (old, new)]
-            return numbers[0] == numbers[1] or _stated(after, layer)
+            def _numbers(t: str) -> list[str]:
+                parts: list[str] = []
+                prev = ""
+                for ch in t:
+                    kind = _script_kind(ch)
+                    if kind != prev and (kind or prev):
+                        parts.append(" ")
+                    parts.append(unicodedata.normalize("NFKC", ch))
+                    prev = kind
+                return re.findall(r"\d+(?:[.,]\d+)*", "".join(parts))
+
+            return _numbers(old) == _numbers(new) or _stated(after, layer)
         changed = {n for n in old_layout.keys() | new_layout.keys() if old_layout.get(n) != new_layout.get(n)}
         if any(n in old_layout and n in new_layout for n in changed):
             return False  # a superscript turned into a subscript: plain text cannot tell them apart

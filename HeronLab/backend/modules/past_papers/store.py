@@ -1,4 +1,4 @@
-"""Question bank tables: papers, questions, parts, and the keyword index."""
+"""Question bank tables: collections, sets (papers), questions, parts, and the keyword index."""
 from __future__ import annotations
 
 import json
@@ -9,6 +9,9 @@ from typing import Any, Callable
 
 from backend.core import text_check
 from backend.core.db import HeronDB
+from backend.core.import_sources import SourceUsage
+
+from .payload import Answer, Collection, Part, QuestionSetPayload
 
 SIDES = ("markdown", "ms_markdown")
 """The two texts of a question: the question itself and its mark scheme."""
@@ -21,23 +24,72 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def paper_id(spec: str, series: str, paper_code: str) -> str:
-    return f"{spec}-{series}-p{paper_code}"
-
-
-def save_paper(db: HeronDB, paper: dict[str, Any]) -> None:
+# ---- collections: what the sets belong to ----
+def _add_collection(conn: Any, collection: Collection) -> None:
     now = _now()
+    conn.execute(
+        """INSERT OR IGNORE INTO question_collections (id, title, subject, board, kind, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (collection.id, collection.title, collection.subject, collection.board, collection.kind, now, now),
+    )
+
+
+def list_collections(db: HeronDB) -> list[dict[str, Any]]:
+    """In the order of the sidebar."""
     with db.connect() as conn:
+        rows = conn.execute(
+            """SELECT c.*, COUNT(p.id) AS set_count FROM question_collections c
+               LEFT JOIN question_papers p ON p.spec = c.id
+               GROUP BY c.id ORDER BY c.sort_order, c.created_at, c.id"""
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def ensure_collections(db: HeronDB, known: list[Collection]) -> None:
+    """Give sets stored before there were collections theirs."""
+    by_id = {collection.id: collection for collection in known}
+    with db.connect() as conn:
+        missing = conn.execute(
+            "SELECT DISTINCT spec FROM question_papers WHERE spec NOT IN (SELECT id FROM question_collections)"
+        ).fetchall()
+        for row in missing:
+            _add_collection(conn, by_id.get(row["spec"]) or Collection(id=row["spec"], title=row["spec"].upper()))
+
+
+def add_set(db: HeronDB, payload: QuestionSetPayload, numbers: list[int], source_type: str) -> None:
+    """Store a new set as a whole. Ids are stable per set and question, so links to them survive."""
+    pid, about, now = payload.set_id, payload.set, _now()
+    with lock, db.connect() as conn:
+        _add_collection(conn, payload.collection)
         conn.execute(
             """INSERT INTO question_papers
-               (id, spec, series, paper_code, dir, qp_url, ms_url, total_marks, warnings_json, created_at, updated_at)
-               VALUES (:id, :spec, :series, :paper_code, :dir, :qp_url, :ms_url, :total_marks, :warnings_json, :now, :now)
-               ON CONFLICT(id) DO UPDATE SET
-                 dir = excluded.dir, qp_url = excluded.qp_url, ms_url = excluded.ms_url,
-                 total_marks = excluded.total_marks, warnings_json = excluded.warnings_json,
-                 updated_at = excluded.updated_at""",
-            {**paper, "warnings_json": json.dumps(paper.get("warnings") or [], ensure_ascii=False), "now": now},
+               (id, spec, series, paper_code, title, source_type, dir, qp_url, ms_url, total_marks, warnings_json,
+                created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (pid, payload.collection.id, about.series, payload.code, about.title, source_type, payload.relative_dir,
+             about.question_url, about.answer_url, sum(q.marks or 0 for q in payload.questions),
+             json.dumps(about.warnings, ensure_ascii=False), now, now),
         )
+        for number, question in zip(numbers, payload.questions):
+            gid = f"{pid}-q{number}"
+            answer = question.answer or Answer()
+            conn.execute(
+                """INSERT INTO question_groups
+                   (id, paper_id, number, label, marks, stem, markdown, ocr_markdown, ms_text, ms_markdown,
+                    ocr_ms_markdown, image, ms_images_json, warnings_json, reviewed)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                (gid, pid, number, "" if question.label == str(number) else question.label, question.marks or 0,
+                 question.stem, question.markdown, question.markdown, answer.text, answer.markdown, answer.markdown,
+                 question.image, json.dumps(answer.images), json.dumps(question.warnings, ensure_ascii=False)),
+            )
+            # A question without parts has one that stands for all of it, so links always point at a part.
+            for order, part in enumerate(question.parts or [Part(marks=question.marks)], start=1):
+                conn.execute(
+                    """INSERT INTO question_parts (id, group_id, ord, label, text, marks, top, bottom)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (f"{gid}-{order}", gid, order, part.label, part.text, part.marks or 0, part.top, part.bottom),
+                )
+            _index(conn, gid)
 
 
 def _index(conn: Any, group_id: str) -> None:
@@ -49,33 +101,6 @@ def _index(conn: Any, group_id: str) -> None:
             (part["id"], group_id, "\n".join(
                 (group["stem"], part["text"], group["markdown"], group["ms_text"], group["ms_markdown"]))),
         )
-
-
-def replace_questions(db: HeronDB, pid: str, questions: list[dict[str, Any]]) -> None:
-    """Store a fresh split. Ids are stable per paper and question, so links to them survive."""
-    with db.connect() as conn:
-        for row in conn.execute("SELECT id FROM question_groups WHERE paper_id = ?", (pid,)).fetchall():
-            conn.execute("DELETE FROM question_parts WHERE group_id = ?", (row["id"],))
-            conn.execute("DELETE FROM question_search WHERE group_id = ?", (row["id"],))
-        conn.execute("DELETE FROM question_groups WHERE paper_id = ?", (pid,))
-        for q in questions:
-            gid = f"{pid}-q{q['number']}"
-            conn.execute(
-                """INSERT OR REPLACE INTO question_groups
-                   (id, paper_id, number, marks, stem, markdown, ms_text, image, ms_images_json,
-                    warnings_json, reviewed)
-                   VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0)""",
-                (gid, pid, q["number"], q["marks"], q["stem"], q.get("ms_text", ""), q["image"],
-                 json.dumps(q.get("ms_images") or []), json.dumps(q["warnings"], ensure_ascii=False)),
-            )
-            for order, part in enumerate(q["parts"], start=1):
-                conn.execute(
-                    """INSERT OR REPLACE INTO question_parts (id, group_id, ord, label, text, marks, top, bottom)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (f"{gid}-{order}", gid, order, part["label"], part["text"], part["marks"],
-                     part["top"], part["bottom"]),
-                )
-            _index(conn, gid)
 
 
 def set_transcript(db: HeronDB, group_id: str, column: str, text: str) -> None:
@@ -135,6 +160,24 @@ def open_doubts(checks: dict[str, Any], side: str = "") -> int:
     )
 
 
+def usage_by_source(db: HeronDB, pushed: str) -> dict[str, SourceUsage]:
+    """Stored sets per source: those of type ``pushed`` together, downloaded ones by collection."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            """SELECT CASE WHEN source_type = ? THEN source_type ELSE spec END AS source,
+                      COUNT(*) AS count, MAX(created_at) AS last_used
+               FROM question_papers GROUP BY source""",
+            (pushed,),
+        ).fetchall()
+    return {row["source"]: SourceUsage(row["count"], row["last_used"]) for row in rows}
+
+
+def dismiss_warnings(db: HeronDB, pid: str) -> bool:
+    """The user has seen what the checks said about the set as a whole; its questions keep their warnings."""
+    with db.connect() as conn:
+        return conn.execute("UPDATE question_papers SET warnings_json = '[]' WHERE id = ?", (pid,)).rowcount > 0
+
+
 # A question still needs recognising while either side has a page but no text.
 _UNRECOGNISED = "(markdown = '' OR (ms_markdown = '' AND ms_images_json != '[]'))"
 
@@ -148,11 +191,12 @@ def question_ids(db: HeronDB, pid: str) -> list[str]:
 def list_papers(db: HeronDB) -> list[dict[str, Any]]:
     with db.connect() as conn:
         rows = conn.execute(
-            f"""SELECT p.*, COUNT(g.id) AS question_count,
+            f"""SELECT p.*, c.title AS collection_title, c.kind, COUNT(g.id) AS question_count,
                       COALESCE(SUM(g.reviewed = 0 AND g.warnings_json != '[]'), 0) AS flagged_count,
                       COALESCE(SUM(g.id IS NOT NULL AND {_UNRECOGNISED}), 0) AS unrecognised_count
                FROM question_papers p LEFT JOIN question_groups g ON g.paper_id = p.id
-               GROUP BY p.id ORDER BY p.series DESC, p.paper_code"""
+               LEFT JOIN question_collections c ON c.id = p.spec
+               GROUP BY p.id ORDER BY p.series DESC, p.paper_code, p.id"""
         ).fetchall()
         texts = conn.execute(
             "SELECT paper_id, markdown != '' AS q, ms_markdown != '' AS ms, text_check_json FROM question_groups"
@@ -172,7 +216,10 @@ def list_papers(db: HeronDB) -> list[dict[str, Any]]:
 
 def get_paper(db: HeronDB, pid: str) -> dict[str, Any] | None:
     with db.connect() as conn:
-        row = conn.execute("SELECT * FROM question_papers WHERE id = ?", (pid,)).fetchone()
+        row = conn.execute("""SELECT p.*, c.title AS collection_title, c.kind FROM question_papers p
+               LEFT JOIN question_collections c ON c.id = p.spec WHERE p.id = ?""",
+            (pid,),
+        ).fetchone()
     return _paper(row) if row else None
 
 
@@ -189,8 +236,8 @@ def _match_query(text: str) -> str:
 
 
 def search_questions(
-    db: HeronDB, query: str = "", series: str = "", paper_code: str = "", flagged: bool = False,
-    doubtful: bool = False, limit: int = 200
+    db: HeronDB, query: str = "", collection: str = "", series: str = "", paper_code: str = "",
+    flagged: bool = False, doubtful: bool = False, limit: int = 2000
 ) -> list[dict[str, Any]]:
     where, args = [], []
     matched: dict[str, list[str]] = {}
@@ -211,6 +258,9 @@ def search_questions(
                 return []
             where.append(f"g.id IN ({','.join('?' * len(matched))})")
             args.extend(matched)
+        if collection:
+            where.append("p.spec = ?")
+            args.append(collection)
         if series:
             where.append("p.series = ?")
             args.append(series)
@@ -220,13 +270,14 @@ def search_questions(
         if flagged:
             where.append("g.reviewed = 0 AND g.warnings_json != '[]'")
         rows = conn.execute(
-            f"""SELECT g.id, g.paper_id, g.number, g.marks, g.stem, g.warnings_json, g.reviewed, g.markdown,
+            f"""SELECT g.id, g.paper_id, g.number, g.label, g.image, g.marks, g.stem, g.warnings_json, g.reviewed,
+                       g.markdown,
                        NOT {_UNRECOGNISED} AS recognised, g.text_check_json,
                        p.series, p.paper_code,
                        (SELECT text FROM question_parts WHERE group_id = g.id ORDER BY ord LIMIT 1) AS first_text
                 FROM question_groups g JOIN question_papers p ON p.id = g.paper_id
                 {'WHERE ' + ' AND '.join(where) if where else ''}
-                ORDER BY p.series DESC, p.paper_code, g.number LIMIT ?""",
+                ORDER BY p.series DESC, p.paper_code, p.id, g.number LIMIT ?""",
             (*args, -1 if doubtful else limit),  # doubts are counted below, so none may be cut off first
         ).fetchall()
     results = []
@@ -237,6 +288,7 @@ def search_questions(
         preview = " ".join(f"{data.pop('stem')} {data.pop('first_text') or ''}".split())
         data["preview"] = preview[:160]
         data["recognised"] = bool(data["recognised"])
+        data["label"] = data["label"] or str(data["number"])
         data["markdown"] = data["markdown"][:240]
         data["matched_parts"] = matched.get(data["id"], [])
         data["open_doubts"] = open_doubts(_checks(data.pop("text_check_json")))
@@ -248,8 +300,10 @@ def search_questions(
 def get_question(db: HeronDB, group_id: str) -> dict[str, Any] | None:
     with db.connect() as conn:
         row = conn.execute(
-            """SELECT g.*, p.series, p.paper_code, p.dir FROM question_groups g
-               JOIN question_papers p ON p.id = g.paper_id WHERE g.id = ?""",
+            """SELECT g.*, p.series, p.paper_code, p.dir, p.title AS set_title, c.title AS collection_title, c.kind FROM question_groups g
+               JOIN question_papers p ON p.id = g.paper_id
+               LEFT JOIN question_collections c ON c.id = p.spec
+               WHERE g.id = ?""",
             (group_id,),
         ).fetchone()
         if not row:
@@ -261,6 +315,7 @@ def get_question(db: HeronDB, group_id: str) -> dict[str, Any] | None:
     data["checks"] = _checks(data.pop("text_check_json"))
     data["reviewed"] = bool(data["reviewed"])
     data["parts"] = [dict(part) for part in parts]
+    data["label"] = data["label"] or str(data["number"])
     return data
 
 

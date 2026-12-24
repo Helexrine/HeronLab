@@ -5,16 +5,22 @@ a prompt cannot break the program's reading or checking of the answer.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, Callable, Protocol
 
 from backend.core.db import HeronDB
+from backend.core.jobs import JobError
 from backend.core.text_models import text_model_name
 
 from . import runs as kg_runs
 
 MODULE_ID = "knowledge"
 STEPS = ("card", "assign", "draft")
+_BOOL_DEFAULTS = {
+    "review_unsure_duplicates": False,
+    "prompt_write_all_after_review": True,
+}
 
 DEFAULT_PROMPTS = {
     "card": """You plan knowledge cards for the items below, which come from one or more textbooks.
@@ -66,16 +72,32 @@ class ChatClient(Protocol):
     async def chat_json(self, profile_id: str, system_prompt: str, user_prompt: str, **kwargs: Any) -> Any: ...
 
 
-def get_settings(db: HeronDB) -> dict[str, str]:
-    defaults = {f"{step}_{key}": "" for step in STEPS for key in ("profile_id", "prompt")}
+def get_settings(db: HeronDB) -> dict[str, Any]:
+    defaults: dict[str, Any] = {f"{step}_{key}": "" for step in STEPS for key in ("profile_id", "prompt")}
     defaults["auto_confirm"] = "on"
-    return db.get_tool_settings(MODULE_ID, defaults)
+    defaults.update(_BOOL_DEFAULTS)
+    settings = db.get_tool_settings(MODULE_ID, defaults)
+    for key in _BOOL_DEFAULTS:
+        raw = settings.get(key)
+        if isinstance(raw, str):
+            settings[key] = raw.strip().lower() in ("on", "true", "1")
+        else:
+            settings[key] = bool(raw)
+    return settings
 
 
-def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, str]:
+def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, Any]:
     current = get_settings(db)
     for key, value in patch.items():
-        if key in current and isinstance(value, str):
+        if key not in current:
+            continue
+        if key in _BOOL_DEFAULTS:
+            if isinstance(value, bool):
+                current[key] = value
+            elif isinstance(value, str) and value.strip().lower() in ("on", "off", "true", "false"):
+                current[key] = value.strip().lower() in ("on", "true")
+            continue
+        if isinstance(value, str):
             step, _, field = key.partition("_")
             value = value.strip()
             # The built-in text is not stored, so that later improvements to it still arrive.
@@ -212,3 +234,75 @@ async def write_card(db: HeronDB, client: ChatClient, run_id: str, cid: str, fee
         lambda a: "" if isinstance(a.get("markdown"), str) and a["markdown"].strip() else "`markdown` is missing.",
     )
     kg_runs.save_draft(db, run_id, cid, answer["markdown"].strip(), model)
+
+
+async def write_cards_batch(
+    db: HeronDB,
+    client: ChatClient,
+    run_id: str,
+    cids: list[str] | None = None,
+    feedback: str = "",
+    only_missing: bool = False,
+    report: Callable[..., None] | None = None,
+    cancel_event: asyncio.Event | None = None,
+) -> str:
+    """Write drafts sequentially for selected cards (or all approved cards in the run)."""
+    run = kg_runs.get_run(db, run_id)
+    included = [c for c in run["cards"] if c["include"] and c["card_id"]]
+    if cids:
+        wanted = set(cids)
+        targets = [
+            c for c in included
+            if c["cid"] in wanted and (not only_missing or not run["drafts"].get(c["cid"]))
+        ]
+    else:
+        targets = [
+            c for c in included
+            if kg_runs.card_material(db, run, c["cid"])[0]
+            and (not only_missing or not run["drafts"].get(c["cid"]))
+        ]
+    total = len(targets)
+    if not total:
+        return "没有需要写短文的卡片。"
+    ok = 0
+    errors: list[str] = []
+    for i, card in enumerate(targets, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise asyncio.CancelledError()
+        if report:
+            report(
+                f"正在写第 {i}/{total} 张：{card['title']}",
+                stage="kg_draft",
+                current=i - 1,
+                total=total,
+                unit="cards",
+            )
+        try:
+            await write_card(db, client, run_id, card["cid"], feedback)
+            ok += 1
+            if report:
+                report(
+                    f"已写完第 {i}/{total} 张：{card['title']}",
+                    stage="kg_draft",
+                    current=i,
+                    total=total,
+                    unit="cards",
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            errors.append(f"{card['title']}：{exc}")
+            if report:
+                report(
+                    f"第 {i}/{total} 张失败（{card['title']}）：{exc}",
+                    stage="kg_draft",
+                    current=i,
+                    total=total,
+                    unit="cards",
+                )
+    if not errors:
+        return f"已写完 {ok}/{total} 张短文。"
+    summary = f"已写完 {ok}/{total} 张，失败 {len(errors)} 张：" + "；".join(errors[:3]) + ("…" if len(errors) > 3 else "")
+    if ok == 0:
+        raise JobError(summary)
+    return summary

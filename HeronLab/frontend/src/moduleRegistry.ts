@@ -11,6 +11,7 @@ import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
 import { KnowledgePage } from "./modules/knowledge/KnowledgePage";
 import { PastPapersPage } from "./modules/past_papers/PastPapersPage";
+import { PastPapersSettingsPanel } from "./modules/past_papers/PastPapersSettingsPanel";
 import { QuizSettingsPanel } from "./modules/quiz/QuizSettingsPanel";
 import { QuizReviewFace } from "./modules/quiz/QuizReviewFace";
 import { QuizToolPage } from "./modules/quiz/QuizToolPage";
@@ -207,11 +208,12 @@ export const HERON_TABS: HeronTabModule[] = [
     labelKey: "tab.past_papers",
     icon: "bank",
     role: "source",
-    navigationMode: "none",
+    navigationMode: "directory",
     usesAgentDock: false,
     togglable: true,
     remembers: ["item", "scroll"],
     component: PastPapersPage,
+    settingsComponent: PastPapersSettingsPanel,
   },
   {
     id: "knowledge",

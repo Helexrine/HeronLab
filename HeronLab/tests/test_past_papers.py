@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -21,7 +22,9 @@ from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.llm_client import LLMClient
 from backend.core.text_models import TextClient
 from backend.main import create_app
-from backend.modules.past_papers import check, router, service, source, split, store
+from backend.modules.past_papers import check, ingestion, router, service, store
+from backend.modules.past_papers.importers import edexcel as source, edexcel_split as split, ocr, ocr_split
+from backend.modules.past_papers.importers.base import SourceError, SourceUnavailable
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 B = "https://qualifications.pearson.com/content/dam/pdf/A-Level/Mathematics/2017/Exam-materials/"
@@ -102,7 +105,7 @@ def env(folder: Path, monkeypatch: pytest.MonkeyPatch):
         return files[url]
 
     monkeypatch.setattr(source.shared_client, "download_pdf", download)
-    monkeypatch.setattr(service.source.shared_client, "list_documents", lambda: [{"url": QP_URL}, {"url": MS_URL}])
+    monkeypatch.setattr(source.shared_client, "list_documents", lambda: [{"url": QP_URL}, {"url": MS_URL}])
     with TestClient(create_app(), base_url="http://127.0.0.1") as client:
         yield client, db, downloads
     reset_db_singleton(None)
@@ -114,7 +117,7 @@ def test_split_finds_questions_parts_and_marks(folder: Path) -> None:
 
     paper = split.split_question_paper(folder / "qp.pdf", folder)
 
-    assert paper.warnings == [] and paper.total_marks == 8
+    assert (paper.stated_count, paper.stated_marks) == (2, 8)
     first, second = paper.questions
     assert [(p.label, p.marks) for p in first.parts] == [("(a)", 2), ("(b)", 3)]
     assert "widgets" in first.stem and "third widget" in first.parts[1].text
@@ -127,19 +130,29 @@ def test_split_finds_questions_parts_and_marks(folder: Path) -> None:
     scheme = split.split_mark_scheme(folder / "ms.pdf", folder, 2)
     assert scheme.images == {1: ["ms01-1.png", "ms01-2.png"], 2: ["ms02-1.png"]}
     assert scheme.marks == {1: 5, 2: 3}
-    assert split.mark_scheme_warnings(first, scheme) == []
 
 
-def test_split_flags_marks_that_do_not_add_up(folder: Path) -> None:
-    (folder / "qp.pdf").write_bytes(_question_paper(second_total=4))
+def test_marks_that_do_not_add_up_are_flagged(folder: Path) -> None:
+    (folder / "paper.pdf").write_bytes(_question_paper(second_total=4))
     (folder / "ms.pdf").write_bytes(_mark_scheme())
+    entry = {"series": "2023-06", "paper_code": "01", "paper_name": "", "qp_url": QP_URL, "ms_url": MS_URL}
 
-    paper = split.split_question_paper(folder / "qp.pdf", folder)
+    payload = source.EdexcelImporter().produce("9ma0", entry, folder)
+    ingestion.self_check(payload)
+
+    assert payload.set.warnings == ["整卷应为 8 分，各题合计 9 分"]
+    assert payload.questions[0].warnings == []
+    assert payload.questions[1].warnings == ["小问分值合计 3，题目总分是 4", "评分标准写 3 分，试卷写 4 分"]
+
+
+def test_statistics_mark_scheme_headers_carry_the_number(folder: Path) -> None:
+    def page(number: int) -> list[tuple[float, float, str]]:
+        return [(59, 58, f"Qu {number}"), (260, 58, "Scheme"), (473, 58, "Marks"), (75, 80, "(a) made up"),
+                (471, 80, "B1"), (300, 100, f"({number + 2} marks)")]
+
+    (folder / "ms.pdf").write_bytes(_pdf([page(1), page(2)]))
     scheme = split.split_mark_scheme(folder / "ms.pdf", folder, 2)
-
-    assert any("合计 9" in w for w in paper.warnings)
-    assert any("题目总分是 4" in w for w in paper.questions[1].warnings)
-    assert split.mark_scheme_warnings(paper.questions[1], scheme) == ["评分标准写 3 分，试卷写 4 分"]
+    assert scheme.marks == {1: 3, 2: 4}
 
 
 def test_list_pairs_public_files_and_drops_locked_ones() -> None:
@@ -199,6 +212,109 @@ def test_client_reads_the_search_settings_and_stops_when_refused(monkeypatch: py
         source.parse_search_settings(html.replace("ABC123XYZ9", "evil.example/"))
 
 
+def _entry(code: str) -> dict:
+    return {"series": "2023-06", "paper_code": code, "paper_name": f"Paper {int(code)}", "qp_url": code, "ms_url": ""}
+
+
+def _start_batch(client: TestClient, db: HeronDB, monkeypatch: pytest.MonkeyPatch, fetch, profile=None) -> dict:
+    monkeypatch.setattr(service, "read_catalog", lambda *_: [_entry(code) for code in ("01", "02", "31")])
+    monkeypatch.setattr(source.shared_client, "fetch", fetch)
+    monkeypatch.setattr(router, "_auto_ocr_profile", lambda: profile)
+    papers = [{"series": "2023-06", "paper_code": code} for code in ("01", "02", "31")]
+    return client.post("/api/modules/past_papers/papers", json={"collection": "9ma0", "papers": papers}).json()["job"]
+
+
+def test_one_bad_paper_does_not_stop_the_batch(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+
+    def fetch(url: str, dest: Path) -> None:
+        if url == "02":
+            raise SourceError("made-up failure")
+        dest.write_bytes(_question_paper())
+
+    job = _finish(client, _start_batch(client, db, monkeypatch, fetch)["id"])
+    assert job["result"]["paper_ids"] == ["9ma0-2023-06-p01", "9ma0-2023-06-p31"]
+    assert job["result"]["note"] == "2023-06 Paper 2：made-up failure"
+
+    # Asked again, only the missing one is fetched.
+    asked = []
+    job = _finish(client, _start_batch(
+        client, db, monkeypatch, lambda url, dest: (asked.append(url), dest.write_bytes(_question_paper()))
+    )["id"])
+    assert asked == ["02"] and job["result"]["note"] == ""
+    [collection] = client.get("/api/modules/past_papers/collections").json()["collections"]
+    assert (collection["id"], collection["set_count"]) == ("9ma0", 3)
+
+
+def test_a_refusal_stops_the_batch_and_keeps_what_is_done(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+    asked = []
+
+    def fetch(url: str, dest: Path) -> None:
+        asked.append(url)
+        if url == "02":
+            raise SourceUnavailable("made-up refusal")
+        dest.write_bytes(_question_paper())
+
+    job = _finish(client, _start_batch(client, db, monkeypatch, fetch)["id"])
+    assert asked == ["01", "02"]
+    assert job["result"]["paper_ids"] == ["9ma0-2023-06-p01"]
+    assert job["result"]["note"].endswith("（后面 1 套没有下载）")
+
+
+def test_a_broken_engine_is_not_tried_on_every_paper(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+    tried = []
+
+    async def recognise(_db, pid: str, *_args) -> int:
+        tried.append(pid)
+        raise RuntimeError("no engine")
+
+    monkeypatch.setattr(service, "recognise", recognise)
+    job = _finish(client, _start_batch(
+        client, db, monkeypatch, lambda _url, dest: dest.write_bytes(_question_paper()), {"name": "x"}
+    )["id"])
+    assert len(job["result"]["paper_ids"]) == 3 and len(tried) == 2
+    assert job["result"]["note"] == "2023-06 Paper 1 转写没有完成：no engine；其余的没有再转写"
+
+
+def test_stopping_a_batch_finishes_the_paper_in_hand(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+    begun, go_on = threading.Event(), threading.Event()
+
+    def fetch(url: str, dest: Path) -> None:
+        begun.set()
+        assert go_on.wait(10)
+        dest.write_bytes(_question_paper())
+
+    job = _start_batch(client, db, monkeypatch, fetch)
+    assert begun.wait(10)
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    refused = client.post("/api/modules/past_papers/papers", json={
+        "collection": "9ma0", "papers": [{"series": "2023-06", "paper_code": "01"}]})
+    assert refused.status_code == 409
+    go_on.set()
+    deadline = time.time() + 10
+    while (state := client.get(f"/api/jobs/{job['id']}").json())["status"] == "cancelling" and time.time() < deadline:
+        time.sleep(0.02)
+    assert state["status"] == "cancelled"
+    assert [paper["id"] for paper in store.list_papers(db)] == ["9ma0-2023-06-p01"]
+
+
+def test_collections_can_be_put_into_folders(env) -> None:
+    client, db, _ = env
+    store.ensure_collections(db, [])
+    with db.connect() as conn:
+        store._add_collection(conn, source.EdexcelImporter.collections[0])
+    folder = client.post("/api/folders", json={"module_type": "past_papers", "name": "A level"}).json()
+    client.post("/api/folders/reorder", json={
+        "module_type": "past_papers", "item_orders": [{"id": "9ma0", "folder_id": folder["id"], "sort_order": 3}]})
+    stored = store.list_collections(db)[0]
+    assert (stored["folder_id"], stored["sort_order"]) == (folder["id"], 3)
+    client.delete(f"/api/folders/{folder['id']}")
+    assert store.list_collections(db)[0]["folder_id"] == ""
+
+
 def _finish(client: TestClient, job_id: str) -> dict:
     for _ in range(200):
         job = next(j for j in client.get("/api/jobs").json() if j["id"] == job_id)
@@ -213,9 +329,9 @@ def test_download_search_and_proofread(env, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(db, "get_default_ocr_profile", lambda: None)
     api = "/api/modules/past_papers"
 
-    listed = client.post(f"{api}/catalog/refresh").json()["papers"]
+    listed = client.post(f"{api}/catalog/9ma0/refresh").json()["papers"]
     assert [(p["series"], p["paper_id"]) for p in listed] == [("2023-06", "")]
-    body = {"series": "2023-06", "paper_code": "01"}
+    body = {"collection": "9ma0", "papers": [{"series": "2023-06", "paper_code": "01"}]}
     job = _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
     assert job["status"] == "done", job["error"]
 
@@ -256,8 +372,8 @@ def _anchored(*pages: str) -> str:
 
 def _import_one(client: TestClient) -> None:
     api = "/api/modules/past_papers"
-    client.post(f"{api}/catalog/refresh")
-    body = {"series": "2023-06", "paper_code": "01"}
+    client.post(f"{api}/catalog/9ma0/refresh")
+    body = {"collection": "9ma0", "papers": [{"series": "2023-06", "paper_code": "01"}]}
     job = _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
     assert job["status"] == "done", job["error"]
 
@@ -398,6 +514,78 @@ def test_finished_questions_are_kept_when_transcribing_stops(env, monkeypatch: p
 
     assert store.get_question(db, "9ma0-2023-06-p01-q1")["markdown"] == "one"
     assert client.get(f"{api}/papers").json()["papers"][0]["unrecognised_count"] == 1
+
+
+def _choice_paper(client: TestClient, db, extra: str = "") -> None:
+    """The first question becomes a choice question whose own scheme is one table row."""
+    _import_one(client)
+    with db.connect() as conn:
+        conn.execute("UPDATE question_groups SET ms_text = ?, marks = 1 WHERE number = 1", (f"1\nB\n1{extra}",))
+
+
+def _use_engine(db, monkeypatch: pytest.MonkeyPatch, answer) -> None:
+    profile = {"id": "paid", "name": "Fake OCR", "provider_type": "vlm_api", "config": {}}
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: profile)
+    monkeypatch.setattr(db, "get_ocr_profile", lambda _id: profile)
+
+    async def ocr(_profile, src_path: Path, _out, _offset, _report):
+        with pymupdf.open(str(src_path)) as doc:
+            return answer(doc.page_count), {}
+
+    monkeypatch.setattr(service, "run_ocr_with_profile", ocr)
+
+
+def test_choice_answers_missing_from_a_stored_paper_are_read_from_the_pdf(env, monkeypatch) -> None:
+    client, db, _downloads = env
+    asked: list[int] = []
+
+    def answer(pages: int) -> str:
+        asked.append(pages)
+        return _anchored(*["text"] * pages)
+
+    _use_engine(db, monkeypatch, answer)
+    _choice_paper(client, db, "\nAO1.2\nTotal\n15")
+    store.set_transcript(db, Q1, "markdown", "Which gadget?")
+    store.set_transcript(db, Q2, "markdown", "Sketch.")
+    store.set_transcript(db, Q2, "ms_markdown", "B1")
+
+    job = client.post(f"{API}/papers/{PAPER}/recognise", json={}).json()["job"]
+    assert _finish(client, job["id"])["result"]["recognised"] == 1
+    question = store.get_question(db, Q1)
+    assert (question["markdown"], asked) == ("Which gadget?", [])
+    assert question["ms_markdown"].splitlines()[-1] == "| 1 | B | 1 |"
+
+
+@pytest.mark.parametrize("text", ["2\nB\n1", "1\nB\n1\nALLOW 7", "1\nB\n2", "1\nSee below\n1", ""])
+def test_a_scheme_that_says_more_than_the_letter_goes_to_the_engine(text: str) -> None:
+    assert service.choice_scheme({"ms_text": text, "number": 1, "label": "1"}) == ""
+
+
+def test_only_a_real_table_head_is_dropped(folder: Path) -> None:
+    head = "| Question | Answer | Marks | Guidance |\n| --- | --- | --- | --- |"
+    row = "| 1 | B | 1 |\n| --- | --- | --- |"
+    assert service._page_text(head, folder, folder, "ms01-1.png", 1) == ""
+    assert service._page_text(row, folder, folder, "ms01-1.png", 1) == row
+
+
+def test_long_dotted_lines_are_shortened(folder: Path) -> None:
+    text = "Explain.\n" + "." * 200_000 + "\n[3] and 1, 2, ... n"
+    assert service._page_text(text, folder, folder, "q01.png", 1) == "Explain.\n...\n[3] and 1, 2, ... n"
+
+
+def test_questions_without_text_are_named(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _downloads = env
+    # Question 1 has three images and question 2 two; only the first image of each gives text.
+    _use_engine(db, monkeypatch, lambda pages: _anchored("text", *[""] * (pages - 1)))
+    _import_one(client)
+    url = f"{API}/papers/{PAPER}/recognise"
+    result = _finish(client, client.post(url, json={}).json()["job"]["id"])["result"]
+    assert result["recognised"] == 2
+    assert result["note"] == "Fake OCR 没有认全第 1、2 题的评分标准，请看原页"
+
+    _use_engine(db, monkeypatch, lambda pages: _anchored(*[""] * pages))
+    job = _finish(client, client.post(url, json={}).json()["job"]["id"])
+    assert job["status"] == "failed" and "没有返回任何文字：第 1、2 题的评分标准" in job["error"]
 
 
 def test_merged_table_cells_keep_their_columns() -> None:
@@ -674,10 +862,10 @@ def test_checking_a_paper_keeps_what_is_done_and_resumes(checked) -> None:
     assert (paper["unchecked_count"], paper["check_calls"]) == (1, 2)
     model.answers, model.asked = {**answers, "Sketch": RuntimeError("model is busy")}, []
     result = _check(client)["result"]
-    assert result["failed"] == [2] and "第 2 题" in result["note"] and len(model.asked) == 1
+    assert result["failed"] == ["2"] and "第 2 题" in result["note"] and len(model.asked) == 1
 
     model.answers, model.asked = {"Sketch": "not a list"}, []
-    assert _check(client)["result"]["failed"] == [2]
+    assert _check(client)["result"]["failed"] == ["2"]
     assert len(model.asked) == 2 and "rejected" in model.asked[1]  # asked once more
 
     model.answers, model.asked = answers, []
@@ -732,7 +920,7 @@ def test_checking_again_keeps_the_old_result_until_the_new_one_is_there(checked)
     answers = model.answers
     model.answers = {"gadgct": RuntimeError("busy"), "sprockct": RuntimeError("busy")}
     job = client.post(url, json={**body, "discard": True}).json()["job"]
-    assert _finish(client, job["id"])["result"]["failed"] == [1]
+    assert _finish(client, job["id"])["result"]["failed"] == ["1"]
     assert "sides" in store.get_question(db, Q1)["markdown"]
 
     # Asked about the transcription, not about the text with the suggestions built in.
@@ -763,5 +951,150 @@ def test_ticked_doubts_are_decided_together_on_either_side(checked) -> None:
     assert store.get_question(db, Q1)["ms_markdown"] == SCHEME_TEXT
     # One unknown id, and nothing is changed.
     assert client.post(f"{url}/markdown", json={"ids": ["c2", "c9"], "decision": "accept"}).status_code == 404
-    assert client.post(f"{url}/markdown", json={"ids": ["c2"], "decision": "keep"}).status_code == 400
+    assert client.post(f"{url}/markdown", json={"ids": ["c2"], "decision": "custom"}).status_code == 400
     assert store.get_question(db, Q1)["markdown"] == back["markdown"]
+
+
+# --- OCR -------------------------------------------------------------------------------------------------------
+
+def _ocr_pdf(pages: list[list[tuple]], width: float = 595, height: float = 842) -> bytes:
+    """Like _pdf; a fourth item "b" sets the text in bold."""
+    doc = pymupdf.open()
+    for lines in pages:
+        page = doc.new_page(width=width, height=height)
+        for x, y, text, *bold in lines:
+            page.insert_text((x, y), text, fontsize=11, fontname="hebo" if bold else "helv")
+    content = doc.tobytes()
+    doc.close()
+    return content
+
+
+def _ocr_question_paper() -> bytes:
+    return _ocr_pdf([
+        [(60, 100, "The total mark for this paper is 9.")],
+        [
+            (250, 70, "SECTION A", "b"),
+            (43, 100, "1", "b"), (61, 100, "How many made up widgets are there?"), (530, 130, "[1]"),
+            (43, 170, "2*", "b"), (61, 170, "Describe the 3 sprockets."), (530, 200, "[2]"),
+            (43, 230, "3"), (61, 230, "is a plain figure at the margin"),
+        ],
+        [
+            (250, 70, "SECTION B", "b"), (61, 90, "Answer all the questions."),
+            (43, 120, "3", "b"), (61, 120, "(a)"), (90, 120, "A gear turns."),
+            (75, 140, "(i)"), (90, 140, "Find its speed."), (90, 160, "speed = " + "." * 125 + " [1]"),
+            (75, 180, "(ii)"), (90, 180, "Find these:"),
+            (90, 200, "1. its radius"), (530, 200, "[1]"), (90, 220, "2. its mass"), (530, 220, "[1]"),
+            (61, 250, "*(b)"), (90, 250, "Explain why it stops."), (530, 270, "[3]"),
+            (61, 300, "Additional answer space if required."),
+        ],
+        [(200, 70, "EXTRA ANSWER SPACE", "b"), (61, 100, "Write the number clearly.")],
+    ])
+
+
+def _ocr_mark_scheme() -> bytes:
+    def page(*rows: tuple) -> list[tuple]:
+        return [(60, 40, "H000/01"), (376, 40, "Mark Scheme"), (65, 70, "Question"), (258, 70, "Answer"),
+                (600, 70, "Marks"), *rows]
+
+    return _ocr_pdf([
+        [(60, 100, "1. Annotations"), (60, 120, "2. Instructions for examiners")],
+        page((67, 100, "1"), (140, 100, "accept twelve"), (67, 160, "2*"), (140, 160, "accept round ones")),
+        page((140, 100, "or square ones"), (67, 200, "3 a"), (140, 200, "accept slow"), (67, 230, "(b)"),
+             (140, 230, "friction")),
+    ], width=842, height=595)
+
+
+def test_ocr_paper_is_cut_at_bold_numbers(folder: Path) -> None:
+    (folder / "qp.pdf").write_bytes(_ocr_question_paper())
+
+    paper = ocr_split.split_question_paper(folder / "qp.pdf", folder)
+
+    assert paper.stated_marks == 9
+    assert [(q.number, q.marks) for q in paper.questions] == [(1, 1), (2, 2), (3, 6)]
+    first, second, third = paper.questions
+    assert [(p.label, p.marks) for p in third.parts] == [
+        ("(a)(i)", 1), ("(a)(ii)", 1), ("(a)(ii)", 1), ("(b)", 3),
+    ]
+    assert "plain figure" in second.parts[0].text  # not a question of its own
+    everything = " ".join(part.text for question in paper.questions for part in question.parts)
+    for words in ("SECTION", "Answer all", "Additional", "EXTRA", "clearly", "...."):
+        assert words not in everything
+    assert all((folder / question.image).is_file() for question in paper.questions)
+
+
+def test_ocr_mark_scheme_rows_go_to_their_question(folder: Path) -> None:
+    (folder / "ms.pdf").write_bytes(_ocr_mark_scheme())
+
+    scheme = ocr_split.split_mark_scheme(folder / "ms.pdf", folder, 3)
+
+    assert {number: len(images) for number, images in scheme.images.items()} == {1: 1, 2: 2, 3: 1}
+    assert "twelve" in scheme.texts[1] and "round" not in scheme.texts[1]
+    assert "round" in scheme.texts[2] and "square" in scheme.texts[2]  # goes on over the page
+    assert "slow" in scheme.texts[3] and "friction" in scheme.texts[3]
+
+
+def test_ocr_mark_scheme_reads_a_number_broken_over_two_lines(folder: Path) -> None:
+    rows = [(65, 70, "Question"), (258, 70, "Answer"), (600, 70, "Marks")]
+    rows += [(67, 90 + 20 * n, str(n)) for n in range(1, 12)]
+    rows += [(67, 400, "1"), (67, 412, "2"), (140, 400, "accept twelve")]
+    (folder / "ms.pdf").write_bytes(_ocr_pdf([rows], width=842, height=595))
+
+    scheme = ocr_split.split_mark_scheme(folder / "ms.pdf", folder, 12)
+
+    assert "accept twelve" in scheme.texts[12]
+
+
+def test_ocr_list_takes_the_a_level_papers_only() -> None:
+    def link(name: str, text: str, unit: str) -> str:
+        return f'<li><a href="/images/{name}.pdf">{text}</a> <span class="unit-code">{unit}</span></li>'
+
+    html = (
+        "<h3>2024 - June series</h3><ul>"
+        + link("1-question-paper-one", "Question paper - Widgets", "H432/01")
+        + link("2-mark-scheme-one", "Mark scheme - Widgets", "H432/01")
+        + link("3-question-paper-as", "Question paper - AS widgets", "H032/01")
+        + "</ul><h3>2023 - November series</h3><ul>"
+        + link("4-correction", "Question paper - Post exam correction", "H432/02")
+        + link("5-question-paper-two", "Question paper - Gears", "H432/02")
+        + "</ul>"
+    )
+
+    papers = ocr.parse_page(html, *(ocr.SUBJECTS["ocr-h432"][index] for index in (0, 2)))
+
+    assert [(p["series"], p["paper_code"]) for p in papers] == [("2024-06", "01"), ("2023-11", "02")]
+    assert papers[0]["ms_url"].endswith("/images/2-mark-scheme-one.pdf")
+    assert papers[1]["qp_url"].endswith("/images/5-question-paper-two.pdf") and papers[1]["ms_url"] == ""
+
+
+@pytest.mark.parametrize("url, public", [
+    ("https://www.ocr.org.uk/images/123-question-paper.pdf", True),
+    ("http://www.ocr.org.uk/images/123-question-paper.pdf", False),
+    ("https://www.ocr.org.uk.example.com/images/123-question-paper.pdf", False),
+    ("https://www.ocr.org.uk/interchange/123-question-paper.pdf", False),
+    ("https://www.ocr.org.uk/images/../secret/1-a.pdf", False),
+])
+def test_ocr_downloads_public_papers_only(url: str, public: bool) -> None:
+    assert ocr.is_public_pdf(url) is public
+
+
+def test_ocr_paper_is_downloaded_and_stored(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db, _ = env
+    base = "https://www.ocr.org.uk/images/"
+    files = {base + "1-qp.pdf": _ocr_question_paper(), base + "2-ms.pdf": _ocr_mark_scheme()}
+    monkeypatch.setattr(ocr.shared_client, "download_pdf", files.__getitem__)
+    entry = {"series": "2024-06", "paper_code": "01", "paper_name": "Paper 1 Widgets",
+             "qp_url": base + "1-qp.pdf", "ms_url": base + "2-ms.pdf"}
+    monkeypatch.setattr(ocr.OcrImporter, "list_entries", lambda *_: [entry])
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: None)
+    api = "/api/modules/past_papers"
+
+    client.post(f"{api}/catalog/ocr-h556/refresh")
+    body = {"collection": "ocr-h556", "papers": [{"series": "2024-06", "paper_code": "01"}]}
+    job = _finish(client, client.post(f"{api}/papers", json=body).json()["job"]["id"])
+
+    assert job["result"]["paper_ids"] == ["ocr-h556-2024-06-p01"], job
+    [paper] = client.get(f"{api}/papers").json()["papers"]
+    assert (paper["question_count"], paper["flagged_count"], paper["total_marks"]) == (3, 0, 9)
+    assert paper["warnings"] == []
+    [collection] = client.get(f"{api}/collections").json()["collections"]
+    assert (collection["id"], collection["title"]) == ("ocr-h556", "OCR H556")

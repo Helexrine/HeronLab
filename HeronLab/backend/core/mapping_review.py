@@ -293,6 +293,14 @@ def confirm_by_rule(db: HeronDB, run: Run, targets: "ReviewTargets") -> None:
         targets.homes.write(db, run, targets, homes, set(chosen))
 
 
+def confirm_settled(db: HeronDB, run: Run, targets: "ReviewTargets") -> None:
+    """In a review that confirms by itself, confirm what waited only for its text to be settled."""
+    homes = targets.homes.read(db, run)
+    wanted = run.get("auto_confirm", any(h.get("auto") or h.get("auto_cids") for h in homes.values()))
+    if wanted and _by_rule(db, run, targets, homes, resolve_items(db, run)):
+        confirm_by_rule(db, run, targets)
+
+
 # ---- homes ----
 class HomeRecord(Protocol):
     """Where the homes of a run's items are kept. Replace it if they are not kept in the run."""
@@ -600,6 +608,7 @@ def store_proposal(
         )
     run["duplicates"], run["assigned"] = duplicates, True
     targets.homes.write(db, run, targets, homes, numbers)
+    run["auto_confirm"] = auto_confirm
     if auto_confirm:
         confirm_by_rule(db, run, targets)
 

@@ -2,30 +2,24 @@
 
 The past papers page is filled in by the browser from a search service (Algolia);
 the page itself carries the public search settings, so they are read from there
-rather than stored here. Rules for every request:
-- identifies itself honestly, sends no cookies and never signs in;
-- one request at a time with a pause in between, honoring ``robots.txt``;
-- never touches ``/secure/`` files (papers Pearson keeps for teachers);
-- stops at the first refusal and stays quiet for a cooldown period.
+rather than stored here. Files under ``/secure/`` (papers Pearson keeps for teachers) are never touched.
 """
 from __future__ import annotations
 
 import re
-import threading
-import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import unquote, urlencode, urljoin, urlparse
 
-import httpx
-
-from backend.core.robots import RobotsRules, parse_retry_after
+from ..payload import Collection
+from . import edexcel_split as split
+from .base import Entry, SourceError
+from .pdf_importer import PdfPairImporter
+from .web import WebClient
 
 SITE = "https://qualifications.pearson.com"
 SITE_HOST = "qualifications.pearson.com"
 LIST_PAGE = f"{SITE}/en/support/support-topics/exams/past-papers.html"
-USER_AGENT = "PastPaperFetcher/1.0 (personal study use)"
-ROBOTS_AGENT_TOKEN = "pastpaperfetcher"
 
 SPEC = "9ma0"
 PAPER_NAMES = {
@@ -36,11 +30,7 @@ PAPER_NAMES = {
     "32": "Paper 32 Mechanics",
 }
 
-MIN_INTERVAL_SECONDS = 3.0
-COOLDOWN_SECONDS = 30 * 60.0
-MAX_PDF_BYTES = 40 * 1024 * 1024
 MAX_RESULT_PAGES = 5
-_REFUSALS = {401, 403, 429, 503}
 
 _FILE_RE = re.compile(rf"{SPEC}[-_ ](01|02|03|31|32)[-_ ](que|qp|rms|msc|ms)[-_ ](\d{{8}})[^/]*\.pdf$", re.I)
 _MONTHS = {
@@ -50,10 +40,6 @@ _MONTHS = {
          "july", "august", "september", "october", "november", "december"), start=1
     )
 }
-
-
-class SourceError(Exception):
-    """The list or a file could not be read; the message is shown to the user."""
 
 
 @dataclass(frozen=True)
@@ -80,62 +66,21 @@ def parse_search_settings(html: str) -> SearchSettings:
     return found
 
 
-class Client:
-    def __init__(
-        self, *, clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep
-    ) -> None:
-        self._clock = clock
-        self._sleep = sleep
-        self._lock = threading.Lock()
-        self._last = None
-        self._blocked_until = 0.0
-        self._robots: RobotsRules | None = None
-
-    def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
-        if self._clock() < self._blocked_until:
-            minutes = int((self._blocked_until - self._clock()) // 60) + 1
-            raise SourceError(f"官网刚才拒绝了请求，约 {minutes} 分钟后再试")
-        if self._last is not None:
-            wait = self._last + MIN_INTERVAL_SECONDS - self._clock()
-            if wait > 0:
-                self._sleep(wait)
-        headers = {"User-Agent": USER_AGENT, **kwargs.pop("headers", {})}
-        try:
-            response = httpx.request(method, url, headers=headers, timeout=60.0, follow_redirects=False, **kwargs)
-        except httpx.HTTPError as exc:
-            raise SourceError(f"连不上 {urlparse(url).hostname}（{type(exc).__name__}）") from exc
-        finally:
-            self._last = self._clock()
-        if response.status_code in _REFUSALS or response.headers.get("cf-mitigated") == "challenge":
-            asked = parse_retry_after(response.headers.get("retry-after")) or 0.0
-            self._blocked_until = self._clock() + max(asked, COOLDOWN_SECONDS)
-            raise SourceError(f"官网拒绝了请求（HTTP {response.status_code}），已停止")
-        return response
-
-    def _site_get(self, url: str) -> httpx.Response:
-        if self._robots is None:
-            robots = self._send("GET", f"{SITE}/robots.txt")
-            if robots.status_code != 200:
-                raise SourceError(f"读不到官网的抓取规则（HTTP {robots.status_code}），没有继续")
-            self._robots = RobotsRules(robots.text, ROBOTS_AGENT_TOKEN)
-        if not self._robots.allows(url):
-            raise SourceError("官网的抓取规则不允许访问这个地址")
-        response = self._send("GET", url)
-        if response.status_code != 200:
-            raise SourceError(f"官网返回 HTTP {response.status_code}")
-        return response
+class Client(WebClient):
+    def __init__(self, **timing: Any) -> None:
+        super().__init__(SITE, is_public_pdf, **timing)
 
     def list_documents(self) -> list[dict[str, Any]]:
         """All search hits for this specification's question papers and mark schemes."""
-        with self._lock:
-            settings = parse_search_settings(self._site_get(LIST_PAGE).text)
+        with self.lock:
+            settings = parse_search_settings(self.site_get(LIST_PAGE).text)
             filters = " OR ".join(
                 f'category:"Pearson-UK:Document-Type/{kind}"' for kind in ("Question-paper", "Mark-scheme")
             )
             hits: list[dict[str, Any]] = []
             for page in range(MAX_RESULT_PAGES):
                 params = urlencode({"query": SPEC.upper(), "filters": filters, "hitsPerPage": 1000, "page": page})
-                response = self._send(
+                response = self.send(
                     "POST",
                     settings.url,
                     json={"params": params},
@@ -151,15 +96,6 @@ class Client:
                 if page + 1 >= int(body.get("nbPages") or 0):
                     break
             return hits
-
-    def download_pdf(self, url: str) -> bytes:
-        if not is_public_pdf(url):
-            raise SourceError("这个文件不在官网的公开下载范围内")
-        with self._lock:
-            content = self._site_get(url).content
-        if not content.startswith(b"%PDF") or len(content) > MAX_PDF_BYTES:
-            raise SourceError("下载到的不是正常的 PDF 文件")
-        return content
 
 
 def is_public_pdf(url: str) -> bool:
@@ -190,7 +126,7 @@ def _series_of(hit: dict[str, Any], kind: str, date: str) -> str:
     return f"{year}-{season:02d}"
 
 
-def parse_documents(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def parse_documents(hits: list[dict[str, Any]]) -> list[Entry]:
     """Pair question papers with mark schemes by sitting and paper number.
 
     Only files anyone can download are listed; a sitting whose paper is locked
@@ -228,3 +164,22 @@ def parse_documents(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 shared_client = Client()
+
+
+class EdexcelImporter(PdfPairImporter):
+    source_type = "edexcel"
+    client = shared_client
+    split_paper = staticmethod(split.split_question_paper)
+    split_scheme = staticmethod(split.split_mark_scheme)
+    collections = (
+        Collection(id=SPEC, title=f"Edexcel {SPEC.upper()}", subject="数学", board="Edexcel", kind="past_paper"),
+    )
+
+    def list_entries(self, collection_id: str) -> list[Entry]:
+        papers = parse_documents(shared_client.list_documents())
+        if not papers:
+            raise SourceError(f"官网返回的列表里没有认得出的 {collection_id.upper()} 试卷")
+        return papers
+
+    def paper_name(self, paper: dict[str, Any]) -> str:
+        return PAPER_NAMES.get(paper["paper_code"], paper["paper_code"])

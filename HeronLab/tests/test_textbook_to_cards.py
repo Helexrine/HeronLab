@@ -236,3 +236,108 @@ def test_paddle_pages_become_anchored_markdown(tmp_path: Path) -> None:
     markdown, meta = assemble_paddle_pages(tmp_path, -501)
     assert '<a id="p0502"></a>' in markdown and "| a | b |" in markdown and "<img" not in markdown
     assert meta["page_count"] == 1 and (tmp_path / "paddle_layout.json").is_file()
+
+
+def test_draft_batch_read_apply_many_and_setting(db: HeronDB, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.modules.knowledge import mapping_router
+
+    # Setting defaults to True and persists boolean toggles.
+    assert kg_ai.get_settings(db)["prompt_write_all_after_review"] is True
+    kg_ai.save_settings(db, {"prompt_write_all_after_review": False})
+    assert kg_ai.get_settings(db)["prompt_write_all_after_review"] is False
+    kg_ai.save_settings(db, {"prompt_write_all_after_review": "on"})
+    assert kg_ai.get_settings(db)["prompt_write_all_after_review"] is True
+
+    # Setup run with two approved cards: k1 (empty body), k2 (existing body), k3 (no approved items).
+    ws = book(db, tmp_path, "Housecroft")
+    ref = [{"workspace_id": ws["id"], "key": extract(db, ws)}]
+    ammonia = knowledge_store.create_card(db, "氨")
+    knowledge_store.save_card_body(db, ammonia, "旧短文")
+
+    run = kg_runs.create_run(db, ref)
+    setup_model = Model(
+        {"cards": [
+            {"title": "Group 15 hydrides", "parent": None, "items": [1]},
+            {"title": "Ammonia", "aliases": ["NH3"], "existing": "氨", "parent": "Group 15 hydrides", "items": [2]},
+            {"title": "Empty card", "parent": None, "items": []},
+        ], "reply": "ok"},
+        {"assignments": [
+            {"item": 1, "cards": ["k1"], "confident": True},
+            {"item": 2, "cards": ["k2"], "confident": True},
+        ], "unassigned": [], "duplicates": []},
+    )
+    asyncio.run(kg_ai.propose_cards(db, setup_model, run["id"]))
+    kg_runs.confirm_cards(db, run["id"])
+    asyncio.run(kg_ai.assign_items(db, setup_model, run["id"]))
+    kg_runs.change_homes(db, run["id"], "approve", [1, 2], [])
+
+    # Test write_cards_batch: single failure does not abort the next card; progress is reported.
+    class FlakyModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def chat_json(self, profile_id: str, system_prompt: str, user_prompt: str, **_: Any) -> Any:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("boom")
+            return {"markdown": "Rate is $10^{9}$ s$^{-1}$ [#2]."}
+
+    logs: list[str] = []
+    summary = asyncio.run(
+        kg_ai.write_cards_batch(
+            db, FlakyModel(), run["id"], cids=[], only_missing=True,
+            report=lambda text, **__: logs.append(text),
+        )
+    )
+    assert any("正在写第 1/2 张：Group 15 hydrides" in line for line in logs)
+    assert any("正在写第 2/2 张：Ammonia" in line for line in logs)
+    assert "失败 1 张" in summary and "boom" in summary
+    v = kg_runs.view(db, run["id"])
+    assert v["cards"][0]["draft"] is None
+    assert v["cards"][1]["draft"] is not None and v["cards"][1]["draft"]["read"] is False
+    assert v["cards"][2]["draft"] is None
+
+    # Mark read persists across user edits; AI rewrite resets read to False.
+    kg_runs.mark_draft_read(db, run["id"], "k2", True)
+    assert kg_runs.view(db, run["id"])["cards"][1]["draft"]["read"] is True
+    kg_runs.save_draft(db, run["id"], "k2", "Edited [#2].")
+    assert kg_runs.view(db, run["id"])["cards"][1]["draft"]["read"] is True
+
+    # Write only the missing card (k1) via only_missing=True; k2 is skipped.
+    m2 = Model({"markdown": "Thermal stability falls from NH3 to BiH3 [#1]."})
+    summary2 = asyncio.run(kg_ai.write_cards_batch(db, m2, run["id"], cids=[], only_missing=True))
+    assert "1/1" in summary2 and len(m2.requests) == 1
+    assert kg_runs.view(db, run["id"])["cards"][0]["draft"]["read"] is False
+
+    # Cancellation stops before generating remaining cards and keeps earlier drafts.
+    cancel_event = asyncio.Event()
+    cancel_event.set()
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(kg_ai.write_cards_batch(db, Model(), run["id"], cids=["k1", "k2"], cancel_event=cancel_event))
+    assert kg_runs.view(db, run["id"])["cards"][0]["draft"] is not None
+
+    # HTTP routes: verify /drafts/apply-many and /drafts/{cid}/read and /drafts/write-batch routing.
+    monkeypatch.setattr(mapping_router, "get_db", lambda: db)
+    app = FastAPI()
+    app.include_router(mapping_router.router)
+    client = TestClient(app)
+
+    res_apply = client.post(f"/api/knowledge/mapping/runs/{run['id']}/drafts/apply-many", json={"cids": ["k1", "k2", "k3"]})
+    assert res_apply.status_code == 200
+    body = res_apply.json()
+    assert body["written_count"] == 1
+    assert body["skipped_existing"] == ["k2"]
+    assert body["cards"][0]["draft"]["written"] == "replace"
+    assert body["cards"][1]["draft"]["written"] == ""
+    assert knowledge_store.get_card_body(db, ammonia) == "旧短文"
+    assert "H p. 513" in (knowledge_store.get_card_body(db, body["cards"][0]["card_id"]) or "")
+
+    res_read = client.post(f"/api/knowledge/mapping/runs/{run['id']}/drafts/k1/read")
+    assert res_read.status_code == 200
+    assert res_read.json()["cards"][0]["draft"]["read"] is True
+    # Rewriting via model resets read back to False.
+    kg_runs.save_draft(db, run["id"], "k1", "Fresh [#1].", model="model")
+    assert kg_runs.view(db, run["id"])["cards"][0]["draft"]["read"] is False

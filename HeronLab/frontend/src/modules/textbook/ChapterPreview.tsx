@@ -17,13 +17,21 @@ export const ChapterPreview: React.FC<{
   pageCount: number;
   contentsPages: number[];
   onShowContents: () => void;
-}> = ({ workspaceId, chapter, turn, offset, pageCount, contentsPages, onShowContents }) => {
+  /** The user turned to another page. */
+  onTurnPage: () => void;
+}> = ({ workspaceId, chapter, turn, offset, pageCount, contentsPages, onShowContents, onTurnPage }) => {
   const { t } = useI18n();
   if (!chapter) {
     return (
       <div className="chapter-preview">
         <div className="chapter-preview-note">{t("textbook.preview.hint")}</div>
-        <ContentsImage workspaceId={workspaceId} pages={contentsPages} pageCount={pageCount} />
+        <ContentsImage
+          workspaceId={workspaceId}
+          pages={contentsPages}
+          pageCount={pageCount}
+          onUserPage={onTurnPage}
+          wheelTurns
+        />
       </div>
     );
   }
@@ -46,7 +54,14 @@ export const ChapterPreview: React.FC<{
           </button>
         )}
       </div>
-      <ContentsImage key={`${turn}-${page}`} workspaceId={workspaceId} pages={[page]} pageCount={pageCount} />
+      <ContentsImage
+        key={`${turn}-${page}`}
+        workspaceId={workspaceId}
+        pages={[page]}
+        pageCount={pageCount}
+        onUserPage={onTurnPage}
+        wheelTurns
+      />
     </div>
   );
 };

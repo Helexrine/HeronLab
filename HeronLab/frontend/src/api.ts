@@ -60,8 +60,39 @@ export interface KnowledgePlacement {
   from_branch_id?: string;
 }
 
+/** What question sets belong to: one subject of an exam board, a workbook, a topic. */
+export interface QuestionCollection {
+  id: string;
+  title: string;
+  subject: string;
+  board: string;
+  kind: "past_paper" | "exercise" | "other";
+}
+
+/** One in the sidebar. */
+export interface StoredCollection extends QuestionCollection {
+  folder_id: string;
+  sort_order: number;
+  updated_at: string;
+  set_count: number;
+}
+
+export interface QuestionBankSettings {
+  /** Empty follows the default engine of the app. */
+  ocr_profile: string;
+  check_model: string;
+}
+
+/** A way content comes into a module, by the id both sides know it under. */
+export interface ImportSourceState {
+  id: string;
+  enabled: boolean;
+  count: number;
+  /** Empty when nothing has come in through it. */
+  last_used: string;
+}
+
 export interface PaperCatalog {
-  spec: string;
   papers: {
     series: string;
     paper_code: string;
@@ -74,9 +105,15 @@ export interface PaperCatalog {
 
 export interface QuestionPaper {
   id: string;
+  /** Id of the collection. */
+  spec: string;
+  collection_title: string;
+  /** Empty when series and paper_code name the paper; series is empty for anything but exam papers. */
+  title: string;
   series: string;
   paper_code: string;
-  paper_name: string;
+  /** "mcp" when an outside AI handed it in; empty in sets older than this field. */
+  source_type: string;
   total_marks: number;
   warnings: string[];
   question_count: number;
@@ -95,8 +132,12 @@ export interface QuestionSummary {
   paper_id: string;
   series: string;
   paper_code: string;
-  number: number;
+  /** The number as printed. */
+  label: string;
+  /** 0 when not known. */
   marks: number;
+  /** Empty when there is only text. */
+  image: string;
   preview: string;
   /** Start of the transcription, empty until recognised. */
   markdown: string;
@@ -120,7 +161,12 @@ export interface QuestionDetail {
   paper_id: string;
   series: string;
   paper_code: string;
-  number: number;
+  set_title: string;
+  collection_title: string;
+  kind: QuestionCollection["kind"];
+  /** The number as printed. */
+  label: string;
+  /** 0 when not known, also in the parts. */
   marks: number;
   stem: string;
   /** Transcriptions with LaTeX formulas; empty until recognised. */
@@ -819,6 +865,9 @@ export interface ReviewSettings {
   maximum_interval: number;
   reminder_enabled: boolean;
   mix: boolean;
+  show_suggested_scoring: boolean;
+  suggest_on_correct: "good" | "hard";
+  suggest_on_wrong: "again" | "hard";
   disabled_sources: string[];
 }
 
@@ -1522,6 +1571,8 @@ export interface RunCardView extends RunCard {
     md: string;
     model: string;
     written: "" | "replace" | "append" | "keep";
+    read?: boolean;
+    edited?: boolean;
     rendered: string;
     unused: RunItem[];
     unsupported: string[];
@@ -1584,7 +1635,7 @@ export interface MappingRunSummary {
 }
 
 export interface MappingSettings {
-  settings: Record<string, string>;
+  settings: Record<string, string | boolean>;
   defaults: Record<"card" | "assign" | "draft", string>;
 }
 
@@ -2140,8 +2191,8 @@ export const api = {
       `${sectionUrl(ws, key)}/corrections/${encodeURIComponent(id)}`,
       jsonBody("POST", { decision, custom })
     ),
-  /** Accepts the chosen corrections, or takes their decisions back. */
-  decideCorrections: (ws: string, key: string, ids: string[], decision: "accept" | "") =>
+  /** Accepts or keeps the chosen corrections, or takes their decisions back. */
+  decideCorrections: (ws: string, key: string, ids: string[], decision: "accept" | "keep" | "") =>
     req<SectionItems>(`${sectionUrl(ws, key)}/decide-corrections`, jsonBody("POST", { ids, decision })),
   acceptConfident: (ws: string, key: string) =>
     req<SectionItems>(`${sectionUrl(ws, key)}/accept-confident`, { method: "POST" }),
@@ -2176,7 +2227,7 @@ export const api = {
 
   // Mapping material onto knowledge cards
   getMappingSettings: () => req<MappingSettings>(`${MAPPING_API}/settings`),
-  saveMappingSettings: (patch: Record<string, string>) =>
+  saveMappingSettings: (patch: Record<string, string | boolean>) =>
     req<MappingSettings>(`${MAPPING_API}/settings`, jsonBody("PUT", patch)),
   listMappingRuns: () => req<MappingRunSummary[]>(`${MAPPING_API}/runs`),
   createMappingRun: (sections: MaterialUnitRef[]) =>
@@ -2203,8 +2254,19 @@ export const api = {
   confirmRunByRule: (id: string) => req<MappingRun>(`${runUrl(id)}/confirm-by-rule`, { method: "POST" }),
   writeRunDraft: (id: string, cid: string, feedback = "") =>
     req<JobRecord>(`${runUrl(id)}/drafts/${cid}`, jsonBody("POST", { feedback })),
+  writeRunDraftsBatch: (
+    id: string,
+    body: { cids?: string[]; feedback?: string; only_missing?: boolean } = {}
+  ) => req<JobRecord>(`${runUrl(id)}/drafts/write-batch`, jsonBody("POST", body)),
+  applyManyDrafts: (id: string, cids: string[]) =>
+    req<MappingRun & { written_count: number; skipped_existing: string[] }>(
+      `${runUrl(id)}/drafts/apply-many`,
+      jsonBody("POST", { cids })
+    ),
   editRunDraft: (id: string, cid: string, markdown: string) =>
     req<MappingRun>(`${runUrl(id)}/drafts/${cid}`, jsonBody("PUT", { markdown })),
+  markDraftRead: (id: string, cid: string) =>
+    req<MappingRun>(`${runUrl(id)}/drafts/${cid}/read`, { method: "POST" }),
   decideRunDraft: (id: string, cid: string, mode: "replace" | "append" | "keep") =>
     req<MappingRun>(`${runUrl(id)}/drafts/${cid}/write`, jsonBody("POST", { mode })),
 
@@ -2684,12 +2746,32 @@ export const api = {
       method: "DELETE",
     }),
 
+  // Import sources of a module
+  listImportSources: (module: string) =>
+    req<{ sources: ImportSourceState[] }>(`/api/import-sources/${module}`),
+  setImportSource: (module: string, source: string, enabled: boolean) =>
+    req<{ sources: ImportSourceState[] }>(
+      `/api/import-sources/${module}/${source}`,
+      jsonBody("PUT", { enabled })
+    ),
+
   // Past paper question bank
-  getPaperCatalog: () => req<PaperCatalog>(`${PAPERS_API}/catalog`),
-  refreshPaperCatalog: () =>
-    req<PaperCatalog>(`${PAPERS_API}/catalog/refresh`, { method: "POST" }),
-  importPaper: (series: string, paper_code: string) =>
-    req<{ job: JobRecord }>(`${PAPERS_API}/papers`, jsonBody("POST", { series, paper_code })),
+  getQuestionBankSettings: () => req<QuestionBankSettings>(`${PAPERS_API}/settings`),
+  /** Fields left out keep their value. */
+  saveQuestionBankSettings: (patch: Partial<QuestionBankSettings>) =>
+    req<QuestionBankSettings>(`${PAPERS_API}/settings`, jsonBody("PUT", patch)),
+  dismissPaperWarnings: (paperId: string) =>
+    req<{ ok: boolean }>(`${PAPERS_API}/papers/${paperId}/dismiss-warnings`, { method: "POST" }),
+  listPaperSources: () => req<{ sources: QuestionCollection[] }>(`${PAPERS_API}/sources`),
+  getPaperCatalog: (collection: string) =>
+    req<PaperCatalog>(`${PAPERS_API}/catalog/${collection}`),
+  refreshPaperCatalog: (collection: string) =>
+    req<PaperCatalog>(`${PAPERS_API}/catalog/${collection}/refresh`, { method: "POST" }),
+  /** Downloads them in one job. */
+  importPapers: (collection: string, papers: { series: string; paper_code: string }[]) =>
+    req<{ job: JobRecord }>(`${PAPERS_API}/papers`, jsonBody("POST", { collection, papers })),
+  listQuestionCollections: () =>
+    req<{ collections: StoredCollection[] }>(`${PAPERS_API}/collections`),
   /** Without a question, everything in the paper that has no text yet. */
   recognisePaper: (paperId: string, profile_id: string, question_id = "", discard = false) =>
     req<{ job: JobRecord }>(
@@ -2714,8 +2796,8 @@ export const api = {
       `${PAPERS_API}/questions/${questionId}/doubts/${side}/${doubtId}`,
       jsonBody("POST", { decision, custom })
     ),
-  /** Accepts the chosen doubts, or takes their decisions back. */
-  decidePaperDoubts: (questionId: string, side: QuestionSide, ids: string[], decision: "accept" | "") =>
+  /** Accepts or keeps the chosen doubts, or takes their decisions back. */
+  decidePaperDoubts: (questionId: string, side: QuestionSide, ids: string[], decision: "accept" | "keep" | "") =>
     req<QuestionDetail>(
       `${PAPERS_API}/questions/${questionId}/decide-doubts/${side}`,
       jsonBody("POST", { ids, decision })
@@ -2732,6 +2814,7 @@ export const api = {
     }>(`${PAPERS_API}/papers`),
   listQuestions: (filter: {
     q: string;
+    collection: string;
     series: string;
     paper_code: string;
     flagged: boolean;
@@ -2786,13 +2869,13 @@ export const api = {
       `${videoNotesUrl(id, template, version)}/doubts/${doubtId}`,
       jsonBody("POST", { decision, custom })
     ),
-  /** Accepts the chosen doubts, or takes their decisions back. */
+  /** Accepts or keeps the chosen doubts, or takes their decisions back. */
   decideVideoDoubts: (
     id: string,
     template: string,
     version: number,
     ids: string[],
-    decision: "accept" | ""
+    decision: "accept" | "keep" | ""
   ) =>
     req<VideoNotes>(
       `${videoNotesUrl(id, template, version)}/decide-doubts`,

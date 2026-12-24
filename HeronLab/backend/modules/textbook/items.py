@@ -149,7 +149,7 @@ def _unreported(
     A reported error that stands in no item, because the model wrote it differently there, is taken
     out of ``doubts`` and explained here, where it can be settled.
     """
-    source = f"{section['code']} {section['title']}\n" + re.sub(r"\[page -?\d+\]", " ", section["text"])
+    source = material_items.section_source(section)
     found: dict[str, text_check.Doubt] = {}
     explained: list[text_check.Doubt] = []
     for item in items:
@@ -211,6 +211,7 @@ def build(
         "page_start": section["page_start"],
         "page_end": section["page_end"],
         "version": version,
+        "rules": material_items.CHECK_RULES,
         "items": items,
         "corrections": corrections,
     }

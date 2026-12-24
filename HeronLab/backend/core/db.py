@@ -208,11 +208,28 @@ CREATE TABLE IF NOT EXISTS question_items (
 );
 
 -- Past paper question bank (past_papers module)
+-- What question sets belong to: one subject of an exam board, a workbook, a topic.
+CREATE TABLE IF NOT EXISTS question_collections (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    board TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'other',
+    folder_id TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+-- One paper or chapter. spec is the id of its collection; series is empty for anything but exam papers.
+-- title is empty when series and paper_code name the paper; source_type is empty in rows older than it.
 CREATE TABLE IF NOT EXISTS question_papers (
     id TEXT PRIMARY KEY,
     spec TEXT NOT NULL,
     series TEXT NOT NULL,
     paper_code TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT '',
     dir TEXT NOT NULL,
     qp_url TEXT NOT NULL DEFAULT '',
     ms_url TEXT NOT NULL DEFAULT '',
@@ -225,10 +242,13 @@ CREATE TABLE IF NOT EXISTS question_papers (
 
 -- text_check_json: doubts found by checking a text, and the user's decisions, per side of the question.
 -- Keep comments off the line before a table's last column: some SQLite versions cannot drop it then.
+-- number orders the questions; label is the printed number where that is something else, such as 12.3.
+-- marks is 0 where the source gives none, also in question_parts.
 CREATE TABLE IF NOT EXISTS question_groups (
     id TEXT PRIMARY KEY,
     paper_id TEXT NOT NULL,
     number INTEGER NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
     marks INTEGER NOT NULL,
     stem TEXT NOT NULL DEFAULT '',
     markdown TEXT NOT NULL DEFAULT '',
@@ -585,13 +605,18 @@ class HeronDB:
                 conn.execute(
                     "ALTER TABLE llm_profiles ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT ''"
                 )
-            question_cols = {
-                r["name"] for r in conn.execute("PRAGMA table_info(question_groups)").fetchall()
-            }
-            if "text_check_json" not in question_cols:
-                conn.execute(
-                    "ALTER TABLE question_groups ADD COLUMN text_check_json TEXT NOT NULL DEFAULT '{}'"
-                )
+            for table, name, definition in (
+                ("question_groups", "text_check_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("question_groups", "label", "TEXT NOT NULL DEFAULT ''"),
+                ("question_papers", "title", "TEXT NOT NULL DEFAULT ''"),
+                ("question_papers", "source_type", "TEXT NOT NULL DEFAULT ''"),
+                ("question_collections", "folder_id", "TEXT NOT NULL DEFAULT ''"),
+                ("question_collections", "sort_order", "INTEGER NOT NULL DEFAULT 0"),
+                ("question_collections", "updated_at", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+                if name not in cols:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
             branch_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(kg_branches)").fetchall()
             }
@@ -1808,6 +1833,7 @@ class HeronDB:
             conn.execute("UPDATE workspaces SET folder_id = '' WHERE folder_id = ?", (folder_id,))
             conn.execute("UPDATE syllabi SET folder_id = '' WHERE folder_id = ?", (folder_id,))
             conn.execute("UPDATE quiz_decks SET folder_id = '' WHERE folder_id = ?", (folder_id,))
+            conn.execute("UPDATE question_collections SET folder_id = '' WHERE folder_id = ?", (folder_id,))
             cur = conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
             return cur.rowcount > 0
 
@@ -1828,6 +1854,8 @@ class HeronDB:
                 table = "syllabi"
             elif module_type == "quiz":
                 table = "quiz_decks"
+            elif module_type == "past_papers":
+                table = "question_collections"
             else:
                 table = "workspaces"
             for io in item_orders:

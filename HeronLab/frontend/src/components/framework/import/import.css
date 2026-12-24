@@ -1,0 +1,122 @@
+.modal-dialog.import-dialog {
+  width: min(1040px, 100%);
+  height: min(760px, 88vh);
+}
+
+.import-dialog > .modal-body {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.import-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 12px;
+  overflow-y: auto;
+  background: var(--bg-surface-alt);
+  border-right: 2px solid var(--color-border);
+}
+
+.import-nav > span:not(:first-child),
+.import-nav > .import-manage {
+  margin-top: 8px;
+}
+
+.import-nav > button,
+.import-nav > button:hover:not(:disabled),
+.import-nav > button:active:not(:disabled) {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: flex-start;
+  text-align: left;
+  box-shadow: none;
+  transform: none;
+}
+
+.import-nav > button > span {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.import-nav > button[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: var(--text-on-accent);
+}
+
+.import-panel {
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+.import-panel > h3 {
+  margin: 0 0 8px;
+}
+
+.import-steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.import-steps ol {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-steps li {
+  padding: 4px 12px;
+  border: 2px solid var(--color-border);
+  opacity: 0.45;
+}
+
+.import-steps li[aria-current="step"] {
+  background: var(--bg-topbar);
+  color: var(--text-on-canvas);
+  font-weight: 700;
+  opacity: 1;
+}
+
+.import-footer {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-height: 36px;
+}
+
+/* The first of several stands on the left, away from the main action. */
+.import-footer > button:first-child:not(:last-child) {
+  margin-right: auto;
+}
+
+.import-sources {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.import-sources th,
+.import-sources td {
+  padding: 8px;
+  text-align: left;
+}
+
+.import-sources tr.is-off td:not(:last-child) {
+  opacity: 0.5;
+}
+
+@media (max-width: 720px) {
+  .import-dialog > .modal-body {
+    grid-template-columns: 150px minmax(0, 1fr);
+  }
+}

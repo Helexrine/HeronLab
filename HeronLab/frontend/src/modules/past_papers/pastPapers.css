@@ -188,8 +188,66 @@ img.pp-page {
   justify-content: space-between;
 }
 
-.pp-catalog-name {
+.pp-catalog {
+  gap: 0; /* rows touch, so that the frame around ticked neighbours is one piece */
+}
+
+.pp-catalog li,
+.pp-sets li {
+  padding: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 25%, transparent);
+}
+
+.pp-sets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pp-sets li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pp-sets li > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-width: 0;
+}
+
+.pp-problem {
+  color: var(--color-danger-text);
+}
+
+.pp-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.pp-settings h3 {
+  margin: 8px 0 -8px;
+}
+
+.pp-catalog label {
+  min-width: 0;
+}
+
+.pp-catalog label:has(:disabled) {
+  opacity: 0.5;
+}
+
+.pp-all {
+  padding: 0 8px;
+  margin-bottom: 8px;
+}
+
+/* The refresh button stands apart from the download on the right. */
+.pp-refresh {
+  margin-right: auto;
 }
 
 .pp-proof {

@@ -33,6 +33,9 @@ _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 SECTION_BREAK = "<!-- section break -->"
 """Ends the section before it: written where a chapter starts or pages are missing."""
 
+CHECK_RULES = 2
+"""The version of the rules that compare items with their section; files of an older one are compared again."""
+
 lock = threading.RLock()
 """Guards every read-change-write of an items file."""
 
@@ -126,11 +129,47 @@ def _path(workspace_dir: Path, key: str) -> Path:
     return workspace_dir / "parsed" / "items" / f"{key}.json"
 
 
+def section_source(section: dict[str, Any]) -> str:
+    """What the items of a section are compared with."""
+    return f"{section['code']} {section['title']}\n" + re.sub(r"\[page -?\d+\]", " ", section["text"])
+
+
+def recheck(data: dict[str, Any], source: str) -> None:
+    """Take away the doubts "not in the book" that today's rules no longer raise.
+
+    Only those the user has not decided, and none is added.
+    """
+    wrong = {
+        item["id"]: text_check.unstated(item["text"], source) for item in data.get("items", [])
+    }
+    kept = []
+    for doubt in data.get("corrections", []):
+        if not (doubt.get("to") or doubt.get("decision") or doubt.get("history")) and doubt.get("places"):
+            doubt["places"] = [
+                p for p in doubt["places"]
+                if any(a < p["at"] + len(doubt["from"]) and p["at"] < b for a, b in wrong.get(p["block"], []))
+            ]
+            if not doubt["places"]:
+                continue
+            doubt["item_ids"] = list(dict.fromkeys(p["block"] for p in doubt["places"]))
+        kept.append(doubt)
+    data["corrections"] = kept
+
+
 def load(workspace_dir: Path, key: str) -> dict[str, Any] | None:
     path = _path(workspace_dir, key)
     if not path.is_file():
         return None
-    return json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("rules", 1) < CHECK_RULES:
+        with lock:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            section = next((s for s in read_sections(workspace_dir) if s["key"] == key), None)
+            if section:
+                recheck(data, section_source(section))
+                data["rules"] = CHECK_RULES
+                save(workspace_dir, data)
+    return data
 
 
 def save(workspace_dir: Path, data: dict[str, Any]) -> None:

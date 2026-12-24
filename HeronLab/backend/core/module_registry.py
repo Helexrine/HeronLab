@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from fastapi import APIRouter
 
     from .db import HeronDB
+    from .import_sources import ImportSources
     from .materials import MappingTarget, MaterialSource
 
 
@@ -34,6 +35,7 @@ FRAMEWORKS: dict[str, str | None] = {
     "text_check": "backend.core.text_check",
     "materials": "backend.core.materials",
     "mapping_review": "backend.core.mapping_review",
+    "import_sources": "backend.core.import_sources",
 }
 
 
@@ -173,6 +175,8 @@ class ModuleManifest:
     # The kinds of material the module offers for mapping, and what it maps material onto.
     materials: tuple["MaterialSource", ...] = ()
     mapping_target: "MappingTarget | None" = None
+    # The ways content comes in, which the user can switch off one by one.
+    import_sources: "ImportSources | None" = None
     # HTTP routes mounted by ``create_app``.
     get_routers: Callable[[], list["APIRouter"]] | None = None
     # Idempotent setup of the module's files (presets, legacy layouts); runs at

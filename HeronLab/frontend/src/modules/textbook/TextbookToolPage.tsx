@@ -110,6 +110,26 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   // Chapters ticked for recognition in a book read chapter by chapter
   const [toRecognize, setToRecognize] = useState<Record<string, boolean>>({});
   const [picked, setPicked] = useState<Picked | null>(null);
+  const chapterTableScrollRef = useRef<HTMLDivElement | null>(null);
+  /** The row the user chose or turned away from; scrolling takes over again once it is out of sight. */
+  const pickLockedRef = useRef<number | null>(null);
+
+  const getScrollPositions = useCallback(() => {
+    const box = chapterTableScrollRef.current;
+    let outer: HTMLElement | null = box?.parentElement ?? null;
+    while (outer && !/(auto|scroll)/.test(getComputedStyle(outer).overflowY)) {
+      outer = outer.parentElement;
+    }
+    return {
+      outer,
+      winY: outer ? outer.scrollTop : window.scrollY,
+      boxY: box ? box.scrollTop : 0,
+    };
+  }, []);
+
+  const lockPick = useCallback((index: number) => {
+    pickLockedRef.current = index;
+  }, []);
 
   // Isolate status banner per workspace and auto-dismiss non-error messages
   useEffect(() => {
@@ -117,6 +137,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     setReviewKey("");
     setToRecognize({});
     setPicked(null);
+    pickLockedRef.current = null;
   }, [activeId]);
 
   useEffect(() => {
@@ -500,6 +521,71 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const tocPick = useDragPick((ids, on) => setToRecognize(tickRows(ids, on)));
   const refinePick = useDragPick((ids, on) => setSelectedChapters(tickRows(ids, on)));
 
+  const onDemandBook = Boolean(detail?.state?.book?.on_demand);
+  useEffect(() => {
+    if (!onDemandBook || tocListCollapsed || tocDraft.length === 0) return;
+    const box = chapterTableScrollRef.current;
+    if (!box) return;
+    const { outer } = getScrollPositions();
+    let timer: number | undefined;
+    const updateFromScroll = () => {
+      const currentBox = chapterTableScrollRef.current;
+      if (!currentBox) return;
+      const pos = getScrollPositions();
+      const outerRect = pos.outer ? pos.outer.getBoundingClientRect() : null;
+      const boxRect = currentBox.getBoundingClientRect();
+      const innerScrolls = currentBox.scrollHeight > currentBox.clientHeight + 2;
+      const visibleTop = innerScrolls
+        ? Math.max(boxRect.top, 0)
+        : Math.max(outerRect ? outerRect.top : 0, 0);
+      const visibleBottom = innerScrolls
+        ? Math.min(boxRect.bottom, window.innerHeight)
+        : Math.min(outerRect ? outerRect.bottom : window.innerHeight, window.innerHeight);
+      if (boxRect.bottom <= visibleTop + 8 || boxRect.top >= visibleBottom - 8) return;
+      // Whoever is at the preview itself, by pointer or keyboard, does not want it swapped.
+      if (document.querySelector(".chapter-preview:hover")) return;
+      if (document.querySelector(".chapter-preview:focus-within") && !currentBox.matches(":hover")) return;
+      const rows = [...currentBox.querySelectorAll<HTMLTableRowElement>("tbody tr[data-toc-index]")];
+      const locked = pickLockedRef.current;
+      if (locked !== null) {
+        const rect = rows.find((row) => Number(row.dataset.tocIndex) === locked)?.getBoundingClientRect();
+        if (rect && rect.bottom > visibleTop + 8 && rect.top < visibleBottom - 8) return;
+        pickLockedRef.current = null;
+      }
+      // The row in the middle of the screen. Near either end of the scrolling the line moves
+      // towards that end, so that the first and the last chapters are reached too.
+      const scroller = innerScrolls ? currentBox : pos.outer ?? document.documentElement;
+      const above = scroller.scrollTop;
+      const below = Math.max(0, scroller.scrollHeight - scroller.clientHeight - above);
+      const height = visibleBottom - visibleTop;
+      const half = height / 2;
+      const offset =
+        above + below <= 0 ? half
+        : above + below < height ? (height * above) / (above + below)
+        : above < half ? above
+        : below < half ? height - below
+        : half;
+      const line = visibleTop + Math.min(Math.max(offset, 1), height - 1);
+      const row = rows.filter((r) => r.getBoundingClientRect().top <= line).pop() ?? rows[0];
+      const idx = Number(row?.dataset.tocIndex);
+      if (Number.isInteger(idx)) {
+        setPicked((now) => (now?.index === idx ? now : { index: idx, turn: (now?.turn || 0) + 1 }));
+      }
+    };
+    const onScroll = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(updateFromScroll, 120);
+    };
+    box.addEventListener("scroll", onScroll, { passive: true });
+    const target: EventTarget = outer ?? window;
+    target.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      box.removeEventListener("scroll", onScroll);
+      target.removeEventListener("scroll", onScroll);
+    };
+  }, [onDemandBook, tocListCollapsed, tocDraft.length, activeId, getScrollPositions]);
+
   const snapBlocks: SnapBlockDef[] = useMemo(() => {
     if (!detail) return [];
     const onDemand = Boolean(detail.state?.book?.on_demand);
@@ -516,7 +602,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     const pageCount = Number(detail.state?.book?.page_count) || 0;
     // Only a book read page by page has its PDF to look at.
     const pickedRow = onDemand && picked ? tocDraft[picked.index] : undefined;
-    const pickRow = (index: number) => setPicked((now) => ({ index, turn: (now?.turn || 0) + 1 }));
+    const pickRow = (index: number) => {
+      lockPick(index);
+      setPicked((now) => ({ index, turn: (now?.turn || 0) + 1 }));
+    };
     const unlocated: Record<string, Unlocated> = (onDemand && detail.state?.book?.unlocated) || {};
     const isPdf = (bookFile?.name || bookLocalPath).trim().replace(/"$/, "").toLowerCase().endsWith(".pdf");
     return [
@@ -678,6 +767,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                 ref={onDemand ? tocPick : undefined}
                 className={onDemand && tocDraft.length ? "map-split map-split--contents" : ""}
               >
+              <div className="chapter-table-scroll" ref={onDemand ? chapterTableScrollRef : undefined}>
               <table>
                 <thead>
                   <tr>
@@ -701,6 +791,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                     tocDraft.map((ch, idx) => (
                       <React.Fragment key={idx}>
                       <tr
+                        data-toc-index={onDemand ? idx : undefined}
                         data-pick-id={onDemand ? String(ch.chapter_no) : undefined}
                         className={pickedRow && picked?.index === idx ? "toc-row--picked" : undefined}
                         onClick={onDemand ? () => pickRow(idx) : undefined}
@@ -820,16 +911,21 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   )}
                 </tbody>
               </table>
+              </div>
                 {onDemand && tocDraft.length > 0 && (
                   <ChapterPreview
                     workspaceId={activeId}
                     // Without contents pages the first chapter holds the place, so choosing moves nothing.
                     chapter={pickedRow || (contentsPages.length ? undefined : tocDraft[0])}
                     turn={picked?.turn || 0}
+                    onTurnPage={() => lockPick(picked?.index ?? 0)}
                     offset={pageOffset}
                     pageCount={pageCount}
                     contentsPages={contentsPages}
-                    onShowContents={() => setPicked(null)}
+                    onShowContents={() => {
+                      lockPick(picked?.index ?? 0);
+                      setPicked(null);
+                    }}
                   />
                 )}
               </div>

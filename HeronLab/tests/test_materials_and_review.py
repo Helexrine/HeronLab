@@ -83,6 +83,9 @@ def test_former_runs_go_on_with_the_same_result(former: HeronDB) -> None:
     assert {t: knowledge_store.get_card_body(former, i) for i, t in titles.items()} == FORMER["expected"]["bodies"]
     for run_id, state in FORMER["expected"]["states"].items():
         run = kg_runs.get_run(former, run_id)
+        for draft in run["drafts"].values():
+            draft.pop("read", None)  # newer than the fixture
+            draft.pop("edited", None)
         assert {k: run[k] for k in state} == state
 
 

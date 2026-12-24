@@ -42,6 +42,7 @@
 | 让用户核对转写、识别或 AI 改过的文字 | `text_check` | 存疑用 `text_check.new_doubt` 建，页面用 `TextDoubtList`、`MarkedText`；说明见 `frameworks/text_check.md` | `backend/modules/video_notes/notes/`、`backend/modules/past_papers/check.py` |
 | 让别的模块映射我的内容，或接收别人的材料 | `materials` | manifest 的 `materials` 或 `mapping_target`，页面用 `MapToButtons`、`MapFromButton`、`MaterialPicker`；说明见 `frameworks/materials.md` | `backend/modules/textbook/materials.py`、`tests/example_module/materials.py` |
 | AI 提议材料归到哪里，用户批准后才算数 | `mapping_review` | 后端用 `mapping_review.py`，页面用 `MappingReview`；说明见 `frameworks/mapping_review.md` | `backend/modules/knowledge/runs.py` |
+| 从外面导入内容，来源可以单独停用 | `import_sources` | manifest 的 `import_sources`，入口调 `require_enabled`，页面用 `ImportDialog`；说明见 `frameworks/import_sources.md` | `backend/modules/past_papers/manifest.py` |
 | 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |
 
 ### 不用声明、直接可用的
@@ -51,6 +52,7 @@
 | 向模型要一段文字或 JSON | `backend/core/text_models.py` 的 `TextClient` |
 | 语音识别 | `backend/core/speech.py`、`speech_api.py` |
 | 记录“材料的某一条对应某个目标” | `backend/core/mapping_store.py`（`ADR-007`） |
+| 让外部 AI 经 MCP 推送数据 | `backend/core/mcp.py`；例子 `backend/modules/past_papers/mcp_service.py` |
 | 右侧对话 | `supports_agent_dock=True`，加 manifest 的 `agent` |
 | 导航角标和提醒条 | manifest 的 `get_attention`，加前端的 `attention` |
 | 模块管理里的设置页 | 前端的 `settingsComponent`，manifest 的 `has_module_settings=True` |

@@ -6,7 +6,10 @@ import { MarkdownBody } from "../../MarkdownReader";
 import { ModalDialog } from "../../ModalDialog";
 import { PageImageModal, type PageRef } from "../../PageImage";
 import { ItemTextCheck } from "./ItemTextCheck";
+import { ATTENTION_ID, AttentionView } from "./AttentionView";
 import "../../mapping.css";
+
+export { ATTENTION_ID };
 
 /** What an item can belong to. */
 export interface ReviewTarget {
@@ -31,16 +34,20 @@ interface Props {
   items: RunItem[];
   /** Each after its parent. */
   targets: ReviewTarget[];
-  /** The target whose items are shown. */
+  /** The target whose items are shown, or ATTENTION_ID for the single-page view. */
   targetId: string;
   /** What a target is called, such as "card". */
   targetWord: string;
+  /** Button label for moving an item to another target. */
+  changeTargetLabel?: string;
   homes: Record<string, ItemHome>;
   /** Resolves to how many items could not be approved because their text is unchecked. */
   onHomes: (change: HomeChange) => Promise<number>;
   /** Without them there is no page for repeated items. */
   duplicates?: Duplicate[];
   onDuplicates?: (ids: string[], action: DuplicateAction) => Promise<void>;
+  /** When true, uncertain duplicates are expanded and counted as pending. */
+  reviewUnsureDuplicates?: boolean;
   /** How much of what waits is certain, in the whole review, and how to confirm that. */
   byRule: number;
   onConfirmByRule: () => Promise<void>;
@@ -67,10 +74,12 @@ export const MappingReview: React.FC<Props> = ({
   targets,
   targetId: cid,
   targetWord,
+  changeTargetLabel,
   homes: assignments,
   onHomes,
   duplicates: groups = [],
   onDuplicates,
+  reviewUnsureDuplicates = false,
   byRule,
   onConfirmByRule,
   onNewTarget,
@@ -236,6 +245,34 @@ export const MappingReview: React.FC<Props> = ({
 
   return (
     <>
+      {cid === ATTENTION_ID ? (
+        <AttentionView
+          items={items}
+          targets={targets}
+          targetWord={targetWord}
+          changeTargetLabel={changeTargetLabel || mt("changeHome")}
+          homes={assignments}
+          duplicates={groups}
+          reviewUnsureDuplicates={reviewUnsureDuplicates}
+          byRule={byRule}
+          skipped={skipped}
+          onHomes={homes}
+          onDuplicates={onDuplicates ? duplicates : undefined}
+          onConfirmByRule={onConfirmByRule}
+          onOpenMove={(numbers, cids) => setDialog({ type: "move", numbers, cids })}
+          onOpenNew={
+            onNewTarget
+              ? (numbers) => {
+                  setTitle("");
+                  setDialog({ type: "new", numbers });
+                }
+              : undefined
+          }
+          onOpenPage={setSource}
+          onTextChanged={onTextChanged}
+        />
+      ) : (
+      <>
       <div className="panel">
         {byRule > 0 && (
           <div className="map-spread map-box">
@@ -490,6 +527,8 @@ export const MappingReview: React.FC<Props> = ({
             </tbody>
           </table>
         </div>
+      )}
+      </>
       )}
 
       {children}

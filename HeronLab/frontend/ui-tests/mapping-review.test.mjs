@@ -120,6 +120,18 @@ test("an unsure text is checked in the review before its item can be approved", 
   await button("让 AI 列卡片清单").click();
   await button("确认清单：新建 1 张，并入 0 张").click();
 
+  // Step 3 opens on the concentrated single-page review with sidebar counts.
+  await page.getByRole("button", { name: /要你看的（所有卡片合在一起）/ }).waitFor();
+  await page.getByRole("button", { name: /^Ammonia/ }).getByText(/要看 \d+/).waitFor();
+  await page.getByText(/文字要核对（2）/).waitFor();
+  await page.locator(".map-attn-thumb .map-thumb-btn").click();
+  await page.getByRole("dialog").locator(".page-image-box").first().waitFor();
+  await page.keyboard.press("Escape");
+  await button("下一处 ›").click();
+  await page.getByText(/^2 \/ /).waitFor();
+
+  // Clicking the card in the sidebar opens the per-card review view.
+  await page.getByRole("button", { name: /^Ammonia/ }).click();
   // Sure items start out ticked; a certain correction is made and can be looked at, an unsure one waits.
   await button("批准所选（2）").waitFor();
   const boils = row(/^Ammonia boils/);
@@ -161,11 +173,11 @@ test("an unsure text is checked in the review before its item can be approved", 
   await button("先核对文字").click();
   const loose = page.locator("tr", { hasText: "Bismuthane" }).first();
   await page.getByLabel("选择“decornposes”").check();
-  await button("采用所选（1）").click();
+  await button("采用所选的建议（1）").click();
   await loose.getByText("Bismuthane decomposes at room temperature.").waitFor();
   await button("撤回所选（1）").click();
   await loose.getByText("Bismuthane decornposes at room temperature.").waitFor();
-  await button("保留原样", doubt("decornposes")).click();
+  await button("所选保留原样（1）").click();
   await doubt("decornposes").getByText("已保留").waitFor();
   await button("收起").click();
   await button("看改动").last().waitFor();

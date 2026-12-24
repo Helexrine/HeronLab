@@ -62,7 +62,10 @@ const ANSWERS = [
   ],
   [
     "Write the text of one knowledge card",
-    { markdown: "**Structure.** $NH_3$ inverts about $10^{9}$ times a second [#2]. It boils at 238.5 K [#2]." },
+    {
+      markdown:
+        "**Structure.** Thermal stability falls from NH3 to BiH3 [#1]. $NH_3$ inverts about $10^{9}$ times a second [#2]. It boils at 238.5 K [#2].",
+    },
   ],
 ];
 
@@ -79,6 +82,9 @@ before(async () => {
   const book = await app.post("/api/modules/textbook/workspaces", { title: "Housecroft", subject: "Chemistry" });
   await app.post(`/api/modules/textbook/workspaces/${book.id}/book/import-local`, { file_path: source });
   await app.post("/api/knowledge/cards", { title: "氨" });
+  const { cards } = await app.get("/api/knowledge/graph");
+  const ammonia = cards.find((c) => c.title === "氨");
+  await app.put(`/api/knowledge/cards/${ammonia.id}/body`, { body: "旧短文" });
   // Approving by hand is what is tested here; auto-confirm.test.mjs has the rest.
   await app.put("/api/knowledge/mapping/settings", { auto_confirm: "off" });
 });
@@ -121,7 +127,9 @@ test("sections become items, then cards, approvals and card text", async () => {
   await entry("109 s-1").locator(".doubt-context", { hasText: "of the order of" }).waitFor();
   await shot("2-review-items");
   await page.getByLabel("全选").check();
-  await button("采用所选（2）").click(); // 157 K has no suggestion
+  await page.getByText("已选条目中有 1 条不能采用：1 条无修改建议").waitFor();
+  await button("所选保留原样（3）").waitFor();
+  await button("采用所选的建议（2）").click(); // 157 K has no suggestion
   await items.getByText("Tetrafluoride melts").waitFor();
   await button("撤回所选（2）").click();
   await items.getByText("Tetraf1uoride melts").waitFor();
@@ -150,9 +158,11 @@ test("sections become items, then cards, approvals and card text", async () => {
   await shot("4-card-list");
   await button("确认清单：新建 1 张，并入 1 张").click();
 
-  await page.getByText("没有归属（1）").waitFor();
-  await button("没有归属（1）").click().catch(() => undefined);
+  await page.getByText("可能重复（1，可以不处理）").waitFor();
   await page.getByText("Tetrafluoride melts at 175 K.").waitFor(); // the graph reads what was decided
+  await page.getByRole("button", { name: /^Group 15 hydrides/ }).click();
+  await button("批准所选（1）").click();
+  await page.getByText("已批准").first().waitFor();
   await page.getByRole("button", { name: /^Ammonia/ }).click();
   await shot("5-homes");
   await button("批准所选（1）").click();
@@ -162,23 +172,59 @@ test("sections become items, then cards, approvals and card text", async () => {
   await button("批准所选（1）").click();
   await button("下一步：写短文").click();
 
-  await button("让 AI 写这张的短文").click();
-  await page.getByText("1 处找不到出处").waitFor();
+  await button("一键写完所有短文（剩余 2 张）").click();
+  await page.getByText("2 张草稿都写好了，进图谱前不影响现有卡片").waitFor();
+  // Ammonia stayed active from step 3, so it is shown at 2 / 2 and auto-marked read.
+  await page.getByText("2 / 2").waitFor();
   await shot("7-draft");
+
+  // Ammonia is auto-marked read in reader mode; Group 15 hydrides stays unread in list view.
+  await page.getByRole("tab", { name: "列表" }).click();
+  await page.getByRole("tab", { name: "全部 2" }).waitFor();
+  await page.getByRole("tab", { name: "没读 1" }).click();
+  assert.equal(await page.locator(".map-draft-table tbody tr").count(), 1);
+  await page.locator(".map-draft-table tbody tr", { hasText: "Group 15 hydrides" }).waitFor();
+  await page.getByRole("tab", { name: "全部 2" }).click();
+  await page.getByLabel("勾选").check();
+  await button("所选写入图谱 (2)").click();
+  // A draft with something unsupported is only written after a yes.
+  await page.getByRole("dialog", { name: "请确认" }).getByText(/找不到出处/).waitFor();
+  await shot("8-confirm-unsupported");
+  await button("确认").click();
+  await page.getByText("已写入 1 张，跳过 1 张已有短文的卡片（Ammonia）。").waitFor();
+  await page.getByRole("tab", { name: "已写入 1" }).waitFor();
+
+  // Open Ammonia in reader mode via "读", verify ArrowLeft/ArrowRight, existing text compare, jump, and citation modal.
+  const ammoniaRow = page.locator(".map-draft-table tbody tr", { hasText: "Ammonia" });
+  await button("读", ammoniaRow).click();
+  await page.getByText("2 / 2").waitFor();
+  await page.getByText("旧短文").waitFor();
+  await page.keyboard.press("ArrowLeft");
+  await page.getByText("1 / 2").waitFor();
+  await page.keyboard.press("ArrowRight");
+  await page.getByText("2 / 2").waitFor();
+  await page.getByRole("button", { name: /处找不到出处 ↓/ }).click();
   await page.getByRole("link", { name: "H p. 514" }).first().click();
   await page.getByText("没有可显示的原书 PDF。").waitFor();
   await page.keyboard.press("Escape");
-  await button("写入卡片").click();
-  await page.getByText("已写入").first().waitFor();
+  await button("接在原短文后面").click();
+  await button("确认").click(); // 238.5 has no source
+  await page.getByText("已写入图谱 ✓").first().waitFor();
 
   await page.getByRole("button", { name: /映射设置/ }).click();
-  await page.getByRole("button", { name: /归属与查重/ }).click();
+  const settingsDialog = page.getByRole("dialog");
+  await settingsDialog.getByRole("button", { name: /写短文/ }).click();
+  assert.equal(await settingsDialog.getByLabel("审核完成后，提示一次写完所有短文").isChecked(), true);
   await shot("8-settings");
 
   const { cards } = await app.get("/api/knowledge/graph");
+  const hydrides = cards.find((c) => c.title === "Group 15 hydrides");
+  const { body: hydridesBody } = await app.get(`/api/knowledge/cards/${hydrides.id}/body`);
+  assert.match(hydridesBody, /H p\. 513/);
   const ammonia = cards.find((c) => c.title === "Ammonia");
   assert.ok(ammonia.aliases.includes("氨"));
   const { body } = await app.get(`/api/knowledge/cards/${ammonia.id}/body`);
+  assert.ok(body.startsWith("旧短文"));
   assert.match(body, /H p\. 514/);
 });
 

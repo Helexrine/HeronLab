@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api, type JobRecord, type MappingRun } from "../../../api";
-import { MappingReview } from "../../../components/framework/mapping/MappingReview";
+import { api, type JobRecord, type LLMProfile, type MappingRun } from "../../../api";
+import { ATTENTION_ID, MappingReview } from "../../../components/framework/mapping/MappingReview";
+import { attentionSummary } from "../../../components/framework/mapping/AttentionView";
 import { TargetSidebar } from "../../../components/framework/mapping/TargetSidebar";
 import type { IsTabVisible } from "../../../components/framework/materials/useMaterialModules";
 import { InlineJobProgress, useJobs } from "../../../components/TaskProgressCenter";
+import { useNoteModels } from "../../../components/textModels";
 import type { AppSettings } from "../../../settings/appSettings";
 import { cardTree, CardListStep } from "./CardListStep";
 import { useCardText } from "./cardText";
-import { DraftStep } from "./DraftStep";
+import { cardApprovedCount, DraftStep, type DraftViewMode } from "./DraftStep";
 import { MappingSettings } from "./MappingSettings";
 import "../../../components/mapping.css";
 
@@ -27,14 +29,38 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
   const mt = useCardText();
   const [run, setRun] = useState<MappingRun | null>(null);
   const [step, setStep] = useState(0);
-  const [cid, setCid] = useState("");
+  const [cid, setCid] = useState(ATTENTION_ID);
   const [error, setError] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [reviewUnsureDuplicates, setReviewUnsureDuplicates] = useState(false);
+  const [promptWriteAllAfterReview, setPromptWriteAllAfterReview] = useState(true);
+  const [draftViewMode, setDraftViewMode] = useState<DraftViewMode>("reader");
+  const [promptWriteAll, setPromptWriteAll] = useState(false);
+  const [draftModelId, setDraftModelId] = useState("");
+  const [profiles, setProfiles] = useState<LLMProfile[]>([]);
+  const models = useNoteModels(profiles);
+  const draftModel = models.find((m) => m.value === (draftModelId || profiles[0]?.id))?.label ?? mt("firstModel");
+
+  const loadSettings = useCallback(() => {
+    api.listLLMProfiles().then(setProfiles, () => undefined);
+    api
+      .getMappingSettings()
+      .then((res) => {
+        setReviewUnsureDuplicates(Boolean(res.settings.review_unsure_duplicates));
+        setPromptWriteAllAfterReview(res.settings.prompt_write_all_after_review !== false);
+        setDraftModelId(String(res.settings.draft_profile_id || ""));
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   // Answers can overtake each other: one asked for earlier never replaces a later one.
   const asked = useRef(0);
   const shown = useRef(0);
-  const receive = useCallback(async (request: Promise<MappingRun>): Promise<MappingRun> => {
+  const receive = useCallback(async <T extends MappingRun>(request: Promise<T>): Promise<T> => {
     const turn = ++asked.current;
     const next = await request;
     if (turn > shown.current) {
@@ -60,6 +86,11 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
     [load]
   );
   const { jobs, reload } = useJobs(runId, { onFinished });
+  // Drafts are saved one by one; each is shown as soon as it is there.
+  const written = jobs.find((j) => j.kind === "kg_draft" && j.status === "running")?.progress_current;
+  useEffect(() => {
+    if (written) void load();
+  }, [written, load]);
   const busy = jobs.some((j) => ["queued", "running", "cancelling"].includes(j.status));
 
   useEffect(() => {
@@ -70,7 +101,7 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
     if (run && !step) setStep(run.confirmed ? 3 : 2);
   }, [run, step]);
 
-  const act = async (action: () => Promise<MappingRun>): Promise<MappingRun | undefined> => {
+  const act = async <T extends MappingRun>(action: () => Promise<T>): Promise<T | undefined> => {
     try {
       const next = await receive(action());
       setError("");
@@ -79,6 +110,12 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
       setError(text(e));
     }
   };
+  const onMarkRead = useCallback(
+    (targetCid: string) => {
+      void receive(api.markDraftRead(runId, targetCid)).catch(() => undefined);
+    },
+    [runId, receive]
+  );
   const start = async (action: () => Promise<unknown>) => {
     try {
       await action();
@@ -93,27 +130,99 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
   if (!run) return <div className="panel muted">{error || "…"}</div>;
 
   const cards = cardTree(run.cards.filter((c) => c.include && c.card_id)).map((t) => t.card);
-  const active = cards.some((c) => c.cid === cid) ? cid : cards[0]?.cid ?? "";
+  const activeCard = cards.some((c) => c.cid === cid) ? cid : cards[0]?.cid ?? "";
+  const active = step === 3 && (cid === ATTENTION_ID || !cid) ? ATTENTION_ID : activeCard;
   const count = (id: string) => Object.values(run.assignments).filter((h) => h.cids.includes(id)).length;
+  const summary = attentionSummary(
+    run.items,
+    run.assignments,
+    run.duplicates,
+    cards.map((c) => c.cid),
+    reviewUnsureDuplicates
+  );
   const meta = run.sections.map((s) => `${s.book} ${s.code || s.title}`).join(" · ");
   const labels = [mt("step1"), mt("step2"), mt("step3"), mt("step4")];
   const reachable = [false, true, run.confirmed, run.assigned];
   const waiting = !run.confirmed ? !run.cards.length : !run.assigned;
 
-  return (
-    <>
-      {step >= 3 && (
-        <TargetSidebar
-          title={mt("thisRun")}
-          targets={cards.map((c) => ({
+  const sidebarTargets = [
+    ...(step === 3 && run.assigned
+      ? [
+          {
+            id: ATTENTION_ID,
+            title: mt("needsYouAll"),
+            count: summary.total,
+            status: summary.total > 0 ? mt("watchN", { count: summary.total }) : "✓",
+            statusKind: (summary.total > 0 ? "pending" : "done") as "pending" | "done",
+            pinned: true,
+          },
+        ]
+      : []),
+    ...cards.map((c) => {
+      if (step === 4) {
+        const d = c.draft;
+        const approvedCount = cardApprovedCount(run, c.cid);
+        if (!d) {
+          return {
             id: c.cid,
             title: c.title,
-            count: count(c.cid),
-            note: `${c.existing_id && !c.as_new ? mt("mergeInto", { title: c.existing_title }) : mt("isNew")}${
-              c.draft?.written ? ` · ${mt(`written_${c.draft.written}`)}` : ""
-            }`,
-          }))}
-          activeId={active}
+            count: approvedCount,
+            status: approvedCount > 0 ? mt("notWrittenYet") : mt("noItemsBadge"),
+            statusKind: "" as const,
+            note: c.body.trim() ? mt("hasBodyBadge") : "",
+          };
+        }
+        const issues = [
+          d.unsupported.length > 0 ? mt("unsupportedCount", { count: d.unsupported.length }) : "",
+          d.unused.length > 0 ? mt("unusedCount", { count: d.unused.length }) : "",
+          !d.written && c.body.trim() ? mt("hasBodyBadge") : "",
+        ].filter(Boolean);
+        if (d.written) {
+          return {
+            id: c.cid,
+            title: c.title,
+            count: approvedCount,
+            status: mt(`written_${d.written}`),
+            statusKind: "done" as const,
+            note: issues.join(" · "),
+          };
+        }
+        return {
+          id: c.cid,
+          title: c.title,
+          count: approvedCount,
+          status: !d.read ? mt("unreadBadge") : issues.length > 0 ? mt("needsCheck") : mt("readBadge"),
+          statusKind: (!d.read || issues.length > 0 ? "pending" : "done") as "pending" | "done",
+          note: issues.join(" · "),
+        };
+      }
+      const cardNeeds = summary.byCard[c.cid] ?? 0;
+      return {
+        id: c.cid,
+        title: c.title,
+        count: count(c.cid),
+        ...(step === 3 && run.assigned
+          ? {
+              status: cardNeeds > 0 ? mt("watchN", { count: cardNeeds }) : "✓",
+              statusKind: (cardNeeds > 0 ? "pending" : "done") as "pending" | "done",
+            }
+          : {}),
+        note: `${mt("nItems", { count: count(c.cid) })} · ${
+          c.existing_id && !c.as_new ? mt("mergeInto", { title: c.existing_title }) : mt("isNew")
+        }${c.draft?.written ? ` · ${mt(`written_${c.draft.written}`)}` : ""}`,
+      };
+    }),
+  ];
+
+  const showSidebar = step === 3 || (step === 4 && draftViewMode === "reader");
+
+  return (
+    <>
+      {showSidebar && (
+        <TargetSidebar
+          title={mt("thisRun")}
+          targets={sidebarTargets}
+          activeId={step === 3 ? active : activeCard}
           onSelect={setCid}
           settings={settings}
           onUpdateSettings={onUpdateSettings}
@@ -145,7 +254,10 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
                 type="button"
                 className={step === i + 1 ? "primary" : ""}
                 disabled={!reachable[i]}
-                onClick={() => setStep(i + 1)}
+                onClick={() => {
+                  setStep(i + 1);
+                  if (i + 1 !== 4) setPromptWriteAll(false);
+                }}
               >
                 {i + 1 < step ? "✓ " : ""}
                 {i + 1} {label}
@@ -188,17 +300,26 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
             targets={cards.map((c) => ({ id: c.cid, title: c.title, parent: c.parent }))}
             targetId={active}
             targetWord={mt("cardWord")}
+            changeTargetLabel={mt("changeCard")}
             homes={run.assignments}
             onHomes={async (change) => (await act(() => api.changeRunHomes(run.id, change)))?.skipped ?? 0}
             duplicates={run.duplicates}
             onDuplicates={async (ids, action) => void (await act(() => api.changeRunDuplicates(run.id, ids, action)))}
+            reviewUnsureDuplicates={reviewUnsureDuplicates}
             byRule={run.by_rule}
             onConfirmByRule={async () => void (await act(() => api.confirmRunByRule(run.id)))}
             onNewTarget={async (title, numbers) => void (await act(() => api.addRunCard(run.id, title, numbers)))}
             onTextChanged={load}
           >
             <div className="map-row" style={{ justifyContent: "flex-end" }}>
-              <button type="button" className="primary" onClick={() => setStep(4)}>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  setStep(4);
+                  setPromptWriteAll(promptWriteAllAfterReview);
+                }}
+              >
                 {mt("next")}
               </button>
             </div>
@@ -207,14 +328,31 @@ export const MappingView: React.FC<Props> = ({ runId, isTabVisible, settings, on
         {step === 4 && (
           <DraftStep
             run={run}
-            cid={active}
+            cards={cards}
+            cid={activeCard}
+            viewMode={draftViewMode}
+            promptWriteAll={promptWriteAll}
             busy={busy}
+            model={draftModel}
             act={act}
-            onWrite={(feedback) => void start(() => api.writeRunDraft(run.id, active, feedback))}
+            onSelect={setCid}
+            onViewModeChange={setDraftViewMode}
+            onDismissPrompt={() => setPromptWriteAll(false)}
+            onWrite={(targetCid, feedback) => void start(() => api.writeRunDraft(run.id, targetCid, feedback))}
+            onWriteBatch={(body) => void start(() => api.writeRunDraftsBatch(run.id, body))}
+            onMarkRead={onMarkRead}
           />
         )}
       </div>
-      {showSettings && <MappingSettings isTabVisible={isTabVisible} onClose={() => setShowSettings(false)} />}
+      {showSettings && (
+        <MappingSettings
+          isTabVisible={isTabVisible}
+          onClose={() => {
+            setShowSettings(false);
+            loadSettings();
+          }}
+        />
+      )}
     </>
   );
 };

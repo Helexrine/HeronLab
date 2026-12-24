@@ -4,7 +4,6 @@ import { CustomSelect } from "../../components/CustomSelect";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useNoteModels } from "../../components/textModels";
 import { useI18n } from "../../i18n";
-import { usePref } from "./usePref";
 
 export interface CheckTarget {
   paperId: string;
@@ -29,22 +28,24 @@ export const CheckDialog: React.FC<{
   const open = target !== null;
   const [profiles, setProfiles] = useState<LLMProfile[] | null>(null);
   const [error, setError] = useState("");
-  const [remembered, setRemembered] = usePref("checkModel", "");
+  const [chosen, setChosen] = useState("");
   const models = useNoteModels(profiles ?? [], open);
 
   useEffect(() => {
     if (!open) return;
     setError("");
-    api
-      .listLLMProfiles()
-      .then(setProfiles)
+    Promise.all([api.listLLMProfiles(), api.getQuestionBankSettings()])
+      .then(([list, settings]) => {
+        setProfiles(list);
+        setChosen(settings.check_model);
+      })
       .catch((err) => setError(err instanceof Error ? err.message : String(err)));
   }, [open]);
 
   if (!target) return null;
   const usable = models.filter((m) => !m.disabled);
-  // A remembered model that has since been removed falls back to the first one.
-  const model = usable.some((m) => m.value === remembered) ? remembered : (usable[0]?.value ?? "");
+  // A chosen model that has since been removed falls back to the first one.
+  const model = usable.some((m) => m.value === chosen) ? chosen : (usable[0]?.value ?? "");
 
   return (
     <ModalDialog
@@ -60,7 +61,8 @@ export const CheckDialog: React.FC<{
       onClose={onClose}
       onSubmit={() => {
         if (!model) return;
-        setRemembered(model);
+        // The last one used is the default next time; the module settings show the same choice.
+        void api.saveQuestionBankSettings({ check_model: model }).catch(() => {});
         onStart(target, model);
       }}
       footer={
@@ -84,7 +86,7 @@ export const CheckDialog: React.FC<{
           ariaLabel={t("papers.aiCheckModel")}
           value={model}
           options={models}
-          onChange={setRemembered}
+          onChange={setChosen}
         />
       </div>
       {profiles !== null && usable.length === 0 && (
