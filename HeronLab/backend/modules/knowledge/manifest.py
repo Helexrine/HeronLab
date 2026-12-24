@@ -35,7 +35,7 @@ MANIFEST = ModuleManifest(
     supports_workspaces=False,
     supports_agent_dock=False,
     supports_directory_sidebar=False,
-    has_module_settings=False,
+    has_module_settings=True,
     togglable=True,
     mapping_target=MappingTarget("kg_entry", ("text_item",)),
     review=ReviewSource(mode="recall", describe=_review_items),

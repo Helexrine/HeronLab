@@ -21,6 +21,8 @@ const TEXT = {
   ran: ["{model} · 用时 {time}", "{model} · {time}"],
   minutes: ["{m} 分 {s} 秒", "{m} min {s} s"],
   secondsOnly: ["{s} 秒", "{s} s"],
+  save: ["保存", "Save"],
+  saved: ["已保存 ✓", "Saved ✓"],
   forgetHint: ["只删除这次的审核记录，已建的卡片和已批准的内容保留。", "Removes this review only; cards and approved content stay."],
   backToMap: ["返回导图", "Back to map"],
   step1: ["选材料", "Material"],

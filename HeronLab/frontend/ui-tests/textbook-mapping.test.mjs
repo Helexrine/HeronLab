@@ -248,6 +248,19 @@ test("a pass comes back where it was left, and is listed in the records", async 
   await button("返回导图").click();
   await button("导图").click();
   await button("映射记录 1").waitFor();
+
+  // The module manager shows the same settings, without a dialog.
+  await tab("modules").click();
+  await page.locator(".mm-module-card", { hasText: "知识图谱" }).first().click();
+  await page.getByRole("button", { name: /归属与查重/ }).click();
+  const auto = page.getByRole("checkbox").first();
+  assert.equal(await auto.isChecked(), false); // switched off above
+  await auto.check();
+  await button("保存").click();
+  await page.getByText("已保存 ✓").waitFor();
+  await shot("10-module-settings");
+  assert.equal((await app.get("/api/knowledge/mapping/settings")).settings.auto_confirm, "on");
+  await page.locator(".mm-back-btn").click();
 });
 
 test("switching the graph off hides its tab and the textbook button, and keeps its content", async () => {
