@@ -4,6 +4,7 @@ import { MaterialPicker } from "../../../components/framework/materials/Material
 import type { IsTabVisible } from "../../../components/framework/materials/useMaterialModules";
 import type { StartMapping } from "../../../components/framework/types";
 import { useCardText } from "./cardText";
+import { StartModels } from "./StartModels";
 
 interface Props {
   start: StartMapping | null;
@@ -29,6 +30,7 @@ export const MappingStart: React.FC<Props> = ({ start, isTabVisible, onClose, on
       onConfirm={async (units) => onOpen((await api.createMappingRun(units)).run_id)}
       onClose={onClose}
     >
+      <StartModels isTabVisible={isTabVisible} />
       {runs.length > 0 && (
         <div className="map-box">
           <strong>{mt("resume")}</strong>

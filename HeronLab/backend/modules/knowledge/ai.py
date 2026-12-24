@@ -101,7 +101,12 @@ async def _ask(
     system = f"{get_settings(db)[f'{step}_prompt'] or DEFAULT_PROMPTS[step]}\n{_FORMATS[step]}"
     request = user_prompt
     for attempt in range(2):
-        answer = await client.chat_json(model_id, system, request, label=label, module_type=MODULE_ID)
+        try:
+            answer = await client.chat_json(model_id, system, request, label=label, module_type=MODULE_ID)
+        except ValueError as exc:  # the answer is not readable JSON
+            problem = str(exc)[:300]
+            request = f"{user_prompt}\n\nYour previous answer was rejected: {problem}"
+            continue
         problem = check(answer) if isinstance(answer, dict) else "The answer must be a JSON object."
         if not problem:
             return answer, name
