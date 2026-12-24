@@ -39,7 +39,7 @@
 | 把扫描件或 PDF 变成文字 | `ocr` | `run_ocr_with_profile(...)`，识别方案由用户在设置里选 | `backend/modules/syllabus/router.py` |
 | 把成稿同步到 Obsidian | `publish` | 写好工作区的 `output/manifest.json`，再调用 `publish_workspace_output(...)`（`ADR-002`） | `backend/modules/textbook/mapper.py` |
 | 把内容画成可缩放的导图，左侧配大纲 | `map` | 把条目转成 `MapItem`，交给 `ItemMap` 和 `ItemOutline`；见 `frameworks/map.md` | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
-| 让用户核对转写、识别或 AI 改过的文字 | `text_check` | 存疑用 `text_check.new_doubt` 建，页面用 `TextDoubtList`、`MarkedText`；说明见 `frameworks/text_check.md` | `backend/modules/video_notes/notes/` |
+| 让用户核对转写、识别或 AI 改过的文字 | `text_check` | 存疑用 `text_check.new_doubt` 建，页面用 `TextDoubtList`、`MarkedText`；说明见 `frameworks/text_check.md` | `backend/modules/video_notes/notes/`、`backend/modules/past_papers/check.py` |
 | 让别的模块映射我的内容，或接收别人的材料 | `materials` | manifest 的 `materials` 或 `mapping_target`，页面用 `MapToButtons`、`MapFromButton`、`MaterialPicker`；说明见 `frameworks/materials.md` | `backend/modules/textbook/materials.py`、`tests/example_module/materials.py` |
 | AI 提议材料归到哪里，用户批准后才算数 | `mapping_review` | 后端用 `mapping_review.py`，页面用 `MappingReview`；说明见 `frameworks/mapping_review.md` | `backend/modules/knowledge/runs.py` |
 | 左侧目录栏，带文件夹和拖动排序 | `directory` | `supports_directory_sidebar=True`，页面调用 `registerDirectory` | `frontend/src/modules/video_notes/VideoNotesPage.tsx` |

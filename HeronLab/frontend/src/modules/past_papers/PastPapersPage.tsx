@@ -7,6 +7,7 @@ import { isActiveJob, useJobs } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { CatalogDialog } from "./CatalogDialog";
+import { CheckDialog, type CheckTarget } from "./CheckDialog";
 import { QuestionList } from "./QuestionList";
 import { QuestionView } from "./QuestionView";
 import { paperShortName, seriesName } from "./names";
@@ -25,6 +26,8 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   const [series, setSeries] = useState("");
   const [paperCode, setPaperCode] = useState("");
   const [flagged, setFlagged] = useState(false);
+  const [doubtful, setDoubtful] = useState(false);
+  const [checkTarget, setCheckTarget] = useState<CheckTarget | null>(null);
   const [openId, setOpenId] = useState("");
   const [adding, setAdding] = useState(false);
   const [msg, setMsg] = useState("");
@@ -55,12 +58,12 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
     const request = ++listRequest.current;
     const timer = window.setTimeout(() => {
       api
-        .listQuestions({ q: query, series, paper_code: paperCode, flagged })
+        .listQuestions({ q: query, series, paper_code: paperCode, flagged, doubtful })
         .then((data) => request === listRequest.current && setQuestions(data.questions))
         .catch((err) => request === listRequest.current && fail(err));
     }, query ? 250 : 0);
     return () => window.clearTimeout(timer);
-  }, [query, series, paperCode, flagged, reloadToken, revision, fail]);
+  }, [query, series, paperCode, flagged, doubtful, reloadToken, revision, fail]);
 
   useEffect(() => {
     if (!msg || msg.startsWith("Error:")) return;
@@ -89,14 +92,15 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
 
   const flaggedCount = papers?.reduce((sum, p) => sum + p.flagged_count, 0) ?? 0;
   const questionCount = papers?.reduce((sum, p) => sum + p.question_count, 0) ?? 0;
+  const doubtfulCount = papers?.reduce((sum, p) => sum + p.doubtful_count, 0) ?? 0;
   const seriesList = [...new Set(papers?.map((p) => p.series) ?? [])];
   const codeList = [...new Set(papers?.map((p) => p.paper_code) ?? [])].sort();
   // A remembered engine that has since been removed falls back to the default one.
   const engine = engines.some((e) => e.id === chosenEngine) ? chosenEngine : defaultEngine;
   const busy = ownJobs.some(isActiveJob);
-  const transcribe = async (paperId: string, questionId = "") => {
+  const transcribe = async (paperId: string, questionId = "", discard = false) => {
     try {
-      await api.recognisePaper(paperId, engine, questionId);
+      await api.recognisePaper(paperId, engine, questionId, discard);
       await reloadJobs();
     } catch (err) {
       fail(err);
@@ -115,10 +119,24 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
     setMsg(t("papers.started"));
     void reloadJobs();
   };
+  const startCheck = async (target: CheckTarget, profileId: string) => {
+    setCheckTarget(null);
+    try {
+      await api.checkPaper(target.paperId, profileId, target.questionId, target.again);
+      setMsg(t("papers.aiCheckStarted"));
+      await reloadJobs();
+    } catch (err) {
+      fail(err);
+    }
+  };
+  const checkDialog = (
+    <CheckDialog target={checkTarget} onClose={() => setCheckTarget(null)} onStart={startCheck} />
+  );
 
   if (openId) {
     const index = questions.findIndex((q) => q.id === openId);
     return (
+      <>
       <QuestionView
         key={openId}
         questionId={openId}
@@ -126,6 +144,8 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
         nextId={index >= 0 && index < questions.length - 1 ? questions[index + 1].id : ""}
         engineSelect={engineSelect}
         cannotTranscribe={busy || !engine}
+        busy={busy}
+        onCheck={setCheckTarget}
         banner={banner}
         pageMessage={msg}
         revision={revision}
@@ -133,6 +153,8 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
         onChanged={() => setRevision((n) => n + 1)}
         onTranscribe={transcribe}
       />
+      {checkDialog}
+      </>
     );
   }
 
@@ -204,6 +226,16 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
                   {t("papers.flaggedOnly", { count: flaggedCount })}
                 </label>
               )}
+              {(doubtfulCount > 0 || doubtful) && (
+                <label className="pp-check">
+                  <input
+                    type="checkbox"
+                    checked={doubtful}
+                    onChange={(e) => setDoubtful(e.target.checked)}
+                  />
+                  {t("papers.doubtfulOnly", { count: doubtfulCount })}
+                </label>
+              )}
             </div>
 
             {papers
@@ -222,6 +254,8 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
               cannotTranscribe={busy || !engine}
               onOpen={setOpenId}
               onTranscribe={(paperId) => void transcribe(paperId)}
+              busy={busy}
+              onCheck={setCheckTarget}
             />
           </>
         )}
@@ -234,6 +268,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
         onClose={() => setAdding(false)}
         onStarted={started}
       />
+      {checkDialog}
     </>
   );
 };

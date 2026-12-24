@@ -3,6 +3,7 @@ import type { QuestionPaper, QuestionSummary } from "../../api";
 import { CaretIcon } from "../../components/framework/icons";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
+import type { CheckTarget } from "./CheckDialog";
 import { PaperImage } from "./PaperImage";
 import { paperShortName, seriesName } from "./names";
 import { usePref } from "./usePref";
@@ -23,7 +24,10 @@ export const QuestionList: React.FC<{
   cannotTranscribe: boolean;
   onOpen: (id: string) => void;
   onTranscribe: (paperId: string) => void;
-}> = ({ papers, questions, images, cannotTranscribe, onOpen, onTranscribe }) => {
+  /** A job is running. */
+  busy: boolean;
+  onCheck: (target: CheckTarget) => void;
+}> = ({ papers, questions, images, cannotTranscribe, onOpen, onTranscribe, busy, onCheck }) => {
   const { t } = useI18n();
   const [closed, setClosed] = usePref<string[]>("closedPapers", []);
 
@@ -64,6 +68,24 @@ export const QuestionList: React.FC<{
                   </button>
                 </>
               )}
+              {paper.unchecked_count > 0 && (
+                <button
+                  type="button"
+                  className="pp-small"
+                  disabled={busy}
+                  onClick={() =>
+                    onCheck({
+                      paperId: paper.id,
+                      questionId: "",
+                      title: name,
+                      questions: paper.unchecked_count,
+                      calls: paper.check_calls,
+                    })
+                  }
+                >
+                  {t("papers.aiCheckPaper")}
+                </button>
+              )}
             </div>
             {open && (
               <ul className="pp-list">
@@ -92,6 +114,11 @@ export const QuestionList: React.FC<{
                         )}
                         {q.warnings.length > 0 && !q.reviewed && (
                           <span className="badge failed">{t("papers.suspicious")}</span>
+                        )}
+                        {q.open_doubts > 0 && (
+                          <span className="badge running">
+                            {t("papers.openDoubts", { count: q.open_doubts })}
+                          </span>
                         )}
                       </span>
                       {images && (

@@ -223,6 +223,8 @@ CREATE TABLE IF NOT EXISTS question_papers (
     UNIQUE(spec, series, paper_code)
 );
 
+-- text_check_json: doubts found by checking a text, and the user's decisions, per side of the question.
+-- Keep comments off the line before a table's last column: some SQLite versions cannot drop it then.
 CREATE TABLE IF NOT EXISTS question_groups (
     id TEXT PRIMARY KEY,
     paper_id TEXT NOT NULL,
@@ -238,7 +240,8 @@ CREATE TABLE IF NOT EXISTS question_groups (
     image TEXT NOT NULL DEFAULT '',
     ms_images_json TEXT NOT NULL DEFAULT '[]',
     warnings_json TEXT NOT NULL DEFAULT '[]',
-    reviewed INTEGER NOT NULL DEFAULT 0
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    text_check_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_question_groups_paper ON question_groups(paper_id, number);
 
@@ -573,6 +576,13 @@ class HeronDB:
             if "reasoning_effort" not in llm_cols:
                 conn.execute(
                     "ALTER TABLE llm_profiles ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT ''"
+                )
+            question_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(question_groups)").fetchall()
+            }
+            if "text_check_json" not in question_cols:
+                conn.execute(
+                    "ALTER TABLE question_groups ADD COLUMN text_check_json TEXT NOT NULL DEFAULT '{}'"
                 )
             branch_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(kg_branches)").fetchall()

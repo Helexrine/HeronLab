@@ -43,6 +43,8 @@ export interface TextDoubtListProps<T extends TextDoubt> {
   onAcceptConfident: () => void;
   /** Where to see the original, such as a page number or a link to a moment. */
   renderSource: (doubt: T) => React.ReactNode;
+  /** Shows the doubtful and suggested words, such as with formulas typeset; plain text if left out. */
+  renderText?: (text: string) => React.ReactNode;
   /** Certain changes count as made: they can be taken back, but do not wait for the user. */
   confidentIsDone?: boolean;
   /** A remark under the heading of the certain changes. */
@@ -140,6 +142,7 @@ function DoubtRow<T extends TextDoubt>({
   onFocus,
   onDecide,
   renderSource,
+  renderText = (text) => text,
   confidentIsDone,
   ticked,
   onTick,
@@ -152,6 +155,8 @@ function DoubtRow<T extends TextDoubt>({
   const other = decision || confident ? "doubt-out" : ""; // an open suggestion is not yet refused
   const waits = !decision && !(confident && confidentIsDone);
   const state = decision ? STATE[decision] : confident ? "doubt.sure" : "doubt.unsure";
+  const source = renderSource(doubt);
+  const gap = source ? " · " : ""; // nothing to separate from when a module names no place
 
   const choose = (next: DoubtDecision, custom?: string) => {
     setText(null);
@@ -181,20 +186,20 @@ function DoubtRow<T extends TextDoubt>({
           />
         )}
         <button type="button" className="doubt-word" onClick={() => onFocus(doubt)}>
-          <span className={usesReplacement ? other : "doubt-in"}>{doubt.from}</span>
+          <span className={usesReplacement ? other : "doubt-in"}>{renderText(doubt.from)}</span>
           {replacement && (
             <>
               {" → "}
-              <span className={usesReplacement ? "doubt-in" : other}>{replacement}</span>
+              <span className={usesReplacement ? "doubt-in" : other}>{renderText(replacement)}</span>
             </>
           )}
         </button>
         <span className={`badge ${waits ? (confident ? "done" : "running") : ""}`}>{t(state)}</span>
       </div>
       <div className="doubt-hint">
-        {renderSource(doubt)}
-        {doubt.reason && ` · ${doubt.reason}`}
-        {!doubt.to && ` · ${t("doubt.noSuggestion")}`}
+        {source}
+        {doubt.reason && `${gap}${doubt.reason}`}
+        {!doubt.to && `${source || doubt.reason ? " · " : ""}${t("doubt.noSuggestion")}`}
       </div>
       {history ? (
         <div className="doubt-hint">{t("doubt.history")}</div>

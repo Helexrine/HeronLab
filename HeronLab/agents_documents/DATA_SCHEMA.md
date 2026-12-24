@@ -49,7 +49,7 @@
 
 > **归档数据文件 `.heron_archive_state.json`**：仅由 `ModuleRestoreHandler.persist_state_in_archive=True` 的模块写入（目前为 `quiz`），格式 `{"schema_version": 1, "state": {<表名>: [<行>...]}}`。恢复成功后删除；文件缺失（旧归档）时只恢复卡组本身，文件损坏时拒绝恢复（422）且不改动归档。
 
-## 2. SQLite 核心表清单（`heron.db`，37 张表）
+## 2. SQLite 核心表清单（`heron.db`，38 张表）
 
 | 分类 | 表名 | 主键 / 关键关联 | 职责 |
 | --- | --- | --- | --- |
@@ -75,7 +75,7 @@
 | Memory Quiz | `quiz_attempts` / `review_cards` | `quiz_attempts(deck_id, created_at)` / `review_cards(item_id UNIQUE)` | 普通 Quiz 作答记录；`review_cards` 是旧排程，保留但不再读写（`ADR-013`） |
 | 复习 | `review_schedule` / `review_log` | `review_schedule(module_id, item_id)` / `review_log(id)` | 各模块共用的 FSRS-5 排期与逐次评分记录，读写收口在 `backend/core/review.py`；条目删除、合并时由来源模块调用它一并处理 |
 | Memory Quiz | `quiz_drafts` / `quiz_import_audits` | `id` | 通用导入待校对草案与入库/MCP 审计日志 |
-| 真题题库 | `question_papers` / `question_groups` / `question_parts` / `question_search` | `question_papers(id, UNIQUE(spec, series, paper_code))` / `question_groups(paper_id, number)` / `question_parts(group_id, ord)` | 一套卷子、大题、小问与 FTS5 全文索引；大题的 `markdown` / `ms_markdown` 是可校对的转写，`ocr_markdown` / `ocr_ms_markdown` 保留引擎原文；`question_papers.dir` 存相对母目录的路径，迁移母目录无需改写 |
+| 真题题库 | `question_papers` / `question_groups` / `question_parts` / `question_search` | `question_papers(id, UNIQUE(spec, series, paper_code))` / `question_groups(paper_id, number)` / `question_parts(group_id, ord)` | 一套卷子、大题、小问与 FTS5 全文索引；大题的 `markdown` / `ms_markdown` 是现在显示的文字（可校对、供搜索），`ocr_markdown` / `ocr_ms_markdown` 保留引擎原文；`text_check_json` 按题目、评分标准各存一份 AI 检查结果 `{base, doubts, checked_at, model, discarded}`，`markdown` 由 `base` 加用户决定算出；`question_papers.dir` 存相对母目录的路径，迁移母目录无需改写 |
 | 预留 | `question_items` | `id` | 旧的真题占位表，不再使用 |
 
 ## 3. 新增或修改数据/模块时的 5 条铁律（防遗忘门禁）

@@ -83,6 +83,11 @@ export interface QuestionPaper {
   flagged_count: number;
   /** Questions still missing the text of the question or of its mark scheme. */
   unrecognised_count: number;
+  /** Questions with a doubt that waits for the user. */
+  doubtful_count: number;
+  /** Transcribed questions the AI has not checked, and the model calls that would take. */
+  unchecked_count: number;
+  check_calls: number;
 }
 
 export interface QuestionSummary {
@@ -99,6 +104,8 @@ export interface QuestionSummary {
   warnings: string[];
   reviewed: boolean;
   matched_parts: string[];
+  /** Unsure and undecided doubts about the question and its mark scheme. */
+  open_doubts: number;
 }
 
 export interface QuestionPart {
@@ -124,6 +131,24 @@ export interface QuestionDetail {
   warnings: string[];
   reviewed: boolean;
   parts: QuestionPart[];
+  /** Only the sides the AI has checked. */
+  text_check: Partial<Record<QuestionSide, SideCheck>>;
+  /** Transcribing again would throw away a decision or an edit. */
+  has_user_work: boolean;
+  /** After saving an edit: doubts whose words are gone. */
+  dropped_doubts?: number;
+}
+
+/** The question itself and its mark scheme. */
+export type QuestionSide = "markdown" | "ms_markdown";
+
+export interface SideCheck {
+  doubts: TextDoubt[];
+  marks: TextMark[];
+  model: string;
+  checked_at: string;
+  /** Suggestions thrown away: not in the text, or touching pictures or tags. */
+  discarded: number;
 }
 
 export interface VideoInfo {
@@ -2583,20 +2608,58 @@ export const api = {
   importPaper: (series: string, paper_code: string) =>
     req<{ job: JobRecord }>(`${PAPERS_API}/papers`, jsonBody("POST", { series, paper_code })),
   /** Without a question, everything in the paper that has no text yet. */
-  recognisePaper: (paperId: string, profile_id: string, question_id = "") =>
+  recognisePaper: (paperId: string, profile_id: string, question_id = "", discard = false) =>
     req<{ job: JobRecord }>(
       `${PAPERS_API}/papers/${paperId}/recognise`,
-      jsonBody("POST", { profile_id, question_id })
+      jsonBody("POST", { profile_id, question_id, discard })
     ),
+  /** Without a question, everything in the paper the AI has not checked. */
+  /** `again` checks one question anew; the decisions made about it are then discarded. */
+  checkPaper: (paperId: string, profile_id: string, question_id = "", again = false) =>
+    req<{ job: JobRecord }>(
+      `${PAPERS_API}/papers/${paperId}/check`,
+      jsonBody("POST", { profile_id, question_id, again, discard: again })
+    ),
+  decidePaperDoubt: (
+    questionId: string,
+    side: QuestionSide,
+    doubtId: string,
+    decision: DoubtDecision,
+    custom = ""
+  ) =>
+    req<QuestionDetail>(
+      `${PAPERS_API}/questions/${questionId}/doubts/${side}/${doubtId}`,
+      jsonBody("POST", { decision, custom })
+    ),
+  /** Accepts the chosen doubts, or takes their decisions back. */
+  decidePaperDoubts: (questionId: string, side: QuestionSide, ids: string[], decision: "accept" | "") =>
+    req<QuestionDetail>(
+      `${PAPERS_API}/questions/${questionId}/decide-doubts/${side}`,
+      jsonBody("POST", { ids, decision })
+    ),
+  acceptPaperDoubts: (questionId: string, side: QuestionSide) =>
+    req<QuestionDetail>(`${PAPERS_API}/questions/${questionId}/accept-confident/${side}`, {
+      method: "POST",
+    }),
   listQuestionPapers: () =>
     req<{
       papers: QuestionPaper[];
       engines: { id: string; name: string }[];
       default_engine: string;
     }>(`${PAPERS_API}/papers`),
-  listQuestions: (filter: { q: string; series: string; paper_code: string; flagged: boolean }) =>
+  listQuestions: (filter: {
+    q: string;
+    series: string;
+    paper_code: string;
+    flagged: boolean;
+    doubtful: boolean;
+  }) =>
     req<{ questions: QuestionSummary[] }>(
-      `${PAPERS_API}/questions?${new URLSearchParams({ ...filter, flagged: String(filter.flagged) })}`
+      `${PAPERS_API}/questions?${new URLSearchParams({
+        ...filter,
+        flagged: String(filter.flagged),
+        doubtful: String(filter.doubtful),
+      })}`
     ),
   getQuestion: (id: string) => req<QuestionDetail>(`${PAPERS_API}/questions/${id}`),
   saveQuestion: (
