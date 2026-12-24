@@ -57,32 +57,29 @@ function isAdjacent(prev: HTMLElement, next: HTMLElement, box: HTMLElement): boo
   return false;
 }
 
-/** Marks contiguous checked (non-indeterminate) runs with single/top/mid/bottom for a merged frame. */
+/**
+ * Marks contiguous checked (non-indeterminate) runs with single/top/mid/bottom for a merged frame.
+ * Every row is measured before any mark is written: a write between two measurements makes the
+ * browser lay the list out again, once per row.
+ */
 function syncPicked(box: HTMLElement): void {
   const rows = Array.from(box.querySelectorAll<HTMLElement>("[data-pick-id]"));
-  const rowSet = new Set(rows);
-  for (const stale of Array.from(box.querySelectorAll<HTMLElement>("[data-picked]"))) {
-    if (!rowSet.has(stale)) stale.removeAttribute("data-picked");
-  }
-  const visible = rows.filter((row) => {
-    if (!isVisible(row)) {
-      if (row.hasAttribute("data-picked")) row.removeAttribute("data-picked");
-      return false;
-    }
-    return true;
-  });
+  const visible = rows.filter(isVisible);
   const flags = visible.map(isRowPicked);
-  for (let i = 0; i < visible.length; i++) {
-    const row = visible[i];
-    if (!flags[i]) {
-      if (row.hasAttribute("data-picked")) row.removeAttribute("data-picked");
-      continue;
-    }
-    const prevSame = i > 0 && flags[i - 1] && isAdjacent(visible[i - 1], row, box);
-    const nextSame = i < visible.length - 1 && flags[i + 1] && isAdjacent(row, visible[i + 1], box);
-    const value =
-      prevSame && nextSame ? "mid" : prevSame ? "bottom" : nextSame ? "top" : "single";
-    if (row.getAttribute("data-picked") !== value) row.setAttribute("data-picked", value);
+  const joined = visible.map(
+    (row, i) => i > 0 && flags[i - 1] && flags[i] && isAdjacent(visible[i - 1], row, box)
+  );
+  const marks = new Map<Element, string>();
+  visible.forEach((row, i) => {
+    if (!flags[i]) return;
+    const next = joined[i + 1];
+    marks.set(row, joined[i] ? (next ? "mid" : "bottom") : next ? "top" : "single");
+  });
+  // Rows that lost their tick, were hidden or are no longer pickable drop their mark too.
+  for (const el of new Set<Element>([...box.querySelectorAll("[data-picked]"), ...marks.keys()])) {
+    const value = marks.get(el);
+    if (value === undefined) el.removeAttribute("data-picked");
+    else if (el.getAttribute("data-picked") !== value) el.setAttribute("data-picked", value);
   }
 }
 
