@@ -143,7 +143,8 @@ test("checking is asked for, marks formulas and cells, and hides the scheme unti
 test("questions handed in by an AI are shown without a page or marks", async () => {
   await page?.context().close();
   page = await app.openTab("past_papers", { deviceScaleFactor: process.env.HERON_UI_SHOTS ? 2 : 1 });
-  await page.getByText("化学练习册 · 第 12 章 电极电势").waitFor();
+  await page.locator(".ws-card", { hasText: "化学练习册" }).click();
+  await page.getByText("第 12 章 电极电势").waitFor();
   await page.getByText("AI 推送", { exact: true }).waitFor();
   await shot("5-pushed-list");
   const row = page.locator("button.pp-row", { hasText: "第 12.2 题" });
@@ -157,4 +158,33 @@ test("questions handed in by an AI are shown without a page or marks", async () 
   await shot("6-pushed-question");
   await button("下一题").click();
   await page.getByText("这道题没有答案").waitFor();
+});
+
+test("the sidebar switches subjects, and ticked papers go out in one request", async () => {
+  // Coming from an opened question, the other subject's list is shown.
+  await page.locator(".ws-card", { hasText: "Edexcel 9MA0" }).click();
+  await page.getByText("Paper 1", { exact: false }).first().waitFor();
+  assert.equal(await page.getByText("第 12 章 电极电势").count(), 0);
+
+  let sent;
+  await page.route("**/api/modules/past_papers/papers", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    sent = route.request().postDataJSON();
+    await route.fulfill({ status: 409, json: { detail: "测试到此为止" } });
+  });
+  await button("添加试卷").first().click();
+  const dialog = page.getByRole("dialog");
+  const boxes = dialog.locator(".pp-catalog input[type=checkbox]");
+  await boxes.first().waitFor();
+  assert.equal(await dialog.locator(".pp-catalog input:disabled").count(), 1); // already stored
+  await dialog.getByLabel("全选").check();
+  await dialog.getByText("已选 8 套").waitFor();
+  await dialog.getByLabel("全选").uncheck();
+  for (const index of [0, 1, 3]) await boxes.nth(index).check();
+  await dialog.getByText("已选 3 套").waitFor();
+  await shot("7-batch");
+  await button("下载所选", dialog).click();
+  await dialog.getByText("测试到此为止").waitFor();
+  assert.equal(sent.collection, "9ma0");
+  assert.deepEqual(sent.papers.map((p) => `${p.series} ${p.paper_code}`), ["2025-06 01", "2025-06 02", "2024-06 01"]);
 });

@@ -30,7 +30,6 @@ export const QuestionList: React.FC<{
 }> = ({ papers, questions, images, cannotTranscribe, onOpen, onTranscribe, busy, onCheck }) => {
   const { t } = useI18n();
   const [closed, setClosed] = usePref<string[]>("closedPapers", []);
-  const mixed = new Set(papers.map((p) => p.spec)).size > 1;
 
   return (
     <>
@@ -38,7 +37,7 @@ export const QuestionList: React.FC<{
         const own = questions.filter((q) => q.paper_id === paper.id);
         if (own.length === 0) return null;
         const open = !closed.includes(paper.id);
-        const name = (mixed ? `${paper.collection_title} · ` : "") + setName(paper, t);
+        const name = setName(paper, t);
         return (
           <section key={paper.id} className="pp-group">
             <div className="pp-group-head">

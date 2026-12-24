@@ -188,8 +188,21 @@ img.pp-page {
   justify-content: space-between;
 }
 
-.pp-catalog-name {
+.pp-catalog label {
   min-width: 0;
+}
+
+.pp-catalog label:has(:disabled) {
+  opacity: 0.5;
+}
+
+.pp-all {
+  margin-bottom: 8px;
+}
+
+/* The refresh button stands apart from the download on the right. */
+.pp-refresh {
+  margin-right: auto;
 }
 
 .pp-proof {
