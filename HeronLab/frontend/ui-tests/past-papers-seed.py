@@ -92,6 +92,13 @@ def main() -> None:
         for code, name in (("01", "Paper 1: Pure"), ("02", "Paper 2: Pure"), ("31", "Paper 31: Statistics"))
     ]
     (service.module_dir(db) / "catalog-9ma0.json").write_text(json.dumps({"papers": papers}), encoding="utf-8")
+    papers = [
+        {"series": series, "paper_code": code, "paper_name": name, "qp_url": "https://example.invalid/a.pdf",
+         "ms_url": "https://example.invalid/b.pdf"}
+        for series in ("2025-06", "2024-06")
+        for code, name in (("01", "Paper 1 Widgets"), ("02", "Paper 2 Gears"), ("03", "Paper 3 Both"))
+    ]
+    (service.module_dir(db) / "catalog-ocr-h432.json").write_text(json.dumps({"papers": papers}), encoding="utf-8")
 
 
 if __name__ == "__main__":

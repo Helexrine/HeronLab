@@ -4,8 +4,9 @@ from __future__ import annotations
 from ..payload import Collection
 from .base import QuestionImporter
 from .edexcel import EdexcelImporter
+from .ocr import OcrImporter
 
-IMPORTERS: tuple[QuestionImporter, ...] = (EdexcelImporter(),)
+IMPORTERS: tuple[QuestionImporter, ...] = (EdexcelImporter(), OcrImporter())
 
 
 def collections() -> list[Collection]:
