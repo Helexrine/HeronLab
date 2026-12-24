@@ -14,6 +14,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+class JobError(Exception):
+    """A failure whose message is written for the user; shown as it is, without a traceback."""
+
+
 @dataclass
 class JobRecord:
     id: str
@@ -128,6 +132,11 @@ class JobManager:
                     f"[{_now()}] Cancelled"
                     + (" (rollback requested)." if rec.rollback_requested else ".")
                 )
+            except JobError as exc:
+                rec.status = "failed"
+                rec.indeterminate = False
+                rec.error = rec.message = str(exc)
+                rec.logs.append(f"[{_now()}] ERROR: {rec.error}")
             except Exception as exc:
                 rec.status = "failed"
                 rec.indeterminate = False

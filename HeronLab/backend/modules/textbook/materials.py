@@ -138,6 +138,7 @@ def start_extraction(db: HeronDB, workspace_id: str, keys: list[str]) -> dict[st
         return await extract_sections(
             db, workspace, keys, client=TextClient(db), profile_id=profile_id, model=model,
             prompt=str(cfg.get("item_prompt") or ""), progress=progress,
+            failure=lambda message: job_manager.log(job, message),
         )
 
     return job_manager.submit("item_extract", workspace["id"], f"Extract items ({len(keys)})", _run).to_dict()
