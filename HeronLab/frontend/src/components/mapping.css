@@ -1,7 +1,13 @@
 .page-image-bar { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-bottom: 8px; }
 .page-image-scroll { max-height: 66vh; overflow: auto; border: var(--border-width) solid var(--color-border); }
 .page-image-sheet { position: relative; }
-.page-image-sheet img { display: block; width: 100%; }
+.page-image-sheet img { display: block; width: 100%; -webkit-user-drag: none; }
+.page-image-scroll { cursor: grab; user-select: none; }
+.page-image-scroll.is-dragging { cursor: grabbing; }
+.zoom-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.zoom-bar button { flex-shrink: 0; min-width: 34px; padding: 4px 8px; }
+.zoom-bar input[type="range"] { flex: 1; max-width: 240px; min-width: 60px; margin: 0; padding: 0; }
+.zoom-bar .zoom-value { min-width: 64px; font-size: 12px; }
 .page-image-box { position: absolute; border: 2px solid var(--color-secondary); background: rgba(255, 183, 3, 0.2); }
 .md-inline p { margin: 0; }
 .map-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

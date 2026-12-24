@@ -1,0 +1,13 @@
+.drag-pick-box {
+  position: fixed;
+  z-index: 4000;
+  pointer-events: none;
+  border: 2px dashed var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 28%, transparent);
+}
+body.is-drag-picking,
+body.is-drag-picking * { user-select: none; }
+[data-drag-picking="add"],
+tr[data-drag-picking="add"] > td { background: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+[data-drag-picking="remove"],
+tr[data-drag-picking="remove"] > td { background: color-mix(in srgb, var(--color-danger-text) 14%, transparent); }

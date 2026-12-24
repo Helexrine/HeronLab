@@ -16,6 +16,8 @@
 
 ## 3. 拖拽手柄与排序交互
 
+- 可勾选的列表支持拖选框：容器接 `useDragPick`（`components/framework/useDragPick.ts`），每行给 `data-pick-id`。从空白处或勾选列拖起，划到的行勾上，按住 Ctrl 取消，Esc 放弃；有上下级的列表只勾划到的行。导图画布和可拖动排序的侧栏不用。
+
 - **工作区/模块拖拽条**：采用格子内**六个灰色圆点**的视觉效果，避免生硬的长条形拖拽块。
 - **左侧功能栏排序**：支持在展开状态下长按图标拖拽排列功能格子顺序。
 - **输入区尺寸调节**：LLM 交互区的聊天面板与输入框分界线应作为可拖动条，支持上下拖动调整输入框高度。
@@ -47,7 +49,15 @@
 
 ## 7. 模块页面统一外壳
 
+- 离开模块再回来，停在原来打开的项、页签和滚动位置（`frameworks/place.md`）。
+
 - **先复用再新写**：新页面和新弹窗使用 `PageHeader`、`ModalDialog`、`JobBanner` / `InlineJobProgress`、`DirectorySidebar`（其他内容的侧栏用 `SidebarFrame` 加 `SidebarGroup`、`SidebarRow`）或 `GridNavigator`、`CustomSelect` 与 `.field` 表单样式；共享组件缺能力时扩展组件，不在模块内另写一套。
 - **文字必须落在有底色的面板上**：标题和正文不得直接放在工作区背景上，日间与夜间主题都要能看清。
 - **长耗时操作走任务系统**：显示进度并提供停止按钮，关闭弹窗后仍能在页头看到。
 - **界面文字统一走 `i18n/index.ts`**：变量用 `t(key, params)` 填充，不在组件内按语言写三元表达式。
+
+## 8. 提醒与任务
+
+- **新提醒一律进右上角「消息」**（`components/framework/MessageCenter.tsx`），不得再在顶部加横条。当场弹出的只有模型申请权限和撤销。
+- 模块的待办靠 manifest 的 `get_attention` 和前端注册的 `attention` 文字进「今天」；后台任务靠 `jobKinds` 前缀找回所属页面。
+- 等别的任务占着的资源时用 `backend/core/jobs.py` 的 `waiting(reason)`，任务显示为排队中，等待不计入用时。

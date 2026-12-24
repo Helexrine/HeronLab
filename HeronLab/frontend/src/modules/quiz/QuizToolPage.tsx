@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api, type QuizDeckSummary } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
@@ -27,6 +27,7 @@ import "./quizHub.css";
 import { QuizImportModal, type QuizImportModalTab } from "./QuizImportModal";
 import { QuizPlayerView, type QuizPlayerMode } from "./QuizPlayerView";
 import { useQuizLibrary } from "./useQuizLibrary";
+import { useRememberedScroll } from "../../components/framework/place";
 import {
   getDeckI18nMap,
   resolveDeckDescription,
@@ -77,6 +78,7 @@ async function downloadDeckJson(deck: QuizDeckSummary) {
 export const QuizToolPage: React.FC<HeronModuleProps> = ({
   onActiveWorkspaceChange,
   reloadToken,
+  place,
   initialWorkspaceId,
   onConsumeInitialWorkspace,
   reviewAvailable = false,
@@ -164,15 +166,30 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     );
   }, [activeDeck, lang, onActiveWorkspaceChange]);
 
-  const selectDeck = (deckId: string) => {
+  // The deck left open is selected again, unless another page asked for one.
+  const restoredRef = useRef(Boolean(initialWorkspaceId));
+  useEffect(() => {
+    if (restoredRef.current || !decks.length) return;
+    restoredRef.current = true;
+    const left = place.read("item", "");
+    if (!decks.some((d) => d.id === left)) return;
+    selectDeck(left);
+    // Only the list of questions is reopened; a quiz in progress is not.
+    if (place.read<string>("view", "") === "manage") openPlayer(left, "manage");
+  }, [decks]);
+
+  function selectDeck(deckId: string) {
     setSelection({ itemIds: new Set([deckId]), folderIds: new Set() });
     setActiveId(deckId);
-  };
+    place.write("item", deckId);
+  }
 
-  const openPlayer = (deckId: string, mode: QuizPlayerMode) => {
+  function openPlayer(deckId: string, mode: QuizPlayerMode) {
     setActiveId(deckId);
+    place.write("item", deckId);
+    place.write("view", mode === "manage" ? "manage" : "");
     setPlayer({ deckId, mode });
-  };
+  }
 
   const checkTitle = (title: string, exceptId?: string) => {
     const wanted = title.trim().toLowerCase();
@@ -193,6 +210,8 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
     }
   };
 
+  useRememberedScroll(place, player ? "" : "home", !loading);
+
   if (player && playerDeck) {
     return (
       <QuizPlayerView
@@ -202,6 +221,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         reviewAvailable={reviewAvailable}
         onBack={() => {
           setPlayer(null);
+          place.write("view", "");
           notifyQuizMutated();
         }}
         onDeckStatsChanged={() => notifyQuizMutated()}
@@ -358,7 +378,11 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         onFoldersChanged: reload,
       }}
       selection={selection}
-      onSelectionChange={setSelection}
+      onSelectionChange={(next) => {
+        setSelection(next);
+        const only = next.itemIds.size === 1 && !next.folderIds.size ? [...next.itemIds][0] : "";
+        place.write("item", only);
+      }}
       onOpen={(id) => openPlayer(id, "quiz")}
       renameItemTitle={t("quiz.home.renameDeck")}
       onRenameItem={async (id, name) => {

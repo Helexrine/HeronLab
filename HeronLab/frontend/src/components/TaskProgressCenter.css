@@ -51,17 +51,6 @@
   border-color: var(--color-border);
 }
 
-.task-pill-bar.is-indeterminate {
-  position: relative;
-  overflow: hidden;
-}
-
-.task-pill-bar.is-indeterminate > span {
-  width: 45% !important;
-  transition: none;
-  animation: progress-indeterminate-sweep 1.25s ease-in-out infinite;
-}
-
 .job-stop-btn {
   display: inline-flex;
   align-items: center;

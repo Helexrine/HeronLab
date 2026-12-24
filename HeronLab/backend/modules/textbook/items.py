@@ -11,6 +11,8 @@ from backend.core import mapping_store, material_items, text_check
 from backend.core.db import HeronDB
 from backend.core.jobs import JobError
 
+from . import text_layer
+
 CHUNK_CHARS = 9000
 
 DEFAULT_ITEM_PROMPT = """You turn one section of a textbook into a list of self-contained items.
@@ -79,11 +81,13 @@ def _page(value: Any, section: dict[str, Any]) -> int:
 
 
 def _doubts(
-    section: dict[str, Any], items: list[dict[str, Any]], suspects: list[dict[str, Any]]
+    section: dict[str, Any], items: list[dict[str, Any]], suspects: list[dict[str, Any]],
+    layer: Callable[[int], str],
 ) -> list[text_check.Doubt]:
     """Errors the model reported, with all their places, and facts it changed without saying so.
 
     Words the model already corrected in an item are put back there, so that the change can be refused.
+    ``layer`` gives the text layer of a printed page.
     """
     doubts: list[text_check.Doubt] = []
     for raw in suspects:
@@ -114,11 +118,27 @@ def _doubts(
             {"block": i["id"], "at": at} for i in items for at in text_check.occurrences(doubt["from"], i["text"])
         ]
     doubts = text_check.drop_overlaps(doubts)
+    texts = {i["id"]: i["text"] for i in items}
+    for doubt in doubts:
+        if doubt["confident"] and not _is_certain(doubt, texts, layer):
+            doubt["confident"] = False
+            doubt["reason"] = "；".join(filter(None, [doubt["reason"], text_check.UNPROVEN]))
     doubts += _unreported(section, items, doubts)
     for number, doubt in enumerate(doubts, start=1):
         doubt["id"] = f"c{number}"
         doubt["item_ids"] = list(dict.fromkeys(p["block"] for p in doubt["places"]))
     return doubts
+
+
+def _is_certain(doubt: text_check.Doubt, texts: dict[str, str], layer: Callable[[int], str]) -> bool:
+    old, new = doubt["from"], doubt["to"]
+    in_formula = any(
+        text_check.in_formula(texts[p["block"]], [(p["at"], p["at"] + len(old))]) for p in doubt["places"]
+    )
+    return bool(doubt["places"]) and (
+        text_check.is_certain(old, new, in_formula=in_formula)
+        or text_check.is_certain(old, new, layer(doubt["page"]), in_formula=in_formula)
+    )
 
 
 def _unreported(
@@ -154,9 +174,13 @@ def _unreported(
 
 
 def build(
-    section: dict[str, Any], answers: list[dict[str, Any]], workspace_id: str, version: int
+    section: dict[str, Any], answers: list[dict[str, Any]], workspace_id: str, version: int,
+    *, layer: Callable[[int], str] = lambda _page: "", before: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The items file of a section, from the model's answers for its parts."""
+    """The items file of a section, from the model's answers for its parts.
+
+    ``layer`` gives the text layer of a printed page, ``before`` is the file this one replaces.
+    """
     prefix = f"tbitem-{workspace_id}-{section['key']}-v{version}"
     items: list[dict[str, Any]] = []
     suspects: list[dict[str, Any]] = []
@@ -178,7 +202,8 @@ def build(
     if not items:
         raise NoItems(f"No items were found in the section '{section['title']}'.")
 
-    corrections = _doubts(section, items, suspects)
+    corrections = _doubts(section, items, suspects, layer)
+    text_check.accept_certain(corrections, text_check.turned_down((before or {}).get("corrections", [])))
     return {
         "key": section["key"],
         "code": section["code"],
@@ -251,6 +276,7 @@ async def extract_sections(
     if not targets:
         raise ValueError("None of the chosen sections has any text.")
     system = f"{prompt.strip() or DEFAULT_ITEM_PROMPT}\n{_FORMAT}"
+    layer = text_layer.of(workspace)
     count = 0
     failed: list[str] = []
     for index, section in enumerate(targets):
@@ -259,7 +285,9 @@ async def extract_sections(
             answers = await _answers(client, profile_id, system, section)
             with material_items.lock:
                 old = material_items.load(workspace_dir, section["key"])
-                data = build(section, answers, workspace["id"], (old or {}).get("version", 0) + 1)
+                data = build(
+                    section, answers, workspace["id"], (old or {}).get("version", 0) + 1, layer=layer, before=old
+                )
                 data["model"] = model
                 data["extracted_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                 material_items.save(workspace_dir, data)

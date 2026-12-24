@@ -158,6 +158,24 @@ def view(data: dict[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
+def corrections_in_context(data: dict[str, Any]) -> list[text_check.Doubt]:
+    """The doubts of a section, each with the words around it, for showing."""
+    texts = {item["id"]: item["text"] for item in data.get("items", [])}
+    result = text_check.in_context(data.get("corrections", []), texts)
+    # Files from before places were kept: the words are looked up in the items as they read now.
+    shown_items = {item["id"]: item["text"] for item in view(data)}
+    for doubt in result:
+        if "places" in doubt:
+            continue
+        for item_id in doubt.get("item_ids", []):
+            text = shown_items.get(item_id, "")
+            word = text_check.value(doubt)
+            if (at := text.find(word)) >= 0:
+                doubt["context"] = text_check.excerpt(text, at, at + len(word))
+                break
+    return result
+
+
 def pending_count(data: dict[str, Any]) -> int:
     return sum(text_check.pending(data.get("corrections", [])).values())
 

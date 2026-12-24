@@ -225,6 +225,23 @@ def resume(
     return _switch(db, module_id, item_ids, "active", conn)
 
 
+def set_due(
+    db: "HeronDB",
+    module_id: str,
+    due: dict[str, str | None],
+    *,
+    conn: sqlite3.Connection | None = None,
+) -> None:
+    """Move items to other due times (UTC, ISO), keeping the rest of their schedule."""
+    with _use(db, conn) as c:
+        for item_id, due_at in due.items():
+            c.execute(
+                "UPDATE review_schedule SET due_at = ?, updated_at = ?"
+                " WHERE module_id = ? AND item_id = ?",
+                (due_at, utc_now(), module_id, item_id),
+            )
+
+
 def remove(
     db: "HeronDB",
     module_id: str,
@@ -505,7 +522,8 @@ def plan(
             later.append(due)
         elif row["state"] in _AGAIN_STATES and today:
             again.append(entry(key))
-        elif not today:
+        # Rated today and already due again: moved there by hand.
+        elif not today or due <= now:
             old.append(entry(key))
 
     def retrievability(e: Entry) -> float:

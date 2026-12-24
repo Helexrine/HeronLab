@@ -881,6 +881,14 @@ class ExtractSectionsPayload(BaseModel):
     keys: list[str] = Field(..., min_length=1)
 
 
+def _section_answer(data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **data,
+        "items": material_items.view(data),
+        "corrections": material_items.corrections_in_context(data),
+    }
+
+
 @router.post("/workspaces/{workspace_id}/sections/extract")
 async def api_extract_sections(workspace_id: str, payload: ExtractSectionsPayload) -> dict[str, Any]:
     with _http_errors():
@@ -896,7 +904,7 @@ def api_get_items(workspace_id: str, key: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if data is None:
         raise HTTPException(status_code=404, detail="This section has not been extracted")
-    return {**data, "items": material_items.view(data)}
+    return _section_answer(data)
 
 
 class CorrectionDecision(BaseModel):
@@ -917,7 +925,7 @@ def _http_errors() -> Iterator[None]:
 def _change_items(change: Any) -> dict[str, Any]:
     with _http_errors():
         data = change()
-    return {**data, "items": material_items.view(data)}
+    return _section_answer(data)
 
 
 @router.post("/workspaces/{workspace_id}/sections/{key}/corrections/{correction_id}")

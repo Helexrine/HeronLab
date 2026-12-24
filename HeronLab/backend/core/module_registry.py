@@ -129,6 +129,8 @@ class ReviewItem:
     detail: str = ""
     # The module can also show it as one compact row of a list.
     listable: bool = False
+    # It has a picture, so a list puts it in the image grid of its group.
+    tile: bool = False
 
 
 @dataclass

@@ -26,7 +26,12 @@ def view(notes: dict[str, Any]) -> dict[str, Any]:
         text, marks = text_check.shown(b["id"], b["text"], notes["doubts"])
         return {**b, "text": text, "marks": marks}
 
-    return {**notes, "sections": [{**s, "blocks": [block(b) for b in s["blocks"]]} for s in notes["sections"]]}
+    originals = {b["id"]: b["text"] for s in notes["sections"] for b in s["blocks"]}
+    return {
+        **notes,
+        "sections": [{**s, "blocks": [block(b) for b in s["blocks"]]} for s in notes["sections"]],
+        "doubts": text_check.in_context(notes["doubts"], originals),
+    }
 
 
 class NotesStore:
@@ -64,6 +69,11 @@ class NotesStore:
         with _lock:
             index = self.index()
             entry = index.setdefault(template_id, {"active": 0, "versions": []})
+            try:
+                before = self.load(template_id)["doubts"]
+            except NotesError:
+                before = []  # the first version, or its file is gone
+            text_check.accept_certain(notes["doubts"], text_check.turned_down(before))
             version = max((v["version"] for v in entry["versions"]), default=0) + 1
             created = datetime.now(timezone.utc).isoformat(timespec="seconds")
             notes = {"schema_version": SCHEMA_VERSION, "template": template_id, "version": version,

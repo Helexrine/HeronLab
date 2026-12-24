@@ -18,6 +18,7 @@
 | 按小节提取条目与识别存疑 | `items.py`（读写在 `backend/core/material_items.py`，规则在 `text_check.py`，见 `frameworks/text_check.md`） |
 | 把条目、页图和存疑交给其它模块映射 | `materials.py`（见 `frameworks/materials.md`） |
 | 把精读知识点和章节目录交给其它模块映射 | `chapter_materials.py` |
+| 用 PDF 文字层查证 AI 改过的数字和符号 | `text_layer.py`（整页是图的扫描页不取） |
 | 精炼格式（Preset） | `settings.py` |
 | 发布到 Obsidian | `mapper.py`（只生成 `output/manifest.json` 并发布，不做考纲映射） |
 | 工作区状态 | `state.py`（实现在 `backend/core/workspace_state.py`） |

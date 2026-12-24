@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRememberedScroll } from "../../components/framework/place";
 import { api, type JobRecord, type QuestionPaper, type QuestionSummary } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
@@ -14,7 +15,7 @@ import { paperShortName, seriesName } from "./names";
 import { usePref } from "./usePref";
 import "./pastPapers.css";
 
-export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
+export const PastPapersPage: React.FC<HeronModuleProps> = ({ place, reloadToken }) => {
   const { t } = useI18n();
   const [papers, setPapers] = useState<QuestionPaper[] | null>(null);
   const [engines, setEngines] = useState<{ id: string; name: string }[]>([]);
@@ -29,6 +30,10 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
   const [doubtful, setDoubtful] = useState(false);
   const [checkTarget, setCheckTarget] = useState<CheckTarget | null>(null);
   const [openId, setOpenId] = useState("");
+  const open = (id: string) => {
+    setOpenId(id);
+    place.write("item", id);
+  };
   const [adding, setAdding] = useState(false);
   const [msg, setMsg] = useState("");
   const [revision, setRevision] = useState(0);
@@ -64,6 +69,16 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
     }, query ? 250 : 0);
     return () => window.clearTimeout(timer);
   }, [query, series, paperCode, flagged, doubtful, reloadToken, revision, fail]);
+
+  // The question left open comes back once the list shows that it is still there.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !questions.length) return;
+    resumed.current = true;
+    const left = place.read("item", "");
+    if (questions.some((q) => q.id === left)) setOpenId(left);
+  }, [questions, place]);
+  useRememberedScroll(place, openId || "list", Boolean(openId) || questions.length > 0);
 
   useEffect(() => {
     if (!msg || msg.startsWith("Error:")) return;
@@ -149,7 +164,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
         banner={banner}
         pageMessage={msg}
         revision={revision}
-        onOpen={setOpenId}
+        onOpen={open}
         onChanged={() => setRevision((n) => n + 1)}
         onTranscribe={transcribe}
       />
@@ -252,7 +267,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
               questions={questions}
               images={images}
               cannotTranscribe={busy || !engine}
-              onOpen={setOpenId}
+              onOpen={open}
               onTranscribe={(paperId) => void transcribe(paperId)}
               busy={busy}
               onCheck={setCheckTarget}

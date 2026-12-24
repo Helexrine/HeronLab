@@ -1,5 +1,7 @@
 import React, { useState } from "react";
+import { picked, useDragPick } from "./useDragPick";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { doubtWords } from "./doubtWords";
 import "./textDoubts.css";
 
 export type DoubtDecision = "" | "accept" | "keep" | "custom";
@@ -14,8 +16,12 @@ export interface TextDoubt {
   confident: boolean;
   decision: DoubtDecision;
   custom: string;
+  /** Accepted by the program, not by the user. */
+  auto?: boolean;
   /** Its place in the text is lost: shown, but no longer to be decided. */
   history?: boolean;
+  /** The words as they read now, with what stands around them; absent if the place is not known. */
+  context?: { before: string; word: string; after: string };
 }
 
 /** What stands in the text now, decided or not. */
@@ -62,7 +68,7 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
   const openSure = sure.filter((d) => !d.decision).length;
   const tickable = doubts.filter((d) => !d.history);
   const chosen = tickable.filter((d) => ticked.has(d.id));
-  const toAccept = chosen.filter((d) => d.to && d.decision !== "accept");
+  const toAccept = chosen.filter((d) => d.to && (d.decision !== "accept" || d.auto));
   const toUndo = chosen.filter((d) => d.decision);
   // The ticks stay after a decision, so that it can be taken back at once.
   const tick = (id: string) =>
@@ -71,6 +77,7 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  const dragPick = useDragPick((ids, on) => setTicked((old) => picked(old, ids, on)));
   const row = (doubt: T) => (
     <DoubtRow
       key={doubt.id}
@@ -82,7 +89,7 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
   );
 
   return (
-    <div className="doubt-list">
+    <div className="doubt-list" ref={dragPick}>
       {tickable.length > 0 && (
         <div className="doubt-bar">
           <label className="doubt-all">
@@ -142,19 +149,21 @@ function DoubtRow<T extends TextDoubt>({
   onFocus,
   onDecide,
   renderSource,
-  renderText = (text) => text,
+  renderText,
   confidentIsDone,
   ticked,
   onTick,
 }: TextDoubtListProps<T> & { doubt: T; ticked: boolean; onTick: () => void }) {
   const { t } = useI18n();
   const [text, setText] = useState<string | null>(null);
-  const { decision, confident, history } = doubt;
+  const { decision, confident, history, context } = doubt;
+  const words = renderText ?? ((value: string) => value);
+  const around = renderText ?? doubtWords;
   const replacement = decision === "custom" ? doubt.custom : doubt.to;
   const usesReplacement = replacement !== "" && doubtValue(doubt) === replacement;
   const other = decision || confident ? "doubt-out" : ""; // an open suggestion is not yet refused
   const waits = !decision && !(confident && confidentIsDone);
-  const state = decision ? STATE[decision] : confident ? "doubt.sure" : "doubt.unsure";
+  const state = doubt.auto ? "doubt.auto" : decision ? STATE[decision] : confident ? "doubt.sure" : "doubt.unsure";
   const source = renderSource(doubt);
   const gap = source ? " · " : ""; // nothing to separate from when a module names no place
 
@@ -166,7 +175,7 @@ function DoubtRow<T extends TextDoubt>({
     <button
       type="button"
       className="doubt-btn"
-      aria-pressed={decision === value}
+      aria-pressed={decision === value && !doubt.auto}
       disabled={busy}
       onClick={onClick}
     >
@@ -175,7 +184,10 @@ function DoubtRow<T extends TextDoubt>({
   );
 
   return (
-    <div data-doubt={doubt.id} className={`doubt-item${focused === doubt.id ? " is-focused" : ""}`}>
+    <div
+      data-doubt={doubt.id}
+      data-pick-id={history ? undefined : doubt.id}
+      className={`doubt-item${focused === doubt.id ? " is-focused" : ""}`}>
       <div className="doubt-row">
         {!history && (
           <input
@@ -186,16 +198,23 @@ function DoubtRow<T extends TextDoubt>({
           />
         )}
         <button type="button" className="doubt-word" onClick={() => onFocus(doubt)}>
-          <span className={usesReplacement ? other : "doubt-in"}>{renderText(doubt.from)}</span>
+          <span className={usesReplacement ? other : "doubt-in"}>{words(doubt.from)}</span>
           {replacement && (
             <>
               {" → "}
-              <span className={usesReplacement ? "doubt-in" : other}>{renderText(replacement)}</span>
+              <span className={usesReplacement ? "doubt-in" : other}>{words(replacement)}</span>
             </>
           )}
         </button>
         <span className={`badge ${waits ? (confident ? "done" : "running") : ""}`}>{t(state)}</span>
       </div>
+      {context && (
+        <blockquote className="doubt-context" onClick={() => onFocus(doubt)}>
+          {around(context.before)}
+          <strong>{around(context.word)}</strong>
+          {around(context.after)}
+        </blockquote>
+      )}
       <div className="doubt-hint">
         {source}
         {doubt.reason && `${gap}${doubt.reason}`}

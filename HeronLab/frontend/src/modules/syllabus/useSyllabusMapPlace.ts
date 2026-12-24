@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
+import { formerPlace, type ModulePlace } from "../../components/framework/place";
 import type { OpenItem } from "../../components/framework/map/ItemMap";
 import { listedBy, ROOT_KEY } from "../../components/framework/map/mapLayout";
 import type { MapItem } from "../../components/framework/map/types";
 import { SYLLABUS_ROOT, type SyllabusMapData } from "./syllabusMap";
-
-/** The item each syllabus was left at. */
-const PLACES_KEY = "heron.syllabus.mapPlace.v1";
 
 interface Stop {
   center: string;
@@ -19,12 +17,15 @@ interface Place extends Stop {
   open: OpenItem[];
 }
 
-function readPlaces(): Record<string, string> {
+/** The item a syllabus was left at. */
+function leftAt(place: ModulePlace, syllabusId: string): string {
+  let former = "";
   try {
-    return JSON.parse(window.localStorage.getItem(PLACES_KEY) || "{}") || {};
+    former = JSON.parse(formerPlace("heron.syllabus.mapPlace.v1") || "{}")[syllabusId] || "";
   } catch {
-    return {};
+    // an unreadable value is no place
   }
+  return place.read("mapCenter", former, syllabusId);
 }
 
 /** An item with its own branches unfolded, so that what it holds is in view. */
@@ -37,7 +38,12 @@ function stopAt(byId: Map<string, MapItem>, center: string): Stop {
  * Where the user is in the map of a syllabus. Another route starts at the top again; another
  * syllabus at where it was left.
  */
-export function useSyllabusMapPlace(syllabusId: string, routeId: string, data: SyllabusMapData | null) {
+export function useSyllabusMapPlace(
+  kept: ModulePlace,
+  syllabusId: string,
+  routeId: string,
+  data: SyllabusMapData | null
+) {
   const [stored, setStored] = useState<Place | null>(null);
   const byId = useMemo(() => new Map((data?.items ?? []).map((i) => [i.id, i])), [data]);
   const above = useMemo(() => listedBy(byId.values(), "child"), [byId]);
@@ -48,21 +54,16 @@ export function useSyllabusMapPlace(syllabusId: string, routeId: string, data: S
     const sameRoute = same && stored.routeId === routeId;
     if (sameRoute && byId.has(stored.center)) return stored;
     // Gone after a new extraction, or another route: back to the top.
-    const left = same ? "" : readPlaces()[syllabusId];
+    const left = same ? "" : leftAt(kept, syllabusId);
     const center = left && byId.has(left) ? left : SYLLABUS_ROOT;
     return { ...stopAt(byId, center), syllabusId, routeId, history: [], open: [] };
-  }, [data, stored, syllabusId, routeId, byId]);
+  }, [data, stored, kept, syllabusId, routeId, byId]);
 
   useEffect(() => {
     if (!place) return;
     if (place !== stored) setStored(place);
-    try {
-      const places = { ...readPlaces(), [place.syllabusId]: place.center };
-      window.localStorage.setItem(PLACES_KEY, JSON.stringify(places));
-    } catch {
-      // ignore storage errors
-    }
-  }, [place, stored]);
+    kept.write("mapCenter", place.center, place.syllabusId);
+  }, [kept, place, stored]);
 
   const change = (next: (place: Place) => Partial<Place>) => {
     if (place) setStored({ ...place, ...next(place) });
