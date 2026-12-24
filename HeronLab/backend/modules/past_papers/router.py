@@ -177,7 +177,7 @@ async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str,
         done = await service.recognise(
             get_db(), paper_id, profile, job_manager.reporter(job), payload.question_id
         )
-        return {"paper_id": paper_id, "recognised": done}
+        return {"paper_id": paper_id, **done}
 
     title = f"转写 {_title(paper)}"
     return {"job": job_manager.submit(_JOB_KIND, paper_id, title, _run).to_dict()}
