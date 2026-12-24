@@ -18,6 +18,7 @@ from typing import Any
 
 from backend.core import review
 from backend.core.db import HeronDB, utc_now
+from backend.core.mcp import McpServer, McpToolError, handle_jsonrpc
 
 from .review_items import REVIEW_ID
 from .schema import (
@@ -25,11 +26,9 @@ from .schema import (
     INGEST_MODES,
     MAX_INLINE_ASSET_BYTES,
     MCP_WHITELIST_TOOLS,
-    QuizConflictError,
     QuizError,
     QuizIntegrityError,
     QuizItemInput,
-    QuizNotFoundError,
     QuizValidationError,
     ValidationIssue,
     extract_deck_dimensions,
@@ -38,15 +37,9 @@ from .schema import (
     validate_relative_asset_ref,
 )
 
-MCP_PROTOCOL_VERSION = "2024-11-05"
 MCP_SERVER_NAME = "heron-quiz-mcp"
 MCP_SERVER_VERSION = "1.0.0"
 
-_JSONRPC_PARSE_ERROR = -32700
-_JSONRPC_INVALID_REQUEST = -32600
-_JSONRPC_METHOD_NOT_FOUND = -32601
-_JSONRPC_INVALID_PARAMS = -32602
-_JSONRPC_INTERNAL_ERROR = -32603
 
 _ALLOWED_TOOL_SET: frozenset[str] = frozenset(MCP_WHITELIST_TOOLS)
 
@@ -852,35 +845,7 @@ def execute_quiz_mcp_tool(
     return data if isinstance(data, dict) else {"result": data}
 
 
-def _jsonrpc_result(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": req_id, "result": result}
-
-
-def _jsonrpc_error(
-    req_id: Any, code: int, message: str, *, data: dict[str, Any] | None = None
-) -> dict[str, Any]:
-    err: dict[str, Any] = {"code": code, "message": message}
-    if data is not None:
-        err["data"] = data
-    return {"jsonrpc": "2.0", "id": req_id, "error": err}
-
-
-def _mcp_tool_error_result(code: str, message: str, details: dict[str, Any]) -> dict[str, Any]:
-    error_payload = {
-        "error": code,
-        "message": message,
-        "details": details,
-    }
-    return {
-        "content": [
-            {
-                "type": "text",
-                "text": json.dumps(error_payload, ensure_ascii=False),
-            }
-        ],
-        "structuredContent": error_payload,
-        "isError": True,
-    }
+_SERVER = McpServer(MCP_SERVER_NAME, MCP_SERVER_VERSION, get_quiz_mcp_tools)
 
 
 def handle_mcp_jsonrpc(
@@ -890,113 +855,15 @@ def handle_mcp_jsonrpc(
     channel: str = "mcp_http",
     workspace_dir: Path | str | None = None,
 ) -> dict[str, Any] | None:
-    """Handle a single JSON-RPC 2.0 MCP message.
+    """Handle a single JSON-RPC 2.0 MCP message."""
 
-    Returns ``None`` for notifications such as ``notifications/initialized``.
-    """
-    if not isinstance(request_obj, dict):
-        return _jsonrpc_error(None, _JSONRPC_INVALID_REQUEST, "Invalid Request: expected object")
-
-    req_id = request_obj.get("id")
-    is_notification = "id" not in request_obj
-    if request_obj.get("jsonrpc") != "2.0":
-        return _jsonrpc_error(req_id, _JSONRPC_INVALID_REQUEST, "Invalid Request: jsonrpc must be '2.0'")
-
-    method = request_obj.get("method")
-    if not isinstance(method, str) or not method.strip():
-        return _jsonrpc_error(req_id, _JSONRPC_INVALID_REQUEST, "Invalid Request: method must be a string")
-
-    method = method.strip()
-    params = request_obj.get("params")
-
-    if method == "notifications/initialized":
-        return None
-
-    if method == "initialize":
-        return _jsonrpc_result(
-            req_id,
-            {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {
-                    "name": MCP_SERVER_NAME,
-                    "version": MCP_SERVER_VERSION,
-                },
-            },
-        )
-
-    if method == "ping":
-        return _jsonrpc_result(req_id, {})
-
-    if method == "tools/list":
-        return _jsonrpc_result(req_id, {"tools": get_quiz_mcp_tools()})
-
-    if method == "tools/call":
-        if not isinstance(params, dict):
-            return _jsonrpc_error(
-                req_id, _JSONRPC_INVALID_PARAMS, "Invalid params: expected object"
-            )
-        tool_name = params.get("name")
-        if not isinstance(tool_name, str) or not tool_name.strip():
-            return _jsonrpc_error(
-                req_id, _JSONRPC_INVALID_PARAMS, "Invalid params: tool 'name' must be a string"
-            )
-        tool_name = tool_name.strip()
-        if tool_name not in _ALLOWED_TOOL_SET:
-            return _jsonrpc_error(
-                req_id,
-                _JSONRPC_METHOD_NOT_FOUND,
-                f"Tool '{tool_name}' is not allowed or does not exist",
-                data={"allowed_tools": list(MCP_WHITELIST_TOOLS)},
-            )
-        arguments = params.get("arguments")
-        if arguments is None:
-            arguments = {}
-        if not isinstance(arguments, dict):
-            return _jsonrpc_error(
-                req_id,
-                _JSONRPC_INVALID_PARAMS,
-                "Invalid params: 'arguments' must be an object",
-            )
+    def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         try:
-            data = execute_quiz_mcp_tool(
-                db,
-                tool_name,
-                arguments,
-                channel=channel,
-                workspace_dir=workspace_dir,
-            )
-        except (QuizConflictError, QuizValidationError, QuizIntegrityError, QuizNotFoundError, QuizError) as exc:
-            return _jsonrpc_result(
-                req_id,
-                _mcp_tool_error_result(exc.code, str(exc), exc.details),
-            )
-        except ValueError as exc:
-            return _jsonrpc_result(
-                req_id,
-                _mcp_tool_error_result("VALIDATION_ERROR", str(exc), {}),
-            )
-        except Exception as exc:
-            return _jsonrpc_error(req_id, _JSONRPC_INTERNAL_ERROR, f"Internal error: {exc}")
+            return execute_quiz_mcp_tool(db, name, arguments, channel=channel, workspace_dir=workspace_dir)
+        except QuizError as exc:
+            raise McpToolError(exc.code, str(exc), exc.details) from exc
 
-        return _jsonrpc_result(
-            req_id,
-            {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": json.dumps(data, ensure_ascii=False),
-                    }
-                ],
-                "structuredContent": data,
-                "isError": False,
-            },
-        )
-
-    if is_notification and method.startswith("notifications/"):
-        return None
-
-    return _jsonrpc_error(req_id, _JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}")
+    return handle_jsonrpc(_SERVER, request_obj, call)
 
 
 # ---------------------------------------------------------------------------
