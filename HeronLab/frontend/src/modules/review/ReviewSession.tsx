@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api, type ReviewQueue, type ReviewQueueItem } from "../../api";
+import { api, type ReviewQueue, type ReviewQueueItem, type ReviewSettings } from "../../api";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
 import { offerUndo } from "../../components/framework/undo";
 import { useI18n, type Translate } from "../../i18n";
@@ -10,6 +10,22 @@ import { notifyReviewChanged } from "./reviewSources";
 type Rating = 1 | 2 | 3;
 const RATINGS: Rating[] = [1, 2, 3];
 const VIEW_KEY = "heron.review.view";
+
+function ratingFromChoice(choice: "again" | "hard" | "good"): Rating {
+  if (choice === "again") return 1;
+  if (choice === "hard") return 2;
+  return 3;
+}
+
+function effectiveSuggestion(
+  raw: Rating | undefined,
+  settings: Pick<ReviewSettings, "suggest_on_correct" | "suggest_on_wrong"> | null
+): Rating | undefined {
+  if (!raw) return undefined;
+  if (raw === 3) return ratingFromChoice(settings?.suggest_on_correct ?? "good");
+  if (raw === 1) return ratingFromChoice(settings?.suggest_on_wrong ?? "again");
+  return raw;
+}
 
 /** What has happened to one item on screen. */
 interface Row {
@@ -68,6 +84,7 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
 }) => {
   const { t } = useI18n();
   const [queue, setQueue] = useState<ReviewQueue | null>(null);
+  const [reviewSettings, setReviewSettings] = useState<ReviewSettings | null>(null);
   const [error, setError] = useState("");
   const [view, setView] = useState<"card" | "list">(() =>
     window.localStorage.getItem(VIEW_KEY) === "list" ? "list" : "card"
@@ -84,6 +101,14 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
   const ids = sources.map((s) => s.id).join(",");
   const onlyModule = only?.module;
   const onlyGroup = only?.group;
+
+  const loadSettings = useCallback(async () => {
+    try {
+      setReviewSettings(await api.getReviewSettings());
+    } catch {
+      // Keep built-in defaults if settings cannot be fetched.
+    }
+  }, []);
 
   const reload = useCallback(async (): Promise<ReviewQueue | null> => {
     const mine = ++request.current;
@@ -103,7 +128,8 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    void loadSettings();
+  }, [reload, loadSettings]);
 
   const focusRow = (key: string) => {
     window.requestAnimationFrame(() => {
@@ -306,11 +332,14 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
   // The undo offer of a pause outlives this page's own reloads.
   useEffect(() => {
     const onChange = () => {
-      if (!busy.current) void reload();
+      if (!busy.current) {
+        void reload();
+        void loadSettings();
+      }
     };
     window.addEventListener("heron:workspace-mutated", onChange);
     return () => window.removeEventListener("heron:workspace-mutated", onChange);
-  }, [reload]);
+  }, [reload, loadSettings]);
 
   const continueList = () => {
     setBatch([]);
@@ -354,9 +383,12 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
       if (picked >= 0) {
         e.preventDefault();
         void rate(row, RATINGS[picked]);
-      } else if (e.key === "Enter" && row.suggestion) {
-        e.preventDefault();
-        void rate(row, row.suggestion);
+      } else if (e.key === "Enter") {
+        const suggested = effectiveSuggestion(row.suggestion, reviewSettings);
+        if (suggested) {
+          e.preventDefault();
+          void rate(row, suggested);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -390,29 +422,32 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
       ]
     : [];
 
-  const ratingButtons = (row: Row, compact: boolean) => (
-    <div className={compact ? "rv-ratings rv-ratings--row" : "rv-ratings"}>
-      {RATINGS.map((rating) => (
-        <button
-          key={rating}
-          type="button"
-          disabled={working}
-          className={`rv-rate rv-rate--${rating}${row.suggestion === rating ? " is-suggested" : ""}`}
-          onClick={() => void rate(row, rating)}
-        >
-          <span className="rv-rate-name">
-            {t(`review.rating.${rating}`)}
-            {!compact && (
-              <span className="rv-kbd">
-                {shortcutLabel(t, [shortcuts.again, shortcuts.hard, shortcuts.good][rating - 1])}
-              </span>
-            )}
-          </span>
-          <span className="rv-rate-when">{intervalText(t, row.item.intervals[String(rating)])}</span>
-        </button>
-      ))}
-    </div>
-  );
+  const ratingButtons = (row: Row, compact: boolean) => {
+    const suggested = effectiveSuggestion(row.suggestion, reviewSettings);
+    return (
+      <div className={compact ? "rv-ratings rv-ratings--row" : "rv-ratings"}>
+        {RATINGS.map((rating) => (
+          <button
+            key={rating}
+            type="button"
+            disabled={working}
+            className={`rv-rate rv-rate--${rating}${suggested === rating ? " is-suggested" : ""}`}
+            onClick={() => void rate(row, rating)}
+          >
+            <span className="rv-rate-name">
+              {t(`review.rating.${rating}`)}
+              {!compact && (
+                <span className="rv-kbd">
+                  {shortcutLabel(t, [shortcuts.again, shortcuts.hard, shortcuts.good][rating - 1])}
+                </span>
+              )}
+            </span>
+            <span className="rv-rate-when">{intervalText(t, row.item.intervals[String(rating)])}</span>
+          </button>
+        ))}
+      </div>
+    );
+  };
 
   const face = (row: Row, layout: "card" | "row" | "tile") => {
     const Face = sourceOf(row.item.module_id)?.reviewFace;
@@ -575,24 +610,37 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
             .filter((row) => !row.item.tile)
             .map((row) => listRow(row, "row"))}
           {gridsOf(batch).map(([key, rows]) => {
-            const suggested = rows.filter((r) => r.revealed && r.suggestion && !r.rated);
+            const showSuggested = reviewSettings?.show_suggested_scoring ?? true;
+            const suggested = rows
+              .filter((r) => r.revealed && r.suggestion && !r.rated)
+              .map((row) => ({
+                row,
+                rating: effectiveSuggestion(row.suggestion, reviewSettings)!,
+              }));
+            const summary = ([3, 2, 1] as Rating[])
+              .map((r) => [r, suggested.filter((s) => s.rating === r).length] as const)
+              .filter(([, count]) => count > 0)
+              .map(([r, count]) => `${t(`review.rating.${r}`)} ${count}`)
+              .join(" · ");
             const { item } = rows[0];
             return (
               <div key={key} className="rv-grid-group">
                 <div className="rv-grid-head">
                   <span className="rv-chip">{labelOf(item.module_id)}</span>
                   <span>{item.group_title}</span>
-                  <button
-                    type="button"
-                    className="btn-compact rv-grid-rate"
-                    data-rate-grid={key}
-                    disabled={working || suggested.length === 0}
-                    onClick={() =>
-                      void rateRows(suggested.map((row) => ({ row, rating: row.suggestion! })))
-                    }
-                  >
-                    {t("review.session.rateSuggested", { count: suggested.length })}
-                  </button>
+                  {showSuggested && (
+                    <button
+                      type="button"
+                      className="btn-compact rv-grid-rate"
+                      data-rate-grid={key}
+                      disabled={working || suggested.length === 0}
+                      onClick={() => void rateRows(suggested)}
+                    >
+                      {summary
+                        ? t("review.session.rateSuggestedDetail", { detail: summary })
+                        : t("review.session.rateSuggestedEmpty")}
+                    </button>
+                  )}
                 </div>
                 <div className="rv-grid">{rows.map((row) => listRow(row, "tile"))}</div>
               </div>

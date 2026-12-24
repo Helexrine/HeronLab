@@ -82,6 +82,53 @@ test("replies, jobs and due cards are grouped; closing lowers the count", async 
   const failed = panel().locator(".job-row", { hasText: "整理目录" });
   await failed.getByRole("button", { name: "日志" }).click();
   await failed.getByText("log line").waitFor();
+
+  const checkStopBtn = async (btn, { square = false, matchBtn = null, expectedColor = "rgb(159, 18, 57)" } = {}) => {
+    const info = await btn.evaluate((el) => {
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return {
+        radius: s.borderRadius,
+        borderWidth: [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth],
+        shadow: s.boxShadow,
+        transform: s.transform,
+        color: s.color,
+        borderColor: s.borderTopColor,
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+      };
+    });
+    assert.equal(info.radius, "0px");
+    assert.deepEqual(info.borderWidth, ["2px", "2px", "2px", "2px"]);
+    assert.equal(info.shadow, "none");
+    assert.equal(info.transform, "none");
+    assert.equal(info.color, expectedColor);
+    assert.equal(info.borderColor, "rgb(159, 18, 57)");
+    if (square) assert.equal(info.w, info.h, `close button should be square: ${info.w}x${info.h}`);
+    if (matchBtn) {
+      const mr = await matchBtn.boundingBox();
+      assert.equal(info.h, Math.round(mr.height), `height should match adjacent button: ${info.h} vs ${mr.height}`);
+    }
+  };
+  await checkStopBtn(panel().locator(".job-row", { hasText: "识别扫描页" }).getByRole("button", { name: "终止" }), {
+    matchBtn: panel().locator(".job-row", { hasText: "识别扫描页" }).getByRole("button", { name: "日志" }),
+  });
+  await checkStopBtn(failed.getByRole("button", { name: "关闭" }), {
+    square: true,
+    matchBtn: failed.getByRole("button", { name: "收起日志" }),
+  });
+  const replyRow = panel().locator(".message-row", { hasText: "力学总结" });
+  await checkStopBtn(replyRow.getByRole("button", { name: "关闭" }), {
+    square: true,
+    matchBtn: replyRow.getByRole("button", { name: "查看" }),
+  });
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "night"));
+  await checkStopBtn(panel().locator(".job-row", { hasText: "识别扫描页" }).getByRole("button", { name: "终止" }), {
+    matchBtn: panel().locator(".job-row", { hasText: "识别扫描页" }).getByRole("button", { name: "日志" }),
+    expectedColor: "rgb(244, 63, 94)",
+  });
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "day"));
+
   await failed.getByRole("button", { name: "关闭" }).click();
   await badge().filter({ hasText: "2" }).waitFor();
 

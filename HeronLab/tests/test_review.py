@@ -474,11 +474,37 @@ def test_review_settings_keep_their_defaults_and_bounds(client: TestClient, db: 
     defaults = client.get(url).json()
     assert defaults == {
         "new_per_day": 10, "review_per_day": 60, "day_start_hour": 4, "retention_percent": 90,
-        "maximum_interval": 180, "reminder_enabled": True, "mix": True, "disabled_sources": [],
+        "maximum_interval": 180, "reminder_enabled": True, "mix": True,
+        "show_suggested_scoring": True, "suggest_on_correct": "good", "suggest_on_wrong": "again",
+        "disabled_sources": [],
     }
     assert client.put(url, json={**defaults, "new_per_day": 3}).json()["new_per_day"] == 3
+    saved = client.put(
+        url,
+        json={
+            **defaults,
+            "show_suggested_scoring": False,
+            "suggest_on_correct": "hard",
+            "suggest_on_wrong": "hard",
+        },
+    ).json()
+    assert (
+        saved["show_suggested_scoring"],
+        saved["suggest_on_correct"],
+        saved["suggest_on_wrong"],
+    ) == (False, "hard", "hard")
     assert client.put(url, json={**defaults, "retention_percent": 100}).status_code == 422
-    db.save_tool_settings("review", {"new_per_day": "many", "review_per_day": 5})
+    assert client.put(url, json={**defaults, "suggest_on_correct": "again"}).status_code == 422
+    assert client.put(url, json={**defaults, "suggest_on_wrong": "good"}).status_code == 422
+    db.save_tool_settings(
+        "review",
+        {
+            "new_per_day": "many",
+            "review_per_day": 5,
+            "suggest_on_correct": "invalid",
+            "suggest_on_wrong": "easy",
+        },
+    )
     assert client.get(url).json() == {**defaults, "review_per_day": 5}
 
 

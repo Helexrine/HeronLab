@@ -352,6 +352,10 @@ input.rv-number {
   width: 110px;
 }
 
+.rv-suggest-select {
+  min-width: 136px;
+}
+
 .rv-unit {
   min-width: 1.5em;
 }

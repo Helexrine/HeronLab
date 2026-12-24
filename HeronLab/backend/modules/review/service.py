@@ -25,6 +25,9 @@ class Settings(BaseModel):
     maximum_interval: int = Field(180, ge=1, le=36500)
     reminder_enabled: bool = True
     mix: bool = True
+    show_suggested_scoring: bool = True
+    suggest_on_correct: Literal["good", "hard"] = "good"
+    suggest_on_wrong: Literal["again", "hard"] = "again"
     disabled_sources: list[str] = []
 
 

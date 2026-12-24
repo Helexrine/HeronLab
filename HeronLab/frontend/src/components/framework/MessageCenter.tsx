@@ -83,7 +83,7 @@ const CloseButton: React.FC<{ onClick: () => void }> = ({ onClick }) => {
   return (
     <button
       type="button"
-      className="job-stop-btn"
+      className="job-stop-btn job-stop-btn--square"
       aria-label={t("common.close")}
       title={t("common.close")}
       onClick={onClick}

@@ -173,9 +173,15 @@
 }
 
 .message-actions > button:not(.job-stop-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 22px;
   margin: 0;
-  padding: 3px 12px;
+  padding: 0 10px;
   font-size: 12px;
+  line-height: 1;
   box-shadow: none;
   transform: none;
 }
