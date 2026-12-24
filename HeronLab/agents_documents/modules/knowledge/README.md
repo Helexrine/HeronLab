@@ -1,6 +1,6 @@
 # 知识图谱（`modules/knowledge`）
 
-> 把多本教材的内容整合成可共用的知识卡片，用可缩放的导图浏览，并可从材料条目映射、写成短文。设计原因见 `decisions/ADR-011`、`ADR-012`、`ADR-014`，后续计划见 `roadmap/M4-*`。
+> 把多本教材的内容整合成可共用的知识卡片，用可缩放的导图浏览，并可从材料条目映射、写成短文。设计原因见 `decisions/ADR-011`、`ADR-012`、`ADR-014`、`ADR-016`，后续计划见 `roadmap/M4-*`。
 
 **现状**：导图、大纲、卡片管理与从材料映射已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
 
@@ -14,18 +14,22 @@
 | 加入复习、复习时怎么显示 | `store.py`；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
 | 删除卡片与撤销 | `store.delete_card`、`restore_card`；前端 `knowledgeUndo.ts` |
 | 一次映射的卡片清单、草稿与出处检查 | `runs.py`（归属与重复的规则在 `backend/core/mapping_review.py`，见 `frameworks/mapping_review.md`）；接口在 `mapping_router.py`（`/api/knowledge/mapping/*`） |
+| 卡片的全部材料、短文里有没有、材料变化、书名缩写 | `material.py` |
+| 出处链接、段落切分与新旧对比 | `citations.py` |
+| 往已有短文里补内容：段落编辑与检查 | `updates.py`；界面 `mapping/UpdateDraft.tsx` |
+| 短文留底与换回 | `store.write_text`、`restore_version`；界面 `CardVersions.tsx`、`CardMaterialView.tsx` |
 | 提示词、模型调用、映射设置（含自动确认的开关 `auto_confirm`） | `ai.py`；界面 `mapping/MappingSettings.tsx`，映射页弹窗与模块设置 `KnowledgeSettingsPanel.tsx` 共用 |
 | 页面：当前卡片、展开状态、返回历史、导图与映射记录切换（记录页 `mapping/MappingRecords.tsx`） | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
 | 导图和大纲（画布、布局、分组、拖动、节点菜单） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目在 `cardItems.ts` |
 | 增删改的弹窗、短文阅读与编辑 | `CardDialogs.tsx`、`CardReader.tsx` |
 | 「从材料映射」的各步界面 | `mapping/`；选材料和审核是共用部件，在 `frontend/src/components/framework/{materials,mapping}/` |
-| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs` |
+| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`test_card_material.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs`、`card-material.test.mjs` |
 
 表结构见 `DATA_SCHEMA.md`。
 
 ## 数据流
 
-来源模块经材料接口交出条目 → `runs.create_run()` 记下所选小节 → AI 列卡片清单 → 用户确认后建卡 → AI 提议归属与重复 → 用户核对拿不准的文字并批准后写入 `knowledge_mappings` → AI 按批准的条目写草稿 → 用户确认后写入卡片。
+来源模块经材料接口交出条目 → `runs.create_run()` 记下所选小节 → AI 列卡片清单 → 用户确认后建卡 → AI 提议归属与重复 → 用户核对拿不准的文字并批准后写入 `knowledge_mappings` → 和卡片上原有的条目查重 → AI 按批准的条目写草稿（已有短文的卡片只写改动）→ 用户确认后留底并写入卡片。
 
 ## 不能违反的边界
 
@@ -37,10 +41,14 @@
 6. **删除卡片时一并清理它的映射和复习排期**，撤销时一起恢复；合并时两者都迁移。
 7. **表名、接口地址、设置键 `knowledge` 和 `kg_entry` 不能改**，旧数据靠它们打开（`tests/test_knowledge_module_move.py`）。
 
+8. **手写或手改过的段落只有用户能改**，AI 的改动经 `updates.check` 拦截（`ADR-016`）。
+9. **程序改短文只经 `store.write_text`**，否则没有留底。
+
 ## 已知坑点
 
 - 左侧大纲与会话管理共用侧栏组件，改动要验两处（见 `project_architecture.md`）。
 - 一张卡片的短文同一时间只在一处打开，避免两处编辑互相覆盖。
+- 条目重新提取后编号会变，短文里的旧编号显示为“材料已失效”，重新映射并更新短文后消失。
 - 只有写了短文的卡片能加入复习。
 - 删除卡片的撤销数据只存在后端内存里，重启后无法撤销。
 - 其他页面经 `MapToButtons` 打开映射窗口，图谱用 `startMapping` 接收所选的书和小节。
