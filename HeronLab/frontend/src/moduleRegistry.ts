@@ -109,11 +109,15 @@ export interface HeronTabModule {
    * tab, scroll position. ``"nothing"`` says it has no place to return to.
    */
   remembers: readonly string[] | "nothing";
-  /** Reminder bar texts for modules whose backend manifest reports pending work. */
+  /** Prefixes of the job kinds it starts, so a job can lead back to its page. */
+  jobKinds?: string[];
+  /** Message texts for modules whose backend manifest reports pending work. */
   attention?: {
     /** May contain `{count}`. */
     textKey: TranslationKey;
     actionKey: TranslationKey;
+    /** Where the action lands, given to the page as ``initialWorkspaceId``. Without it, where it was. */
+    opens?: string;
   };
   workspaceContainerClass?: string;
   component: React.FC<HeronModuleProps>;
@@ -128,6 +132,7 @@ export interface HeronTabModule {
 export const HERON_TABS: HeronTabModule[] = [
   {
     id: "syllabus",
+    jobKinds: ["syllabus_"],
     labelKey: "tab.syllabus",
     icon: "syllabus",
     role: "target",
@@ -140,6 +145,7 @@ export const HERON_TABS: HeronTabModule[] = [
   },
   {
     id: "textbook",
+    jobKinds: ["book_ingest", "chapter_refine", "item_extract"],
     labelKey: "tab.textbook",
     icon: "textbook",
     role: "source",
@@ -152,6 +158,7 @@ export const HERON_TABS: HeronTabModule[] = [
   },
   {
     id: "video_notes",
+    jobKinds: ["video_notes_"],
     labelKey: "tab.video_notes",
     icon: "video",
     role: "source",
@@ -164,6 +171,7 @@ export const HERON_TABS: HeronTabModule[] = [
   },
   {
     id: "quiz",
+    jobKinds: ["quiz_"],
     labelKey: "tab.quiz",
     icon: "quiz",
     role: "tool",
@@ -186,6 +194,7 @@ export const HERON_TABS: HeronTabModule[] = [
     attention: {
       textKey: "notice.reviewDue",
       actionKey: "notice.reviewGo",
+      opens: "home",
     },
     remembers: ["view", "scroll"],
     component: ReviewPage,
@@ -194,6 +203,7 @@ export const HERON_TABS: HeronTabModule[] = [
   },
   {
     id: "past_papers",
+    jobKinds: ["past_papers"],
     labelKey: "tab.past_papers",
     icon: "bank",
     role: "source",
@@ -205,6 +215,7 @@ export const HERON_TABS: HeronTabModule[] = [
   },
   {
     id: "knowledge",
+    jobKinds: ["kg_"],
     labelKey: "tab.knowledge",
     icon: "knowledge",
     role: "target",

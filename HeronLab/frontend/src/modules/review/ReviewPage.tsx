@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRememberedScroll } from "../../components/framework/place";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
@@ -45,6 +45,8 @@ export const ReviewPage: React.FC<HeronModuleProps> = ({
   onNavigateTab,
   isTabVisible,
   reloadToken,
+  initialWorkspaceId,
+  onConsumeInitialWorkspace,
 }) => {
   const { t } = useI18n();
   // A session in progress is not reopened.
@@ -57,6 +59,12 @@ export const ReviewPage: React.FC<HeronModuleProps> = ({
     if (next.name !== "session") place.write("view", next.name);
   };
   useRememberedScroll(place, view.name === "session" ? "" : view.name, true);
+  // The "go and review" of a message leads to today's page. A round under way stays.
+  useEffect(() => {
+    if (initialWorkspaceId !== "home") return;
+    if (view.name !== "session") show({ name: "home" });
+    onConsumeInitialWorkspace?.();
+  }, [initialWorkspaceId]);
   const sources = reviewSources((id) => isTabVisible?.(id) ?? true);
   const home = () => show({ name: "home" });
 

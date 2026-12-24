@@ -1084,6 +1084,10 @@ export interface JobRecord {
   started_at?: string;
   finished_at?: string;
   created_at?: string;
+  /** Seconds spent running, and waiting for something another job holds. */
+  run_seconds?: number;
+  wait_seconds?: number;
+  wait_reason?: string;
   logs: string[];
   result?: Record<string, unknown>;
   error?: string;

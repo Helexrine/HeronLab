@@ -259,7 +259,7 @@ test("processing records are kept apart and can only be read", async () => {
   assert.equal(await page.locator(".harness-input").count(), 0);
 });
 
-test("a notice opens its chat on this page", async () => {
+test("a permission card opens its chat on this page", async () => {
   const [first] = await seed([alpha, "Waiting"], [beta, "Other"]);
   await row("Other").click();
   await page.route("**/api/agent/runs/active", (route) =>
@@ -274,7 +274,7 @@ test("a notice opens its chat on this page", async () => {
       ],
     })
   );
-  await page.locator(".global-notice-view-btn").click();
+  await page.locator(".message-popup").getByRole("button", { name: "看详情" }).click();
   await page.locator(".side-row.is-selected", { hasText: "Waiting" }).waitFor();
   await page.locator(".side-row .status-waiting_approval").waitFor();
   assert.equal(await page.locator(".dir-sidebar").count(), 1);
