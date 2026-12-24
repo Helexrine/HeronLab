@@ -18,7 +18,7 @@
 | 模块 | 职责 |
 | --- | --- |
 | `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,syllabus,quiz,past_papers,video_notes,external}`、`assets/quiz`、`presets/`、`folders/` 骨架；禁止磁盘根目录。 |
-| `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 31 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
+| `db.py` | `HeronDB` 线程安全 SQLite 封装（`heron.db`，共 35 张幂等表，含共享映射表 `knowledge_mappings`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
 | `mapping_store.py` | 跨模块共享映射仓储（`ADR-007`）：统一收口 `knowledge_mappings` 的 `upsert_mappings`、`get_mapping`、`list_by_target`、`list_by_source`、`update_status`、`mark_chapter_mappings_stale`、`delete_by_target`、`delete_by_source`、`migrate_target` 与 `summarize_source_references`。 |
 | `material_items.py` | 教材小节、条目与识别存疑的读写契约：教材模块写入，知识图谱读取。 |
 | `paddle_service.py` & `paddle_vl_worker.py` | 全应用共用一个常驻的 PaddleOCR 工作进程：模型只加载一次，串行处理，闲置自动结束，取消、出错或退出时一起结束。脚本由用户的 PaddleOCR 环境里的 Python 运行，不导入任何 HeronLab 代码，打包时作为数据文件带上。 |
