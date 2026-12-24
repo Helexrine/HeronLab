@@ -43,7 +43,7 @@ before(async () => {
   model = await startFakeModel(ANSWERS);
   app = await startApp();
   const profile = await app.post("/api/global/llm-profiles", model.profile);
-  await app.put("/api/modules/syllabus/settings", { mapping_profile_id: profile.id });
+  await app.put("/api/modules/syllabus/settings", { mapping_profile_id: profile.id, auto_confirm: "off" });
   await addBook();
   const d = ["Pure", "7", "Differentiation"];
   syllabus = await createSyllabus(app, "Edexcel A Level Mathematics", [["Pure", "Pure Mathematics"]], [

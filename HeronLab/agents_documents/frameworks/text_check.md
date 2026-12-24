@@ -14,6 +14,8 @@ id, from, to（可为空，表示没有建议）, reason, confident,
 places: [{block, at}]       # 相对原文，按 Unicode 码点计
 decision: "" | accept | keep | custom, custom
 history（可选）              # 位置已丢失，只显示，不能再决定
+auto（可选）                 # 程序自动采用的，不是用户采用的
+no_auto（可选）              # 用户动过的自动采用；撤回后按没把握处理，重跑也不再自动采用
 ```
 
 **原文不变**，显示的文字由原文加决定算出来。没决定时，有把握的显示 `to`，没把握的显示 `from`。
@@ -31,6 +33,16 @@ history（可选）              # 位置已丢失，只显示，不能再决定
 | 页面 | `TextDoubtList` 传入数据、做决定的函数和 `renderSource`（页码、时间链接等）；词里有公式等时可传 `renderText` 排版；能直接显示纯文本时再用 `MarkedText` |
 | 上下文 | 返回存疑给页面前用 `text_check.in_context(doubts, {块 id: 原文})`，每条带上 `context`。只用于显示，不写进文件 |
 
+## 什么可以自动采用
+
+模型说有把握不够，建立存疑时 `confident` 要再过 `is_certain(旧, 新, 文字层)`：
+
+- 只换普通单词的算有把握。
+- 改到数字（含数词）、符号、单位、化学式、上下标、变量或公式的，PDF 自带的文字层也这样写才算。
+- 扫描页没有可信的文字层，传空字符串。没通过的在理由里加上 `UNPROVEN`。
+
+然后调用 `accept_certain(存疑, turned_down(上一版的存疑))`：通过的记 `accept` 加 `auto`，用户上次撤回过的留给用户。教材和视频笔记这样做；真题只用 `is_certain`，有把握的先显示、不记决定。
+
 ## 找出 AI 没说的改动
 
 - `find_corrections()`：成稿与原文逐词比对。适合只删口头语、不拆句的清洗。
@@ -43,7 +55,8 @@ history（可选）              # 位置已丢失，只显示，不能再决定
 - 只比对事实：`backend/modules/textbook/items.py`（`_doubts`、`_unreported`）
 - 模型只列存疑、程序再核对一遍，Markdown 与公式里的标记：`backend/modules/past_papers/check.py`、`frontend/src/modules/past_papers/`
 - 页面：`frontend/src/modules/video_notes/NotesView.tsx`、`frontend/src/modules/textbook/ItemReview.tsx`
-- 规则的测试：`tests/test_text_check.py`
+- 文字层怎么取：`backend/modules/textbook/text_layer.py`
+- 规则的测试：`tests/test_text_check.py`、`tests/test_auto_confirm.py`
 
 ## 常见的坑
 

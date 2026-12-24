@@ -33,6 +33,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const [active, setActive] = useState("");
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
   const [steps, setSteps] = useState<Step[] | null>(null);
+  const [autoConfirm, setAutoConfirm] = useState(true);
   const [error, setError] = useState("");
   const models = useNoteModels(profiles);
 
@@ -46,6 +47,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
     ])
       .then(([pool, graph, prepare]) => {
         setProfiles(pool);
+        setAutoConfirm(graph.settings.auto_confirm !== "off");
         setSteps([
           ...own.map((source, i) => ({
             id: `${source.module}/${source.kind}`,
@@ -74,7 +76,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const save = async () => {
     if (!steps) return;
     try {
-      const patch: Record<string, string> = {};
+      const patch: Record<string, string> = { auto_confirm: autoConfirm ? "on" : "off" };
       for (const { id, source, model, prompt } of steps) {
         if (source) await api.saveMaterialSettings(source, { model, prompt });
         else Object.assign(patch, { [`${id}_profile_id`]: model, [`${id}_prompt`]: prompt });
@@ -147,6 +149,15 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
               onChange={(e) => set({ prompt: e.target.value })}
             />
             <div className="muted">{mt("promptNote")}</div>
+            {step.id === "assign" && (
+              <>
+                <label className="map-row">
+                  <input type="checkbox" checked={autoConfirm} onChange={(e) => setAutoConfirm(e.target.checked)} />
+                  {mt("autoSetting")}
+                </label>
+                <div className="muted">{mt("autoSettingHint")}</div>
+              </>
+            )}
           </div>
         </div>
       )}

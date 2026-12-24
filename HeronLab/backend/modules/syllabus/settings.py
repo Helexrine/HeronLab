@@ -13,6 +13,7 @@ DEFAULT_SYLLABUS_SETTINGS: dict[str, Any] = {
     "default_ocr_profile_id": "",
     "extract_profile_id": "",
     "mapping_profile_id": "",
+    "auto_confirm": "on",
 }
 
 
@@ -27,6 +28,7 @@ def _former_defaults(database: HeronDB) -> dict[str, Any]:
         "default_ocr_profile_id": default_ocr,
         "extract_profile_id": extract_pid,
         "mapping_profile_id": "",
+        "auto_confirm": "on",
     }
 
 
@@ -60,6 +62,11 @@ def save_syllabus_settings(patch: dict[str, Any], db: HeronDB | None = None) -> 
         if key in patch:
             current[key] = str(patch.get(key) or "").strip()
     return database.save_tool_settings(MODULE_ID, current)
+
+
+def auto_confirm_on(db: HeronDB | None = None) -> bool:
+    """Whether certain mappings are confirmed without the user."""
+    return get_syllabus_settings(db)["auto_confirm"] != "off"
 
 
 def resolve_mapping_profile_id(explicit_profile_id: str = "", db: HeronDB | None = None) -> str:

@@ -288,6 +288,10 @@ def assemble(
             ))
     doubts = unclear + corrections
     restore_original(blocks, doubts)
+    # The model changes numbers and names as freely as words; only the words need no second look.
+    for doubt in corrections:
+        if not text_check.is_certain(doubt["from"], doubt["to"]):
+            doubt.update(confident=False, reason=text_check.UNPROVEN)
     return {"sections": sections, "dropped": dropped, "doubts": doubts}
 
 

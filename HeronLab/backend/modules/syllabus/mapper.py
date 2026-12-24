@@ -25,7 +25,7 @@ from backend.modules.syllabus.library import (
     syllabus_dir,
 )
 from backend.modules.syllabus import records, sources
-from backend.modules.syllabus.settings import resolve_mapping_profile_id
+from backend.modules.syllabus.settings import auto_confirm_on, resolve_mapping_profile_id
 
 ProgressCallback = Callable[..., None]
 
@@ -69,8 +69,8 @@ class _Written:
 
     def add(self, before: dict[str, dict[str, Any]], saved: list[dict[str, Any]]) -> None:
         for row in saved:
-            # A model only suggests: any other status is a decision the write kept.
-            if row["status"] != "suggested":
+            # A model only suggests, and the rule confirms: anything else is a decision the write kept.
+            if row["status"] != "suggested" and not mapping_store.is_auto(row):
                 self.changes.pop(row["id"], None)
                 continue
             old = before.get(row["id"])
@@ -78,6 +78,12 @@ class _Written:
             if last is not None and old != last:
                 first = old  # changed by someone between two writes of this job
             self.changes[row["id"]] = (first, row)
+
+    def counts(self) -> dict[str, int]:
+        """How many mappings the job left confirmed automatically, and how many for the user."""
+        auto = sum(mapping_store.is_auto(row) for _, row in self.changes.values())
+        return {"auto_confirmed": auto, "to_review": len(self.changes) - auto}
+
 
 COARSE_MAPPING_PROMPT = """You are a curriculum alignment specialist.
 Map each Syllabus Point to the matching Textbook Chapters/Sections based on the textbook Table of Contents.
@@ -303,6 +309,12 @@ def _spellings(number: str) -> list[str]:
     return found
 
 
+def _report_counts(on_progress: ProgressCallback | None, written: _Written) -> None:
+    """The last message of a job, which stays with it."""
+    counts = written.counts()
+    _emit_progress(on_progress, mapping_review.outcome(counts["auto_confirmed"], counts["to_review"]), 1.0, "done")
+
+
 async def _map_batch(
     syllabus_id: str,
     batch: _Batch,
@@ -312,9 +324,13 @@ async def _map_batch(
     client: LLMClient,
     db: HeronDB,
     written: _Written,
+    auto_confirm: bool,
     on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
-    """Ask a model which points one batch of material belongs to, and store that as suggestions."""
+    """Ask a model which points one batch of material belongs to, and store that as suggestions.
+
+    With ``auto_confirm`` those that pass ``mapping_review.passes_rule`` are confirmed at once.
+    """
     _row, points, is_multi_part = _load_syllabus_points_for_mapping(syllabus_id, db, route_id=route_id)
     if not points:
         raise ValueError("Syllabus has no points to map.")
@@ -432,8 +448,19 @@ async def _map_batch(
     decided = {
         (row["source_type"], row["source_id"], row["target_id"]): row
         for row in rows
-        if row["status"] in ("confirmed", "rejected")
+        if row["status"] in ("confirmed", "rejected") and not mapping_store.is_auto(row)
     }
+    if auto_confirm:
+        # Read again: the material may have changed while the model was busy.
+        present = {i.id: i for i in batch.source.load_items(db, batch.container_id, batch.keys)}
+        turned_down = {
+            (row["source_type"], row["source_id"], row["target_id"]) for row in rows if row["evidence"].get("no_auto")
+        }
+        for record in found.values():
+            pair = record["source_type"], record["source_id"], record["target_id"]
+            if pair not in turned_down and mapping_review.passes_rule(record, present.get(record["source_id"])):
+                record["status"] = "confirmed"
+                record["evidence"]["confirmed_by"] = mapping_store.AUTO
 
     def keeps(record: dict[str, Any]) -> bool:
         old = decided.get((record["source_type"], record["source_id"], record["target_id"]))
@@ -500,6 +527,7 @@ async def recompute_stale_mappings(
     ordered = sorted(groups, key=lambda g: (g[0], _chapter_sort_key(g[1])))
 
     written = _Written()
+    auto_confirm = auto_confirm_on(database)
     record_before = records.ensure(database, syllabus_id)
 
     client = llm_client or LLMClient(db=database)
@@ -538,7 +566,7 @@ async def recompute_stale_mappings(
                     for batch in _batches(module, source, container, keys):
                         res = await _map_batch(
                             syllabus_id, batch, resolved_pid,
-                            route_id="", client=client, db=database, written=written,
+                            route_id="", client=client, db=database, written=written, auto_confirm=auto_confirm,
                         )
                         total_created += int(res["created"])
                         total_updated += int(res["updated"])
@@ -564,6 +592,7 @@ async def recompute_stale_mappings(
             _emit_progress(on_progress, "Cancelled; kept completed mappings.", None, "cancelled")
         raise
 
+    _report_counts(on_progress, written)
     remaining_stale = len(
         mapping_store.list_by_target(
             database, target_type="syllabus_point", target_scope_id=syllabus_id, statuses=["stale"]
@@ -572,6 +601,7 @@ async def recompute_stale_mappings(
     return {
         "syllabus_id": syllabus_id,
         "mode": "stale_only",
+        **written.counts(),
         "profile_id": resolved_pid,
         "recomputed_groups": len(results),
         "total_created": total_created,
@@ -687,6 +717,7 @@ async def run_mappings_for_syllabus(
         batches = _plan_containers(database, dedup_ws_ids, mode, chapter_nos_by_workspace or {}, warnings)
 
     written = _Written()
+    auto_confirm = auto_confirm_on(database)
     record_before = records.ensure(database, syllabus_id)
 
     client = llm_client or LLMClient(db=database)
@@ -712,7 +743,7 @@ async def run_mappings_for_syllabus(
             report(f"{verb} mapping {name} ({index + 1}/{total_units})...", stage, index)
             res = await _map_batch(
                 syllabus_id, batch, resolved_pid,
-                route_id=route_id, client=client, db=database, written=written,
+                route_id=route_id, client=client, db=database, written=written, auto_confirm=auto_confirm,
             )
             total_created += int(res["created"])
             total_updated += int(res["updated"])
@@ -737,9 +768,11 @@ async def run_mappings_for_syllabus(
             _emit_progress(on_progress, "Cancelled; kept completed mappings.", None, "cancelled")
         raise
 
+    _report_counts(on_progress, written)
     return {
         "syllabus_id": syllabus_id,
         "mode": mode,
+        **written.counts(),
         "profile_id": resolved_pid,
         "total_created": total_created,
         "total_updated": total_updated,
