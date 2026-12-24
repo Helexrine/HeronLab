@@ -126,7 +126,7 @@ async function writeNotes(template) {
   await page.getByRole("tab", { name: template }).waitFor();
 }
 
-test("corrected words are shown, can be taken back, and unclear ones settled", async () => {
+test("every decision on a doubtful word changes the text and can be taken back", async () => {
   page = await app.openTab("video_notes");
   await page.getByText("呃弦理论里说到").waitFor();
   await shot("transcript");
@@ -141,17 +141,42 @@ test("corrected words are shown, can be taken back, and unclear ones settled", a
   );
   await shot("musing");
 
-  const entry = review().locator(".vn-review-item", { hasText: "十一位" });
-  await button("改回", entry).click();
+  // Certain changes are already made; keeping the original takes one back.
+  const entry = (text) => review().locator("[data-doubt]", { hasText: text });
+  await button("保留原样", entry("十一位")).click();
   await mark("十一位").waitFor();
-  assert.equal(await mark("十一位").getAttribute("title"), "已改回原文，AI 改成了：十一维");
-  await button("重新采用", entry).click();
+  assert.equal(await mark("十一位").getAttribute("title"), "已保留原样");
+  await button("撤回", entry("十一位")).click();
   await mark("十一维").waitFor();
+  assert.equal(await mark("十一维").getAttribute("title"), "原文：十一位");
+  await button("采用有把握的（2）", review()).click();
+  await entry("十一位").getByText("已采用").waitFor();
+  assert.equal(await button("采用有把握的（2）", review()).count(), 0);
 
-  assert.equal(await page.getByLabel("“半圆叫”改成").inputValue(), "半圆角");
-  await button("替换", review()).click();
-  await page.getByText("没有需要确认的词。").waitFor();
+  await button("采用", entry("半圆叫")).click();
   await page.getByText("然后那个半圆角的事情").waitFor();
+  await button("自己填", entry("半圆叫")).click();
+  await page.getByLabel("“半圆叫”改成").fill("半圆脚");
+  await button("确定", entry("半圆叫")).click();
+  await page.getByText("然后那个半圆脚的事情").waitFor();
+  await page.getByText("没把握（1，待核对 0）").waitFor();
+  await shot("musing-decided");
+  await button("撤回", entry("半圆叫")).click();
+  await page.getByText("没把握（1，待核对 1）").waitFor();
+  assert.equal(await mark("半圆叫").getAttribute("title"), "可能是“半圆角”");
+
+  // Ticked entries are decided together, and stay ticked so that this can be undone at once.
+  assert.ok(await button("采用所选（0）", review()).isDisabled());
+  await page.getByLabel("选择“半圆叫”").check();
+  await button("采用所选（1）", review()).click();
+  await page.getByText("然后那个半圆角的事情").waitFor();
+  await shot("musing-ticked");
+  await button("撤回所选（1）", review()).click();
+  await page.getByText("然后那个半圆叫的事情").waitFor();
+  await page.getByText("已选 1 条").click();
+  await page.getByText("已选 3 条").waitFor();
+  await button("撤回所选（2）", review()).click();
+  await button("撤回所选（0）", review()).waitFor();
 });
 
 test("study notes have a summary, sections and the full text", async () => {
@@ -163,6 +188,7 @@ test("study notes have a summary, sections and the full text", async () => {
   await shot("lecture");
   await button("十一位 → 十一维", review()).click();
   await mark("十一维").waitFor();
+  await shot("lecture-full-text");
   assert.ok(await mark("十一维").isVisible(), "the full text opens to show the word");
 });
 

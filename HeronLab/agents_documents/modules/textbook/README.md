@@ -15,7 +15,7 @@
 | 大部头按章识别 | `on_demand.py` |
 | 扫描版找目录页、整理章节表、算默认页码偏移 | `contents_pages.py` |
 | 读印刷页码、核对章节首末页、给识别页编号 | `page_numbers.py` |
-| 按小节提取条目与识别存疑 | `items.py`（格式与读写在 `backend/core/material_items.py`） |
+| 按小节提取条目与识别存疑 | `items.py`（读写在 `backend/core/material_items.py`，规则在 `text_check.py`，见 `frameworks/text_check.md`） |
 | 精炼格式（Preset） | `settings.py` |
 | 发布到 Obsidian | `mapper.py`（只生成 `output/manifest.json` 并发布，不做考纲映射） |
 | 工作区状态 | `state.py`（实现在 `backend/core/workspace_state.py`） |
@@ -42,6 +42,7 @@
 - 抽出部分页做 OCR 时传 `page_offset=0`，页锚点是子文件内的序号，由调用方换成原书页；测试里的假 OCR 必须用真实的 `_assemble_pages` 拼页码。
 - 按需识别的书里，`parsed/pages.json` 是已识别页的来源，`book_full.md` 由它重建；章节起始处写分节标记，补识别别的章不能改变已有小节的内容和编号。
 - 按需识别依赖原 PDF 留在导入时的位置。
+- 条目只与小节原文比对数字、单位和化学式，因为 AI 会拆句、补主语；找不到的列为没有建议的存疑。旧小节文件没有 `places`，不做这项比对。
 - 小节条目按小节版本编号（`tbitem-…`），重新提取会把旧映射标为过期。
 - PaddleOCR-VL 依赖用户本机环境，测试用假的 `paddleocr` 包跑真实的工作进程脚本；HeronLab 只读那个目录，输出写在工作区内。
 - PaddleOCR 工作进程全局只有一个（`backend/core/paddle_service.py`），模型常驻、闲置 5 分钟后结束；任务取消、出错或应用退出时一起结束。

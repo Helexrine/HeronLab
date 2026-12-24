@@ -39,7 +39,9 @@
 
 > **按需识别的教材**（`state.json` 的 `book.on_demand`）：`parsed/pages.json` 按印刷页码存已识别页的 Markdown，`ocr/parts/` 存每段识别的中间产物，`ocr/contents/` 存读目录页和核对章节首末页时识别的少量页。`parsed/toc.json` 的章节行可带 `pdf_start`/`pdf_end`（已核对或用户指定的 PDF 首末页）；`state.json` 的 `book.unlocated` 记没能按页码对上的章节。
 
-> **教材工作区内的小节数据**：`parsed/items/<小节 key>.json` 存带页码的条目与识别存疑（格式与读写见 `backend/core/material_items.py`）；`ocr/paddle_layout.json` 是 PaddleOCR 的版面框，只用于在原书页图上高亮。
+> **教材工作区内的小节数据**：`parsed/items/<小节 key>.json` 存带页码的条目与识别存疑（读写见 `backend/core/material_items.py`；`corrections` 为 `text_check` 格式，没有 `places` 的是旧文件，照旧规则显示，不改写）；`ocr/paddle_layout.json` 是 PaddleOCR 的版面框，只用于在原书页图上高亮。
+
+> **视频笔记版本文件**：`output/<模板>/vNNNN.json` 的 `schema_version` 为 2，段落存原文，存疑在 `doubts`。版本 1 只在内存里转换；用户第一次改动时才写成 2，并把原文件留作 `vNNNN.v1.json`（不是一个版本，改名为 `vNNNN.json` 即可给旧版程序用）。
 
 > **历史迁移兼容**：旧版 `<HERON_DATA_ROOT>/syllabi/` 会在启动（`main.py::create_app`）与存储目录迁移（`storage_migrator.py`）时由考纲模块的 `prepare_data` 调用 `migrate_legacy_syllabi_dir()` 自动幂等迁入 `workspaces/syllabus/`，并同步重写 `syllabi.source_file` 与已绑定教材的 `state.json`。
 

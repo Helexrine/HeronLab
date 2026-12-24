@@ -10,12 +10,11 @@ from __future__ import annotations
 import json
 import re
 import threading
-import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from backend.core import mapping_store, material_items
+from backend.core import mapping_store, material_items, text_check
 from backend.core.db import HeronDB, utc_now
 
 from . import store as knowledge_store
@@ -562,33 +561,12 @@ def render_citations(markdown: str, items: dict[int, dict[str, Any]]) -> str:
     return _MARK.sub(links, markdown)
 
 
-_FORMULA = re.compile(r"(?<![A-Za-z])(?:\[?[A-Z][a-z]?\d*\]?){1,}(?:\d*[+\-−](?![A-Za-z0-9]))?")
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
-
-
-def _facts(text: str) -> tuple[set[str], set[str]]:
-    """Numbers and chemical formulas of a text, with notation differences folded away."""
-    text = unicodedata.normalize("NFKC", text)
-    text = re.sub(r"\\(?:mathrm|text|ce|mathbf|mathit)\b", "", text)
-    text = re.sub(r"\\(?:times|cdot)", "×", text)
-    text = re.sub(r"\\[A-Za-z]+", " ", text)
-    text = re.sub(r"[${}_^\\]", "", text).replace("−", "-")
-    text = re.sub(r"(?<=\d)[ ,](?=\d{3}(?!\d))", "", text)  # 20 260 and 20,260
-    formulas = set()
-    for match in _FORMULA.finditer(text):
-        word = match.group(0).replace("[", "").replace("]", "")
-        if re.search(r"\d|[+\-]$", word) and re.search(r"[A-Z]", word):
-            formulas.add(word)
-    rest = _FORMULA.sub(lambda m: " " if m.group(0).replace("[", "").replace("]", "") in formulas else m.group(0), text)
-    return set(_NUMBER.findall(rest)), formulas
-
-
 def unsupported(markdown: str, items: list[dict[str, Any]]) -> list[str]:
     """Numbers and formulas in a draft that none of its items contains."""
     body = _MARK.sub(" ", markdown)
     body = re.sub(r"(?m)^\s*(?:#{1,6}\s*)?\d+[.)]\s", " ", body)  # list and heading numbers
-    numbers, formulas = _facts(body)
-    known_numbers, known_formulas = _facts("\n".join(i["text"] for i in items))
+    numbers, formulas = text_check.facts(body)
+    known_numbers, known_formulas = text_check.facts("\n".join(i["text"] for i in items))
     return sorted(numbers - known_numbers) + sorted(formulas - known_formulas)
 
 

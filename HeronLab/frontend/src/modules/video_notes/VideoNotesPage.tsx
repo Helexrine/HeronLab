@@ -436,18 +436,23 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
                   notes={notes}
                   url={url}
                   busy={saving}
-                  onSettle={(item, replacement) =>
+                  onDecide={(doubt, decision, custom) =>
                     void saveNotes(
-                      api.settleUnclearWords(
-                        activeId, notes.template, notes.version, item.id, replacement
+                      api.decideVideoDoubt(
+                        activeId, notes.template, notes.version, doubt.id, decision, custom
                       )
                     )
                   }
-                  onToggleCorrection={(item) =>
+                  onDecideMany={(doubts, decision) =>
                     void saveNotes(
-                      api.setVideoCorrection(
-                        activeId, notes.template, notes.version, item.id, item.status !== "applied"
+                      api.decideVideoDoubts(
+                        activeId, notes.template, notes.version, doubts.map((d) => d.id), decision
                       )
+                    )
+                  }
+                  onAcceptConfident={() =>
+                    void saveNotes(
+                      api.acceptConfidentVideoDoubts(activeId, notes.template, notes.version)
                     )
                   }
                 />

@@ -6,6 +6,8 @@ import re
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from backend.core import text_check
+
 from ..transcribe.segment import format_timestamp
 
 _SOURCE_NAMES = {"manual": "人工字幕", "auto": "自动字幕", "asr": "Whisper 转写"}
@@ -39,15 +41,15 @@ def _frontmatter(fields: list[tuple[str, Any]]) -> list[str]:
     return ["---", *lines, "---", ""]
 
 
-def _open(notes: dict[str, Any]) -> list[dict[str, Any]]:
-    return [u for u in notes["unclear"] if u["status"] == "open"]
+def _open(notes: dict[str, Any]) -> list[text_check.Doubt]:
+    return [d for d in notes["doubts"] if not d["confident"] and not d["decision"]]
 
 
 def render_lecture(meta: dict[str, Any], notes: dict[str, Any]) -> str:
     url, title = str(meta.get("url") or ""), str(meta.get("title") or "")
     pending, dropped = _open(notes), notes["dropped"]
-    applied = [c for c in notes["corrections"] if c["status"] == "applied"]
-    changes = "、".join(f"{c['from']}→{c['to']}" for c in applied[:12])
+    applied = [d for d in notes["doubts"] if d["confident"] and text_check.value(d) != d["from"]]
+    changes = "、".join(f"{d['from']}→{text_check.value(d)}" for d in applied[:12])
     source = _SOURCE_NAMES.get(notes["transcript_source"], "")
     lines = _frontmatter([
         ("title", title),
@@ -83,15 +85,18 @@ def render_lecture(meta: dict[str, Any], notes: dict[str, Any]) -> str:
     if pending:
         lines += ["**听写存疑**", ""]
         for u in pending:
-            guess = f"，可能是“{u['guess']}”" if u["guess"] else ""
+            guess = f"，可能是“{u['to']}”" if u["to"] else ""
             reason = f"（{u['reason']}）" if u["reason"] else ""
-            lines.append(f"- {_time_link(url, u['start'])} “{u['text']}”{guess}{reason}")
+            lines.append(f"- {_time_link(url, u['start'])} “{u['from']}”{guess}{reason}")
         lines.append("")
     if not facts and not pending:
         lines += ["无。", ""]
 
     lines += ["# 四、清洗后的全文", ""]
-    body = [(b["start"], f"**[{_span(b)}]** {b['text']}") for s in notes["sections"] for b in s["blocks"]]
+    body = [
+        (b["start"], f"**[{_span(b)}]** {text_check.shown(b['id'], b['text'], notes['doubts'])[0]}")
+        for s in notes["sections"] for b in s["blocks"]
+    ]
     body += [
         (d["start"], "*(sponsor segment — removed)*" if d["kind"] == "sponsor" else f"*（已删去：{d['reason']}）*")
         for d in dropped
@@ -106,9 +111,7 @@ def render_lecture(meta: dict[str, Any], notes: dict[str, Any]) -> str:
 
 def render_musing(meta: dict[str, Any], notes: dict[str, Any]) -> str:
     title, pending = str(meta.get("title") or ""), _open(notes)
-    marks: dict[str, list[str]] = {}
-    for u in pending:
-        marks.setdefault(u["block"], []).append(u["text"])
+    unclear = {d["id"] for d in pending}
     lines = _frontmatter([
         ("title", title),
         ("date", _date(meta.get("published"))),
@@ -123,8 +126,10 @@ def render_musing(meta: dict[str, Any], notes: dict[str, Any]) -> str:
     for section in notes["sections"]:
         lines += [f"## {section['title']} [{format_timestamp(section['start'])}]", ""]
         for block in section["blocks"]:
-            text = block["text"]
-            for word in marks.get(block["id"], []):
-                text = text.replace(word, f"=={word}==", 1)
+            text, marks = text_check.shown(block["id"], block["text"], notes["doubts"])
+            for mark in reversed(marks):
+                if mark["id"] in unclear:
+                    start, end = mark["from"], mark["to"]
+                    text = f"{text[:start]}=={text[start:end]}=={text[end:]}"
             lines += [text, ""]
     return "\n".join(lines).rstrip() + "\n"
