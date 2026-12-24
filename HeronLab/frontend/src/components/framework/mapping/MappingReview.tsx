@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { picked as ticked, useDragPick } from "../useDragPick";
 import type { Duplicate, DuplicateAction, ItemHome, RunItem } from "../../../api";
 import { useMappingText } from "../../mappingText";
 import { MarkdownBody } from "../../MarkdownReader";
@@ -187,8 +188,11 @@ export const MappingReview: React.FC<Props> = ({
     </label>
   );
 
+  const pickHomes = useDragPick((ids, on) => setPicked((old) => ticked(old, ids.map(Number), on)));
+  const pickDups = useDragPick((ids, on) => setPickedDups((old) => ticked(old, ids, on)));
+
   const duplicateBox = (d: Duplicate) => (
-    <div key={d.id} className="map-box">
+    <div key={d.id} className="map-box" data-pick-id={d.id}>
       <div className="map-spread">
         <label className="map-row">
           <input
@@ -305,6 +309,7 @@ export const MappingReview: React.FC<Props> = ({
               </div>
             </div>
             {skipped > 0 && <div className="status-inline">{mt("skipped", { count: skipped })}</div>}
+            <div ref={pickHomes}>
             <table>
               <thead>
                 <tr>
@@ -319,7 +324,7 @@ export const MappingReview: React.FC<Props> = ({
               <tbody>
                 {mine.map((item) => (
                   <React.Fragment key={item.n}>
-                    <tr className={checking === item.n ? "is-selected" : ""}>
+                    <tr data-pick-id={item.n} className={checking === item.n ? "is-selected" : ""}>
                       <td>
                         <input
                           type="checkbox"
@@ -368,6 +373,7 @@ export const MappingReview: React.FC<Props> = ({
                 ))}
               </tbody>
             </table>
+            </div>
             {rejected.length > 0 && (
               <>
                 <button type="button" aria-expanded={showRejected} onClick={() => setShowRejected((v) => !v)}>
@@ -424,7 +430,9 @@ export const MappingReview: React.FC<Props> = ({
                 </button>
               </div>
             </div>
-            {dups.length ? dups.map(duplicateBox) : <div className="muted">{mt("noDups")}</div>}
+            <div ref={pickDups}>
+              {dups.length ? dups.map(duplicateBox) : <div className="muted">{mt("noDups")}</div>}
+            </div>
           </>
         )}
       </div>

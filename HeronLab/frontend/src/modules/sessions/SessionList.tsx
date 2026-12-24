@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { picked as ticked, useDragPick } from "../../components/framework/useDragPick";
 import type {
   AgentRunStatus,
   ChatSession,
@@ -96,13 +97,15 @@ export const SessionList: React.FC<SessionListProps> = ({
       return next;
     });
 
+  const dragPick = useDragPick((ids, on) => setPicked((prev) => prev && ticked(prev, ids, on)));
+
   const runBatch = async (action: SessionBatchAction) => {
     if (await onBatch(pickedSessions, action)) setPicked(null);
   };
 
   const renderRow = ({ session, workspaceTitle }: SessionEntry) => (
+    <div key={session.id} data-pick-id={picked ? session.id : undefined}>
     <SessionRow
-      key={session.id}
       session={session}
       workspaceTitle={grouped ? undefined : workspaceTitle}
       modelName={modelName(session)}
@@ -115,6 +118,7 @@ export const SessionList: React.FC<SessionListProps> = ({
       onArchive={() => void onBatch([session], session.archived ? "unarchive" : "archive")}
       onDelete={() => void onBatch([session], "delete")}
     />
+    </div>
   );
 
   const agentsMdButton = (key: string, exists: boolean, onClick: () => void) => (
@@ -263,7 +267,7 @@ export const SessionList: React.FC<SessionListProps> = ({
         </div>
       </div>
 
-      <div className="side-list">
+      <div className="side-list" ref={picked ? dragPick : undefined}>
         {groups ?? shown.map(renderRow)}
         {isEmpty && (
           <div className="session-list-empty muted">

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDragPick } from "../../components/framework/useDragPick";
 import {
   api,
   ExtractionPreset,
@@ -492,6 +493,13 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     };
   }, [registerDirectory]);
 
+  const tickRows = (ids: string[], on: boolean) => (old: Record<string, boolean>) => ({
+    ...old,
+    ...Object.fromEntries(ids.map((id) => [id, on])),
+  });
+  const tocPick = useDragPick((ids, on) => setToRecognize(tickRows(ids, on)));
+  const refinePick = useDragPick((ids, on) => setSelectedChapters(tickRows(ids, on)));
+
   const snapBlocks: SnapBlockDef[] = useMemo(() => {
     if (!detail) return [];
     const onDemand = Boolean(detail.state?.book?.on_demand);
@@ -666,7 +674,10 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
               </>
             )}
             {!tocListCollapsed && (
-              <div className={onDemand && tocDraft.length ? "map-split map-split--contents" : ""}>
+              <div
+                ref={onDemand ? tocPick : undefined}
+                className={onDemand && tocDraft.length ? "map-split map-split--contents" : ""}
+              >
               <table>
                 <thead>
                   <tr>
@@ -690,6 +701,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                     tocDraft.map((ch, idx) => (
                       <React.Fragment key={idx}>
                       <tr
+                        data-pick-id={onDemand ? String(ch.chapter_no) : undefined}
                         className={pickedRow && picked?.index === idx ? "toc-row--picked" : undefined}
                         onClick={onDemand ? () => pickRow(idx) : undefined}
                       >
@@ -894,6 +906,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
                 <InlineJobProgress jobs={jobs} kinds={["chapter_refine"]} />
 
+                <div ref={refinePick}>
                 <table>
                   <thead>
                     <tr>
@@ -914,7 +927,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                         ? 1 + (Array.isArray(st.versions) ? st.versions.length : 0)
                         : 0;
                       return (
-                        <tr key={cno}>
+                        <tr key={cno} data-pick-id={cno}>
                           <td>
                             <input
                               type="checkbox"
@@ -959,6 +972,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                     })}
                   </tbody>
                 </table>
+                </div>
               </>
             )}
 

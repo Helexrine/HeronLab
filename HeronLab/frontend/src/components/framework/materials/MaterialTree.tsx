@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useDragPick } from "../useDragPick";
 import type { MaterialContainer, MaterialKind, MaterialSource, MaterialUnit } from "../../../api";
 import { useI18n } from "../../../i18n";
 import { useMappingText } from "../../mappingText";
@@ -104,7 +105,12 @@ export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, 
     const note = unit.key ? noteOf?.(book, unit) : "";
     return (
       <React.Fragment key={id}>
-        <div className="map-tree-row" style={{ paddingLeft: depth * 22 }}>
+        <div
+          className="map-tree-row"
+          style={{ paddingLeft: depth * 22 }}
+          // A box ticks the unit of the row, not what is folded below it.
+          data-pick-id={unit.key ? unitId(book.source, book.container.id, unit.key) : undefined}
+        >
           {unit.children.length ? (
             <button type="button" className="map-tree-fold" aria-expanded={open} aria-label={unit.label} onClick={() => toggle(id)}>
               {open ? "▾" : "▸"}
@@ -184,6 +190,7 @@ export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, 
     });
   };
 
+  const dragPick = useDragPick(onPick);
   const shown = books.filter((b) => !wanted || b.units.some(found));
   return (
     <>
@@ -198,7 +205,7 @@ export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, 
           setToggled(new Set());
         }}
       />
-      <div className="map-tree">
+      <div className="map-tree" ref={dragPick}>
         {sources.map(({ source, name }) => {
           const id = `${source.module}/${source.kind}`;
           const members = shown.filter((b) => b.source.module === source.module && b.source.kind === source.kind);
