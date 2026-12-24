@@ -204,68 +204,6 @@
   flex-shrink: 0;
 }
 
-/* Brutalist square toggle switch */
-.mm-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 6px;
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.mm-switch:hover:not(:disabled) {
-  background: transparent;
-  color: var(--text-primary);
-  transform: none;
-  box-shadow: none;
-}
-
-.mm-switch.is-locked,
-.mm-switch:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-.mm-switch-track {
-  position: relative;
-  width: 30px;
-  height: 16px;
-  background: var(--bg-surface);
-  border: 1.5px solid var(--color-border);
-  display: inline-block;
-  flex-shrink: 0;
-}
-
-.mm-switch.is-on .mm-switch-track {
-  background: var(--color-accent);
-}
-
-.mm-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 9px;
-  height: 9px;
-  background: var(--text-secondary);
-  transition: transform 0.12s ease;
-}
-
-.mm-switch.is-on .mm-switch-thumb {
-  background: var(--color-border);
-  transform: translateX(14px);
-}
-
-.mm-switch-label {
-  white-space: nowrap;
-}
-
 /* Detail subtabs (single border-bottom bar, no nested borders) */
 .mm-uses {
   padding: 8px 16px;
