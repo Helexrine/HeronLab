@@ -1049,6 +1049,9 @@ export interface ManagedModuleSummary {
   api_prefix: string;
   status: string;
   uses: string[];
+  /** The kinds of material it offers for mapping. */
+  materials: string[];
+  mapping_target: { target_type: string; accepts: string[] } | null;
   supports_workspaces: boolean;
   supports_agent_dock: boolean;
   supports_directory_sidebar: boolean;
@@ -1371,8 +1374,55 @@ export interface PageImageData {
   boxes: [number, number, number, number][];
 }
 
+/** A kind of material and the module that offers it. */
+export interface MaterialKind {
+  module: string;
+  kind: string;
+}
+
+export interface MaterialSource extends MaterialKind {
+  can_prepare: boolean;
+  has_settings: boolean;
+}
+
+/** What holds the material, such as a book. */
+export interface MaterialContainer {
+  id: string;
+  title: string;
+  /** Empty for none. */
+  folder_id: string;
+}
+
+/** A row of a container's contents; with an empty `key` it is only a heading. */
+export interface MaterialUnit {
+  key: string;
+  label: string;
+  page: number;
+  state: "ready" | "not_prepared" | "unavailable";
+  item_count: number;
+  pending: number;
+  children: MaterialUnit[];
+}
+
+/** A chosen unit; `workspace_id` is its container. */
+export interface MaterialUnitRef extends MaterialKind {
+  workspace_id: string;
+  key: string;
+}
+
+export interface MaterialSettings {
+  model: string;
+  prompt: string;
+  default_prompt: string;
+}
+
 export interface RunItem extends MaterialItem {
   n: number;
+  /** An unsure reading waits for the user; the item cannot be approved before that. */
+  blocked: boolean;
+  doubts: (TextDoubt & { page?: number })[];
+  source: MaterialKind;
+  key: string;
   workspace_id: string;
   book: string;
   short: string;
@@ -1423,6 +1473,8 @@ export interface Duplicate {
 
 export interface MappingRun {
   id: string;
+  /** After approving: the items left out because their text is unchecked. */
+  skipped?: number;
   sections: { workspace_id: string; book: string; key: string; code: string; title: string; count: number }[];
   chat: { role: "ai" | "user"; text: string; cards?: RunCard[]; applied?: boolean | null }[];
   confirmed: boolean;
@@ -1447,6 +1499,9 @@ export interface MappingSettings {
 }
 
 const TEXTBOOK_WS = "/api/modules/textbook/workspaces";
+const MATERIALS_API = "/api/materials";
+const materialUrl = (source: MaterialKind) =>
+  `${MATERIALS_API}/${encodeURIComponent(source.module)}/${encodeURIComponent(source.kind)}`;
 const MAPPING_API = "/api/knowledge/mapping";
 const sectionUrl = (ws: string, key: string) =>
   `${TEXTBOOK_WS}/${encodeURIComponent(ws)}/sections/${encodeURIComponent(key)}`;
@@ -2000,18 +2055,41 @@ export const api = {
     req<SectionItems>(`${sectionUrl(ws, key)}/decide-corrections`, jsonBody("POST", { ids, decision })),
   acceptConfident: (ws: string, key: string) =>
     req<SectionItems>(`${sectionUrl(ws, key)}/accept-confident`, { method: "POST" }),
-  getPageImage: (ws: string, page: number, find = "") =>
-    req<PageImageData>(
-      `${TEXTBOOK_WS}/${encodeURIComponent(ws)}/pages/${page}/image?find=${encodeURIComponent(find)}`
-    ),
   getDefaultItemPrompt: () => req<{ default: string }>("/api/modules/textbook/item-prompt"),
 
-  // Mapping textbook items onto knowledge cards
+  // Material of any module, found by module and kind
+  listMaterialSources: () => req<MaterialSource[]>(`${MATERIALS_API}/sources`),
+  listMaterialContainers: (source: MaterialKind) =>
+    req<{ groups: { id: string; name: string }[]; containers: MaterialContainer[] }>(
+      `${materialUrl(source)}/containers`
+    ),
+  listMaterialUnits: (source: MaterialKind, container: string) =>
+    req<MaterialUnit[]>(`${materialUrl(source)}/containers/${encodeURIComponent(container)}/units`),
+  prepareMaterial: (source: MaterialKind, container: string, keys: string[]) =>
+    req<JobRecord>(
+      `${materialUrl(source)}/containers/${encodeURIComponent(container)}/prepare`,
+      jsonBody("POST", { keys })
+    ),
+  decideMaterialDoubt: (item: RunItem, doubtId: string, decision: string, custom = "") =>
+    req<{ ok: boolean }>(
+      `${materialUrl(item.source)}/containers/${encodeURIComponent(item.workspace_id)}/units/${encodeURIComponent(item.key)}/doubts/${encodeURIComponent(doubtId)}`,
+      jsonBody("POST", { decision, custom })
+    ),
+  /** Citations only name the container, so the source is not needed. */
+  getMaterialPage: (container: string, page: number, find = "") =>
+    req<PageImageData>(
+      `${MATERIALS_API}/containers/${encodeURIComponent(container)}/pages/${page}/image?find=${encodeURIComponent(find)}`
+    ),
+  getMaterialSettings: (source: MaterialKind) => req<MaterialSettings>(`${materialUrl(source)}/settings`),
+  saveMaterialSettings: (source: MaterialKind, values: { model: string; prompt: string }) =>
+    req<MaterialSettings>(`${materialUrl(source)}/settings`, jsonBody("PUT", values)),
+
+  // Mapping material onto knowledge cards
   getMappingSettings: () => req<MappingSettings>(`${MAPPING_API}/settings`),
   saveMappingSettings: (patch: Record<string, string>) =>
     req<MappingSettings>(`${MAPPING_API}/settings`, jsonBody("PUT", patch)),
   listMappingRuns: () => req<MappingRunSummary[]>(`${MAPPING_API}/runs`),
-  createMappingRun: (sections: { workspace_id: string; key: string }[]) =>
+  createMappingRun: (sections: MaterialUnitRef[]) =>
     req<{ run_id: string }>(`${MAPPING_API}/runs`, jsonBody("POST", { sections })),
   getMappingRun: (id: string) => req<MappingRun>(runUrl(id)),
   deleteMappingRun: (id: string) => req<{ deleted: boolean }>(runUrl(id), { method: "DELETE" }),
@@ -2040,6 +2118,7 @@ export const api = {
     req<MappingRun>(`${runUrl(id)}/drafts/${cid}/write`, jsonBody("POST", { mode })),
 
   // Jobs
+  getJob: (id: string) => req<JobRecord>(`/api/jobs/${encodeURIComponent(id)}`),
   listJobs: (workspaceId?: string) =>
     req<JobRecord[]>(
       workspaceId ? `/api/jobs?workspace_id=${encodeURIComponent(workspaceId)}` : "/api/jobs"

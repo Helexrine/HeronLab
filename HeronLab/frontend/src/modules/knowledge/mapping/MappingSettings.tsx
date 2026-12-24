@@ -1,61 +1,83 @@
 import React, { useEffect, useState } from "react";
-import { api, type LLMProfile, type MappingSettings as Settings, type TextbookToolSettings } from "../../../api";
+import { api, type LLMProfile, type MaterialSource } from "../../../api";
 import { CustomSelect } from "../../../components/CustomSelect";
-import { useMappingText } from "../../../components/mappingText";
+import { type IsTabVisible, useModuleName } from "../../../components/framework/materials/useMaterialModules";
+import { useMaterialSources } from "../../../components/framework/materials/useMaterialSources";
 import { ModalDialog } from "../../../components/ModalDialog";
 import { useNoteModels } from "../../../components/textModels";
+import { useCardText } from "./cardText";
 
-const STEPS = ["item", "card", "assign", "draft"] as const;
-type Step = (typeof STEPS)[number];
-type Values = Record<Step, { model: string; prompt: string }>;
+const CARD_STEPS = ["card", "assign", "draft"] as const;
 
-/** The model and prompt of each of the four steps. */
-export const MappingSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const mt = useMappingText();
-  const [step, setStep] = useState<Step>("item");
+/** A model call with its own model and prompt. */
+interface Step {
+  id: string;
+  label: string;
+  /** Set for the preparation of a source's material, which that source keeps. */
+  source?: MaterialSource;
+  model: string;
+  prompt: string;
+  builtin: string;
+}
+
+interface Props {
+  isTabVisible?: IsTabVisible;
+  onClose: () => void;
+}
+
+/** The model and prompt of preparing material and of each step after it. */
+export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
+  const mt = useCardText();
+  const nameOf = useModuleName();
+  const sources = useMaterialSources("knowledge", isTabVisible);
+  const [active, setActive] = useState("");
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
-  const [values, setValues] = useState<Values | null>(null);
-  const [defaults, setDefaults] = useState<Record<Step, string> | null>(null);
+  const [steps, setSteps] = useState<Step[] | null>(null);
   const [error, setError] = useState("");
   const models = useNoteModels(profiles);
 
   useEffect(() => {
+    if (!sources) return;
+    const own = sources.filter((s) => s.has_settings);
     Promise.all([
       api.listLLMProfiles(),
       api.getMappingSettings(),
-      api.getTextbookSettings(),
-      api.getDefaultItemPrompt(),
+      Promise.all(own.map((source) => api.getMaterialSettings(source))),
     ])
-      .then(([pool, graph, book, item]: [LLMProfile[], Settings, TextbookToolSettings, { default: string }]) => {
+      .then(([pool, graph, prepare]) => {
         setProfiles(pool);
-        const builtin = { item: item.default, ...graph.defaults };
-        setDefaults(builtin);
-        const of = (s: "card" | "assign" | "draft") => ({
-          model: graph.settings[`${s}_profile_id`] || "",
-          prompt: graph.settings[`${s}_prompt`] || builtin[s],
-        });
-        setValues({
-          item: { model: book.item_profile_id || "", prompt: book.item_prompt || builtin.item },
-          card: of("card"),
-          assign: of("assign"),
-          draft: of("draft"),
-        });
+        setSteps([
+          ...own.map((source, i) => ({
+            id: `${source.module}/${source.kind}`,
+            label: own.length > 1 ? `${mt("s_item")} · ${nameOf({ id: source.module })}` : mt("s_item"),
+            source,
+            model: prepare[i].model,
+            prompt: prepare[i].prompt || prepare[i].default_prompt,
+            builtin: prepare[i].default_prompt,
+          })),
+          ...CARD_STEPS.map((s) => ({
+            id: s,
+            label: mt(`s_${s}`),
+            model: graph.settings[`${s}_profile_id`] || "",
+            prompt: graph.settings[`${s}_prompt`] || graph.defaults[s],
+            builtin: graph.defaults[s],
+          })),
+        ]);
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  }, []);
+  }, [sources]);
 
-  const set = (patch: Partial<Values[Step]>) =>
-    setValues((v) => v && { ...v, [step]: { ...v[step], ...patch } });
+  const step = steps?.find((s) => s.id === active) ?? steps?.[0];
+  const set = (patch: Partial<Step>) =>
+    setSteps((all) => all && all.map((s) => (s.id === step?.id ? { ...s, ...patch } : s)));
 
   const save = async () => {
-    if (!values || !defaults) return;
+    if (!steps) return;
     try {
-      const kept = (s: Step) => (values[s].prompt.trim() === defaults[s].trim() ? "" : values[s].prompt);
-      await api.updateTextbookSettings({ item_profile_id: values.item.model, item_prompt: kept("item") });
       const patch: Record<string, string> = {};
-      for (const s of ["card", "assign", "draft"] as const) {
-        patch[`${s}_profile_id`] = values[s].model;
-        patch[`${s}_prompt`] = values[s].prompt;
+      for (const { id, source, model, prompt } of steps) {
+        if (source) await api.saveMaterialSettings(source, { model, prompt });
+        else Object.assign(patch, { [`${id}_profile_id`]: model, [`${id}_prompt`]: prompt });
       }
       await api.saveMappingSettings(patch);
       onClose();
@@ -76,29 +98,29 @@ export const MappingSettings: React.FC<{ onClose: () => void }> = ({ onClose }) 
           <button type="button" onClick={onClose}>
             ×
           </button>
-          <button type="button" className="primary" disabled={!values} onClick={() => void save()}>
+          <button type="button" className="primary" disabled={!steps} onClick={() => void save()}>
             ✓
           </button>
         </>
       }
     >
       {error && <div className="status-inline status-inline--error">{error}</div>}
-      {values && defaults && (
+      {steps && step && (
         <div className="map-settings">
           <div>
-            {STEPS.map((s, i) => (
+            {steps.map((s, i) => (
               <button
-                key={s}
+                key={s.id}
                 type="button"
-                className={`map-settings-step ${step === s ? "primary" : ""}`}
-                onClick={() => setStep(s)}
+                className={`map-settings-step ${step.id === s.id ? "primary" : ""}`}
+                onClick={() => setActive(s.id)}
               >
                 <strong>
-                  {i + 1} {mt(`s_${s}`)}
+                  {i + 1} {s.label}
                 </strong>
                 <small>
-                  {modelName(values[s].model)}
-                  {values[s].prompt.trim() !== defaults[s].trim() ? ` · ${mt("changed")}` : ""}
+                  {modelName(s.model)}
+                  {s.prompt.trim() !== s.builtin.trim() ? ` · ${mt("changed")}` : ""}
                 </small>
               </button>
             ))}
@@ -107,21 +129,21 @@ export const MappingSettings: React.FC<{ onClose: () => void }> = ({ onClose }) 
             <label className="field">
               {mt("model")}
               <CustomSelect
-                value={values[step].model}
+                value={step.model}
                 options={[{ value: "", label: mt("firstModel") }, ...models]}
                 onChange={(model) => set({ model })}
               />
             </label>
             <div className="map-spread">
               <span>{mt("prompt")}</span>
-              <button type="button" onClick={() => set({ prompt: defaults[step] })}>
+              <button type="button" onClick={() => set({ prompt: step.builtin })}>
                 {mt("restoreDefault")}
               </button>
             </div>
             <textarea
               rows={14}
               aria-label={mt("prompt")}
-              value={values[step].prompt}
+              value={step.prompt}
               onChange={(e) => set({ prompt: e.target.value })}
             />
             <div className="muted">{mt("promptNote")}</div>

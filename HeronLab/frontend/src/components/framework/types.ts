@@ -9,6 +9,14 @@ export interface ActiveWorkspaceRef {
   folderId?: string;
 }
 
+/** Material another page asks to map: the picker opens at it. */
+export interface StartMapping {
+  module: string;
+  kind: string;
+  containerId: string;
+  unitKeys: string[];
+}
+
 /** What every navigation view needs to know about one item. */
 export interface NavigationItem {
   id: string;

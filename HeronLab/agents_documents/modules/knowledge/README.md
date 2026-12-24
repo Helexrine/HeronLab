@@ -1,8 +1,8 @@
 # 知识图谱（`modules/knowledge`）
 
-> 把多本教材的内容整合成可共用的知识卡片，用可缩放的导图浏览，并可从教材条目映射、写成短文。设计原因见 `decisions/ADR-011`、`ADR-012`，后续计划见 `roadmap/M4-*`。
+> 把多本教材的内容整合成可共用的知识卡片，用可缩放的导图浏览，并可从材料条目映射、写成短文。设计原因见 `decisions/ADR-011`、`ADR-012`、`ADR-014`，后续计划见 `roadmap/M4-*`。
 
-**现状**：导图、大纲、卡片管理与从教材映射已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
+**现状**：导图、大纲、卡片管理与从材料映射已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
 
 ## 从哪里看代码
 
@@ -13,23 +13,23 @@
 | 示例卡片 | `sample.py` |
 | 加入复习、复习时怎么显示 | `store.py`；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
 | 删除卡片与撤销 | `store.delete_card`、`restore_card`；前端 `knowledgeUndo.ts` |
-| 一次映射的状态、审核、草稿与出处检查 | `runs.py`；接口在 `mapping_router.py`（`/api/knowledge/mapping/*`） |
+| 一次映射的卡片清单、草稿与出处检查 | `runs.py`（归属与重复的规则在 `backend/core/mapping_review.py`，见 `frameworks/mapping_review.md`）；接口在 `mapping_router.py`（`/api/knowledge/mapping/*`） |
 | 提示词、模型调用、映射设置 | `ai.py` |
 | 页面：当前卡片、展开状态、返回历史 | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
 | 导图和大纲（画布、布局、分组、拖动、节点菜单） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目在 `cardItems.ts` |
 | 增删改的弹窗、短文阅读与编辑 | `CardDialogs.tsx`、`CardReader.tsx` |
-| 「从教材映射」的各步界面 | `mapping/` |
-| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs` |
+| 「从材料映射」的各步界面 | `mapping/`；选材料和审核是共用部件，在 `frontend/src/components/framework/{materials,mapping}/` |
+| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs` |
 
 表结构见 `DATA_SCHEMA.md`。
 
 ## 数据流
 
-教材模块产出小节条目（`backend/core/material_items.py`）→ `runs.create_run()` 记下所选小节 → AI 列卡片清单 → 用户确认后建卡 → AI 提议归属与重复 → 用户批准后写入 `knowledge_mappings` → AI 按批准的条目写草稿 → 用户确认后写入卡片。
+来源模块经材料接口交出条目 → `runs.create_run()` 记下所选小节 → AI 列卡片清单 → 用户确认后建卡 → AI 提议归属与重复 → 用户核对拿不准的文字并批准后写入 `knowledge_mappings` → AI 按批准的条目写草稿 → 用户确认后写入卡片。
 
 ## 不能违反的边界
 
-1. **不导入其它业务模块**：教材内容只经 `core/material_items.py` 读取，映射只经 `core/mapping_store.py` 读写。
+1. **不导入其它业务模块**：材料只经 `core/materials.py` 读取，映射只经 `core/mapping_store.py` 读写。
 2. **读写 `kg_*` 表**：`kg_runs` 只经 `runs.py`，其余只经 `store.py`。
 3. **AI 只提议**：没有用户确认的内容不进入图谱和 `knowledge_mappings`。
 4. **名称全局唯一**：标题与别名归一后登记在 `kg_card_names`，建卡前先查重。
@@ -43,7 +43,7 @@
 - 一张卡片的短文同一时间只在一处打开，避免两处编辑互相覆盖。
 - 只有写了短文的卡片能加入复习。
 - 删除卡片的撤销数据只存在后端内存里，重启后无法撤销。
-- 其他页面用 `onNavigateTab("knowledge", "mapping")` 打开映射窗口；跳转前要用 `isTabVisible` 确认图谱没有关闭。
+- 其他页面经 `MapToButtons` 打开映射窗口，图谱用 `startMapping` 接收所选的书和小节。
 
 ## Pending
 

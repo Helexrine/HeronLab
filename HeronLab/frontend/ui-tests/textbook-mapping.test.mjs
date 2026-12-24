@@ -2,10 +2,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { findPython, startApp } from "./harness.mjs";
+import { findPython, startApp, startFakeModel } from "./harness.mjs";
 
 const BOOK = `<a id="p0513"></a>
 
@@ -72,29 +71,9 @@ let model;
 let page;
 
 before(async () => {
-  model = createServer((req, res) => {
-    let body = "";
-    req.on("data", (d) => (body += d));
-    req.on("end", () => {
-      const system = JSON.parse(body).messages[0].content;
-      const found = ANSWERS.find(([needle]) => system.includes(needle));
-      const content = JSON.stringify(found?.[1] ?? {});
-      const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "fake" };
-      res.writeHead(200, { "Content-Type": "text/event-stream" });
-      for (const [delta, finish] of [[{ role: "assistant", content }, null], [{}, "stop"]]) {
-        res.write(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
-      }
-      res.end("data: [DONE]\n\n");
-    });
-  });
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
+  model = await startFakeModel(ANSWERS);
   app = await startApp();
-  await app.post("/api/global/llm-profiles", {
-    name: "本地模型",
-    base_url: `http://127.0.0.1:${model.address().port}/v1`,
-    model: "fake",
-    api_key: "none",
-  });
+  await app.post("/api/global/llm-profiles", model.profile);
   const source = path.join(app.dataRoot, "book.md");
   await writeFile(source, BOOK, "utf-8");
   const book = await app.post("/api/modules/textbook/workspaces", { title: "Housecroft", subject: "Chemistry" });
@@ -153,8 +132,10 @@ test("sections become items, then cards, approvals and card text", async () => {
   await shot("2-review-decided");
   await button("返回小节列表").click();
 
-  await button("去知识图谱映射").click();
-  await page.getByLabel("Housecroft 15.5 Hydrides").check();
+  await button("映射到知识图谱").click();
+  // The picker opens at this book, with what was ticked on its page.
+  assert.equal(await page.getByLabel("Housecroft 15.5 Hydrides").isChecked(), true);
+  assert.equal(await page.getByLabel("Housecroft 15.6 Nitrides").isChecked(), false);
   await shot("3-start");
   await button("让 AI 列卡片清单").click();
   await page.getByText("并入「氨」").waitFor();
@@ -213,7 +194,7 @@ test("switching the graph off hides its tab and the textbook button, and keeps i
 
   assert.equal(await graphSwitch.getAttribute("aria-checked"), "true");
   await page.locator(".mm-module-card", { hasText: "教材" }).first().click();
-  await page.getByText("使用的框架: 后台任务 · 文字识别 · Obsidian 发布 · 目录栏 · 文字核对").waitFor();
+  await page.getByText("使用的框架: 后台任务 · 文字识别 · Obsidian 发布 · 目录栏 · 文字核对 · 材料接口").waitFor();
   await shot("11-frameworks");
   await tab("textbook").click();
   await tab("modules").click();
@@ -221,15 +202,29 @@ test("switching the graph off hides its tab and the textbook button, and keeps i
   await tab("knowledge").waitFor({ state: "detached" });
   await shot("12-graph-off");
   await openBook();
-  assert.equal(await button("去知识图谱映射").count(), 0);
+  assert.equal(await button("映射到知识图谱").count(), 0);
 
   await tab("modules").click();
   await graphSwitch.click();
   await tab("knowledge").waitFor();
   await openBook();
-  await button("去知识图谱映射").click();
+  await button("映射到知识图谱").click();
   await page.getByLabel("Housecroft 15.5 Hydrides").waitFor();
+  await page.keyboard.press("Escape");
   assert.deepEqual(await content(), before);
+
+  // Without a module that offers material, there is nothing to map from.
+  const bookSwitch = page.getByRole("switch", { name: "教材解构", exact: true });
+  await button("从材料映射").waitFor();
+  await tab("modules").click();
+  await bookSwitch.click();
+  await tab("textbook").waitFor({ state: "detached" });
+  await tab("knowledge").click();
+  await page.locator(".kg-page").first().waitFor();
+  assert.equal(await button("从材料映射").count(), 0);
+  await tab("modules").click();
+  await bookSwitch.click();
+  await tab("textbook").waitFor();
 });
 
 const MAKE_PDF = `
@@ -282,7 +277,7 @@ test("a large book shows its contents first, and the mapping tree folds and sear
     folder_orders: [],
     item_orders: [{ id: housecroft.id, folder_id: folder.id, sort_order: 0 }],
   });
-  await button("去知识图谱映射").click();
+  await button("映射到知识图谱").click();
   await page.getByText("未识别").first().waitFor();
   assert.equal(await page.getByLabel("Housecroft 15.6 Nitrides").count(), 0);
   await button("15 Group 15").click();

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from backend.core.materials import Container, MaterialItem, MaterialSource, Unit
 from backend.core.module_registry import (
     ModuleAgentCapability,
     ModuleManifest,
@@ -191,6 +192,54 @@ def _prepare_data(db: "HeronDB") -> None:
     ensure_builtin_presets(db)
 
 
+def _containers(db: "HeronDB") -> list[Container]:
+    from backend.modules.textbook import materials
+
+    return materials.list_containers(db)
+
+
+def _units(db: "HeronDB", workspace_id: str) -> list[Unit]:
+    from backend.modules.textbook import materials
+
+    return materials.list_units(db, workspace_id)
+
+
+def _items(db: "HeronDB", workspace_id: str, keys: list[str]) -> list[MaterialItem]:
+    from backend.modules.textbook import materials
+
+    return materials.load_items(db, workspace_id, keys)
+
+
+def _extract(db: "HeronDB", workspace_id: str, keys: list[str]) -> dict[str, Any]:
+    from backend.modules.textbook import materials
+
+    return materials.start_extraction(db, workspace_id, keys)
+
+
+def _page_image(db: "HeronDB", workspace_id: str, page: int, find: str) -> dict[str, Any]:
+    from backend.modules.textbook import materials
+
+    return materials.page_image(db, workspace_id, page, find)
+
+
+def _decide_doubt(db: "HeronDB", *args: str) -> None:
+    from backend.modules.textbook import materials
+
+    materials.decide_doubt(db, *args)
+
+
+def _item_settings(db: "HeronDB") -> dict[str, str]:
+    from backend.modules.textbook import materials
+
+    return materials.get_item_settings(db)
+
+
+def _save_item_settings(db: "HeronDB", values: dict[str, str]) -> None:
+    from backend.modules.textbook import materials
+
+    materials.save_item_settings(db, values)
+
+
 MANIFEST = ModuleManifest(
     id="textbook",
     name="Textbook Deconstruction",
@@ -200,7 +249,7 @@ MANIFEST = ModuleManifest(
     ),
     role="source",
     api_prefix="/api/modules/textbook",
-    uses=("jobs", "ocr", "publish", "directory", "text_check"),
+    uses=("jobs", "ocr", "publish", "directory", "text_check", "materials"),
     supports_workspaces=True,
     supports_agent_dock=True,
     supports_directory_sidebar=True,
@@ -227,6 +276,21 @@ MANIFEST = ModuleManifest(
     agent=ModuleAgentCapability(
         build_summary=_agent_summary,
         preset_goals=_PRESET_GOALS,
+    ),
+    materials=(
+        MaterialSource(
+            kind="text_item",
+            mapping_source_type="textbook_kp",
+            match_level="direct",
+            list_containers=_containers,
+            list_units=_units,
+            load_items=_items,
+            prepare=_extract,
+            page_image=_page_image,
+            decide_doubt=_decide_doubt,
+            get_settings=_item_settings,
+            save_settings=_save_item_settings,
+        ),
     ),
     get_routers=_routers,
     prepare_data=_prepare_data,

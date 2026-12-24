@@ -63,11 +63,11 @@
 | 考纲三层模型 | `syllabus_parts` | `id`（`syllabus_id`, `part_code`, `paper_codes_json`, `requirement`, `option_group`, `requires_part_ids_json`, `page_ranges_json`, `extract_status`） | 考纲单元/试卷/选修组（支持多段不连续 `pdf_page` 与 `content`/`glossary`/`reference` 角色） |
 | 考纲三层模型 | `syllabus_library_points` | `point_id`（`syllabus_id`, `part_id`, `UNIQUE(part_id, code)`） | 全局不可变考纲考点权威表（单 Part 内隔离编号命名空间） |
 | 考纲三层模型 | `syllabus_routes` | `id`（`syllabus_id`, `name`, `part_ids_json`, `is_active`） | 用户个人选修路线配置与激活态（动态驱动覆盖率与物化） |
-| 跨模块映射 | `knowledge_mappings` | `id`（`UNIQUE(source_type, source_id, target_type, target_id)`，索引 `idx_km_target` / `idx_km_source` / `idx_km_status`） | 全局唯一权威映射层（`textbook_toc`/`textbook_kp`/`question_part` → `syllabus_point`/`kg_entry`），所有读写收口在 `backend/core/mapping_store.py`（`ADR-007`） |
+| 跨模块映射 | `knowledge_mappings` | `id`（`UNIQUE(source_type, source_id, target_type, target_id)`，索引 `idx_km_target` / `idx_km_source` / `idx_km_status`） | 全局唯一权威映射层（`textbook_toc`/`textbook_kp`/`question_part` 等 → `syllabus_point`/`kg_entry`，也接受已注册模块声明的来源和目标类型）；审核批准的行在 `evidence.run_id` 记下审核编号，多次审核批准同一行时另有 `run_ids`，所有读写收口在 `backend/core/mapping_store.py`（`ADR-007`） |
 | 知识图谱 | `kg_cards` / `kg_card_names` | `kg_cards(id)` / `kg_card_names(name_norm, card_id)` | 独立知识卡片及 Markdown 短文；标题与别名归一后全局唯一，用于查重（`ADR-011`，读写收口在 `backend/modules/knowledge/store.py`） |
 | 知识图谱 | `kg_branches` / `kg_branch_items` | `kg_branches(card_id, title)` / `kg_branch_items(branch_id, card_id)` | 卡片的分支及其有序卡片清单，同一卡片可被多个分支引用；`kind` 为 `child`（下级卡片）或 `related`（关联，不分上下级） |
 | 知识图谱 | `kg_positions` | `(center_id, node_key)` | 以某张卡片为中心的导图里，用户拖动过的格子相对其上一格的偏移与方向 |
-| 知识图谱 | `kg_runs` | `id` | 一次「从教材映射」的状态 JSON（所选小节、卡片清单、归属与重复的审核、短文草稿），读写收口在 `backend/modules/knowledge/runs.py` |
+| 知识图谱 | `kg_runs` | `id` | 一次「从材料映射」的状态 JSON（所选小节及其来源 `module`/`kind`，旧记录没有这两项时视为教材；卡片清单、归属与重复的审核、短文草稿），读写收口在 `backend/modules/knowledge/runs.py`，共用规则在 `backend/core/mapping_review.py`（`ADR-014`） |
 | 通用壳层 | `folders` | `id`（`module_type`, `parent_id`, `sort_order`） | 左侧目录栏虚拟文件夹 |
 | Agent 会话 | `chat_sessions` / `chat_messages` | `chat_sessions(module_type, workspace_id)` | 跨工作区会话与消息（含 `usage_json`）；会话的 `engine_id`（默认 `api`）为对话引擎，`engine_session_id` / `engine_model` 为外部引擎的会话 ID 与实际模型；`reasoning_effort` 为本会话的思考强度，空为跟随设置；`updated_at` 只随消息变化，用于排序 |
 | Memory Quiz | `quiz_decks` / `quiz_items` | `quiz_decks(slug UNIQUE)` / `quiz_items(deck_id, section_order, item_order)` | 卡组元数据与题目条目（`1 Deck = 1 Workspace`） |

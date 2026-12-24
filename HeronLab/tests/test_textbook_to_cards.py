@@ -164,7 +164,10 @@ def test_book_to_card_text_needs_approval_at_every_step(db: HeronDB, tmp_path: P
     with pytest.raises(ValueError):
         asyncio.run(kg_ai.write_card(db, model, run["id"], "k2"))
 
-    kg_runs.change_homes(db, run["id"], "approve", [2, 3, 5], [])
+    # Item 3 has an unsure reading, which must be settled before it can be approved.
+    assert kg_runs.change_homes(db, run["id"], "approve", [3], []) == 1
+    material_items.decide(Path(books[0]["workspace_path"]), refs[0]["key"], "c2", "keep")
+    assert kg_runs.change_homes(db, run["id"], "approve", [2, 3, 5], []) == 0
     kg_runs.change_duplicates(db, run["id"], ["d1"], "approve")
     confirmed = mapping_store.list_by_target(db, target_type="kg_entry", statuses=["confirmed"])
     assert len(confirmed) == 4  # item 5 has two homes

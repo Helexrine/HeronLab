@@ -21,7 +21,7 @@ export const PageImage: React.FC<{
     setData(null);
     setError("");
     api
-      .getPageImage(workspaceId, page, find)
+      .getMaterialPage(workspaceId, page, find)
       .then((next) => !cancelled && setData(next))
       .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
     return () => {

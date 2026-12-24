@@ -1,164 +1,48 @@
-"""One pass of mapping textbook items onto knowledge cards (ADR-011, ADR-007).
+"""One pass of mapping material onto knowledge cards (ADR-011, ADR-014).
 
-A run keeps the card list, the proposed homes and duplicates of the items and
-the drafts, with what the user has decided. Items are read live through
-``material_items``; approved homes go to ``mapping_store``; cards and their
-text go through ``knowledge_store``. Nothing reaches the graph unapproved.
+A run keeps the card list and the drafts, next to the homes and repeats that
+``mapping_review`` looks after. Cards and their text go through ``store``.
+Nothing reaches the graph unapproved.
 """
 from __future__ import annotations
 
-import json
 import re
-import threading
 import uuid
-from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from backend.core import mapping_store, material_items, text_check
-from backend.core.db import HeronDB, utc_now
+from backend.core import mapping_review, text_check
+from backend.core.db import HeronDB
+from backend.core.mapping_review import resolve_items
 
 from . import store as knowledge_store
 
-SOURCE_TYPE = "textbook_kp"
 NEW_BRANCH = "下级"
-_lock = threading.RLock()
 _CJK = re.compile(r"[\u3400-\u9fff]")
+_STORE = mapping_review.RunStore("kg_runs", "kgr")
 
-
-# ---- storage ----
-def _read(db: HeronDB, run_id: str) -> dict[str, Any]:
-    with db.connect() as conn:
-        row = conn.execute("SELECT * FROM kg_runs WHERE id = ?", (run_id,)).fetchone()
-    if row is None:
-        raise knowledge_store.NotFoundError("Mapping run not found")
-    return {**json.loads(row["state_json"]), "id": run_id, "created_at": row["created_at"]}
-
-
-def get_run(db: HeronDB, run_id: str) -> dict[str, Any]:
-    with _lock:
-        return _read(db, run_id)
-
-
-def update_run(db: HeronDB, run_id: str, change: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
-    """Read, change and write one run without another change getting in between."""
-    with _lock:
-        run = _read(db, run_id)
-        change(run)
-        state = {k: v for k, v in run.items() if k not in ("id", "created_at")}
-        with db.connect() as conn:
-            conn.execute(
-                "UPDATE kg_runs SET state_json = ?, updated_at = ? WHERE id = ?",
-                (json.dumps(state, ensure_ascii=False), utc_now(), run_id),
-            )
-    return run
+get_run = _STORE.get
+update_run = _STORE.update
+delete_run = _STORE.delete
 
 
 def list_runs(db: HeronDB) -> list[dict[str, Any]]:
-    with db.connect() as conn:
-        rows = conn.execute("SELECT * FROM kg_runs ORDER BY created_at DESC, rowid DESC").fetchall()
-    result = []
-    for row in rows:
-        state = json.loads(row["state_json"])
-        result.append(
-            {
-                "id": row["id"],
-                "created_at": row["created_at"],
-                "sections": [f"{s['book']} {s['code'] or s['title']}".strip() for s in state["sections"]],
-                "confirmed": state["confirmed"],
-            }
-        )
-    return result
-
-
-def delete_run(db: HeronDB, run_id: str) -> None:
-    """Forget the working state; cards, text and approved mappings stay."""
-    with db.connect() as conn:
-        conn.execute("DELETE FROM kg_runs WHERE id = ?", (run_id,))
-
-
-# ---- material ----
-def _workspace_dir(db: HeronDB, workspace_id: str) -> Path:
-    workspace = db.get_workspace(workspace_id)
-    if not workspace:
-        raise knowledge_store.NotFoundError("Textbook not found")
-    return Path(workspace["workspace_path"])
+    return [
+        {
+            "id": run["id"],
+            "created_at": run["created_at"],
+            "sections": [f"{s['book']} {s['code'] or s['title']}".strip() for s in run["sections"]],
+            "confirmed": run["confirmed"],
+        }
+        for run in _STORE.list(db)
+    ]
 
 
 def create_run(db: HeronDB, sections: list[dict[str, str]]) -> dict[str, Any]:
-    chosen: list[dict[str, Any]] = []
-    items: list[dict[str, Any]] = []
-    for ref in sections:
-        workspace = db.get_workspace(ref["workspace_id"])
-        if not workspace:
-            raise knowledge_store.NotFoundError("Textbook not found")
-        data = material_items.load(Path(workspace["workspace_path"]), ref["key"])
-        if data is None:
-            raise ValueError("Extract every chosen section first.")
-        chosen.append(
-            {
-                "workspace_id": workspace["id"],
-                "book": workspace["title"],
-                "key": data["key"],
-                **{k: data[k] for k in ("code", "title", "page_start", "page_end")},
-                "count": len(data["items"]),
-            }
-        )
-        items += [
-            {"n": 0, "workspace_id": workspace["id"], "key": data["key"], "item_id": i["id"]}
-            for i in data["items"]
-        ]
-    if not items:
-        raise ValueError("Choose at least one section.")
-    for number, item in enumerate(items, start=1):
-        item["n"] = number
-    run_id = f"kgr-{uuid.uuid4().hex[:12]}"
     state = {
-        "sections": chosen, "items": items, "cards": [], "chat": [], "confirmed": False,
+        **mapping_review.choose_units(db, sections), "cards": [], "chat": [], "confirmed": False,
         "assignments": {}, "duplicates": [], "assigned": False, "drafts": {},
     }
-    now = utc_now()
-    with db.connect() as conn:
-        conn.execute(
-            "INSERT INTO kg_runs (id, state_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
-            (run_id, json.dumps(state, ensure_ascii=False), now, now),
-        )
-    return get_run(db, run_id)
-
-
-def short_books(run: dict[str, Any]) -> dict[str, str]:
-    """``H`` for Housecroft in citations, the full title where initials collide."""
-    titles = {s["workspace_id"]: s["book"] for s in run["sections"]}
-    initials = [t.strip()[:1].upper() for t in titles.values()]
-    return {
-        ws: t.strip()[:1].upper() if initials.count(t.strip()[:1].upper()) == 1 else t
-        for ws, t in titles.items()
-    }
-
-
-def resolve_items(db: HeronDB, run: dict[str, Any]) -> dict[int, dict[str, Any]]:
-    """The run's items as they read now, by number; replaced ones are left out."""
-    books = {s["workspace_id"]: s["book"] for s in run["sections"]}
-    short = short_books(run)
-    cache: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
-    result: dict[int, dict[str, Any]] = {}
-    for ref in run["items"]:
-        place = (ref["workspace_id"], ref["key"])
-        if place not in cache:
-            try:
-                data = material_items.load(_workspace_dir(db, place[0]), place[1])
-            except knowledge_store.NotFoundError:
-                data = None
-            cache[place] = {i["id"]: i for i in material_items.view(data)} if data else {}
-        item = cache[place].get(ref["item_id"])
-        if item:
-            result[ref["n"]] = {
-                **item,
-                "n": ref["n"],
-                "workspace_id": place[0],
-                "book": books[place[0]],
-                "short": short[place[0]],
-            }
-    return result
+    return _STORE.create(db, state)
 
 
 # ---- the card list ----
@@ -368,114 +252,28 @@ def _included(run: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {c["cid"]: c for c in run["cards"] if c["include"] and c["card_id"]}
 
 
+TARGETS = mapping_review.ReviewTargets(
+    target_type="kg_entry",
+    ids=lambda run: {cid: card["card_id"] for cid, card in _included(run).items()},
+)
+
+
 def store_proposal(db: HeronDB, run_id: str, answer: dict[str, Any]) -> dict[str, Any]:
-    """The model's homes and duplicates. Every item is kept, with a home or without."""
-
-    def change(run: dict[str, Any]) -> None:
-        cards = _included(run)
-        numbers = {i["n"] for i in run["items"]}
-        homes: dict[str, dict[str, Any]] = {
-            str(n): {"cids": [], "confident": False, "approved": False, "reason": "AI 没有处理", "dropped": False}
-            for n in numbers
-        }
-        for raw in answer.get("assignments") or []:
-            if not isinstance(raw, dict) or raw.get("item") not in numbers:
-                continue
-            cids = list(dict.fromkeys(c for c in raw.get("cards") or [] if c in cards))
-            if cids:
-                homes[str(raw["item"])].update(cids=cids, confident=raw.get("confident") is True, reason="")
-        for raw in answer.get("unassigned") or []:
-            if isinstance(raw, dict) and raw.get("item") in numbers and not homes[str(raw["item"])]["cids"]:
-                homes[str(raw["item"])]["reason"] = str(raw.get("reason") or "").strip()
-        duplicates, used = [], set()
-        for raw in answer.get("duplicates") or []:
-            if not isinstance(raw, dict):
-                continue
-            ns = sorted({n for n in raw.get("items") or [] if n in numbers and n not in used})
-            if len(ns) < 2:
-                continue
-            used.update(ns)
-            duplicates.append(
-                {
-                    "id": f"d{len(duplicates) + 1}",
-                    "ns": ns,
-                    "type": "differs" if raw.get("type") == "differs" else "same",
-                    "confident": raw.get("confident") is True,
-                    "note": str(raw.get("note") or "").strip(),
-                    "status": "",
-                }
-            )
-        run["assignments"], run["duplicates"], run["assigned"] = homes, duplicates, True
-        _sync_mappings(db, run, numbers)
-
-    return update_run(db, run_id, change)
-
-
-def _sync_mappings(db: HeronDB, run: dict[str, Any], numbers: set[int]) -> None:
-    """Make the shared mapping table say what was approved for these items."""
-    cards = _included(run)
-    refs = {i["n"]: i for i in run["items"]}
-    rows: list[dict[str, Any]] = []
-    for n in numbers:
-        ref, home = refs[n], run["assignments"].get(str(n)) or {}
-        wanted = (
-            [cards[c]["card_id"] for c in home.get("cids", []) if c in cards]
-            if home.get("approved") and not home.get("dropped")
-            else []
-        )
-        for row in mapping_store.list_by_source(
-            db, source_type=SOURCE_TYPE, source_id=ref["item_id"], target_type="kg_entry"
-        ):
-            if row["target_id"] not in wanted and row["status"] != "rejected":
-                mapping_store.update_status(db, row["id"], "rejected")
-        rows += [
-            {
-                "source_type": SOURCE_TYPE,
-                "source_workspace_id": ref["workspace_id"],
-                "source_id": ref["item_id"],
-                "target_type": "kg_entry",
-                "target_id": card_id,
-                "match_level": "direct",
-                "role": "primary" if order == 0 else "secondary",
-                "status": "confirmed",
-                "evidence": {"run_id": run["id"]},
-            }
-            for order, card_id in enumerate(wanted)
-        ]
-    mapping_store.upsert_mappings(db, rows, preserve_rejected=False)
+    return update_run(db, run_id, lambda run: mapping_review.store_proposal(db, run, TARGETS, answer))
 
 
 def change_homes(
     db: HeronDB, run_id: str, action: str, numbers: list[int], cids: list[str], cid: str = ""
-) -> dict[str, Any]:
-    """Approve, move, take out or discard items."""
+) -> int:
+    """Returns how many items could not be approved, see ``mapping_review.change_homes``."""
+    skipped = 0
 
     def change(run: dict[str, Any]) -> None:
-        cards = _included(run)
-        chosen = {n for n in numbers if str(n) in run["assignments"]}
-        for n in chosen:
-            home = run["assignments"][str(n)]
-            if action == "approve":
-                if home["cids"]:
-                    home.update(approved=True, dropped=False)
-            elif action == "remove":
-                home["cids"] = [c for c in home["cids"] if c != cid]
-                home["approved"] = home["approved"] and bool(home["cids"])
-                if not home["cids"]:
-                    home["reason"] = "已移出"
-            elif action == "set":
-                wanted = [c for c in dict.fromkeys(cids) if c in cards]
-                # A home the user chose needs no second approval.
-                home.update(cids=wanted, approved=bool(wanted), dropped=False, confident=True)
-            elif action == "drop":
-                home.update(cids=[], approved=False, dropped=True)
-            elif action == "restore":
-                home.update(dropped=False)
-            else:
-                raise ValueError(f"Unknown action: {action}")
-        _sync_mappings(db, run, chosen)
+        nonlocal skipped
+        skipped = mapping_review.change_homes(db, run, TARGETS, action, numbers, cids, cid)
 
-    return update_run(db, run_id, change)
+    update_run(db, run_id, change)
+    return skipped
 
 
 def add_card_for_items(db: HeronDB, run_id: str, title: str, numbers: list[int]) -> dict[str, Any]:
@@ -493,30 +291,13 @@ def add_card_for_items(db: HeronDB, run_id: str, title: str, numbers: list[int])
                 "card_id": card_id,
             }
         )
-        for n in numbers:
-            home = run["assignments"].get(str(n))
-            if home:
-                home.update(cids=[cid], approved=True, dropped=False, confident=True)
-        _sync_mappings(db, run, {n for n in numbers if str(n) in run["assignments"]})
+        mapping_review.change_homes(db, run, TARGETS, "set", numbers, [cid])
 
     return update_run(db, run_id, change)
 
 
 def change_duplicates(db: HeronDB, run_id: str, ids: list[str], action: str) -> dict[str, Any]:
-    def change(run: dict[str, Any]) -> None:
-        for duplicate in run["duplicates"]:
-            if duplicate["id"] not in ids:
-                continue
-            if action == "approve":
-                duplicate["status"] = "approved"
-            elif action == "reject":
-                duplicate["status"] = "rejected"
-            elif action in ("same", "differs"):
-                duplicate["type"], duplicate["status"] = action, ""
-            else:
-                raise ValueError(f"Unknown action: {action}")
-
-    return update_run(db, run_id, change)
+    return update_run(db, run_id, lambda run: mapping_review.change_duplicates(run, ids, action))
 
 
 # ---- drafts ----
@@ -552,9 +333,12 @@ def render_citations(markdown: str, items: dict[int, dict[str, Any]]) -> str:
         for n in map(int, re.findall(r"\d+", match.group(1))):
             item = items.get(n)
             if item:
+                # Material without pages is only named.
                 places.setdefault(
                     (item["workspace_id"], item["page"]),
-                    f"[{item['short']} p. {item['page']}](#src/{item['workspace_id']}/{item['page']})",
+                    f"[{item['short']} p. {item['page']}](#src/{item['workspace_id']}/{item['page']})"
+                    if item["page"]
+                    else f"[{item['short']}]",
                 )
         return " ".join(places.values()) or match.group(0)
 

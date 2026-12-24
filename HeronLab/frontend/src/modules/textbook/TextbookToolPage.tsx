@@ -48,6 +48,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
   onNavigateTab,
+  onStartMapping,
   isTabVisible,
   registerDirectory,
   onActiveWorkspaceChange,
@@ -929,7 +930,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
             jobs={jobs}
             onStarted={() => void reloadJobs()}
             onReview={setReviewKey}
-            onNavigateTab={onNavigateTab}
+            onStartMapping={onStartMapping}
             isTabVisible={isTabVisible}
             onError={showError}
           />
@@ -937,7 +938,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       },
     ];
   }, [
-    onNavigateTab,
+    onStartMapping,
     isTabVisible,
     showError,
     detail,
@@ -1018,6 +1019,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           references={references}
           refinedChapters={refinedChapters}
           onNavigateTab={onNavigateTab}
+          isTabVisible={isTabVisible}
           onPublishObsidian={() => void handlePublish()}
           onEnterMaintain={() => setMode("maintain")}
           onActivateVersion={handleActivateVersion}

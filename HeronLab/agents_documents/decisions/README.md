@@ -18,6 +18,7 @@
 | [ADR-011](ADR-011-knowledge-cards.md) | 知识图谱采用独立卡片模型（`ADR-009` 留给模块分开安装方案） | Accepted，第 1、17 条被 ADR-012 取代 | `backend/modules/knowledge/`, `frontend/src/modules/knowledge/` |
 | [ADR-012](ADR-012-knowledge-module-and-framework-declarations.md) | 知识图谱改为普通模块，模块声明所用框架 | Accepted | `backend/core/module_registry.py`, `backend/modules/*/manifest.py`, `tests/test_module_contract.py` |
 | [ADR-013](ADR-013-review-module.md) | 复习从测验拆出成独立模块，排期做成框架（取代 ADR-008 的复习归属） | Accepted | `backend/core/review.py`, `backend/modules/{review,quiz,knowledge}/` |
+| [ADR-014](ADR-014-materials-and-mapping-review.md) | 材料接口与映射审核框架 | Accepted | `backend/core/{materials,materials_api,mapping_review}.py`, `frontend/src/components/framework/{materials,mapping}/` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

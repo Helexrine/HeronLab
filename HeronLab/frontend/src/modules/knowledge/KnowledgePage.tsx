@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type KnowledgeCard, type KnowledgeGraph } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { useMappingText } from "../../components/mappingText";
+import { MapFromButton } from "../../components/framework/materials/MapButtons";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
+import type { StartMapping } from "../../components/framework/types";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
@@ -70,13 +71,15 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   reloadToken,
   settings,
   onUpdateSettings,
+  isTabVisible,
+  startMapping,
+  onConsumeStartMapping,
   initialWorkspaceId,
   onConsumeInitialWorkspace,
   reviewAvailable = false,
 }) => {
   const { t } = useI18n();
-  const mt = useMappingText();
-  const [startingMapping, setStartingMapping] = useState(false);
+  const [startingMapping, setStartingMapping] = useState<StartMapping | "open" | null>(null);
   const [runId, setRunId] = useState("");
   const [cards, setCards] = useState<KnowledgeCard[] | null>(null);
   const [positions, setPositions] = useState<KnowledgeGraph["positions"]>({});
@@ -139,12 +142,12 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
 
   useEffect(() => onCardRestored(() => void reload()), [reload]);
 
-  // Other pages ask for the mapping dialog by jumping here with "mapping".
   useEffect(() => {
-    if (initialWorkspaceId !== "mapping") return;
-    setStartingMapping(true);
-    onConsumeInitialWorkspace?.();
-  }, [initialWorkspaceId, onConsumeInitialWorkspace]);
+    if (!startMapping) return;
+    setRunId("");
+    setStartingMapping(startMapping);
+    onConsumeStartMapping?.();
+  }, [startMapping, onConsumeStartMapping]);
 
   const closeAll = useCallback(() => {
     openRequestRef.current += 1;
@@ -504,6 +507,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     return (
       <MappingView
         runId={runId}
+        isTabVisible={isTabVisible}
         settings={settings}
         onUpdateSettings={onUpdateSettings}
         onClose={() => {
@@ -548,9 +552,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               : undefined
           }
           actions={
-            <button type="button" onClick={() => setStartingMapping(true)}>
-              {mt("fromBooks")}
-            </button>
+            <MapFromButton module="knowledge" isTabVisible={isTabVisible} onClick={() => setStartingMapping("open")} />
           }
           menuItems={center ? menuItems : []}
           msg={msg}
@@ -592,10 +594,12 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         )}
         {startingMapping && (
           <MappingStart
-            onClose={() => setStartingMapping(false)}
+            start={startingMapping === "open" ? null : startingMapping}
+            isTabVisible={isTabVisible}
+            onClose={() => setStartingMapping(null)}
             onOpen={(id) => {
               closeAll();
-              setStartingMapping(false);
+              setStartingMapping(null);
               setRunId(id);
             }}
           />

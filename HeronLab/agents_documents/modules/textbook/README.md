@@ -16,6 +16,7 @@
 | 扫描版找目录页、整理章节表、算默认页码偏移 | `contents_pages.py` |
 | 读印刷页码、核对章节首末页、给识别页编号 | `page_numbers.py` |
 | 按小节提取条目与识别存疑 | `items.py`（读写在 `backend/core/material_items.py`，规则在 `text_check.py`，见 `frameworks/text_check.md`） |
+| 把条目、页图和存疑交给其它模块映射 | `materials.py`（见 `frameworks/materials.md`） |
 | 精炼格式（Preset） | `settings.py` |
 | 发布到 Obsidian | `mapper.py`（只生成 `output/manifest.json` 并发布，不做考纲映射） |
 | 工作区状态 | `state.py`（实现在 `backend/core/workspace_state.py`） |
@@ -24,7 +25,7 @@
 
 ## 数据流
 
-导入 PDF → OCR → 目录草案，用户确认后切章 → 按章精炼，每次产生新版本 → 发布。另一条线：选小节提取带页码的条目 → 对照原书页图核对识别存疑 → 在知识图谱页映射。
+导入 PDF → OCR → 目录草案，用户确认后切章 → 按章精炼，每次产生新版本 → 发布。另一条线：选小节提取带页码的条目 → 对照原书页图核对识别存疑 → 经材料接口映射到其它模块（映射审核时也能核对）。
 
 工作区内：`raw/` 原件、`ocr/` 识别结果、`parsed/` 章节、知识点与小节条目（`parsed/items/`）、`output/` 成品，`state.json` 是步骤与章节状态的唯一来源。
 
