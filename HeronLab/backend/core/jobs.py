@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
+import time
 import traceback
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Iterator
 
 
 def _now() -> str:
@@ -39,6 +42,34 @@ class JobRecord:
     updated_at: str = field(default_factory=_now)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     rollback_requested: bool = field(default=False, repr=False)
+    #: What a job is waiting for while it is ``queued`` again ("ocr", "transcribe").
+    wait_reason: str = ""
+    # A job can wait several times, so both times are summed up span by span.
+    _run_total: float = field(default=0.0, repr=False)
+    _wait_total: float = field(default=0.0, repr=False)
+    _run_since: float | None = field(default=None, repr=False)
+    _wait_since: float | None = field(default_factory=time.monotonic, repr=False)
+    _waiting: int = field(default=0, repr=False)
+
+    def _switch_clock(self, running: bool | None) -> None:
+        """Close the open span, then time running, waiting, or (``None``) nothing."""
+        now = time.monotonic()
+        if self._run_since is not None:
+            self._run_total += now - self._run_since
+        if self._wait_since is not None:
+            self._wait_total += now - self._wait_since
+        self._run_since = now if running is True else None
+        self._wait_since = now if running is False else None
+
+    @property
+    def run_seconds(self) -> float:
+        open_span = time.monotonic() - self._run_since if self._run_since is not None else 0.0
+        return self._run_total + open_span
+
+    @property
+    def wait_seconds(self) -> float:
+        open_span = time.monotonic() - self._wait_since if self._wait_since is not None else 0.0
+        return self._wait_total + open_span
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -58,12 +89,45 @@ class JobRecord:
             "stage": self.stage,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
+            "run_seconds": round(self.run_seconds, 1),
+            "wait_seconds": round(self.wait_seconds, 1),
+            "wait_reason": self.wait_reason,
             "logs": self.logs[-100:],
             "result": self.result,
             "error": self.error,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
+
+
+_current_job: contextvars.ContextVar[JobRecord | None] = contextvars.ContextVar(
+    "heron_current_job", default=None
+)
+
+
+@contextlib.contextmanager
+def waiting(reason: str) -> Iterator[None]:
+    """Show the running job as queued while it waits for something another job holds.
+
+    Does nothing outside a job. A job being cancelled stays ``cancelling``.
+    """
+    rec = _current_job.get()
+    if rec is None:
+        yield
+        return
+    rec._waiting += 1
+    if rec._waiting == 1 and rec.status == "running":
+        rec.status = "queued"
+        rec.wait_reason = reason
+        rec._switch_clock(running=False)
+    try:
+        yield
+    finally:
+        rec._waiting -= 1
+        if rec._waiting == 0 and rec.status == "queued":
+            rec.status = "running"
+            rec.wait_reason = ""
+            rec._switch_clock(running=True)
 
 
 class JobManager:
@@ -92,10 +156,12 @@ class JobManager:
         self._jobs[job_id] = rec
 
         async def _runner() -> None:
+            _current_job.set(rec)
             rec.started_at = _now()
             rec.updated_at = rec.started_at
             if rec.cancel_event.is_set():
                 rec.status = "cancelled"
+                rec._switch_clock(running=None)
                 rec.indeterminate = False
                 rec.message = "Cancelled before start."
                 rec.logs.append(f"[{_now()}] Cancelled before start.")
@@ -105,6 +171,7 @@ class JobManager:
                 return
 
             rec.status = "running"
+            rec._switch_clock(running=True)
             rec.logs.append(f"[{_now()}] Started: {title}")
             try:
                 res = await coro_factory(rec)
@@ -136,6 +203,8 @@ class JobManager:
                 rec.logs.append(f"[{_now()}] ERROR: {rec.error}")
                 rec.logs.append(traceback.format_exc()[-800:])
             finally:
+                rec._switch_clock(running=None)
+                rec.wait_reason = ""
                 rec.finished_at = _now()
                 rec.updated_at = rec.finished_at
                 self._tasks.pop(job_id, None)

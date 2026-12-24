@@ -5,13 +5,10 @@ import heronMark from "./assets/brand/heron-mark.svg";
 import heronWordmark from "./assets/brand/heron-wordmark.svg";
 import { AgentDockPanel } from "./components/framework/AgentDockPanel";
 import { DirectorySidebar } from "./components/framework/DirectorySidebar";
-import { GlobalNoticeBar } from "./components/framework/GlobalNoticeBar";
+import { MessageCenter } from "./components/framework/MessageCenter";
 import { UndoToastHost } from "./components/framework/UndoToastHost";
 import { LeftModuleRail } from "./components/framework/LeftModuleRail";
-import {
-  ModuleAttentionBar,
-  useModuleAttention,
-} from "./components/framework/ModuleAttention";
+import { useModuleAttention } from "./components/framework/ModuleAttention";
 import { TopModuleBar } from "./components/framework/TopModuleBar";
 import type {
   ActiveWorkspaceRef,
@@ -19,7 +16,6 @@ import type {
   StartMapping,
 } from "./components/framework/types";
 import { SettingsModal, type ModelsSubTab } from "./components/SettingsModal";
-import { TopbarTaskPill } from "./components/TaskProgressCenter";
 import { I18nProvider, useI18n } from "./i18n";
 import { getVisibleTabs, HERON_TABS, HeronTabIcon } from "./moduleRegistry";
 import {
@@ -388,7 +384,14 @@ const AppContent: React.FC<{
           </div>
 
           <div className="topbar-actions">
-            <TopbarTaskPill />
+            <MessageCenter
+              tabs={visibleOrderedTabs}
+              attention={attention}
+              focusedSessionId={focusedSessionId}
+              onNavigateToSession={handleNavigateToSession}
+              onNavigateTab={handleNavigateTab}
+              onActiveRunsChange={setActiveRuns}
+            />
             <button
               type="button"
               className="settings-trigger-btn"
@@ -416,19 +419,6 @@ const AppContent: React.FC<{
           renderIcon={renderTabIcon}
         />
       )}
-
-      <GlobalNoticeBar
-        activeSessionId={focusedSessionId}
-        onNavigateToSession={handleNavigateToSession}
-        onActiveRunsChange={setActiveRuns}
-      />
-
-      <ModuleAttentionBar
-        tabs={visibleOrderedTabs}
-        activeTab={activeTab}
-        attention={attention}
-        onSelectTab={setActiveTab}
-      />
 
       <div className={`app-body ${isLeftNav ? "app-body--left-nav" : "app-body--top-nav"}`}>
         {isLeftNav && (
