@@ -1,15 +1,41 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type MappingRun } from "../../../api";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api, type MappingRun, type RunCardView } from "../../../api";
 import { MarkdownBody } from "../../../components/MarkdownReader";
 import { citationAt, PageImageModal, type PageRef } from "../../../components/PageImage";
+import { picked, useDragPick } from "../../../components/framework/useDragPick";
 import { useCardText } from "./cardText";
+
+export type DraftViewMode = "reader" | "list";
+type DraftListFilter = "all" | "unread" | "attention" | "written";
 
 interface Props {
   run: MappingRun;
+  cards: RunCardView[];
   cid: string;
+  viewMode: DraftViewMode;
+  promptWriteAll: boolean;
   busy: boolean;
-  act: (action: () => Promise<MappingRun>) => Promise<unknown>;
-  onWrite: (feedback: string) => void;
+  act: <T extends MappingRun>(action: () => Promise<T>) => Promise<T | undefined>;
+  onSelect: (cid: string) => void;
+  onViewModeChange: (mode: DraftViewMode) => void;
+  onDismissPrompt: () => void;
+  onWrite: (targetCid: string, feedback: string) => void;
+  onWriteBatch: (body: { cids?: string[]; feedback?: string; only_missing?: boolean }) => void;
+  onMarkRead: (targetCid: string) => void;
+}
+
+export function cardApprovedCount(run: MappingRun, cid: string): number {
+  return Object.values(run.assignments).filter((h) => h.approved && h.cids.includes(cid)).length;
+}
+
+function isWritten(card: RunCardView): boolean {
+  return card.draft?.written === "replace" || card.draft?.written === "append";
+}
+
+function needsAttention(card: RunCardView): boolean {
+  const d = card.draft;
+  if (!d) return false;
+  return d.unsupported.length > 0 || d.unused.length > 0 || (!d.written && card.body.trim() !== "");
 }
 
 /** Outlines unsupported numbers where they stand in plain text. */
@@ -35,157 +61,622 @@ function mark(root: HTMLElement, values: string[]) {
   }
 }
 
-/** Step 4: the draft beside the card's present text; the card changes only when asked to. */
-export const DraftStep: React.FC<Props> = ({ run, cid, busy, act, onWrite }) => {
+/** Step 4: batch draft writing, single-card reader, and multi-select list application. */
+export const DraftStep: React.FC<Props> = ({
+  run,
+  cards,
+  cid,
+  viewMode,
+  promptWriteAll,
+  busy,
+  act,
+  onSelect,
+  onViewModeChange,
+  onDismissPrompt,
+  onWrite,
+  onWriteBatch,
+  onMarkRead,
+}) => {
   const mt = useCardText();
   const [editing, setEditing] = useState<string | null>(null);
   const [rewriting, setRewriting] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [source, setSource] = useState<PageRef | null>(null);
+  const [listFilter, setListFilter] = useState<DraftListFilter>("all");
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [notice, setNotice] = useState("");
   const draftRef = useRef<HTMLDivElement | null>(null);
-  const card = run.cards.find((c) => c.cid === cid);
-  const draft = card?.draft;
+  const attentionRef = useRef<HTMLDivElement | null>(null);
+  const markedReadRef = useRef<Set<string>>(new Set());
+
+  const index = cards.findIndex((c) => c.cid === cid);
+  const safeIndex = index >= 0 ? index : 0;
+  const card = cards[safeIndex] ?? null;
+  const draft = card?.draft ?? null;
+
+  const approvedCards = useMemo(() => cards.filter((c) => cardApprovedCount(run, c.cid) > 0), [cards, run]);
+  const missingCards = useMemo(() => approvedCards.filter((c) => !c.draft), [approvedCards]);
+  const draftedCount = useMemo(() => cards.filter((c) => Boolean(c.draft)).length, [cards]);
 
   useEffect(() => {
     setEditing(null);
     setRewriting(false);
     setFeedback("");
   }, [cid]);
+
   useLayoutEffect(() => {
-    if (draftRef.current && draft) mark(draftRef.current, draft.unsupported);
+    if (viewMode === "reader" && editing === null && draftRef.current && draft) {
+      mark(draftRef.current, draft.unsupported);
+    }
   });
 
-  if (!card) return null;
-  const approved = Object.values(run.assignments).some((h) => h.approved && h.cids.includes(cid));
-  const decide = (mode: "replace" | "append" | "keep") => void act(() => api.decideRunDraft(run.id, cid, mode));
+  // Auto-mark draft as read when entering or switching to it in reader view.
+  useEffect(() => {
+    if (viewMode !== "reader" || !card || !draft || draft.read || busy) return;
+    const key = `${run.id}:${card.cid}:${draft.md}`;
+    if (markedReadRef.current.has(key)) return;
+    markedReadRef.current.add(key);
+    onMarkRead(card.cid);
+  }, [viewMode, run.id, card, draft, busy, onMarkRead]);
 
-  if (!draft) {
-    return (
-      <div className="panel">
-        <h3>{card.title}</h3>
-        {!approved && <p className="muted">{mt("noApproved")}</p>}
-        <button type="button" className="primary" disabled={!approved || busy} onClick={() => onWrite("")}>
-          {mt("writeText")}
-        </button>
-      </div>
-    );
-  }
+  // ArrowLeft / ArrowRight navigation in reader view when not editing or typing.
+  useEffect(() => {
+    if (viewMode !== "reader" || cards.length <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (editing !== null || source !== null) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (e.key === "ArrowLeft" && safeIndex > 0) {
+        e.preventDefault();
+        onSelect(cards[safeIndex - 1].cid);
+      } else if (e.key === "ArrowRight" && safeIndex + 1 < cards.length) {
+        e.preventDefault();
+        onSelect(cards[safeIndex + 1].cid);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [viewMode, cards, safeIndex, editing, source, onSelect]);
+
+  // Clear selection whenever cards vanish from current run or filter changes.
+  const counts = useMemo(() => {
+    const unread = cards.filter((c) => Boolean(c.draft && !c.draft.read)).length;
+    const attention = cards.filter(needsAttention).length;
+    const written = cards.filter(isWritten).length;
+    return { all: cards.length, unread, attention, written };
+  }, [cards]);
+
+  const filteredCards = useMemo(() => {
+    if (listFilter === "unread") return cards.filter((c) => Boolean(c.draft && !c.draft.read));
+    if (listFilter === "attention") return cards.filter(needsAttention);
+    if (listFilter === "written") return cards.filter(isWritten);
+    return cards;
+  }, [cards, listFilter]);
+
+  const pickRef = useDragPick((ids, checked) => {
+    setSelected((prev) => picked(prev, ids, checked));
+  });
+
+  const handleFilterChange = (next: DraftListFilter) => {
+    setListFilter(next);
+    setSelected(new Set());
+  };
+
+  const toggleRow = (targetCid: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(targetCid)) next.delete(targetCid);
+      else next.add(targetCid);
+      return next;
+    });
+  };
+
+  const visibleIds = filteredCards.map((c) => c.cid);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+  const toggleAllVisible = () => {
+    setSelected(allVisibleSelected ? new Set() : new Set(visibleIds));
+  };
+
+  const selectedCards = filteredCards.filter((c) => selected.has(c.cid));
+  const rewriteTargets = selectedCards.filter((c) => cardApprovedCount(run, c.cid) > 0).map((c) => c.cid);
+  const applyTargets = selectedCards.filter((c) => Boolean(c.draft && !c.draft.written)).map((c) => c.cid);
+
+  const summaryText =
+    missingCards.length === 0 && draftedCount > 0
+      ? mt("allDraftsReady", { count: draftedCount })
+      : draftedCount > 0
+        ? mt("someDraftsReady", { done: draftedCount, total: approvedCards.length || draftedCount })
+        : mt("noDraftsYet");
+
+  const startWriteAll = () => {
+    setNotice("");
+    onDismissPrompt();
+    onWriteBatch({ only_missing: true });
+  };
+
+  const handleApplyMany = async () => {
+    if (!applyTargets.length) return;
+    const res = await act(() => api.applyManyDrafts(run.id, applyTargets));
+    if (!res) return;
+    setSelected(new Set());
+    const skippedNames = res.skipped_existing
+      .map((id) => cards.find((c) => c.cid === id)?.title ?? id)
+      .join("、");
+    if (res.skipped_existing.length > 0) {
+      setNotice(
+        mt(res.written_count > 0 ? "applyManySkipped" : "applyManyNone", {
+          written: res.written_count,
+          skipped: res.skipped_existing.length,
+          names: skippedNames,
+        })
+      );
+    } else {
+      setNotice(mt("applyManyDone", { written: res.written_count }));
+    }
+  };
+
+  const handleRewriteSelected = () => {
+    if (!rewriteTargets.length) return;
+    setNotice("");
+    onWriteBatch({ cids: rewriteTargets, only_missing: false });
+  };
+
+  const goPrev = () => {
+    if (safeIndex > 0) onSelect(cards[safeIndex - 1].cid);
+  };
+  const goNext = () => {
+    if (safeIndex + 1 < cards.length) onSelect(cards[safeIndex + 1].cid);
+  };
+
+  const decideAndAdvance = async (mode: "replace" | "append" | "keep") => {
+    if (!card) return;
+    const res = await act(() => api.decideRunDraft(run.id, card.cid, mode));
+    if (res) goNext();
+  };
+
+  const jumpToUnsupported = () => {
+    const first = draftRef.current?.querySelector<HTMLElement>(".map-bad");
+    if (first) {
+      first.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    attentionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
+  const renderStatusBadges = (c: RunCardView) => {
+    const d = c.draft;
+    const items: React.ReactNode[] = [];
+    if (!d) {
+      items.push(
+        <span key="none" className="muted">
+          {cardApprovedCount(run, c.cid) > 0 ? mt("notWrittenYet") : mt("noItemsBadge")}
+        </span>
+      );
+      if (c.body.trim()) {
+        items.push(
+          <span key="body" className="badge">
+            {mt("hasBodyBadge")}
+          </span>
+        );
+      }
+      return items;
+    }
+    if (d.written) {
+      items.push(
+        <span key="written" className="badge done">
+          {mt(`written_${d.written}`)}
+        </span>
+      );
+    }
+    if (d.unsupported.length > 0) {
+      items.push(
+        <span key="unsup" className="badge failed">
+          {mt("unsupportedCount", { count: d.unsupported.length })}
+        </span>
+      );
+    }
+    if (d.unused.length > 0) {
+      items.push(
+        <span key="unused" className="badge running">
+          {mt("unusedCount", { count: d.unused.length })}
+        </span>
+      );
+    }
+    if (!d.written && c.body.trim()) {
+      items.push(
+        <span key="hasbody" className="badge running">
+          {mt("hasBodyBadge")}
+        </span>
+      );
+    }
+    if (!items.length) {
+      items.push(
+        <span key="ready" className="badge">
+          {mt("readyToWrite")}
+        </span>
+      );
+    }
+    return items;
+  };
+
+  const showPromptBanner = promptWriteAll && missingCards.length > 0;
+  const approved = card ? cardApprovedCount(run, card.cid) > 0 : false;
+  const hasExistingBody = Boolean(card?.body.trim());
 
   return (
     <div className="panel" onClickCapture={(e) => setSource((old) => citationAt(e) ?? old)}>
-      <div className="map-spread">
-        <h3>{card.title}</h3>
+      {/* Step 4 top bar */}
+      <div className="map-spread map-draft-topbar">
         <div className="map-row">
-          {draft.unsupported.length > 0 && (
-            <span className="badge failed">{mt("unsupportedCount", { count: draft.unsupported.length })}</span>
-          )}
-          {draft.unused.length > 0 && (
-            <span className="badge running">{mt("unusedCount", { count: draft.unused.length })}</span>
-          )}
-          <button type="button" disabled={busy} onClick={() => setRewriting((v) => !v)}>
-            {mt("rewrite")}
-          </button>
-        </div>
-      </div>
-      {rewriting && (
-        <div className="map-row">
-          <input
-            type="text"
-            autoFocus
-            style={{ flex: 1 }}
-            placeholder={mt("rewriteHint")}
-            value={feedback}
-            onChange={(e) => setFeedback(e.target.value)}
-          />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setRewriting(false);
-              onWrite(feedback);
-            }}
-          >
-            {mt("apply")}
-          </button>
-        </div>
-      )}
-      <div className="map-cols">
-        <div className="map-box">
-          <div className="muted">{mt("currentText")}</div>
-          {card.body.trim() ? <MarkdownBody markdown={card.body} /> : <p className="muted">{mt("emptyText")}</p>}
-        </div>
-        <div className="map-box">
-          <div className="map-spread">
-            <span className="muted">
-              {mt("draft")} · {mt("draftHint")}
-            </span>
-            {editing === null ? (
-              <button type="button" disabled={Boolean(draft.written)} onClick={() => setEditing(draft.md)}>
-                {mt("editDraft")}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  const text = editing;
-                  setEditing(null);
-                  void act(() => api.editRunDraft(run.id, cid, text));
-                }}
-              >
-                {mt("doneEditing")}
-              </button>
-            )}
+          <div className="map-row" role="tablist" aria-label={mt("step4")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "reader"}
+              className={viewMode === "reader" ? "primary" : ""}
+              onClick={() => onViewModeChange("reader")}
+            >
+              {mt("viewReader")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "list"}
+              className={viewMode === "list" ? "primary" : ""}
+              onClick={() => onViewModeChange("list")}
+            >
+              {mt("viewList")}
+            </button>
           </div>
-          {editing === null ? (
-            // A new node for every text, so that the outlines never linger in an updated one.
-            <div ref={draftRef} key={draft.rendered}>
-              <MarkdownBody markdown={draft.rendered} />
-            </div>
-          ) : (
-            <textarea rows={18} autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} />
-          )}
+          <span className="muted">{summaryText}</span>
         </div>
-      </div>
-      {(draft.unsupported.length > 0 || draft.unused.length > 0) && (
-        <div className="map-box">
-          <strong>{mt("attention")}</strong>
-          {draft.unsupported.map((value) => (
-            <div key={value}>{mt("unsupportedHint", { value })}</div>
-          ))}
-          {draft.unused.length > 0 && (
-            <div className="muted">
-              {mt("unused")}
-              {draft.unused.map((i) => `#${i.n} ${i.text} (${i.short} ${i.page})`).join("；")}
-            </div>
-          )}
-        </div>
-      )}
-      <div className="map-spread">
-        <span className="muted">
-          {draft.written ? mt(`written_${draft.written}`) : mt("beforeWrite")}
-        </span>
-        {!draft.written && editing === null && (
-          <div className="map-row">
-            {card.body.trim() ? (
-              <>
-                <button type="button" onClick={() => decide("keep")}>
-                  {mt("keepCurrent")}
-                </button>
-                <button type="button" onClick={() => decide("append")}>
-                  {mt("appendText")}
-                </button>
-                <button type="button" className="primary" onClick={() => decide("replace")}>
-                  {mt("replaceText")}
-                </button>
-              </>
-            ) : (
-              <button type="button" className="primary" onClick={() => decide("replace")}>
-                {mt("writeCard")}
-              </button>
-            )}
-          </div>
+        {missingCards.length > 0 && !showPromptBanner && (
+          <button type="button" className="primary" disabled={busy} onClick={startWriteAll}>
+            {mt("writeAllRemaining", { count: missingCards.length })}
+          </button>
         )}
       </div>
+
+      {showPromptBanner && (
+        <div className="map-spread map-draft-prompt">
+          <span>{mt("writeAllPromptHint", { count: missingCards.length })}</span>
+          <div className="map-row">
+            <button type="button" className="primary" disabled={busy} onClick={startWriteAll}>
+              {mt("writeAllRemaining", { count: missingCards.length })}
+            </button>
+            <button type="button" onClick={onDismissPrompt}>
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
+      {viewMode === "reader" && card && (
+        <>
+          <div className="map-spread map-draft-reader-head">
+            <div className="map-row map-draft-nav">
+              <button type="button" disabled={safeIndex <= 0} onClick={goPrev}>
+                {"< " + mt("prevCard")}
+              </button>
+              <span className="map-draft-pos">
+                {safeIndex + 1} / {cards.length}
+              </span>
+              <button type="button" disabled={safeIndex + 1 >= cards.length} onClick={goNext}>
+                {mt("nextCard") + " >"}
+              </button>
+              <h3>{card.title}</h3>
+            </div>
+            {draft && (
+              <div className="map-row">
+                {draft.unsupported.length > 0 && (
+                  <button
+                    type="button"
+                    className="badge failed map-draft-jump"
+                    onClick={jumpToUnsupported}
+                  >
+                    {mt("unsupportedJump", { count: draft.unsupported.length })}
+                  </button>
+                )}
+                {draft.unused.length > 0 && (
+                  <span className="badge running">
+                    {mt("unusedCount", { count: draft.unused.length })}
+                  </span>
+                )}
+                <button type="button" disabled={busy} onClick={() => setRewriting((v) => !v)}>
+                  {mt("rewrite")}
+                </button>
+                {editing === null ? (
+                  <button
+                    type="button"
+                    disabled={Boolean(draft.written)}
+                    onClick={() => setEditing(draft.md)}
+                  >
+                    {mt("editDraft")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      const text = editing;
+                      setEditing(null);
+                      void act(() => api.editRunDraft(run.id, card.cid, text));
+                    }}
+                  >
+                    {mt("doneEditing")}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {!draft ? (
+            <div className="map-draft-single">
+              {!approved && <p className="muted">{mt("noApproved")}</p>}
+              <button
+                type="button"
+                className="primary"
+                disabled={!approved || busy}
+                onClick={() => onWrite(card.cid, "")}
+              >
+                {mt("writeText")}
+              </button>
+            </div>
+          ) : (
+            <>
+              {rewriting && (
+                <div className="map-row" style={{ marginBottom: 10 }}>
+                  <input
+                    type="text"
+                    autoFocus
+                    style={{ flex: 1 }}
+                    placeholder={mt("rewriteHint")}
+                    value={feedback}
+                    onChange={(e) => setFeedback(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => {
+                      setRewriting(false);
+                      onWrite(card.cid, feedback);
+                    }}
+                  >
+                    {mt("apply")}
+                  </button>
+                </div>
+              )}
+
+              {hasExistingBody ? (
+                <div className="map-cols">
+                  <div className="map-box">
+                    <div className="muted" style={{ marginBottom: 6 }}>
+                      {mt("currentText")}
+                    </div>
+                    <MarkdownBody markdown={card.body} />
+                  </div>
+                  <div className="map-box">
+                    <div className="muted" style={{ marginBottom: 6 }}>
+                      {mt("draft")} · {mt("draftHint")}
+                    </div>
+                    {editing === null ? (
+                      <div ref={draftRef} key={draft.rendered}>
+                        <MarkdownBody markdown={draft.rendered} />
+                      </div>
+                    ) : (
+                      <textarea rows={18} autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} />
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="map-draft-single">
+                  <div className="muted" style={{ marginBottom: 6 }}>
+                    {mt("draft")} · {mt("draftHint")}
+                  </div>
+                  {editing === null ? (
+                    <div ref={draftRef} key={draft.rendered}>
+                      <MarkdownBody markdown={draft.rendered} />
+                    </div>
+                  ) : (
+                    <textarea rows={18} autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} />
+                  )}
+                </div>
+              )}
+
+              {(draft.unsupported.length > 0 || draft.unused.length > 0) && (
+                <div className="map-box" ref={attentionRef}>
+                  <strong>{mt("attention")}</strong>
+                  {draft.unsupported.map((value) => (
+                    <div key={value}>{mt("unsupportedHint", { value })}</div>
+                  ))}
+                  {draft.unused.length > 0 && (
+                    <div className="muted">
+                      {mt("unused")}
+                      {draft.unused.map((i) => `#${i.n} ${i.text} (${i.short} ${i.page})`).join("；")}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="map-spread map-draft-footer">
+                <span className="muted">
+                  {draft.written ? mt(`written_${draft.written}`) : mt("beforeWrite")}
+                </span>
+                {!draft.written && editing === null && (
+                  <div className="map-row">
+                    {hasExistingBody ? (
+                      <>
+                        <button type="button" onClick={() => void decideAndAdvance("keep")}>
+                          {mt("keepCurrent")}
+                        </button>
+                        <button type="button" onClick={() => void decideAndAdvance("append")}>
+                          {mt("appendText")}
+                        </button>
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={() => void decideAndAdvance("replace")}
+                        >
+                          {mt("replaceText")}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={safeIndex + 1 >= cards.length}
+                          onClick={goNext}
+                        >
+                          {mt("skipAndNext")}
+                        </button>
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={() => void decideAndAdvance("replace")}
+                        >
+                          {mt("writeCard")}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {viewMode === "list" && (
+        <>
+          <div className="map-spread">
+            <div className="map-row" role="tablist">
+              {(["all", "unread", "attention", "written"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={listFilter === key}
+                  className={listFilter === key ? "primary" : ""}
+                  onClick={() => handleFilterChange(key)}
+                >
+                  {mt(
+                    key === "all"
+                      ? "tabAll"
+                      : key === "unread"
+                        ? "tabUnread"
+                        : key === "attention"
+                          ? "tabAttention"
+                          : "tabWritten",
+                    { count: counts[key] }
+                  )}
+                </button>
+              ))}
+            </div>
+            <div className="map-row">
+              <button
+                type="button"
+                disabled={busy || rewriteTargets.length === 0}
+                onClick={handleRewriteSelected}
+              >
+                {mt("rewriteSelected", { count: rewriteTargets.length })}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || applyTargets.length === 0}
+                onClick={() => void handleApplyMany()}
+              >
+                {mt("applySelected", { count: applyTargets.length })}
+              </button>
+            </div>
+          </div>
+
+          {notice && (
+            <div className="status-inline" style={{ marginTop: 8 }}>
+              {notice}
+            </div>
+          )}
+
+          <div className="map-draft-table-wrap" ref={pickRef}>
+            <table className="map-draft-table">
+              <thead>
+                <tr>
+                  <th className="is-pick" data-pick-column>
+                    <input
+                      type="checkbox"
+                      aria-label={mt("colPick")}
+                      checked={allVisibleSelected}
+                      onChange={toggleAllVisible}
+                    />
+                  </th>
+                  <th>{mt("colCard")}</th>
+                  <th className="is-num">{mt("count")}</th>
+                  <th className="is-read">{mt("colRead")}</th>
+                  <th>{mt("colDraftStatus")}</th>
+                  <th className="is-action" />
+                </tr>
+              </thead>
+              <tbody>
+                {filteredCards.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="muted">
+                      {mt("noMatchingCards")}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredCards.map((c) => {
+                    const checked = selected.has(c.cid);
+                    return (
+                      <tr key={c.cid} data-pick-id={c.cid} className={checked ? "is-selected" : ""}>
+                        <td className="is-pick" data-pick-column>
+                          <input
+                            type="checkbox"
+                            aria-label={c.title}
+                            checked={checked}
+                            onChange={() => toggleRow(c.cid)}
+                          />
+                        </td>
+                        <td>
+                          <strong>{c.title}</strong>
+                        </td>
+                        <td className="is-num">{cardApprovedCount(run, c.cid)}</td>
+                        <td className="is-read">
+                          {c.draft ? (
+                            <span className={c.draft.read ? "muted" : "badge running"}>
+                              {c.draft.read ? mt("readBadge") : mt("unreadBadge")}
+                            </span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className="map-draft-badges">{renderStatusBadges(c)}</span>
+                        </td>
+                        <td className="is-action">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelect(c.cid);
+                              onViewModeChange("reader");
+                            }}
+                          >
+                            {mt("readBtn")}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
       <PageImageModal source={source} onClose={() => setSource(null)} />
     </div>
   );
