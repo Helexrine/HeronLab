@@ -14,6 +14,7 @@ from backend.core import process_tree
 from backend.core.agent_run_manager import agent_run_manager
 from backend.core.db import get_db
 from backend.core.local_access import ALLOWED_ORIGINS, LocalAccessMiddleware
+from backend.core.import_sources import router as import_sources_router
 from backend.core.materials_api import router as materials_router
 from backend.core.mineru_manager import mineru_manager
 from backend.core.module_registry import list_modules, list_public_modules
@@ -62,6 +63,7 @@ def create_app() -> FastAPI:
                 app.include_router(module_router)
     app.include_router(module_manager_router)
     app.include_router(materials_router)
+    app.include_router(import_sources_router)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from backend.core import text_check
 from backend.core.db import HeronDB
+from backend.core.import_sources import SourceUsage
 
 from .payload import Answer, Collection, Part, QuestionSetPayload
 
@@ -157,6 +158,24 @@ def open_doubts(checks: dict[str, Any], side: str = "") -> int:
         text_check.pending(state["doubts"])["unsure"]
         for name, state in checks.items() if not side or name == side
     )
+
+
+def usage_by_source(db: HeronDB, pushed: str) -> dict[str, SourceUsage]:
+    """Stored sets per source: those of type ``pushed`` together, downloaded ones by collection."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            """SELECT CASE WHEN source_type = ? THEN source_type ELSE spec END AS source,
+                      COUNT(*) AS count, MAX(created_at) AS last_used
+               FROM question_papers GROUP BY source""",
+            (pushed,),
+        ).fetchall()
+    return {row["source"]: SourceUsage(row["count"], row["last_used"]) for row in rows}
+
+
+def dismiss_warnings(db: HeronDB, pid: str) -> bool:
+    """The user has seen what the checks said about the set as a whole; its questions keep their warnings."""
+    with db.connect() as conn:
+        return conn.execute("UPDATE question_papers SET warnings_json = '[]' WHERE id = ?", (pid,)).rowcount > 0
 
 
 # A question still needs recognising while either side has a page but no text.

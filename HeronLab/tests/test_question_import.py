@@ -245,3 +245,66 @@ def test_a_database_from_before_collections_is_upgraded(folder: Path) -> None:
     [paper] = store.list_papers(db)
     assert paper["id"] == "9ma0-2023-06-p01" and paper["collection_title"] == "Edexcel 9MA0"
     assert store.get_question(db, "9ma0-2023-06-p01-q1")["label"] == "1"
+
+
+# ---- switching sources off, and the module's settings ----
+def _switch(client: TestClient, source: str, enabled: bool):
+    return client.put(f"/api/import-sources/past_papers/{source}", json={"enabled": enabled})
+
+
+def test_a_source_switched_off_takes_nothing_new_and_keeps_what_it_brought(env) -> None:
+    client, db = env
+    _call(client, "question_add_set", _set())
+    sources = {s["id"]: s for s in client.get("/api/import-sources/past_papers").json()["sources"]}
+    assert set(sources) == {"9ma0", "ocr-h432", "ocr-h556", "mcp"}
+    assert sources["mcp"]["count"] == 1 and sources["mcp"]["last_used"] and sources["9ma0"]["count"] == 0
+
+    assert _switch(client, "mcp", False).status_code == 200
+    refused = _call(client, "question_add_set", _set(set={"title": "Chapter 13"}))
+    assert refused["isError"] is True and "SOURCE_DISABLED" in refused["content"][0]["text"]
+    assert [paper["title"] for paper in store.list_papers(db)] == ["Chapter 12"]
+    _switch(client, "mcp", True)
+    assert _call(client, "question_add_set", _set(set={"title": "Chapter 13"}))["isError"] is False
+
+
+def test_a_website_switched_off_is_not_asked(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _ = env
+    monkeypatch.setattr(importers.find("9ma0"), "list_entries", lambda _id: pytest.fail("asked the website"))
+    _switch(client, "9ma0", False)
+    api = "/api/modules/past_papers"
+    assert client.post(f"{api}/catalog/9ma0/refresh").status_code == 409
+    paper = {"series": "2023-06", "paper_code": "01"}
+    refused = client.post(f"{api}/papers", json={"collection": "9ma0", "papers": [paper]})
+    assert refused.status_code == 409 and "已停用" in refused.json()["detail"]
+    assert _switch(client, "nope", False).status_code == 404
+    assert client.get("/api/import-sources/quiz").status_code == 404
+
+
+def test_the_question_bank_can_use_an_engine_of_its_own(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, db = env
+    engines = {name: {"id": name, "name": name, "provider_type": "vlm_api", "config": {}} for name in ("app", "own")}
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: engines["app"])
+    monkeypatch.setattr(db, "get_ocr_profile", engines.get)
+    api = "/api/modules/past_papers"
+
+    def used() -> str:
+        return client.get(f"{api}/papers").json()["default_engine"]
+
+    assert used() == "app"
+    client.put(f"{api}/settings", json={"check_model": "m1"})
+    assert client.put(f"{api}/settings", json={"ocr_profile": "own"}).json() == {
+        "ocr_profile": "own", "check_model": "m1"}
+    assert used() == "own"
+    del engines["own"]  # removed in the settings of the app
+    assert used() == "app"
+
+
+def test_warnings_about_a_set_can_be_dismissed(env) -> None:
+    client, db = env
+    _call(client, "question_add_set", _set(set={"title": "Chapter 12", "expected_questions": 5}))
+    [paper] = store.list_papers(db)
+    assert paper["warnings"]
+    url = "/api/modules/past_papers/papers/{}/dismiss-warnings"
+    assert client.post(url.format(paper["id"])).status_code == 200
+    assert store.list_papers(db)[0]["warnings"] == []
+    assert client.post(url.format("nope")).status_code == 404

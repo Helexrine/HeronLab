@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.core import import_sources
 from backend.core.db import HeronDB
 from backend.core.mcp import McpServer, McpToolError, handle_jsonrpc
 
@@ -43,7 +44,12 @@ def call_tool(db: HeronDB, name: str, arguments: dict[str, Any]) -> dict[str, An
             exists = store.get_paper(db, payload.set_id) is not None
             ingestion.self_check(payload)
             return {"valid": True, "already_stored": exists, **ingestion.summary(payload)}
+        import_sources.require_enabled(db, "past_papers", SOURCE_TYPE)
         return ingestion.ingest_pushed(db, raw, SOURCE_TYPE)
+    except import_sources.SourceDisabledError as exc:
+        raise McpToolError(
+            "SOURCE_DISABLED", "The user has switched off questions from outside AIs. Nothing was stored."
+        ) from exc
     except ingestion.PayloadError as exc:
         raise McpToolError("VALIDATION_ERROR", str(exc), {"issues": exc.issues}) from exc
     except ingestion.DuplicateSetError as exc:
