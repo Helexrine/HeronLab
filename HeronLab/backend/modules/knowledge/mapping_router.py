@@ -111,12 +111,19 @@ def _view(run_id: str) -> dict[str, Any]:
 
 @router.get("/settings")
 def get_settings() -> dict[str, Any]:
-    return {"settings": kg_ai.get_settings(get_db()), "defaults": kg_ai.DEFAULT_PROMPTS}
+    db = get_db()
+    return {
+        "settings": kg_ai.get_settings(db),
+        "defaults": kg_ai.DEFAULT_PROMPTS,
+        # The books cited on cards; ``short`` is what citations call them now.
+        "books": kg_runs.material_of(db).books(),
+    }
 
 
 @router.put("/settings")
 def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
-    kg_ai.save_settings(get_db(), payload)
+    with _http_errors():
+        kg_ai.save_settings(get_db(), payload)
     return get_settings()
 
 
@@ -240,6 +247,17 @@ def change_duplicates(run_id: str, payload: DuplicateChange) -> dict[str, Any]:
     with _http_errors():
         kg_runs.change_duplicates(get_db(), run_id, payload.ids, payload.action)
     return _view(run_id)
+
+
+@router.post("/cards/{card_id}/update")
+async def update_card(card_id: str) -> dict[str, Any]:
+    """Bring the text of one card up to date with its material; opens at the draft."""
+    db = get_db()
+    with _http_errors():
+        kg_ai.model_for(db, "draft")
+        run = kg_runs.create_update(db, card_id)
+    work = partial(kg_ai.write_card, db, TextClient(db), run["id"], "k1")
+    return {"run_id": run["id"], "job": _start("kg_draft", run["id"], "AI 更新短文", work)}
 
 
 @router.post("/runs/{run_id}/drafts/write-batch")
