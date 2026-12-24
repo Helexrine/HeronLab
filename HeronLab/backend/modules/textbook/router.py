@@ -945,6 +945,17 @@ def api_decide_correction(
     )
 
 
+class CorrectionsDecision(BaseModel):
+    ids: list[str]
+    decision: str  # accept, or empty to take the decisions back
+
+
+@router.post("/workspaces/{workspace_id}/sections/{key}/decide-corrections")
+def api_decide_corrections(workspace_id: str, key: str, payload: CorrectionsDecision) -> dict[str, Any]:
+    ws_dir = _workspace_dir(workspace_id)
+    return _change_items(lambda: material_items.decide_many(ws_dir, key, payload.ids, payload.decision))
+
+
 @router.post("/workspaces/{workspace_id}/sections/{key}/accept-confident")
 def api_accept_confident(workspace_id: str, key: str) -> dict[str, Any]:
     ws_dir = _workspace_dir(workspace_id)

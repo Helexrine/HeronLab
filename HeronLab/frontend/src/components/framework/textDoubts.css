@@ -1,0 +1,66 @@
+/* Checking a text: the list of doubts (TextDoubtList) and the marks in it (MarkedText). */
+.doubt-list { margin-bottom: 20px; font-size: 13px; }
+.doubt-bar {
+  position: sticky;
+  top: var(--doubt-bar-top, 0px); /* where the page scrolls, set it to undo the padding of the page */
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 8px 6px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--color-row-divider);
+}
+.doubt-all { display: flex; align-items: center; gap: 8px; margin: 0 auto 0 0; font-weight: 700; cursor: pointer; }
+.doubt-list h4 { margin: 0 0 6px; }
+.doubt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 20px 0 6px; }
+.doubt-head h4 { margin: 0; }
+.doubt-hint { margin: 2px 0 6px; font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--text-muted); }
+.doubt-item { padding: 8px 6px; border-bottom: 1px solid var(--color-row-divider); line-height: 1.5; }
+.doubt-item.is-focused { background: var(--bg-select-selected); }
+.doubt-row { display: flex; align-items: flex-start; gap: 8px; }
+.doubt-row input[type="checkbox"], .doubt-all input[type="checkbox"] { flex-shrink: 0; margin: 2px 0 0; }
+.doubt-row .doubt-word { flex: 1; }
+.doubt-row .badge { flex-shrink: 0; }
+.doubt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.doubt-actions input { flex: 1; min-width: 100px; height: 28px; margin: 0; padding: 2px 7px; box-sizing: border-box; }
+
+button.doubt-btn,
+button.doubt-btn:hover:not(:disabled),
+button.doubt-btn:active:not(:disabled) {
+  flex-shrink: 0;
+  padding: 4px 9px;
+  font-size: 12px;
+  box-shadow: none;
+  transform: none;
+}
+button.doubt-btn:hover:not(:disabled) { background: var(--bg-surface); }
+button.doubt-btn[aria-pressed="true"],
+button.doubt-btn[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--text-on-accent);
+  background: var(--color-accent);
+}
+
+button.doubt-word,
+button.doubt-word:hover:not(:disabled),
+button.doubt-word:active:not(:disabled) {
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.doubt-in { font-weight: 700; }
+.doubt-out { color: var(--text-muted); font-weight: 400; text-decoration: line-through; }
+
+.doubt-mark { padding: 0 1px; color: inherit; background: transparent; cursor: pointer; }
+.doubt-mark--open { color: var(--text-on-accent); background: var(--color-accent); }
+.doubt-mark--changed { border-bottom: 2px solid var(--color-success); }
+.doubt-mark--kept { border-bottom: 2px dashed var(--text-muted); }
+.doubt-mark.is-focused { outline: 2px solid var(--color-secondary); }

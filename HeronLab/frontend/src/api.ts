@@ -1,5 +1,7 @@
 // Typed API client for Heron backend.
 
+import type { TextMark } from "./components/framework/MarkedText";
+import type { DoubtDecision, TextDoubt } from "./components/framework/TextDoubtList";
 export interface StorageSettings {
   data_root: string;
   obsidian_vault_path: string;
@@ -58,6 +60,72 @@ export interface KnowledgePlacement {
   from_branch_id?: string;
 }
 
+export interface PaperCatalog {
+  spec: string;
+  papers: {
+    series: string;
+    paper_code: string;
+    paper_name: string;
+    has_mark_scheme: boolean;
+    /** Empty until the paper has been downloaded. */
+    paper_id: string;
+  }[];
+}
+
+export interface QuestionPaper {
+  id: string;
+  series: string;
+  paper_code: string;
+  paper_name: string;
+  total_marks: number;
+  warnings: string[];
+  question_count: number;
+  flagged_count: number;
+  /** Questions still missing the text of the question or of its mark scheme. */
+  unrecognised_count: number;
+}
+
+export interface QuestionSummary {
+  id: string;
+  paper_id: string;
+  series: string;
+  paper_code: string;
+  number: number;
+  marks: number;
+  preview: string;
+  /** Start of the transcription, empty until recognised. */
+  markdown: string;
+  recognised: boolean;
+  warnings: string[];
+  reviewed: boolean;
+  matched_parts: string[];
+}
+
+export interface QuestionPart {
+  id: string;
+  label: string;
+  text: string;
+  marks: number;
+}
+
+export interface QuestionDetail {
+  id: string;
+  paper_id: string;
+  series: string;
+  paper_code: string;
+  number: number;
+  marks: number;
+  stem: string;
+  /** Transcriptions with LaTeX formulas; empty until recognised. */
+  markdown: string;
+  ms_markdown: string;
+  image: string;
+  ms_images: string[];
+  warnings: string[];
+  reviewed: boolean;
+  parts: QuestionPart[];
+}
+
 export interface VideoInfo {
   key: string;
   platform: "bilibili" | "youtube" | "local";
@@ -109,7 +177,14 @@ export interface VideoNotesBlock {
   id: string;
   start: number;
   end: number;
+  /** As it reads with the present decisions; `marks` are the doubts in it. */
   text: string;
+  marks: TextMark[];
+}
+
+export interface VideoDoubt extends TextDoubt {
+  start: number;
+  places: { block: string; start: number }[];
 }
 
 export interface VideoNotes {
@@ -134,23 +209,7 @@ export interface VideoNotes {
     blocks: VideoNotesBlock[];
   }[];
   dropped: { start: number; kind: "sponsor" | "other"; reason: string; facts: string }[];
-  unclear: {
-    id: string;
-    block: string;
-    start: number;
-    text: string;
-    guess: string;
-    reason: string;
-    status: "open" | "settled";
-  }[];
-  corrections: {
-    id: string;
-    from: string;
-    to: string;
-    status: "applied" | "reverted";
-    /** `at` counts characters as Python does, that is by code point. */
-    places: { block: string; at: number; start: number }[];
-  }[];
+  doubts: VideoDoubt[];
   markdown: string;
   markdown_path: string;
 }
@@ -1292,15 +1351,8 @@ export interface MaterialItem {
   flagged: boolean;
 }
 
-export interface Correction {
-  id: string;
-  from: string;
-  to: string;
+export interface Correction extends TextDoubt {
   page: number;
-  confident: boolean;
-  reason: string;
-  decision: "" | "accept" | "keep" | "custom";
-  custom: string;
 }
 
 export interface SectionItems {
@@ -1428,6 +1480,7 @@ const jsonBody = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+const PAPERS_API = "/api/modules/past_papers";
 const VIDEO_API = "/api/modules/video_notes";
 const videoNotesUrl = (id: string, template: string, version: number) =>
   `${VIDEO_API}/workspaces/${id}/notes/${template}/versions/${version}`;
@@ -1937,11 +1990,14 @@ export const api = {
   extractSections: (ws: string, keys: string[]) =>
     req<JobRecord>(`${TEXTBOOK_WS}/${encodeURIComponent(ws)}/sections/extract`, jsonBody("POST", { keys })),
   getSectionItems: (ws: string, key: string) => req<SectionItems>(`${sectionUrl(ws, key)}/items`),
-  decideCorrection: (ws: string, key: string, id: string, decision: string, custom = "") =>
+  decideCorrection: (ws: string, key: string, id: string, decision: DoubtDecision, custom = "") =>
     req<SectionItems>(
       `${sectionUrl(ws, key)}/corrections/${encodeURIComponent(id)}`,
       jsonBody("POST", { decision, custom })
     ),
+  /** Accepts the chosen corrections, or takes their decisions back. */
+  decideCorrections: (ws: string, key: string, ids: string[], decision: "accept" | "") =>
+    req<SectionItems>(`${sectionUrl(ws, key)}/decide-corrections`, jsonBody("POST", { ids, decision })),
   acceptConfident: (ws: string, key: string) =>
     req<SectionItems>(`${sectionUrl(ws, key)}/accept-confident`, { method: "POST" }),
   getPageImage: (ws: string, page: number, find = "") =>
@@ -2441,6 +2497,36 @@ export const api = {
       method: "DELETE",
     }),
 
+  // Past paper question bank
+  getPaperCatalog: () => req<PaperCatalog>(`${PAPERS_API}/catalog`),
+  refreshPaperCatalog: () =>
+    req<PaperCatalog>(`${PAPERS_API}/catalog/refresh`, { method: "POST" }),
+  importPaper: (series: string, paper_code: string) =>
+    req<{ job: JobRecord }>(`${PAPERS_API}/papers`, jsonBody("POST", { series, paper_code })),
+  /** Without a question, everything in the paper that has no text yet. */
+  recognisePaper: (paperId: string, profile_id: string, question_id = "") =>
+    req<{ job: JobRecord }>(
+      `${PAPERS_API}/papers/${paperId}/recognise`,
+      jsonBody("POST", { profile_id, question_id })
+    ),
+  listQuestionPapers: () =>
+    req<{
+      papers: QuestionPaper[];
+      engines: { id: string; name: string }[];
+      default_engine: string;
+    }>(`${PAPERS_API}/papers`),
+  listQuestions: (filter: { q: string; series: string; paper_code: string; flagged: boolean }) =>
+    req<{ questions: QuestionSummary[] }>(
+      `${PAPERS_API}/questions?${new URLSearchParams({ ...filter, flagged: String(filter.flagged) })}`
+    ),
+  getQuestion: (id: string) => req<QuestionDetail>(`${PAPERS_API}/questions/${id}`),
+  saveQuestion: (
+    id: string,
+    body: Pick<QuestionDetail, "stem" | "markdown" | "ms_markdown" | "reviewed" | "parts">
+  ) => req<QuestionDetail>(`${PAPERS_API}/questions/${id}`, jsonBody("PATCH", body)),
+  paperFileUrl: async (paperId: string, name: string) =>
+    `${await hostBridge.getBackendUrl()}${PAPERS_API}/papers/${paperId}/files/${name}`,
+
   // Video notes
   getVideoNotesSettings: () => req<VideoNotesSettings>(`${VIDEO_API}/settings`),
   saveVideoNotesSettings: (body: Partial<VideoNotesSettings["settings"]>) =>
@@ -2462,29 +2548,33 @@ export const api = {
     req<VideoNotes>(`${VIDEO_API}/workspaces/${id}/notes/${template}?version=${version}`),
   activateVideoNotes: (id: string, template: string, version: number) =>
     req<VideoNotes>(`${videoNotesUrl(id, template, version)}/activate`, { method: "POST" }),
-  /** Without a replacement the words are kept as they are. */
-  settleUnclearWords: (
+  /** An empty decision takes the earlier one back. */
+  decideVideoDoubt: (
     id: string,
     template: string,
     version: number,
-    itemId: string,
-    replacement: string | null
+    doubtId: string,
+    decision: DoubtDecision,
+    custom = ""
   ) =>
     req<VideoNotes>(
-      `${videoNotesUrl(id, template, version)}/unclear/${itemId}`,
-      jsonBody("POST", { replacement })
+      `${videoNotesUrl(id, template, version)}/doubts/${doubtId}`,
+      jsonBody("POST", { decision, custom })
     ),
-  setVideoCorrection: (
+  /** Accepts the chosen doubts, or takes their decisions back. */
+  decideVideoDoubts: (
     id: string,
     template: string,
     version: number,
-    itemId: string,
-    applied: boolean
+    ids: string[],
+    decision: "accept" | ""
   ) =>
     req<VideoNotes>(
-      `${videoNotesUrl(id, template, version)}/corrections/${itemId}`,
-      jsonBody("POST", { applied })
+      `${videoNotesUrl(id, template, version)}/decide-doubts`,
+      jsonBody("POST", { ids, decision })
     ),
+  acceptConfidentVideoDoubts: (id: string, template: string, version: number) =>
+    req<VideoNotes>(`${videoNotesUrl(id, template, version)}/accept-confident`, { method: "POST" }),
 
   // Reasoning Traces
   listReasoning: (limit = 30) => req<ReasoningTrace[]>(`/api/jobs/reasoning?limit=${limit}`),

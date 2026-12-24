@@ -1,0 +1,40 @@
+{
+ "items": [
+  {
+   "id": "tbitem-ws-0123456789-v1-1",
+   "kind": "data",
+   "text": "The rate is 109 s-1 at 25 K, and again 109 s-1 at 30 K.",
+   "page": 7,
+   "flagged": false
+  },
+  {
+   "id": "tbitem-ws-0123456789-v1-2",
+   "kind": "reaction",
+   "text": "NH4+ + OH forms.",
+   "page": 7,
+   "flagged": true
+  },
+  {
+   "id": "tbitem-ws-0123456789-v1-3",
+   "kind": "fact",
+   "text": "Cl is a gas; C1 is green.",
+   "page": 7,
+   "flagged": false
+  },
+  {
+   "id": "tbitem-ws-0123456789-v1-4",
+   "kind": "data",
+   "text": "Boils at 2397 K. 😀",
+   "page": 7,
+   "flagged": false
+  },
+  {
+   "id": "tbitem-ws-0123456789-v1-5",
+   "kind": "fact",
+   "text": "The O–H bond is short. The 0-H bond is polar.",
+   "page": 7,
+   "flagged": false
+  }
+ ],
+ "pending": 1
+}

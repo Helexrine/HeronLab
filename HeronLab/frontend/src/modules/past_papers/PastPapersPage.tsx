@@ -1,0 +1,239 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, type JobRecord, type QuestionPaper, type QuestionSummary } from "../../api";
+import { CustomSelect } from "../../components/CustomSelect";
+import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
+import { PageHeader } from "../../components/framework/PageHeader";
+import { isActiveJob, useJobs } from "../../components/TaskProgressCenter";
+import { useI18n } from "../../i18n";
+import type { HeronModuleProps } from "../../moduleRegistry";
+import { CatalogDialog } from "./CatalogDialog";
+import { QuestionList } from "./QuestionList";
+import { QuestionView } from "./QuestionView";
+import { paperShortName, seriesName } from "./names";
+import { usePref } from "./usePref";
+import "./pastPapers.css";
+
+export const PastPapersPage: React.FC<HeronModuleProps> = ({ reloadToken }) => {
+  const { t } = useI18n();
+  const [papers, setPapers] = useState<QuestionPaper[] | null>(null);
+  const [engines, setEngines] = useState<{ id: string; name: string }[]>([]);
+  const [defaultEngine, setDefaultEngine] = useState("");
+  const [chosenEngine, setChosenEngine] = usePref("engine", "");
+  const [images, setImages] = usePref("images", false);
+  const [questions, setQuestions] = useState<QuestionSummary[]>([]);
+  const [query, setQuery] = useState("");
+  const [series, setSeries] = useState("");
+  const [paperCode, setPaperCode] = useState("");
+  const [flagged, setFlagged] = useState(false);
+  const [openId, setOpenId] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [revision, setRevision] = useState(0);
+  const listRequest = useRef(0);
+
+  const fail = useCallback(
+    (err: unknown) => setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`),
+    []
+  );
+
+  const loadPapers = useCallback(async () => {
+    try {
+      const data = await api.listQuestionPapers();
+      setPapers(data.papers);
+      setEngines(data.engines);
+      setDefaultEngine(data.default_engine);
+    } catch (err) {
+      fail(err);
+    }
+  }, [fail]);
+
+  useEffect(() => {
+    void loadPapers();
+  }, [loadPapers, reloadToken, revision]);
+
+  useEffect(() => {
+    const request = ++listRequest.current;
+    const timer = window.setTimeout(() => {
+      api
+        .listQuestions({ q: query, series, paper_code: paperCode, flagged })
+        .then((data) => request === listRequest.current && setQuestions(data.questions))
+        .catch((err) => request === listRequest.current && fail(err));
+    }, query ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [query, series, paperCode, flagged, reloadToken, revision, fail]);
+
+  useEffect(() => {
+    if (!msg || msg.startsWith("Error:")) return;
+    const timer = window.setTimeout(() => setMsg(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [msg]);
+
+  const { jobs, reload: reloadJobs } = useJobs(undefined, {
+    onFinished: (job: JobRecord) => {
+      if (job.kind !== "past_papers") return;
+      const note = job.result?.note;
+      if (typeof note === "string" && note) setMsg(`Error: ${note}`);
+      setRevision((n) => n + 1);
+    },
+  });
+  const ownJobs = useMemo(() => jobs.filter((job) => job.kind === "past_papers"), [jobs]);
+  const banner = hasJobBanner(ownJobs) ? (
+    <JobBanner jobs={ownJobs} onCancelled={() => void reloadJobs()} />
+  ) : undefined;
+
+  // Questions are stored one by one while a job runs; show each as it arrives.
+  const jobStep = ownJobs.find(isActiveJob)?.progress_current;
+  useEffect(() => {
+    if (jobStep) setRevision((n) => n + 1);
+  }, [jobStep]);
+
+  const flaggedCount = papers?.reduce((sum, p) => sum + p.flagged_count, 0) ?? 0;
+  const questionCount = papers?.reduce((sum, p) => sum + p.question_count, 0) ?? 0;
+  const seriesList = [...new Set(papers?.map((p) => p.series) ?? [])];
+  const codeList = [...new Set(papers?.map((p) => p.paper_code) ?? [])].sort();
+  // A remembered engine that has since been removed falls back to the default one.
+  const engine = engines.some((e) => e.id === chosenEngine) ? chosenEngine : defaultEngine;
+  const busy = ownJobs.some(isActiveJob);
+  const transcribe = async (paperId: string, questionId = "") => {
+    try {
+      await api.recognisePaper(paperId, engine, questionId);
+      await reloadJobs();
+    } catch (err) {
+      fail(err);
+    }
+  };
+  const engineSelect = engines.length > 0 && (
+    <div className="pp-select" title={t("papers.engine")}>
+      <CustomSelect
+        value={engine}
+        onChange={setChosenEngine}
+        options={engines.map((e) => ({ value: e.id, label: e.name }))}
+      />
+    </div>
+  );
+  const started = () => {
+    setMsg(t("papers.started"));
+    void reloadJobs();
+  };
+
+  if (openId) {
+    const index = questions.findIndex((q) => q.id === openId);
+    return (
+      <QuestionView
+        key={openId}
+        questionId={openId}
+        previousId={index > 0 ? questions[index - 1].id : ""}
+        nextId={index >= 0 && index < questions.length - 1 ? questions[index + 1].id : ""}
+        engineSelect={engineSelect}
+        cannotTranscribe={busy || !engine}
+        banner={banner}
+        pageMessage={msg}
+        revision={revision}
+        onOpen={setOpenId}
+        onChanged={() => setRevision((n) => n + 1)}
+        onTranscribe={transcribe}
+      />
+    );
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={t("papers.title")}
+        meta={[t("papers.meta", { papers: papers?.length ?? 0, questions: questionCount })]}
+        actions={
+          <>
+            {engineSelect}
+            <button type="button" onClick={() => setAdding(true)}>
+              {t("papers.add")}
+            </button>
+          </>
+        }
+        banner={banner}
+        msg={msg}
+      />
+
+      <div className="panel">
+        {papers && papers.length === 0 ? (
+          <p className="muted">{t("papers.empty")}</p>
+        ) : (
+          <>
+            <div className="pp-filters">
+              <input
+                type="text"
+                value={query}
+                placeholder={t("papers.search")}
+                aria-label={t("papers.search")}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <div className="pp-select">
+                <CustomSelect
+                  value={series}
+                  onChange={setSeries}
+                  options={[
+                    { value: "", label: t("papers.allSeries") },
+                    ...seriesList.map((s) => ({ value: s, label: seriesName(s, t) })),
+                  ]}
+                />
+              </div>
+              <div className="pp-select">
+                <CustomSelect
+                  value={paperCode}
+                  onChange={setPaperCode}
+                  options={[
+                    { value: "", label: t("papers.allPapers") },
+                    ...codeList.map((c) => ({ value: c, label: paperShortName(c) })),
+                  ]}
+                />
+              </div>
+              <div className="pp-switch">
+                <button type="button" aria-pressed={!images} onClick={() => setImages(false)}>
+                  {t("papers.viewList")}
+                </button>
+                <button type="button" aria-pressed={images} onClick={() => setImages(true)}>
+                  {t("papers.viewImages")}
+                </button>
+              </div>
+              {(flaggedCount > 0 || flagged) && (
+                <label className="pp-check">
+                  <input
+                    type="checkbox"
+                    checked={flagged}
+                    onChange={(e) => setFlagged(e.target.checked)}
+                  />
+                  {t("papers.flaggedOnly", { count: flaggedCount })}
+                </label>
+              )}
+            </div>
+
+            {papers
+              ?.filter((p) => p.warnings.length > 0)
+              .map((p) => (
+                <div key={p.id} className="status-inline status-inline--error">
+                  {`${seriesName(p.series, t)} ${paperShortName(p.paper_code)}：${p.warnings.join("；")}`}
+                </div>
+              ))}
+
+            {questions.length === 0 && <p className="muted">{t("papers.noMatch")}</p>}
+            <QuestionList
+              papers={papers ?? []}
+              questions={questions}
+              images={images}
+              cannotTranscribe={busy || !engine}
+              onOpen={setOpenId}
+              onTranscribe={(paperId) => void transcribe(paperId)}
+            />
+          </>
+        )}
+      </div>
+
+      <CatalogDialog
+        open={adding}
+        jobs={ownJobs}
+        revision={revision}
+        onClose={() => setAdding(false)}
+        onStarted={started}
+      />
+    </>
+  );
+};

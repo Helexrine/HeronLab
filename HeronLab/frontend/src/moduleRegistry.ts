@@ -8,6 +8,7 @@ import type { ModelsSubTab } from "./components/SettingsModal";
 import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
 import { KnowledgePage } from "./modules/knowledge/KnowledgePage";
+import { PastPapersPage } from "./modules/past_papers/PastPapersPage";
 import { QuizSettingsPanel } from "./modules/quiz/QuizSettingsPanel";
 import { QuizReviewFace } from "./modules/quiz/QuizReviewFace";
 import { QuizToolPage } from "./modules/quiz/QuizToolPage";
@@ -39,6 +40,7 @@ export type HeronTabIcon =
   | "textbook"
   | "video"
   | "quiz"
+  | "bank"
   | "knowledge"
   | "review"
   | "sessions"
@@ -170,6 +172,16 @@ export const HERON_TABS: HeronTabModule[] = [
     component: ReviewPage,
     settingsComponent: ReviewSettingsPanel,
     hostsReview: true,
+  },
+  {
+    id: "past_papers",
+    labelKey: "tab.past_papers",
+    icon: "bank",
+    role: "source",
+    navigationMode: "none",
+    usesAgentDock: false,
+    togglable: true,
+    component: PastPapersPage,
   },
   {
     id: "knowledge",

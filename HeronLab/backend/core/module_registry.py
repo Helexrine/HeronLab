@@ -30,6 +30,7 @@ FRAMEWORKS: dict[str, str | None] = {
     "directory": None,
     "map": None,
     "review": "backend.core.review",
+    "text_check": "backend.core.text_check",
 }
 
 

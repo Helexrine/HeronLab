@@ -18,10 +18,13 @@
 | 修改**教材解构**（导入/切分/按章精炼/发布） | `modules/textbook/README.md` | `modules/syllabus`, `modules/sessions` |
 | 修改**考纲库与考纲解析**（导入/OCR/切分/提取/教材映射/覆盖率） | `modules/syllabus/README.md` | `modules/textbook`（除共享路由声明）, `modules/sessions` |
 | 修改**会话管理与工作区/文件夹 Agents.md 编辑器** | `modules/sessions/README.md` | `modules/textbook`, `modules/syllabus` |
-| 开发/修改**Memory Quiz**（消费核心、私有小卡、受控 MCP 与生产适配器） | `modules/quiz/README.md`（底层权衡见 `decisions/ADR-008`） | `modules/textbook`, `modules/syllabus`, `modules/sessions` |
+| 开发/修改**Memory Quiz**（消费核心、私有小卡、FSRS-5、受控 MCP 与生产适配器） | `modules/quiz/README.md`（底层权衡见 `decisions/ADR-008`） | `modules/textbook`, `modules/syllabus`, `modules/sessions` |
 | 开发/修改**复习**（排期、复习页、让模块的内容能复习） | `modules/review/README.md` → `frameworks/review.md`（底层权衡见 `decisions/ADR-013`） | 来源模块的其它代码 |
+| 开发/修改**真题题库**（官网下载、切题、搜索） | `modules/past_papers/README.md` | 其它 `modules/*` |
 | 开发/修改**视频笔记**（转写、AI 整理、页面） | `modules/video_notes/README.md` | 其它 `modules/*` |
 | 开发/修改**知识图谱**（卡片、导图、从教材映射） | `modules/knowledge/README.md`（底层权衡见 `decisions/ADR-011`、`ADR-012`；规划见 `roadmap/M4-*`） | 其它 `modules/*` |
+| 让模块核对转写、识别或 AI 清洗过的文字，或修改这套核对 | `frameworks/text_check.md` | 其它模块的业务代码 |
+| 让模块把内容画成导图和大纲，或修改这套导图 | `frameworks/map.md` | 其它模块的业务代码 |
 | **新建模块**，或让模块用上某个框架 | `NEW_MODULE.md` → `ui_design.md` | 其它模块的业务代码 |
 | 了解项目当前状态、已知坑点、待办或近期变更 | `project_state.md` → `changelog/UNRELEASED.md`（历史版本：`changelog/CHANGELOG.md` 索引 → 按需读取 `releases/<version>.md`） | 业务代码 |
 | 修改数据库表、磁盘目录布局、工作区/考纲新建改名删除归档或新增业务模块 | `DATA_SCHEMA.md` → 对应模块文档 + `project_architecture.md` | 无关前端样式 |
@@ -50,7 +53,6 @@
 | `changelog/CHANGELOG.md` | 版本索引（只存版本、日期与归档链接，按需读取） | ≤ 80 行 |
 | `changelog/UNRELEASED.md` | 唯一活跃变更日志（每次开发读写，发版后重置） | 发版前按需增长 |
 | `changelog/releases/<version>.md` | 单版本完整变更记录（按需读取） | 无上限 |
-| `frameworks/<name>.md` | 一个框架怎么用：何时用、要提供什么、例子、坑（按需读取） | ≤ 60 行 |
 | `modules/<name>/README.md` | 模块用途、代码入口、边界、坑点与待办 | ≤ 100 行 |
 | `ARCHIVED/` | 已完成的阶段性目标规划与跨对话交接文档（工作即时文档，日常冷启动不读） | 按需归档 |
 
@@ -59,6 +61,7 @@
 - `modules/textbook/` — 教材解构工作台（`backend/modules/textbook` + `frontend/src/modules/textbook`）
 - `modules/syllabus/` — 全局考纲库与考纲解析（`backend/modules/syllabus` + `frontend/src/modules/syllabus`）
 - `modules/video_notes/` — 视频转写与 AI 整理（`backend/modules/video_notes`、`frontend/src/modules/video_notes`）
+- `modules/past_papers/` — Edexcel 真题题库（`backend/modules/past_papers` + `frontend/src/modules/past_papers`）
 - `modules/sessions/` — 跨工作区会话管理与工作区/文件夹两级 `Agents.md` 编辑器（`frontend/src/modules/sessions` + `/api/agent/*`）
 - `modules/quiz/` — 独立 Memory Quiz 消费端模块（`backend/modules/quiz` + `frontend/src/modules/quiz`）
 - `modules/knowledge/` — 知识卡片、导图与从教材映射（`backend/modules/knowledge` + `frontend/src/modules/knowledge`）
