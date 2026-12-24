@@ -34,7 +34,8 @@ from backend.modules.quiz.repository import create_deck
 
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 EXAMPLE_DIR = Path(__file__).resolve().parent / "example_module"
-TAB_REGISTRY = BACKEND.parent / "frontend" / "src" / "moduleRegistry.ts"
+FRONTEND_SRC = BACKEND.parent / "frontend" / "src"
+TAB_REGISTRY = FRONTEND_SRC / "moduleRegistry.ts"
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 
 
@@ -146,7 +147,19 @@ def _module_imports(path: Path) -> set[str]:
 def _frameworks_in_use(manifest: ModuleManifest, folder: Path) -> set[str]:
     imported = {name for path in folder.rglob("*.py") for name in _imports(path)}
     found = {name for name, core in FRAMEWORKS.items() if core in imported}
+    pages = list((FRONTEND_SRC / "modules" / manifest.id).rglob("*.ts*"))
+    if any("components/framework/map/" in page.read_text(encoding="utf-8") for page in pages):
+        found.add("map")
     return found | ({"directory"} if manifest.supports_directory_sidebar else set())
+
+
+def test_map_framework_knows_no_module() -> None:
+    files = [path for path in (FRONTEND_SRC / "components" / "framework" / "map").iterdir() if path.is_file()]
+    assert files
+    for path in files:
+        source = path.read_text(encoding="utf-8")
+        for name in (*BUILTIN_MODULE_IDS, "modules/"):
+            assert name not in source.lower(), f"{path.name}: {name}"
 
 
 def test_framework_imports_no_business_module() -> None:

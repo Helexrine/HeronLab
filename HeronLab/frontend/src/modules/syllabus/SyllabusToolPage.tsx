@@ -24,9 +24,10 @@ import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/Snap
 import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
 import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
+import { ItemOutline } from "../../components/framework/map/ItemOutline";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
-import { SyllabusBrowseView } from "./SyllabusBrowseView";
+import { type BrowseTab, type PointsView, SyllabusBrowseView } from "./SyllabusBrowseView";
 import { SyllabusCoverageEvidenceTable } from "./SyllabusCoverageEvidenceTable";
 import { SyllabusHeaderBar } from "./SyllabusHeaderBar";
 import { SyllabusLogsModal } from "./SyllabusLogsModal";
@@ -38,10 +39,24 @@ import { SyllabusPointsEditor } from "./SyllabusPointsEditor";
 import { SyllabusRouteBar, SyllabusRouteManagerModal } from "./SyllabusRouteBar";
 import { CollapseHeading } from "./SyllabusShared";
 import { SyllabusStep3Panel } from "./SyllabusStep3Panel";
+import { buildSyllabusMap } from "./syllabusMap";
+import { SYLLABUS_STORAGE_KEY, SyllabusMapView, useSyllabusMapLabels } from "./SyllabusMapView";
+import { useSyllabusMapPlace } from "./useSyllabusMapPlace";
+import "./syllabusMap.css";
 
 type ResultTab = "reader" | "points" | "coverage";
 type MdKind = "points" | "toc" | "raw";
 type ViewMode = "browse" | "maintain";
+
+const POINTS_VIEW_KEY = "heron.syllabus.pointsView.v1";
+
+function readPointsView(): PointsView {
+  try {
+    return window.localStorage.getItem(POINTS_VIEW_KEY) === "list" ? "list" : "map";
+  } catch {
+    return "map";
+  }
+}
 
 const SYLLABUS_DEFAULT_ROWS: SnapRow[] = [
   { type: "split", left: "step1", right: "step3" },
@@ -59,6 +74,8 @@ function emptyMetaDraft(): SyllabusMetaDraft {
 }
 
 export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
+  settings,
+  onUpdateSettings,
   registerDirectory,
   onActiveWorkspaceChange,
   reloadToken,
@@ -75,6 +92,11 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [resetSignal, setResetSignal] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>("maintain");
   const lastAutoModeIdRef = useRef<string>("");
+  const [browseTab, setBrowseTab] = useState<BrowseTab>("points");
+  const [pointsView, setPointsView] = useState<PointsView>(readPointsView);
+  /** The directory of syllabuses, asked for while the outline takes its place. */
+  const [showDirectory, setShowDirectory] = useState(false);
+  const [mapFull, setMapFull] = useState(false);
 
   // Create & delete syllabus
   const [createOpen, setCreateOpen] = useState(false);
@@ -548,8 +570,36 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     };
   }, [onActiveWorkspaceChange]);
 
+  const mapData = useMemo(() => {
+    if (!detail || !detail.points?.length) return null;
+    const route = routes.find((r) => r.id === activeRouteId);
+    const loaded = coverage?.syllabus_id === detail.id ? coverage : null;
+    return buildSyllabusMap(detail, loaded, route?.part_ids ?? [], t);
+  }, [detail, coverage, routes, activeRouteId, t]);
+  const map = useSyllabusMapPlace(detail?.id ?? "", activeRouteId, mapData);
+  const mapLabels = useSyllabusMapLabels();
+  const mapShown =
+    Boolean(mapData) && viewMode === "browse" && browseTab === "points" && pointsView === "map";
+  const outlineShown = mapShown && !showDirectory;
+
+  const changePointsView = (view: PointsView) => {
+    setShowDirectory(false);
+    setMapFull(false);
+    setPointsView(view);
+    try {
+      window.localStorage.setItem(POINTS_VIEW_KEY, view);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   useEffect(() => {
     if (!registerDirectory) return;
+    // The page draws the outline itself, where the directory would be.
+    if (outlineShown) {
+      registerDirectory(null);
+      return;
+    }
     registerDirectory({
       moduleType: "syllabus",
       title: t("textbook.library.title"),
@@ -566,6 +616,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       activeId,
       emptyText: t("syllabus.emptyList"),
       onSelect: (id) => {
+        setShowDirectory(false);
         if (id !== activeId) {
           lastAutoModeIdRef.current = "";
         }
@@ -590,6 +641,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     createOpen,
     t,
     loadList,
+    outlineShown,
   ]);
 
   useEffect(() => {
@@ -903,7 +955,34 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   ]);
 
   return (
-    <div className="workbench-main">
+    <>
+    {outlineShown && detail && mapData && map.place && (
+      <ItemOutline
+        key={detail.id}
+        items={mapData.items}
+        centerId={map.place.center}
+        previousId={map.previousId}
+        labels={mapLabels}
+        storageKey={SYLLABUS_STORAGE_KEY}
+        onEnter={map.enter}
+        header={
+          <button type="button" className="syl-all-btn" onClick={() => setShowDirectory(true)}>
+            {t("syllabus.map.allSyllabi")}
+          </button>
+        }
+        collapsed={settings.directorySidebarCollapsed}
+        width={settings.sidebarWidth}
+        onToggleCollapsed={() =>
+          onUpdateSettings({ directorySidebarCollapsed: !settings.directorySidebarCollapsed })
+        }
+        onWidthChange={(sidebarWidth) => onUpdateSettings({ sidebarWidth })}
+      />
+    )}
+    <div
+      className={`workbench-main ${mapShown ? "syl-map-page" : ""} ${
+        mapShown && mapFull ? "syl-map-full" : ""
+      }`}
+    >
       <SyllabusHeaderBar
         detail={detail}
         mode={viewMode}
@@ -934,6 +1013,31 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           mdKind={mdKind}
           mdContent={mdContent}
           jobs={jobs}
+          tab={browseTab}
+          onChangeTab={(tab) => {
+            setShowDirectory(false);
+            setBrowseTab(tab);
+          }}
+          pointsView={pointsView}
+          onChangePointsView={changePointsView}
+          renderMap={
+            mapData
+              ? (viewSwitch) => (
+                  <SyllabusMapView
+                    syllabusId={detail.id}
+                    data={mapData}
+                    viewSwitch={viewSwitch}
+                    full={mapFull}
+                    onToggleFull={() => setMapFull((v) => !v)}
+                    map={map}
+                    busyMappingId={busyMappingId}
+                    onPreviewPage={setPreviewPage}
+                    onUpdateMappingStatus={(mid, st) => void handleUpdateMappingStatus(mid, st)}
+                    onRecomputeChapter={(wsId, ch) => void handleRecomputeChapter(wsId, ch)}
+                  />
+                )
+              : undefined
+          }
           busyMappingId={busyMappingId}
           publishingOutline={publishingOutline}
           onSelectRoute={handleSelectRoute}
@@ -1039,5 +1143,6 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         </>
       )}
     </div>
+    </>
   );
 };
