@@ -44,8 +44,8 @@ export interface TextDoubtListProps<T extends TextDoubt> {
   focused: string;
   onFocus: (doubt: T) => void;
   onDecide: (doubt: T, decision: DoubtDecision, custom?: string) => void;
-  /** For the ticked doubts together: accept them, or take their decisions back. */
-  onDecideMany: (doubts: T[], decision: "accept" | "") => void;
+  /** For the ticked doubts together: accept them, keep originals, or take their decisions back. */
+  onDecideMany: (doubts: T[], decision: "accept" | "keep" | "") => void;
   onAcceptConfident: () => void;
   /** Where to see the original, such as a page number or a link to a moment. */
   renderSource: (doubt: T) => React.ReactNode;
@@ -69,7 +69,17 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
   const tickable = doubts.filter((d) => !d.history);
   const chosen = tickable.filter((d) => ticked.has(d.id));
   const toAccept = chosen.filter((d) => d.to && (d.decision !== "accept" || d.auto));
+  const toKeep = chosen.filter((d) => d.decision !== "keep" || d.auto);
   const toUndo = chosen.filter((d) => d.decision);
+  const noSuggestion = chosen.filter((d) => !d.to).length;
+  const alreadyAccepted = chosen.filter((d) => d.to && d.decision === "accept" && !d.auto).length;
+  const skipAcceptCount = noSuggestion + alreadyAccepted;
+  const skipReasons = [
+    noSuggestion ? t("doubt.skipNoSuggestion", { count: noSuggestion }) : "",
+    alreadyAccepted ? t("doubt.skipAlreadyAccepted", { count: alreadyAccepted }) : "",
+  ]
+    .filter(Boolean)
+    .join("，");
   // The ticks stay after a decision, so that it can be taken back at once.
   const tick = (id: string) =>
     setTicked((old) => {
@@ -108,6 +118,14 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
           <button
             type="button"
             className="doubt-btn"
+            disabled={busy || !toKeep.length}
+            onClick={() => onDecideMany(toKeep, "keep")}
+          >
+            {t("doubt.keepTicked", { count: toKeep.length })}
+          </button>
+          <button
+            type="button"
+            className="doubt-btn"
             disabled={busy || !toAccept.length}
             onClick={() => onDecideMany(toAccept, "accept")}
           >
@@ -121,6 +139,11 @@ export function TextDoubtList<T extends TextDoubt>(props: TextDoubtListProps<T>)
           >
             {t("doubt.undoTicked", { count: toUndo.length })}
           </button>
+          {skipAcceptCount > 0 && (
+            <div className="doubt-skip-hint">
+              {t("doubt.skipAcceptHint", { count: skipAcceptCount, reasons: skipReasons })}
+            </div>
+          )}
         </div>
       )}
       <h4>{t("doubt.unsureCount", { open: openUnsure, count: unsure.length })}</h4>

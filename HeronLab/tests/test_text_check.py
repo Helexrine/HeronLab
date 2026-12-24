@@ -75,20 +75,26 @@ def test_only_certain_suggestions_are_accepted_together() -> None:
     assert [d["decision"] for d in doubts] == ["accept", "", "", "keep"]
 
 
-def test_chosen_doubts_are_accepted_and_taken_back_together() -> None:
+def test_chosen_doubts_are_accepted_kept_and_taken_back_together() -> None:
     doubts = [new_doubt("c1", "a", "b", confident=True), new_doubt("c2", "a", "b"), new_doubt("c3", "a"),
               {**new_doubt("c4", "a", "b"), "history": True, "decision": "keep"}, new_doubt("c5", "a", "b")]
     text_check.decide(doubts, "c2", "custom", "x")
     ids = ["c1", "c2", "c3", "c4"]
     assert text_check.decide_many(doubts, ids, "accept") == 2
     assert [d["decision"] for d in doubts] == ["accept", "accept", "", "keep", ""] and not doubts[1]["custom"]
-    assert text_check.decide_many(doubts, ids, "") == 2
+    assert text_check.decide_many(doubts, ids, "keep") == 3
+    assert [d["decision"] for d in doubts] == ["keep", "keep", "keep", "keep", ""]
+    assert text_check.decide_many(doubts, ids, "keep") == 0
+    assert text_check.decide_many(doubts, ids, "") == 3
     assert [d["decision"] for d in doubts] == ["", "", "", "keep", ""]
+    doubts[0].update(decision="accept", auto=True)
+    assert text_check.decide_many(doubts, ["c1"], "keep") == 1
+    assert doubts[0]["decision"] == "keep" and "auto" not in doubts[0] and doubts[0]["no_auto"]
     with pytest.raises(LookupError):
         text_check.decide_many(doubts, ["c1", "c9"], "accept")
     with pytest.raises(ValueError):
-        text_check.decide_many(doubts, ["c1"], "keep")
-    assert not doubts[0]["decision"]
+        text_check.decide_many(doubts, ["c1"], "custom")
+    assert doubts[0]["decision"] == "keep"
 
 
 def test_a_number_is_not_found_inside_another() -> None:

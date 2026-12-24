@@ -71,6 +71,12 @@ const TEXT = {
   s_assign: ["归属与查重", "Homes and duplicates"],
   s_draft: ["写短文", "Write text"],
   newTitle: ["卡片名称", "Card title"],
+  reviewUnsureDupsSetting: ["重复条目拿不准时也要我看", "Review uncertain duplicates too"],
+  reviewUnsureDupsHint: [
+    "开启后，不确定的重复条目会展开并计入「要你看的」；关闭时默认折叠，可以不处理。",
+    "When enabled, uncertain duplicates expand and count toward items needing review; otherwise collapsed and optional.",
+  ],
+  changeCard: ["换一张", "Change card"],
   cardWord: ["卡片", "card"],
 } satisfies Wording;
 

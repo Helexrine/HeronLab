@@ -15,7 +15,7 @@ export const StartModels: React.FC<{ isTabVisible?: IsTabVisible }> = ({ isTabVi
   const sources = useMaterialSources("knowledge", isTabVisible);
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
   const [prepare, setPrepare] = useState<[MaterialSource, MaterialSettings][]>([]);
-  const [graph, setGraph] = useState<Record<string, string> | null>(null);
+  const [graph, setGraph] = useState<Record<string, string | boolean> | null>(null);
   const [error, setError] = useState("");
   const models = useNoteModels(profiles);
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
@@ -59,7 +59,7 @@ export const StartModels: React.FC<{ isTabVisible?: IsTabVisible }> = ({ isTabVi
             )
           )}
           {CARD_STEPS.map((step) =>
-            pick(mt(`s_${step}`), graph[`${step}_profile_id`] || "", (model) => {
+            pick(mt(`s_${step}`), String(graph[`${step}_profile_id`] || ""), (model) => {
               setGraph((old) => ({ ...old, [`${step}_profile_id`]: model }));
               api.saveMappingSettings({ [`${step}_profile_id`]: model }).catch(fail);
             })

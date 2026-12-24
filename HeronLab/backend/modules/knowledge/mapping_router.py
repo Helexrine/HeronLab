@@ -99,7 +99,7 @@ def get_settings() -> dict[str, Any]:
 
 
 @router.put("/settings")
-def save_settings(payload: dict[str, str]) -> dict[str, Any]:
+def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
     kg_ai.save_settings(get_db(), payload)
     return get_settings()
 

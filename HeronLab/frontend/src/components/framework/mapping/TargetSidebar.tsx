@@ -12,6 +12,11 @@ export interface TargetEntry {
   note?: string;
   /** A heading above the first of each group. */
   group?: string;
+  /** Optional right-side status text (e.g. "要看 3" or "✓"); falls back to item count. */
+  status?: string;
+  statusKind?: "pending" | "done" | "";
+  /** Optional summary entry separated from the target list below. */
+  pinned?: boolean;
 }
 
 interface Props {
@@ -44,15 +49,30 @@ export const TargetSidebar: React.FC<Props> = ({ title, targets, activeId, onSel
           {t.group && t.group !== targets[i - 1]?.group && <div className="map-side-group muted">{t.group}</div>}
           <button
             type="button"
-            className={`map-side-card ${t.id === activeId ? "primary" : ""}`}
+            className={`map-side-card ${t.id === activeId ? "primary" : ""}${t.pinned ? " map-side-card--pinned" : ""}`}
             onClick={() => onSelect(t.id)}
           >
             <span className="map-spread">
               <strong>{t.title}</strong>
-              <small>{mt("nItems", { count: t.count })}</small>
+              {t.status !== undefined ? (
+                <small
+                  className={
+                    t.statusKind === "done"
+                      ? "badge done"
+                      : t.statusKind === "pending"
+                        ? "badge running"
+                        : ""
+                  }
+                >
+                  {t.status}
+                </small>
+              ) : (
+                <small>{mt("nItems", { count: t.count })}</small>
+              )}
             </span>
             {t.note && <small>{t.note}</small>}
           </button>
+          {t.pinned && !targets[i + 1]?.pinned && <div className="map-side-divider" />}
           </React.Fragment>
         ))}
       </div>

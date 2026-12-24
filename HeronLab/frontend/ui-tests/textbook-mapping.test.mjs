@@ -121,7 +121,9 @@ test("sections become items, then cards, approvals and card text", async () => {
   await entry("109 s-1").locator(".doubt-context", { hasText: "of the order of" }).waitFor();
   await shot("2-review-items");
   await page.getByLabel("全选").check();
-  await button("采用所选（2）").click(); // 157 K has no suggestion
+  await page.getByText("已选条目中有 1 条不能采用：1 条无修改建议").waitFor();
+  await button("所选保留原样（3）").waitFor();
+  await button("采用所选的建议（2）").click(); // 157 K has no suggestion
   await items.getByText("Tetrafluoride melts").waitFor();
   await button("撤回所选（2）").click();
   await items.getByText("Tetraf1uoride melts").waitFor();
@@ -150,8 +152,7 @@ test("sections become items, then cards, approvals and card text", async () => {
   await shot("4-card-list");
   await button("确认清单：新建 1 张，并入 1 张").click();
 
-  await page.getByText("没有归属（1）").waitFor();
-  await button("没有归属（1）").click().catch(() => undefined);
+  await page.getByText("可能重复（1，可以不处理）").waitFor();
   await page.getByText("Tetrafluoride melts at 175 K.").waitFor(); // the graph reads what was decided
   await page.getByRole("button", { name: /^Ammonia/ }).click();
   await shot("5-homes");
