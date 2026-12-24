@@ -77,6 +77,15 @@ const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
       </svg>
     );
   }
+  if (icon === "review") {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+        <path d="M4.5 9a8 8 0 1 1-.5 3" />
+        <path d="M4 4v5h5" />
+        <path d="M12 8v4l3 2" />
+      </svg>
+    );
+  }
   if (icon === "sessions") {
     return (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
@@ -227,7 +236,7 @@ const AppContent: React.FC<{
   } | null>(null);
   const [activeRuns, setActiveRuns] = useState<AgentActiveRun[]>([]);
   const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
-  const attention = useModuleAttention(reloadToken);
+  const attention = useModuleAttention(reloadToken, settings.hiddenModules);
   const [workspaceSize, setWorkspaceSize] = useState<WorkspaceSize>("wide");
   const workspaceRef = useRef<HTMLElement | null>(null);
 
@@ -447,6 +456,7 @@ const AppContent: React.FC<{
             onUpdateSettings={onUpdateSettings}
             onNavigateTab={handleNavigateTab}
             isTabVisible={isTabVisible}
+            reviewAvailable={visibleOrderedTabs.some((tab) => tab.hostsReview)}
             onOpenModelSettings={openModelSettings}
             registerDirectory={setDirectoryReg}
             onActiveWorkspaceChange={setActiveWorkspace}

@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from backend.core import review
 from backend.core import config as core_config
 from backend.core import db as core_db
 from backend.modules.quiz.deck_editor import deck_editor_router
@@ -19,7 +20,10 @@ from backend.modules.quiz.plugins.svg_map_click import (
 )
 from backend.modules.quiz.repository import create_deck
 from backend.modules.quiz.router import router as quiz_router
-from backend.modules.quiz.runtime import enqueue_review_items, list_deck_items
+from backend.modules.quiz.runtime import (
+    change_review,
+    list_deck_items,
+)
 from backend.modules.quiz.schema import QuizItemInput
 from backend.modules.quiz.storage import quiz_shared_assets_root
 
@@ -318,10 +322,9 @@ def test_deck_editor_create_edit_delete_and_match_input(map_test_env) -> None:
     assert match_skip.json()["matched"] is False
     assert match_skip.json()["region_ids"] == []
 
-    # Enqueue review_card, then delete item -> review_card deleted too
-    enqueue_review_items(db, deck_id, item_ids=[item_id])
-    with db.connect() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM review_cards WHERE item_id = ?", (item_id,)).fetchone()[0] == 1
+    # Join review, then delete item -> its schedule goes too
+    change_review(db, "add", item_ids=[item_id])
+    assert item_id in review.statuses(db, "quiz")
 
     del_res = client.delete(f"/api/modules/quiz/decks/{deck_id}/items/{item_id}")
     assert del_res.status_code == 200
@@ -329,8 +332,7 @@ def test_deck_editor_create_edit_delete_and_match_input(map_test_env) -> None:
     assert body.pop("undo_token")
     assert body == {"deleted": True, "item_id": item_id, "deck_id": deck_id}
     assert list_deck_items(db, deck_id) == []
-    with db.connect() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM review_cards WHERE item_id = ?", (item_id,)).fetchone()[0] == 0
+    assert review.statuses(db, "quiz") == {}
 
 
 # ---------------------------------------------------------------------------

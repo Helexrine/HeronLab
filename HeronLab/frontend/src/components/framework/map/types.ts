@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 /** One entry of a map and its outline. The framework knows nothing else about a module's content. */
 export interface MapItem {
   id: string;
@@ -10,6 +12,8 @@ export interface MapItem {
   hasBody: boolean;
   /** A second line on the node; `good`, `warn` and `bad` also colour its left edge. */
   badge?: { text: string; tone: "good" | "warn" | "bad" | "plain" };
+  /** A small icon of the module's own, shown on the node and on the row. */
+  mark?: ReactNode;
 }
 
 /** The module's own words for its items. */

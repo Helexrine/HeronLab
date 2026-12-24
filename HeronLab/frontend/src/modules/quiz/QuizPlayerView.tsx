@@ -6,7 +6,6 @@ import {
   type QuizDimensionSpec,
   type QuizItemRecord,
   type QuizPlayModeId,
-  type QuizReviewQueueResponse,
   type QuizToolSettings,
 } from "../../api";
 import { PageHeader } from "../../components/framework/PageHeader";
@@ -15,11 +14,10 @@ import {
   loadAppSettings,
   type QuizShortcutSettings,
 } from "../../settings/appSettings";
-import { retireWithUndo } from "./quizUndo";
+import { notifyQuizMutated } from "./quizEvents";
+import { pauseReviewWithUndo } from "./quizUndo";
 import { SideCardDrawer } from "./SideCardDrawer";
-import { AnkiCardView } from "./components/AnkiCardView";
-import { AnkiListView } from "./components/AnkiListView";
-import { AnkiManagerView } from "./components/AnkiManagerView";
+import { QuizManagerView } from "./components/QuizManagerView";
 import {
   getAvailablePlayModes,
   resolveInitialPlayMode,
@@ -35,13 +33,18 @@ import {
   resolveDimensionLabel,
   resolveItemPrompt,
 } from "./utils/quizI18n";
+import { pickDimension, rememberDimension } from "./utils/quizDimensions";
 import { getDeckKind, QUIZ_KIND_LABEL_KEYS } from "./utils/quizKind";
 
-export type QuizPlayerMode = "quiz" | "anki" | "manage" | "retired";
+export type QuizPlayerMode = "quiz" | "manage";
 
 interface QuizPlayerViewProps {
   deck: QuizDeckSummary;
   initialMode: QuizPlayerMode;
+  /** The question to scroll to when the manage view opens. */
+  focusItemId?: string;
+  /** A review module is switched on, so questions can be added to it. */
+  reviewAvailable: boolean;
   onBack: () => void;
   onDeckStatsChanged: () => void;
 }
@@ -57,8 +60,6 @@ const DEFAULT_QUIZ_SETTINGS: QuizToolSettings = {
   default_visual_play_mode: "sequential_card",
   sequential_max_retries: 3,
   allow_fuzzy_spelling: true,
-  anki_reminder_enabled: true,
-  anki_default_view: "card",
 };
 
 function shuffleArray<T>(arr: T[]): T[] {
@@ -80,6 +81,8 @@ function formatDuration(sec: number): string {
 export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   deck,
   initialMode,
+  focusItemId,
+  reviewAvailable,
   onBack,
   onDeckStatsChanged,
 }) => {
@@ -108,7 +111,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const [mapCardUnlocked, setMapCardUnlocked] = useState(false);
   const [gridCardUnlocked, setGridCardUnlocked] = useState(false);
   const [gridRecallFinished, setGridRecallFinished] = useState(false);
-  const [listCardUnlocked, setListCardUnlocked] = useState(false);
 
   const isMapDeck = activeDeck.question_type === "svg_map_click";
   const availablePlayModes = useMemo(
@@ -131,18 +133,17 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [roundRecords, setRoundRecords] = useState<RoundRecord[]>([]);
   const [roundFinished, setRoundFinished] = useState(false);
-  const [enrolledItemIds, setEnrolledItemIds] = useState<Set<string>>(new Set());
 
   // F5: Lazy timer (starts only on first submitted answer, whether right or wrong)
   const roundStartRef = useRef<number | null>(null);
   const [timerRunning, setTimerRunning] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
-  // Anki / FSRS-5 mode state
-  const [queueData, setQueueData] = useState<QuizReviewQueueResponse | null>(null);
-  const [ankiRevealed, setAnkiRevealed] = useState(false);
-  const [ankiBusy, setAnkiBusy] = useState(false);
-  const [ankiViewMode, setAnkiViewMode] = useState<"card" | "list">("card");
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const reviewingIds = useMemo(
+    () => new Set(items.filter((it) => it.review?.status === "active").map((it) => it.id)),
+    [items]
+  );
 
   // Keep quiz shortcuts in sync with global AppSettings updates
   useEffect(() => {
@@ -205,13 +206,11 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     (nextDims: QuizDimensionSpec[]) => {
       setDimensions(nextDims);
       setActiveDimensionKey((prev) => {
-        if (nextDims.length === 0) return "";
         if (prev && nextDims.some((d) => d.key === prev)) return prev;
-        const langMatch = nextDims.find((d) => d.key === lang);
-        return langMatch ? langMatch.key : nextDims[0].key;
+        return pickDimension(deck.id, nextDims, lang);
       });
     },
-    [lang]
+    [deck.id, lang]
   );
 
   const loadDeckItems = useCallback(
@@ -236,17 +235,9 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         if (settingsRes) {
           setQuizSettings(settingsRes);
           setShuffleOrder(settingsRes.default_shuffle);
-          setAnkiViewMode(settingsRes.anki_default_view || "card");
         }
 
         setItems(res.items);
-        const enrolled = new Set<string>();
-        for (const it of res.items) {
-          if (it.review_card && it.review_card.status === "active") {
-            enrolled.add(it.id);
-          }
-        }
-        setEnrolledItemIds(enrolled);
 
         const nextDims =
           (Array.isArray(res.dimensions) && res.dimensions) ||
@@ -273,7 +264,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
           resetTimer();
           setGridCardUnlocked(false);
           setGridRecallFinished(false);
-          setListCardUnlocked(false);
         } else {
           // Silently update existing round items without wiping active progress
           const byId = new Map<string, QuizItemRecord>();
@@ -301,17 +291,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     [deck.id, deck.dimensions, quizSettings, resetTimer, shuffleOrder, syncDimensions]
   );
 
-  const loadReviewQueue = useCallback(async () => {
-    setErrorMsg("");
-    try {
-      const q = await api.getQuizReviewQueue(deck.id, true);
-      setQueueData(q);
-      setAnkiRevealed(false);
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    }
-  }, [deck.id]);
-
   // Initial load for this deck (avoid re-running when shuffleOrder changes)
   const initialLoadRef = useRef<string>("");
   useEffect(() => {
@@ -322,10 +301,8 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     setMapCardUnlocked(false);
     setGridCardUnlocked(false);
     setGridRecallFinished(false);
-    setListCardUnlocked(false);
     void loadDeckItems(false);
-    void loadReviewQueue();
-  }, [deck.id, loadDeckItems, loadReviewQueue]);
+  }, [deck.id, loadDeckItems]);
 
   useEffect(() => {
     setMode(initialMode);
@@ -348,7 +325,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         .detail;
       if (detail?.moduleType === "quiz" && detail?.workspaceId === deck.id) {
         void loadDeckItems(true);
-        void loadReviewQueue();
         onDeckStatsChanged();
       }
     };
@@ -356,10 +332,9 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     return () => {
       window.removeEventListener("heron:workspace-mutated", onWorkspaceMutated);
     };
-  }, [deck.id, loadDeckItems, loadReviewQueue, onDeckStatsChanged]);
+  }, [deck.id, loadDeckItems, onDeckStatsChanged]);
 
   const currentQuizItem = roundItems[currentIndex] || null;
-  const currentDueEntry = queueData?.due_cards[0] || null;
   const activeDimensionSpec = useMemo(
     () => dimensions.find((d) => d.key === activeDimensionKey) || null,
     [dimensions, activeDimensionKey]
@@ -377,7 +352,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   );
   const maxSequentialRetries = quizSettings.sequential_max_retries ?? 3;
 
-  // Anti-spoiler lock: locked until current Quiz item is answered/revealed OR current Anki card is revealed
+  // Anti-spoiler lock: locked until the current item is answered or revealed
   const isCardLocked = useMemo(() => {
     if (mode === "quiz") {
       if (isMapDeck) return !mapCardUnlocked;
@@ -392,11 +367,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       if (roundFinished) return false;
       return currentResult === null;
     }
-    if (mode === "anki") {
-      if (!currentDueEntry) return false;
-      if (!isMapDeck && ankiViewMode === "list") return !listCardUnlocked;
-      return !ankiRevealed;
-    }
     return false;
   }, [
     isMapDeck,
@@ -407,10 +377,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     mode,
     roundFinished,
     currentResult,
-    currentDueEntry,
-    ankiViewMode,
-    listCardUnlocked,
-    ankiRevealed,
   ]);
 
   // Sync activeCardId when switching current item
@@ -423,12 +389,8 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       currentQuizItem
     ) {
       setActiveCardId(currentQuizItem.card_id || "");
-    } else if (mode === "anki" && !isMapDeck && ankiViewMode === "card" && currentDueEntry) {
-      setActiveCardId(currentDueEntry.item.card_id || "");
-    } else if (mode === "anki" && isMapDeck && currentDueEntry) {
-      setActiveCardId(currentDueEntry.item.card_id || "");
     }
-  }, [mode, isMapDeck, playStyle, roundFinished, currentQuizItem, ankiViewMode, currentDueEntry]);
+  }, [mode, isMapDeck, playStyle, roundFinished, currentQuizItem]);
 
   const handleStartNewRound = (nextShuffle: boolean) => {
     setShuffleOrder(nextShuffle);
@@ -588,61 +550,38 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     [deck.id, onDeckStatsChanged, playStyle, stopTimer]
   );
 
-  const handleEnqueueItems = async (
-    itemIds: string[] | null,
-    reactivateRetired = false
+  /** Adds, pauses or resumes; without ids the whole deck is meant. */
+  const handleChangeReview = async (
+    action: "add" | "pause" | "resume",
+    itemIds?: string[]
   ) => {
-    setAnkiBusy(true);
+    if (itemIds && itemIds.length === 0) return;
+    setReviewBusy(true);
     setErrorMsg("");
     setFeedbackMsg("");
+    const target = itemIds ? { item_ids: itemIds } : { deck_ids: [deck.id] };
     try {
-      const res = await api.enqueueQuizReviews(deck.id, {
-        item_ids: itemIds,
-        reactivate_retired: reactivateRetired,
-      });
-      setEnrolledItemIds((prev) => {
-        const next = new Set(prev);
-        for (const rc of res.review_cards) {
-          if (rc.status === "active") next.add(rc.item_id);
-        }
-        return next;
-      });
-      const changed = res.enrolled + (res.reactivated || 0);
-      setFeedbackMsg(
-        changed > 0
-          ? `${t("quiz.anki.enqueuedMsg")} (${changed})`
-          : t("quiz.anki.alreadyEnqueued")
-      );
-      await loadReviewQueue();
-      onDeckStatsChanged();
+      if (action === "pause") {
+        await pauseReviewWithUndo(t, `quiz-pause:${deck.id}`, target);
+      } else {
+        const res = await api.changeQuizReview(action, target);
+        const changed = res.changed.length;
+        setFeedbackMsg(
+          changed > 0
+            ? t("quiz.review.addedCount", { count: changed })
+            : t("quiz.review.alreadyAdded")
+        );
+      }
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
-      setAnkiBusy(false);
+      notifyQuizMutated(deck.id);
+      setReviewBusy(false);
     }
   };
-
-  const handleRateAnki = useCallback(
-    async (
-      rating: 1 | 2 | 3 | 4 | "again" | "hard" | "good" | "easy",
-      itemId?: string
-    ) => {
-      const targetItemId = itemId || currentDueEntry?.item.id;
-      if (!targetItemId || ankiBusy) return;
-      setAnkiBusy(true);
-      setErrorMsg("");
-      try {
-        await api.rateQuizReview(targetItemId, rating);
-        await loadReviewQueue();
-        onDeckStatsChanged();
-      } catch (err: unknown) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
-      } finally {
-        setAnkiBusy(false);
-      }
-    },
-    [currentDueEntry, ankiBusy, loadReviewQueue, onDeckStatsChanged]
-  );
+  const addToReview = reviewAvailable
+    ? (itemIds: string[]) => void handleChangeReview("add", itemIds)
+    : undefined;
 
   const handleRecordMapAttempt = useCallback(
     async (
@@ -666,7 +605,6 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
   const handleOpenCard = useCallback((cardId: string) => {
     setActiveCardId(cardId);
     setGridCardUnlocked(true);
-    setListCardUnlocked(true);
     setDrawerOpen(true);
   }, []);
 
@@ -688,112 +626,13 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     []
   );
 
-  const handleMapItemsChanged = useCallback(() => {
+  const handleItemsChanged = useCallback(() => {
     void loadDeckItems(true);
-    void loadReviewQueue();
     onDeckStatsChanged();
-  }, [loadDeckItems, loadReviewQueue, onDeckStatsChanged]);
-
-  const lastRetireRef = useRef(0);
-
-  const handleRetireItems = async (itemIds: string[]) => {
-    if (itemIds.length === 0) return;
-    setAnkiBusy(true);
-    setErrorMsg("");
-    setFeedbackMsg("");
-    let failure = "";
-    try {
-      await retireWithUndo(t, deck.id, itemIds);
-    } catch (err: unknown) {
-      failure = err instanceof Error ? err.message : String(err);
-    }
-    // Read back what really moved, in case only some of it did.
-    await loadDeckItems(true);
-    await loadReviewQueue();
-    if (failure) setErrorMsg(failure);
-    onDeckStatsChanged();
-    setAnkiBusy(false);
-  };
-
-  // Retiring brings the next card under the same button, so a double click
-  // would otherwise take two cards out.
-  const handleRetireAnki = (itemId: string) => {
-    if (Date.now() - lastRetireRef.current < 600) return;
-    lastRetireRef.current = Date.now();
-    void handleRetireItems([itemId]);
-  };
-
-  const handleRestoreRetired = async (itemId: string) => {
-    setAnkiBusy(true);
-    setErrorMsg("");
-    try {
-      await api.restoreQuizReview(itemId);
-      setEnrolledItemIds((prev) => new Set(prev).add(itemId));
-      await loadReviewQueue();
-      onDeckStatsChanged();
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAnkiBusy(false);
-    }
-  };
-
-  const handleRestoreItems = async (itemIds: string[]) => {
-    if (itemIds.length === 0) return;
-    setAnkiBusy(true);
-    setErrorMsg("");
-    setFeedbackMsg("");
-    try {
-      for (const id of itemIds) {
-        await api.restoreQuizReview(id);
-      }
-      setEnrolledItemIds((prev) => {
-        const next = new Set(prev);
-        for (const id of itemIds) next.add(id);
-        return next;
-      });
-      setFeedbackMsg(
-        t("quiz.anki.restoredMsg", { count: itemIds.length })
-      );
-      await loadReviewQueue();
-      onDeckStatsChanged();
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAnkiBusy(false);
-    }
-  };
-
-  // Keyboard shortcuts for map Anki mode (non-map AnkiCardView / AnkiListView manage their own shortcuts)
-  useEffect(() => {
-    if (mode !== "anki" || !isMapDeck || !currentDueEntry) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT")
-      ) {
-        return;
-      }
-      if (!ankiRevealed && e.code === "Space") {
-        e.preventDefault();
-        setAnkiRevealed(true);
-      } else if (ankiRevealed && !ankiBusy) {
-        if (e.key === "1") void handleRateAnki("again");
-        else if (e.key === "2") void handleRateAnki("hard");
-        else if (e.key === "3") void handleRateAnki("good");
-        else if (e.key === "4") void handleRateAnki("easy");
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mode, isMapDeck, currentDueEntry, ankiRevealed, ankiBusy, handleRateAnki]);
+  }, [loadDeckItems, onDeckStatsChanged]);
 
   const wrongRecords = roundRecords.filter((r) => !r.result.correct);
   const correctCount = roundRecords.filter((r) => r.result.correct).length;
-  const stats = queueData?.stats;
 
   return (
     <div className="quiz-player-shell">
@@ -813,37 +652,30 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
               </button>
               <button
                 type="button"
-                className={mode === "anki" ? "active" : ""}
-                onClick={() => {
-                  setMode("anki");
-                  void loadReviewQueue();
-                }}
-              >
-                {t("quiz.mode.anki")}
-                {stats && stats.due_count > 0 ? ` (${stats.due_count})` : ""}
-              </button>
-              <button
-                type="button"
                 className={mode === "manage" ? "active" : ""}
-                onClick={() => {
-                  setMode("manage");
-                  void loadReviewQueue();
-                }}
+                onClick={() => setMode("manage")}
               >
-                {t("quiz.anki.viewManage")}
-              </button>
-              <button
-                type="button"
-                className={mode === "retired" ? "active" : ""}
-                onClick={() => {
-                  setMode("retired");
-                  void loadReviewQueue();
-                }}
-              >
-                {t("quiz.mode.retired")}
-                {stats && stats.retired_count > 0 ? ` (${stats.retired_count})` : ""}
+                {t("quiz.mode.manage")}
               </button>
             </div>
+            {reviewAvailable && items.length > reviewingIds.size && (
+              <button
+                type="button"
+                disabled={reviewBusy}
+                onClick={() => void handleChangeReview("add")}
+              >
+                {t("quiz.review.addDeck")} ({items.length - reviewingIds.size})
+              </button>
+            )}
+            {reviewAvailable && reviewingIds.size > 0 && (
+              <button
+                type="button"
+                disabled={reviewBusy}
+                onClick={() => void handleChangeReview("pause")}
+              >
+                {t("quiz.review.pauseDeck")} ({reviewingIds.size})
+              </button>
+            )}
             <button type="button" onClick={() => setDrawerOpen((v) => !v)}>
               {drawerOpen ? t("quiz.card.hideDrawer") : t("quiz.card.openDrawer")}
             </button>
@@ -853,8 +685,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
 
       <div className="panel quiz-player-body">
       {/* Multi-dimension switcher & declarative PlayMode segmented bar */}
-      {mode !== "retired" &&
-        !isMapDeck &&
+      {!isMapDeck &&
         (dimensions.length > 0 || (mode === "quiz" && hasMultiplePlayModes)) && (
           <div className="quiz-dimension-bar">
             {dimensions.length > 0 && (
@@ -866,7 +697,10 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       key={dim.key}
                       type="button"
                       className={activeDimensionKey === dim.key ? "active" : ""}
-                      onClick={() => setActiveDimensionKey(dim.key)}
+                      onClick={() => {
+                        rememberDimension(deck.id, dim.key);
+                        setActiveDimensionKey(dim.key);
+                      }}
                     >
                       {resolveDimensionLabel(dim, activeDeck.meta, lang)}
                     </button>
@@ -907,15 +741,16 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 deck={activeDeck}
                 mode="quiz"
                 items={items}
-                enrolledItemIds={enrolledItemIds}
+                enrolledItemIds={reviewingIds}
                 defaultShuffle={quizSettings.default_shuffle}
                 autoAdvanceOnLocateCorrect={
                   quizSettings.auto_advance_on_locate_correct
                 }
-                onEnrollItem={(itemId) => void handleEnqueueItems([itemId])}
+                enrollBusy={reviewBusy}
+                onEnrollItem={addToReview && ((itemId) => addToReview([itemId]))}
                 onOpenCard={handleOpenCard}
                 onRecordAttempt={handleRecordMapAttempt}
-                onItemsChanged={handleMapItemsChanged}
+                onItemsChanged={handleItemsChanged}
                 onUnlockCard={setMapCardUnlocked}
               />
             ) : playStyle === "list_fill" && hasMultiplePlayModes ? (
@@ -925,12 +760,12 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 shuffle={shuffleOrder}
                 activeDimensionKey={activeDimensionKey || undefined}
                 elapsedSec={elapsedSec}
-                enrolledItemIds={enrolledItemIds}
-                ankiBusy={ankiBusy}
+                enrolledItemIds={reviewingIds}
+                enrollBusy={reviewBusy}
                 onFirstAnswer={startTimerIfNeeded}
                 onResetRound={resetRound}
                 onToggleShuffle={() => setShuffleOrder((v) => !v)}
-                onEnrollItems={(ids) => void handleEnqueueItems(ids)}
+                onEnrollItems={addToReview}
                 onOpenCard={handleOpenCard}
                 onRecordAttempt={handleRecordGridAttempt}
               />
@@ -942,12 +777,12 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 activeDimensionKey={activeDimensionKey || undefined}
                 activeDimensionLabel={localizedActiveDimensionLabel}
                 elapsedSec={elapsedSec}
-                enrolledItemIds={enrolledItemIds}
-                ankiBusy={ankiBusy}
+                enrolledItemIds={reviewingIds}
+                enrollBusy={reviewBusy}
                 onFirstAnswer={startTimerIfNeeded}
                 onResetRound={resetTimer}
                 onToggleShuffle={() => setShuffleOrder((v) => !v)}
-                onEnrollItems={(ids) => void handleEnqueueItems(ids)}
+                onEnrollItems={addToReview}
                 onOpenCard={handleOpenCard}
                 onRecordAttempt={handleRecordGridAttempt}
               />
@@ -959,12 +794,12 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 activeDimensionKey={activeDimensionKey || undefined}
                 activeDimensionLabel={localizedActiveDimensionLabel}
                 elapsedSec={elapsedSec}
-                enrolledItemIds={enrolledItemIds}
-                ankiBusy={ankiBusy}
+                enrolledItemIds={reviewingIds}
+                enrollBusy={reviewBusy}
                 onFirstAnswer={startTimerIfNeeded}
                 onResetRound={resetTimer}
                 onToggleShuffle={() => setShuffleOrder((v) => !v)}
-                onEnrollItems={(ids) => void handleEnqueueItems(ids)}
+                onEnrollItems={addToReview}
                 onOpenCard={handleOpenCard}
                 onActiveCardChange={handleGridActiveCardChange}
                 onRecordAttempt={handleRecordGridAttempt}
@@ -998,16 +833,14 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                     </div>
                   </div>
                   <div className="row" style={{ gap: 8 }}>
-                    {wrongRecords.length > 0 && (
+                    {addToReview && wrongRecords.length > 0 && (
                       <button
                         type="button"
                         className="quiz-compact-btn"
-                        disabled={ankiBusy}
-                        onClick={() =>
-                          void handleEnqueueItems(wrongRecords.map((r) => r.item.id))
-                        }
+                        disabled={reviewBusy}
+                        onClick={() => addToReview(wrongRecords.map((r) => r.item.id))}
                       >
-                        {t("quiz.anki.enqueueAllWrong")} ({wrongRecords.length})
+                        {t("quiz.review.addWrong")} ({wrongRecords.length})
                       </button>
                     )}
                     <button
@@ -1026,7 +859,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                       {t("quiz.player.missedList")}
                     </div>
                     {wrongRecords.map(({ item, result }) => {
-                      const isEnrolled = enrolledItemIds.has(item.id);
+                      const isEnrolled = reviewingIds.has(item.id);
                       return (
                         <div key={item.id} className="quiz-summary-row">
                           <div style={{ flex: 1, minWidth: 0 }}>
@@ -1051,14 +884,16 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                                 {t("quiz.card.viewCard")}
                               </button>
                             )}
-                            <button
-                              type="button"
-                              className="quiz-compact-btn"
-                              disabled={ankiBusy || isEnrolled}
-                              onClick={() => void handleEnqueueItems([item.id])}
-                            >
-                              {isEnrolled ? t("quiz.anki.inQueue") : t("quiz.anki.addOne")}
-                            </button>
+                            {addToReview && (
+                              <button
+                                type="button"
+                                className="quiz-compact-btn"
+                                disabled={reviewBusy || isEnrolled}
+                                onClick={() => addToReview([item.id])}
+                              >
+                                {t(isEnrolled ? "quiz.review.added" : "quiz.review.add")}
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -1117,16 +952,20 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                     style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}
                   >
                     <div className="row" style={{ gap: 8 }}>
-                      <button
-                        type="button"
-                        className="quiz-compact-btn"
-                        disabled={ankiBusy || enrolledItemIds.has(currentQuizItem.id)}
-                        onClick={() => void handleEnqueueItems([currentQuizItem.id])}
-                      >
-                        {enrolledItemIds.has(currentQuizItem.id)
-                          ? t("quiz.anki.inQueue")
-                          : t("quiz.anki.addOne")}
-                      </button>
+                      {addToReview && (
+                        <button
+                          type="button"
+                          className="quiz-compact-btn"
+                          disabled={reviewBusy || reviewingIds.has(currentQuizItem.id)}
+                          onClick={() => addToReview([currentQuizItem.id])}
+                        >
+                          {t(
+                            reviewingIds.has(currentQuizItem.id)
+                              ? "quiz.review.added"
+                              : "quiz.review.add"
+                          )}
+                        </button>
+                      )}
                       {currentQuizItem.card_id && (
                         <button
                           type="button"
@@ -1144,200 +983,23 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 )}
               </div>
             ) : null
-          ) : mode === "anki" ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <div
-                className="row"
-                style={{
-                  gap: 10,
-                  flexWrap: "wrap",
-                  fontSize: 13,
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                  {stats && (
-                    <>
-                      <span className="badge">
-                        {t("quiz.anki.dueLabel")}: {stats.due_count}
-                      </span>
-                      <span className="badge">
-                        {t("quiz.anki.activeLabel")}: {stats.active_count}
-                      </span>
-                      <span className="badge">
-                        {t("quiz.anki.retiredLabel")}: {stats.retired_count}
-                      </span>
-                      {stats.enrolled_count < stats.total_items && (
-                        <button
-                          type="button"
-                          className="quiz-compact-btn"
-                          disabled={ankiBusy}
-                          onClick={() => void handleEnqueueItems(null)}
-                        >
-                          {t("quiz.anki.enrollWholeDeck")} (
-                          {stats.total_items - stats.enrolled_count})
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                <div className="quiz-segmented-bar">
-                  <button
-                    type="button"
-                    className={ankiViewMode === "card" ? "active" : ""}
-                    onClick={() => {
-                      setAnkiViewMode("card");
-                      setListCardUnlocked(false);
-                    }}
-                  >
-                    {t("quiz.settings.ankiViewCard")}
-                  </button>
-                  {!isMapDeck && (
-                    <button
-                      type="button"
-                      className={ankiViewMode === "list" ? "active" : ""}
-                      onClick={() => setAnkiViewMode("list")}
-                    >
-                      {t("quiz.settings.ankiViewList")}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {!stats || stats.active_count === 0 ? (
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 12,
-                    alignItems: "flex-start",
-                  }}
-                >
-                  <div className="muted">{t("quiz.anki.emptyQueue")}</div>
-                  {items.length > 0 && (
-                    <button
-                      type="button"
-                      className="primary quiz-action-btn"
-                      disabled={ankiBusy}
-                      onClick={() => void handleEnqueueItems(null)}
-                    >
-                      {t("quiz.anki.enrollWholeDeck")} ({items.length})
-                    </button>
-                  )}
-                </div>
-              ) : !currentDueEntry ? (
-                <div>
-                  <div style={{ fontWeight: 600 }}>{t("quiz.anki.allDoneTitle")}</div>
-                  <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                    {t("quiz.anki.allDoneDesc")}
-                  </div>
-                </div>
-              ) : isMapDeck ? (
-                <SvgMapPlayer
-                  deck={activeDeck}
-                  mode="anki"
-                  items={items}
-                  enrolledItemIds={enrolledItemIds}
-                  currentDueEntry={currentDueEntry}
-                  ankiRevealed={ankiRevealed}
-                  ankiBusy={ankiBusy}
-                  defaultShuffle={quizSettings.default_shuffle}
-                  autoAdvanceOnLocateCorrect={
-                    quizSettings.auto_advance_on_locate_correct
-                  }
-                  onRevealAnki={() => setAnkiRevealed(true)}
-                  onRateAnki={(rating) =>
-                    void handleRateAnki(rating as 1 | 2 | 3 | 4)
-                  }
-                  onRetireAnki={() => handleRetireAnki(currentDueEntry.item.id)}
-                  onEnrollItem={(itemId) => void handleEnqueueItems([itemId])}
-                  onOpenCard={handleOpenCard}
-                  onRecordAttempt={handleRecordMapAttempt}
-                  onItemsChanged={handleMapItemsChanged}
-                  onUnlockCard={setMapCardUnlocked}
-                />
-              ) : ankiViewMode === "list" && queueData ? (
-                <AnkiListView
-                  deck={activeDeck}
-                  dueCards={queueData.due_cards}
-                  busy={ankiBusy}
-                  shortcuts={shortcuts}
-                  activeDimensionKey={activeDimensionKey || undefined}
-                  activeDimensionLabel={localizedActiveDimensionLabel}
-                  onRateItem={(itemId, rating) => void handleRateAnki(rating, itemId)}
-                  onRetireItem={(itemId) => handleRetireAnki(itemId)}
-                  onOpenCard={handleOpenCard}
-                />
-              ) : (
-                <AnkiCardView
-                  deck={activeDeck}
-                  entry={currentDueEntry}
-                  revealed={ankiRevealed}
-                  busy={ankiBusy}
-                  shortcuts={shortcuts}
-                  activeDimensionKey={activeDimensionKey || undefined}
-                  activeDimensionLabel={localizedActiveDimensionLabel}
-                  onReveal={() => setAnkiRevealed(true)}
-                  onRate={(rating) => void handleRateAnki(rating)}
-                  onRetire={(itemId) => handleRetireAnki(itemId)}
-                  onOpenCard={handleOpenCard}
-                />
-              )}
-            </div>
-          ) : mode === "manage" ? (
-            <AnkiManagerView
+          ) : (
+            <QuizManagerView
               deck={
                 activeDeck.dimensions && activeDeck.dimensions.length > 0
                   ? activeDeck
                   : { ...activeDeck, dimensions }
               }
               items={items}
-              queueData={queueData}
-              busy={ankiBusy}
+              busy={reviewBusy}
+              reviewAvailable={reviewAvailable}
+              focusItemId={focusItemId}
               activeDimensionKey={activeDimensionKey || undefined}
               activeDimensionLabel={localizedActiveDimensionLabel}
-              onEnqueueItems={(ids, reactivate) =>
-                void handleEnqueueItems(ids, reactivate)
-              }
-              onRetireItems={(ids) => void handleRetireItems(ids)}
-              onRestoreItems={(ids) => void handleRestoreItems(ids)}
-              onItemsChanged={handleMapItemsChanged}
+              onChangeReview={(action, ids) => void handleChangeReview(action, ids)}
+              onItemsChanged={handleItemsChanged}
               onOpenCard={handleOpenCard}
             />
-          ) : (
-            /* Retired management tab */
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <h4 style={{ margin: 0 }}>{t("quiz.anki.retiredListTitle")}</h4>
-              {!queueData || queueData.retired_cards.length === 0 ? (
-                <div className="muted" style={{ fontSize: 13 }}>
-                  {t("quiz.anki.retiredEmpty")}
-                </div>
-              ) : (
-                queueData.retired_cards.map((entry) => (
-                  <div key={entry.item.id} className="quiz-summary-row">
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600 }}>
-                        {entry.item.answer_canonical}
-                      </div>
-                      <div className="muted" style={{ fontSize: 12.5 }}>
-                        {resolveItemPrompt(entry.item, lang)} · reps {entry.review_card.reps} · S=
-                        {entry.review_card.stability.toFixed(1)}d
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="quiz-compact-btn"
-                      disabled={ankiBusy}
-                      onClick={() => void handleRestoreRetired(entry.item.id)}
-                    >
-                      {t("quiz.anki.restoreBtn")}
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
           )}
         </div>
 

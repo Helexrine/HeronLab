@@ -26,7 +26,7 @@ async function createDeck(title, answers) {
 
 const items = async (deck) => (await app.get(`${api}/decks/${deck.id}/items`)).items;
 const statuses = async (deck) =>
-  (await items(deck)).map((it) => it.review_card?.status ?? "none").sort();
+  (await items(deck)).map((it) => it.review?.status ?? "none").sort();
 
 async function until(check, what) {
   for (let i = 0; i < 50; i++) {
@@ -76,13 +76,13 @@ test("a text deck is filled in as one list", async () => {
   );
 });
 
-test("giving up shows the answers, and the missed ones can join Anki", async () => {
+test("giving up shows the answers, and the missed ones can be added to review", async () => {
   const deck = await createDeck("Missed", ["alpha", "bravo"]);
   await open(deck);
   await page.getByRole("button", { name: "放弃并看答案" }).click();
   await row("Missed", 1).getByText("alpha").waitFor();
-  await page.getByRole("button", { name: "错题全部加入 Anki (2)" }).click();
-  await until(async () => (await statuses(deck)).join() === "active,active", "both are in Anki");
+  await page.getByRole("button", { name: "错题全部加入复习 (2)" }).click();
+  await until(async () => (await statuses(deck)).join() === "active,active", "both are in review");
 });
 
 test("batch changes and deletes are on the deck page and can be undone", async () => {
@@ -91,12 +91,12 @@ test("batch changes and deletes are on the deck page and can be undone", async (
   await page.getByRole("button", { name: "条目管理" }).click();
 
   await page.getByRole("checkbox", { name: "全选当前列表" }).first().check();
-  await page.getByRole("button", { name: "批量加入 Anki (3)" }).click();
+  await page.getByRole("button", { name: "批量加入复习 (3)" }).click();
   await until(async () => (await statuses(deck)).join() === "active,active,active", "all join");
 
-  await page.getByRole("button", { name: "批量移出 Anki (3)" }).click();
-  await page.getByText("已移出 Anki 3 题").waitFor();
-  assert.equal((await statuses(deck)).join(), "retired,retired,retired");
+  await page.getByRole("button", { name: "批量暂停 (3)" }).click();
+  await page.getByText("已暂停 3 题的复习").waitFor();
+  assert.equal((await statuses(deck)).join(), "paused,paused,paused");
   await page.getByRole("button", { name: "撤销" }).click();
   await until(async () => (await statuses(deck)).join() === "active,active,active", "undone");
 

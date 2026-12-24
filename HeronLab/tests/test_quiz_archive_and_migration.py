@@ -49,9 +49,9 @@ def _seed_deck(db: HeronDB, title: str, prefix: str = "a") -> dict[str, Any]:
                 (f"item-{prefix}{n}", deck["id"], n, f"Q{n}", f"A{n}", "assets/x.png", now, now),
             )
         conn.execute(
-            "INSERT INTO review_cards (id, item_id, deck_id, state, status, stability, reps,"
-            " due_at, created_at, updated_at) VALUES (?, ?, ?, 'review', 'retired', 12.5, 7, ?, ?, ?)",
-            (f"rc-{prefix}1", f"item-{prefix}1", deck["id"], "2026-03-01", now, now),
+            "INSERT INTO review_schedule (module_id, item_id, state, status, stability, reps,"
+            " due_at, created_at, updated_at) VALUES ('quiz', ?, 'review', 'paused', 12.5, 7, ?, ?, ?)",
+            (f"item-{prefix}1", "2026-03-01", now, now),
         )
         conn.execute(
             "INSERT INTO quiz_attempts (id, deck_id, score, total, detail_json, created_at)"
@@ -89,7 +89,9 @@ def test_restore_brings_back_items_progress_and_attempts(env, payload) -> None:
     deck = _seed_deck(db, "Capitals")
     before = _rows(db, deck["id"])
     archived = _archive(client, deck["id"])
-    assert all(not rows for rows in _rows(db, deck["id"]).values())
+    assert _rows(db, deck["id"]) == {"quiz_items": [], "quiz_attempts": [], "review": {"schedule": [], "log": []}}
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM review_schedule").fetchone()[0] == 0
 
     res = _restore(client, archived.name, **payload)
     assert res.status_code == 200
@@ -114,8 +116,8 @@ def test_restore_renames_ids_taken_by_a_live_deck(env) -> None:
     assert [i["prompt"] for i in restored["quiz_items"]] == ["Q1", "Q2"]
     first_id = restored["quiz_items"][0]["id"]
     assert first_id != "item-a1"
-    assert restored["review_cards"][0]["item_id"] == first_id
-    assert restored["review_cards"][0]["reps"] == 7
+    assert restored["review"]["schedule"][0]["item_id"] == first_id
+    assert restored["review"]["schedule"][0]["reps"] == 7
     detail = json.loads(restored["quiz_attempts"][0]["detail_json"])
     assert detail["answers"][0]["item_id"] == first_id
     assert _rows(db, live["id"]) == live_before

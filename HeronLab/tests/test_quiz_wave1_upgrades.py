@@ -64,24 +64,18 @@ def test_quiz_settings_extended_and_fuzzy_toggle(isolated_env):
     cfg = r_get.json()
     assert cfg["sequential_max_retries"] == 3
     assert cfg["allow_fuzzy_spelling"] is True
-    assert cfg["anki_reminder_enabled"] is True
-    assert cfg["anki_default_view"] == "card"
 
     r_put = client.put(
         "/api/modules/quiz/settings",
         json={
             "sequential_max_retries": 5,
             "allow_fuzzy_spelling": False,
-            "anki_reminder_enabled": False,
-            "anki_default_view": "list",
         },
     )
     assert r_put.status_code == 200
     updated = r_put.json()
     assert updated["sequential_max_retries"] == 5
     assert updated["allow_fuzzy_spelling"] is False
-    assert updated["anki_reminder_enabled"] is False
-    assert updated["anki_default_view"] == "list"
 
     # Verify fuzzy spelling is disabled when allow_fuzzy_spelling=False
     deck = create_deck(db, title="Biochem Test")

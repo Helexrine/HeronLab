@@ -1,7 +1,7 @@
-"""Pure-Python zero-dependency FSRS-5 spaced repetition scheduler for Memory Quiz.
+"""Pure-Python zero-dependency FSRS-5 spaced repetition scheduler.
 
-Implements the standard FSRS-5 19-parameter model (Again=1, Hard=2, Good=3, Easy=4)
-with per-item ``review_cards`` lifecycle including recoverable ``retired`` state.
+Implements the standard FSRS-5 19-parameter model (Again=1, Hard=2, Good=3, Easy=4).
+``backend.core.review`` stores the schedules and builds the daily queue.
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ DEFAULT_DESIRED_RETENTION: float = 0.9
 DEFAULT_MAXIMUM_INTERVAL: int = 36500
 
 ReviewState = Literal["new", "learning", "review", "relearning"]
-ReviewStatus = Literal["active", "retired"]
+ReviewStatus = Literal["active", "paused"]
 
 RATING_NAME_TO_INT: dict[str, int] = {
     "again": 1,

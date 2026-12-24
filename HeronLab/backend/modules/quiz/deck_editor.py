@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from backend.core import review
 from backend.core.db import get_db, utc_now
 
 from .plugins import get_question_type_plugin
@@ -27,6 +28,7 @@ from .plugins.svg_map_click import (
 from .plugins.text_recall import TextRecallPlugin
 from .repository import get_deck
 from .runtime import list_deck_items
+from .review_items import REVIEW_ID
 from .schema import (
     QuizError,
     QuizItemInput,
@@ -76,12 +78,12 @@ def _loads_dict(raw: str | None) -> dict[str, Any]:
         return {}
 
 
-def _row_to_item(row: Any, review_row: Any = None) -> dict[str, Any]:
+def _row_to_item(row: Any, schedule: dict[str, Any] | None = None) -> dict[str, Any]:
     d = dict(row)
     d["aliases"] = _loads_list(d.pop("aliases_json", "[]"))
     d["payload"] = _loads_dict(d.pop("payload_json", "{}"))
     d["has_card"] = bool(str(d.get("card_id") or "").strip())
-    d["review_card"] = dict(review_row) if review_row is not None else None
+    d["review"] = schedule
     return d
 
 
@@ -352,11 +354,9 @@ def update_deck_item(
             "SELECT * FROM quiz_items WHERE id = ? AND deck_id = ?",
             (item_id, deck_id),
         ).fetchone()
-        review_row = conn.execute(
-            "SELECT * FROM review_cards WHERE item_id = ?", (item_id,)
-        ).fetchone()
+        schedule = review.statuses(db, REVIEW_ID, [item_id], conn=conn).get(item_id)
 
-    return _row_to_item(updated_row, review_row)
+    return _row_to_item(updated_row, schedule)
 
 
 # Just-deleted rows, kept in memory so that the delete can be undone.
@@ -367,7 +367,7 @@ _DELETED_ITEMS_LIMIT = 500
 def delete_deck_item(
     db: "HeronDB", deck_id: str, item_id: str
 ) -> dict[str, Any]:
-    """Delete a quiz item and any associated review_cards.
+    """Delete a quiz item and its review schedule.
 
     The returned ``undo_token`` brings both back through ``restore_deck_item``
     for as long as the app keeps running.
@@ -384,10 +384,8 @@ def delete_deck_item(
         ).fetchone()
         if row is None:
             raise QuizNotFoundError(f"Quiz item not found: {item_id}")
-        review_rows = conn.execute(
-            "SELECT * FROM review_cards WHERE item_id = ?", (item_id,)
-        ).fetchall()
-        conn.execute("DELETE FROM review_cards WHERE item_id = ?", (item_id,))
+        schedule = review.snapshot(db, REVIEW_ID, [item_id], conn=conn)
+        review.remove(db, REVIEW_ID, [item_id], conn=conn)
         conn.execute(
             "DELETE FROM quiz_items WHERE id = ? AND deck_id = ?",
             (item_id, deck_id),
@@ -400,7 +398,7 @@ def delete_deck_item(
     _DELETED_ITEMS[token] = {
         "deck_id": deck_id,
         "item": dict(row),
-        "reviews": [dict(r) for r in review_rows],
+        "review": schedule,
     }
     while len(_DELETED_ITEMS) > _DELETED_ITEMS_LIMIT:
         _DELETED_ITEMS.popitem(last=False)
@@ -409,7 +407,7 @@ def delete_deck_item(
 
 
 def restore_deck_item(db: "HeronDB", deck_id: str, undo_token: str) -> dict[str, Any]:
-    """Put back a deleted item together with its Anki record."""
+    """Put back a deleted item together with its review schedule."""
     saved = _DELETED_ITEMS.get(undo_token)
     if saved is None or saved["deck_id"] != deck_id or get_deck(db, deck_id) is None:
         raise QuizNotFoundError("Nothing left to undo for this item")
@@ -420,13 +418,12 @@ def restore_deck_item(db: "HeronDB", deck_id: str, undo_token: str) -> dict[str,
             "SELECT 1 FROM quiz_items WHERE id = ?", (item["id"],)
         ).fetchone():
             raise QuizValidationError(f"Quiz item id already exists: {item['id']}")
-        for table, rows in (("quiz_items", [item]), ("review_cards", saved["reviews"])):
-            for values in rows:
-                conn.execute(
-                    f"INSERT INTO {table} ({', '.join(values)}) "
-                    f"VALUES ({', '.join('?' for _ in values)})",
-                    tuple(values.values()),
-                )
+        conn.execute(
+            f"INSERT INTO quiz_items ({', '.join(item)}) "
+            f"VALUES ({', '.join('?' for _ in item)})",
+            tuple(item.values()),
+        )
+        review.restore(db, saved["review"], conn=conn)
         conn.execute(
             "UPDATE quiz_decks SET updated_at = ? WHERE id = ?", (utc_now(), deck_id)
         )
