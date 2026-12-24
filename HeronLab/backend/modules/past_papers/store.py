@@ -25,11 +25,23 @@ def _now() -> str:
 
 # ---- collections: what the sets belong to ----
 def _add_collection(conn: Any, collection: Collection) -> None:
+    now = _now()
     conn.execute(
-        """INSERT OR IGNORE INTO question_collections (id, title, subject, board, kind, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)""",
-        (collection.id, collection.title, collection.subject, collection.board, collection.kind, _now()),
+        """INSERT OR IGNORE INTO question_collections (id, title, subject, board, kind, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (collection.id, collection.title, collection.subject, collection.board, collection.kind, now, now),
     )
+
+
+def list_collections(db: HeronDB) -> list[dict[str, Any]]:
+    """In the order of the sidebar."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            """SELECT c.*, COUNT(p.id) AS set_count FROM question_collections c
+               LEFT JOIN question_papers p ON p.spec = c.id
+               GROUP BY c.id ORDER BY c.sort_order, c.created_at, c.id"""
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def ensure_collections(db: HeronDB, known: list[Collection]) -> None:
@@ -205,8 +217,8 @@ def _match_query(text: str) -> str:
 
 
 def search_questions(
-    db: HeronDB, query: str = "", series: str = "", paper_code: str = "", flagged: bool = False,
-    doubtful: bool = False, limit: int = 200
+    db: HeronDB, query: str = "", collection: str = "", series: str = "", paper_code: str = "",
+    flagged: bool = False, doubtful: bool = False, limit: int = 2000
 ) -> list[dict[str, Any]]:
     where, args = [], []
     matched: dict[str, list[str]] = {}
@@ -227,6 +239,9 @@ def search_questions(
                 return []
             where.append(f"g.id IN ({','.join('?' * len(matched))})")
             args.extend(matched)
+        if collection:
+            where.append("p.spec = ?")
+            args.append(collection)
         if series:
             where.append("p.series = ?")
             args.append(series)

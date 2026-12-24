@@ -215,7 +215,10 @@ CREATE TABLE IF NOT EXISTS question_collections (
     subject TEXT NOT NULL DEFAULT '',
     board TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'other',
-    created_at TEXT NOT NULL
+    folder_id TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 
 -- One paper or chapter. spec is the id of its collection; series is empty for anything but exam papers.
@@ -607,6 +610,9 @@ class HeronDB:
                 ("question_groups", "label", "TEXT NOT NULL DEFAULT ''"),
                 ("question_papers", "title", "TEXT NOT NULL DEFAULT ''"),
                 ("question_papers", "source_type", "TEXT NOT NULL DEFAULT ''"),
+                ("question_collections", "folder_id", "TEXT NOT NULL DEFAULT ''"),
+                ("question_collections", "sort_order", "INTEGER NOT NULL DEFAULT 0"),
+                ("question_collections", "updated_at", "TEXT NOT NULL DEFAULT ''"),
             ):
                 cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
                 if name not in cols:
@@ -1827,6 +1833,7 @@ class HeronDB:
             conn.execute("UPDATE workspaces SET folder_id = '' WHERE folder_id = ?", (folder_id,))
             conn.execute("UPDATE syllabi SET folder_id = '' WHERE folder_id = ?", (folder_id,))
             conn.execute("UPDATE quiz_decks SET folder_id = '' WHERE folder_id = ?", (folder_id,))
+            conn.execute("UPDATE question_collections SET folder_id = '' WHERE folder_id = ?", (folder_id,))
             cur = conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
             return cur.rowcount > 0
 
@@ -1847,6 +1854,8 @@ class HeronDB:
                 table = "syllabi"
             elif module_type == "quiz":
                 table = "quiz_decks"
+            elif module_type == "past_papers":
+                table = "question_collections"
             else:
                 table = "workspaces"
             for io in item_orders:
