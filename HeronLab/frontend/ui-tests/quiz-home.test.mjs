@@ -146,6 +146,8 @@ test("double click starts a quiz and answers are checked", async () => {
   const deck = await createDeck("Playable", 2);
   page = await app.openTab("quiz");
   await card(deck).dblclick({ position: { x: 120, y: 90 } });
+  // Text decks open as a whole list; this one goes card by card.
+  await page.getByRole("button", { name: "逐题弹出" }).click();
   // Question order is shuffled by default.
   const prompt = await page.getByText(/Playable question \d/).innerText();
   const input = page.getByPlaceholder("输入答案");
