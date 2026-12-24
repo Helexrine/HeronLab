@@ -1,0 +1,181 @@
+/* Topbar "Messages" button, its panel, and the permission card that pops up. */
+
+.message-center {
+  position: relative;
+}
+
+.message-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: var(--border-width) solid var(--color-border);
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-ui);
+  font-weight: 700;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.message-count {
+  min-width: 18px;
+  padding: 0 5px;
+  text-align: center;
+  color: #fff;
+  background: var(--color-danger, #9f1239);
+  font-family: var(--font-badge);
+  font-size: 11px;
+}
+
+.message-trigger-bar {
+  position: relative;
+  width: 56px;
+  height: 8px;
+  border: 2px solid var(--color-border);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.message-trigger-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--color-success);
+  transition: width 0.4s ease;
+}
+
+.message-trigger-bar.is-indeterminate > span {
+  width: 45%;
+  transition: none;
+  animation: progress-indeterminate-sweep 1.25s ease-in-out infinite;
+}
+
+.message-panel,
+.message-popup {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 150;
+  width: min(520px, 90vw);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: var(--border-width-strong) solid var(--color-border);
+  box-shadow: var(--shadow-md);
+  text-align: left;
+}
+
+.message-panel,
+.message-popup {
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.message-popup.has-more {
+  box-shadow:
+    4px 4px 0 var(--bg-surface),
+    8px 8px 0 var(--color-border);
+}
+
+.message-empty {
+  padding: 14px;
+}
+
+.message-group h3 {
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 12px;
+  background: var(--bg-surface-alt);
+  border-bottom: 2px solid var(--color-border);
+}
+
+.message-group + .message-group h3 {
+  border-top: 2px solid var(--color-border);
+}
+
+.message-group > .job-row {
+  padding: 8px 14px;
+}
+
+.message-row,
+.message-approval-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.message-row {
+  padding: 10px 14px;
+}
+
+.message-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+}
+
+.message-group > * + *:not(h3) {
+  border-top: 1px solid var(--color-row-divider, rgba(0, 0, 0, 0.15));
+}
+
+.message-group > h3 + * {
+  border-top: none;
+}
+
+.message-dot {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.message-dot--warning {
+  background: var(--color-warning, #b45309);
+}
+
+.message-dot--danger {
+  background: var(--color-danger, #9f1239);
+}
+
+.message-dot--success {
+  background: var(--color-success);
+}
+
+.message-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.message-approval-body {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+}
+
+.message-error {
+  color: var(--color-danger-text, #b91c1c);
+  font-size: 12px;
+}
+
+.message-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.message-actions > button:not(.job-stop-btn) {
+  margin: 0;
+  padding: 3px 12px;
+  font-size: 12px;
+  box-shadow: none;
+  transform: none;
+}
