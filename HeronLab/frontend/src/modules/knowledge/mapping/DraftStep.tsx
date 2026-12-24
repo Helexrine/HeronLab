@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type MappingRun, type RunCardView } from "../../../api";
+import { ConfirmModal } from "../../../components/ConfirmModal";
 import { MarkdownBody } from "../../../components/MarkdownReader";
 import { citationAt, PageImageModal, type PageRef } from "../../../components/PageImage";
 import { picked, useDragPick } from "../../../components/framework/useDragPick";
@@ -15,6 +16,8 @@ interface Props {
   viewMode: DraftViewMode;
   promptWriteAll: boolean;
   busy: boolean;
+  /** The name of the model that writes drafts. */
+  model: string;
   act: <T extends MappingRun>(action: () => Promise<T>) => Promise<T | undefined>;
   onSelect: (cid: string) => void;
   onViewModeChange: (mode: DraftViewMode) => void;
@@ -69,6 +72,7 @@ export const DraftStep: React.FC<Props> = ({
   viewMode,
   promptWriteAll,
   busy,
+  model,
   act,
   onSelect,
   onViewModeChange,
@@ -85,6 +89,8 @@ export const DraftStep: React.FC<Props> = ({
   const [listFilter, setListFilter] = useState<DraftListFilter>("all");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [notice, setNotice] = useState("");
+  /** A step that loses or publishes something doubtful, waiting for the user's yes. */
+  const [asking, setAsking] = useState<{ message: string; detail?: string; go: () => void } | null>(null);
   const draftRef = useRef<HTMLDivElement | null>(null);
   const attentionRef = useRef<HTMLDivElement | null>(null);
   const markedReadRef = useRef<Set<string>>(new Set());
@@ -110,14 +116,35 @@ export const DraftStep: React.FC<Props> = ({
     }
   });
 
+  // Writing over drafts cannot be taken back, so it is always asked for.
+  const rewrite = (targets: RunCardView[], go: () => void) => {
+    const drafted = targets.filter((c) => c.draft);
+    if (!drafted.length) return go();
+    const edited = drafted.filter((c) => c.draft?.edited).map((c) => c.title);
+    setAsking({
+      message: mt("confirmRewrite", { count: drafted.length }),
+      detail: edited.length ? mt("confirmRewriteEdited", { names: edited.join("、") }) : undefined,
+      go,
+    });
+  };
+  const publish = (targets: RunCardView[], go: () => void) => {
+    const doubtful = targets.filter((c) => c.draft?.unsupported.length);
+    if (!doubtful.length) return go();
+    setAsking({
+      message: mt("confirmUnsupported", { count: doubtful.length }),
+      detail: doubtful.map((c) => `${c.title}：${c.draft?.unsupported.join("、")}`).join("；"),
+      go,
+    });
+  };
+
   // Auto-mark draft as read when entering or switching to it in reader view.
   useEffect(() => {
-    if (viewMode !== "reader" || !card || !draft || draft.read || busy) return;
+    if (viewMode !== "reader" || !card || !draft || draft.read) return;
     const key = `${run.id}:${card.cid}:${draft.md}`;
     if (markedReadRef.current.has(key)) return;
     markedReadRef.current.add(key);
     onMarkRead(card.cid);
-  }, [viewMode, run.id, card, draft, busy, onMarkRead]);
+  }, [viewMode, run.id, card, draft, onMarkRead]);
 
   // ArrowLeft / ArrowRight navigation in reader view when not editing or typing.
   useEffect(() => {
@@ -197,8 +224,7 @@ export const DraftStep: React.FC<Props> = ({
     onWriteBatch({ only_missing: true });
   };
 
-  const handleApplyMany = async () => {
-    if (!applyTargets.length) return;
+  const applyMany = async () => {
     const res = await act(() => api.applyManyDrafts(run.id, applyTargets));
     if (!res) return;
     setSelected(new Set());
@@ -218,10 +244,18 @@ export const DraftStep: React.FC<Props> = ({
     }
   };
 
+  const handleApplyMany = () => {
+    if (!applyTargets.length) return;
+    // Cards that already have text are skipped, so their drafts are not at stake.
+    publish(selectedCards.filter((c) => applyTargets.includes(c.cid) && !c.body.trim()), () => void applyMany());
+  };
+
   const handleRewriteSelected = () => {
     if (!rewriteTargets.length) return;
-    setNotice("");
-    onWriteBatch({ cids: rewriteTargets, only_missing: false });
+    rewrite(selectedCards.filter((c) => rewriteTargets.includes(c.cid)), () => {
+      setNotice("");
+      onWriteBatch({ cids: rewriteTargets, only_missing: false });
+    });
   };
 
   const goPrev = () => {
@@ -231,10 +265,14 @@ export const DraftStep: React.FC<Props> = ({
     if (safeIndex + 1 < cards.length) onSelect(cards[safeIndex + 1].cid);
   };
 
-  const decideAndAdvance = async (mode: "replace" | "append" | "keep") => {
+  const decideAndAdvance = (mode: "replace" | "append" | "keep") => {
     if (!card) return;
-    const res = await act(() => api.decideRunDraft(run.id, card.cid, mode));
-    if (res) goNext();
+    const go = async () => {
+      const res = await act(() => api.decideRunDraft(run.id, card.cid, mode));
+      if (res) goNext();
+    };
+    if (mode === "keep") void go();
+    else publish([card], () => void go());
   };
 
   const jumpToUnsupported = () => {
@@ -332,6 +370,7 @@ export const DraftStep: React.FC<Props> = ({
             </button>
           </div>
           <span className="muted">{summaryText}</span>
+          {missingCards.length > 0 && <span className="muted">{mt("writeModel", { model })}</span>}
         </div>
         {missingCards.length > 0 && !showPromptBanner && (
           <button type="button" className="primary" disabled={busy} onClick={startWriteAll}>
@@ -441,10 +480,12 @@ export const DraftStep: React.FC<Props> = ({
                     type="button"
                     className="primary"
                     disabled={busy}
-                    onClick={() => {
-                      setRewriting(false);
-                      onWrite(card.cid, feedback);
-                    }}
+                    onClick={() =>
+                      rewrite([card], () => {
+                        setRewriting(false);
+                        onWrite(card.cid, feedback);
+                      })
+                    }
                   >
                     {mt("apply")}
                   </button>
@@ -510,16 +551,16 @@ export const DraftStep: React.FC<Props> = ({
                   <div className="map-row">
                     {hasExistingBody ? (
                       <>
-                        <button type="button" onClick={() => void decideAndAdvance("keep")}>
+                        <button type="button" onClick={() => decideAndAdvance("keep")}>
                           {mt("keepCurrent")}
                         </button>
-                        <button type="button" onClick={() => void decideAndAdvance("append")}>
+                        <button type="button" onClick={() => decideAndAdvance("append")}>
                           {mt("appendText")}
                         </button>
                         <button
                           type="button"
                           className="primary"
-                          onClick={() => void decideAndAdvance("replace")}
+                          onClick={() => decideAndAdvance("replace")}
                         >
                           {mt("replaceText")}
                         </button>
@@ -536,7 +577,7 @@ export const DraftStep: React.FC<Props> = ({
                         <button
                           type="button"
                           className="primary"
-                          onClick={() => void decideAndAdvance("replace")}
+                          onClick={() => decideAndAdvance("replace")}
                         >
                           {mt("writeCard")}
                         </button>
@@ -588,7 +629,7 @@ export const DraftStep: React.FC<Props> = ({
                 type="button"
                 className="primary"
                 disabled={busy || applyTargets.length === 0}
-                onClick={() => void handleApplyMany()}
+                onClick={handleApplyMany}
               >
                 {mt("applySelected", { count: applyTargets.length })}
               </button>
@@ -678,6 +719,17 @@ export const DraftStep: React.FC<Props> = ({
       )}
 
       <PageImageModal source={source} onClose={() => setSource(null)} />
+      <ConfirmModal
+        open={Boolean(asking)}
+        title={mt("confirmTitle")}
+        message={asking?.message ?? ""}
+        detail={asking?.detail}
+        onConfirm={() => {
+          asking?.go();
+          setAsking(null);
+        }}
+        onCancel={() => setAsking(null)}
+      />
     </div>
   );
 };

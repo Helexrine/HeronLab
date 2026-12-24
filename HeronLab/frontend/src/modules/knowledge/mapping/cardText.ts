@@ -114,6 +114,14 @@ const TEXT = {
   s_card: ["列卡片清单", "Card list"],
   s_assign: ["归属与查重", "Homes and duplicates"],
   s_draft: ["写短文", "Write text"],
+  writeModel: ["写短文用：{model}", "Written by {model}"],
+  confirmTitle: ["请确认", "Please confirm"],
+  confirmRewrite: ["重写会覆盖现在的 {count} 张草稿，不能恢复。", "Rewriting replaces {count} draft(s); this cannot be undone."],
+  confirmRewriteEdited: ["其中你手改过：{names}", "Edited by you: {names}"],
+  confirmUnsupported: [
+    "{count} 张草稿有找不到出处的地方，仍要写入图谱？",
+    "{count} draft(s) have unsupported statements. Write them to the graph anyway?",
+  ],
   newTitle: ["卡片名称", "Card title"],
   reviewUnsureDupsSetting: ["重复条目拿不准时也要我看", "Review uncertain duplicates too"],
   reviewUnsureDupsHint: [

@@ -65,7 +65,8 @@ export function attentionSummary(
   const doubts = collectDoubts(items, homes).filter((entry) => !entry.doubt.confident && !entry.doubt.decision);
   const openHomes = items.filter((item) => {
     const home = homes[String(item.n)];
-    return !item.gone && home && !home.dropped && !home.approved;
+    // An item whose text waits is counted once, with its doubts.
+    return !item.gone && !item.blocked && home && !home.dropped && !home.approved;
   });
   const openDups = duplicates.filter((d) => !d.status);
   const byCard: Record<string, number> = Object.fromEntries(cardIds.map((id) => [id, 0]));
@@ -194,7 +195,7 @@ export const AttentionView: React.FC<AttentionViewProps> = ({
     [nonGoneItems, homes]
   );
   const openHomes = useMemo(
-    () => unconfirmedItems.filter((i) => homes[String(i.n)] && !homes[String(i.n)].dropped),
+    () => unconfirmedItems.filter((i) => !i.blocked && homes[String(i.n)] && !homes[String(i.n)].dropped),
     [unconfirmedItems, homes]
   );
   const openDups = useMemo(() => duplicates.filter((d) => !d.status), [duplicates]);
@@ -244,9 +245,7 @@ export const AttentionView: React.FC<AttentionViewProps> = ({
   const toAcceptDoubts = chosenDoubts.filter(
     (entry) => entry.doubt.to && (entry.doubt.decision !== "accept" || entry.doubt.auto)
   );
-  const toKeepDoubts = chosenDoubts.filter(
-    (entry) => entry.doubt.decision !== "keep" || entry.doubt.auto
-  );
+  const toKeepDoubts = chosenDoubts.filter((entry) => !entry.doubt.decision);
   const noSuggestionCount = chosenDoubts.filter((entry) => !entry.doubt.to).length;
   const alreadyAcceptedCount = chosenDoubts.filter(
     (entry) => entry.doubt.to && entry.doubt.decision === "accept" && !entry.doubt.auto

@@ -45,6 +45,9 @@ test("a chosen chapter shows its page by the offset, and a typed number goes the
   await app.post(`${root}/${book.id}/book/slice-toc`, { chapters, page_offset: 5 });
 
   const page = await app.openTab("textbook");
+  // Tall enough that reaching a box never scrolls the chosen row out of sight, which would rightly
+  // hand the preview back to the scrolling.
+  await page.setViewportSize({ width: 1440, height: 1300 });
   await page.getByText("Scanned", { exact: true }).first().click();
   const number = page.getByLabel("跳到 PDF 页码");
   // Nothing is chosen and no contents were read: the first chapter holds the place.

@@ -187,6 +187,10 @@ test("sections become items, then cards, approvals and card text", async () => {
   await page.getByRole("tab", { name: "全部 2" }).click();
   await page.getByLabel("勾选").check();
   await button("所选写入图谱 (2)").click();
+  // A draft with something unsupported is only written after a yes.
+  await page.getByRole("dialog", { name: "请确认" }).getByText(/找不到出处/).waitFor();
+  await shot("8-confirm-unsupported");
+  await button("确认").click();
   await page.getByText("已写入 1 张，跳过 1 张已有短文的卡片（Ammonia）。").waitFor();
   await page.getByRole("tab", { name: "已写入 1" }).waitFor();
 
@@ -204,6 +208,7 @@ test("sections become items, then cards, approvals and card text", async () => {
   await page.getByText("没有可显示的原书 PDF。").waitFor();
   await page.keyboard.press("Escape");
   await button("接在原短文后面").click();
+  await button("确认").click(); // 238.5 has no source
   await page.getByText("已写入图谱 ✓").first().waitFor();
 
   await page.getByRole("button", { name: /映射设置/ }).click();
