@@ -28,6 +28,7 @@ tr.is-selected .md-inline { background: none; }
 .map-settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; }
 .map-settings-step { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
 .map-settings-step small { display: block; }
+.map-models { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
 .map-settings textarea { width: 100%; box-sizing: border-box; font-family: var(--font-mono); }
 .map-cols textarea { width: 100%; box-sizing: border-box; }
 @media (max-width: 1100px) { .map-split, .map-cols { grid-template-columns: minmax(0, 1fr); } }

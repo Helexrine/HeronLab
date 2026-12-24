@@ -9,6 +9,7 @@ from typing import Any, Callable, Protocol
 
 from backend.core import mapping_store, material_items, text_check
 from backend.core.db import HeronDB
+from backend.core.jobs import JobError
 
 CHUNK_CHARS = 9000
 
@@ -63,6 +64,10 @@ def _check(payload: Any) -> list[dict[str, Any]]:
     ):
         raise ValueError("`items` must be a list of objects with `kind`, `text` and `page`.")
     return items
+
+
+class NoItems(ValueError):
+    pass
 
 
 def _page(value: Any, section: dict[str, Any]) -> int:
@@ -171,7 +176,7 @@ def build(
             )
         suspects += [s for s in answer.get("suspects") or [] if isinstance(s, dict)]
     if not items:
-        raise ValueError(f"No items were found in the section '{section['title']}'.")
+        raise NoItems(f"No items were found in the section '{section['title']}'.")
 
     corrections = _doubts(section, items, suspects)
     return {
@@ -186,6 +191,44 @@ def build(
     }
 
 
+class SectionsFailed(JobError):
+    pass
+
+
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, NoItems):
+        return "没有提取出任何条目"
+    if isinstance(exc, ValueError):
+        return "模型两次返回的内容都无法读取"
+    return f"调用模型出错：{str(exc)[:200]}"
+
+
+async def _answers(
+    client: ChatClient, profile_id: str, system: str, section: dict[str, Any]
+) -> list[Any]:
+    """The model's answers for the parts of a section; an unreadable one is asked for once more."""
+
+    async def ask(part: str) -> Any:
+        user = f"Section: {section['code']} {section['title']}\n\n{part}"
+        options = {"label": f"Items: {section['title']}"[:80], "module_type": "textbook"}
+        try:
+            answer = await client.chat_json(profile_id, system, user, **options)
+            _check(answer)
+        except ValueError as exc:
+            answer = await client.chat_json(
+                profile_id, system, f"{user}\n\nYour previous answer was rejected: {exc}", **options
+            )
+            _check(answer)
+        return answer
+
+    # Every part is waited for, so that no call goes on after the section has failed.
+    answers = await asyncio.gather(*(ask(p) for p in chunk_text(section["text"])), return_exceptions=True)
+    for answer in answers:
+        if isinstance(answer, BaseException):
+            raise answer
+    return list(answers)
+
+
 async def extract_sections(
     db: HeronDB,
     workspace: dict[str, Any],
@@ -196,8 +239,12 @@ async def extract_sections(
     model: str = "",
     prompt: str = "",
     progress: Callable[[int, int, str], None] = lambda _done, _total, _title: None,
+    failure: Callable[[str], None] = lambda _message: None,
 ) -> dict[str, Any]:
-    """Extract the sections one after another; each is saved as soon as it is complete."""
+    """Extract the sections one after another; each is saved as soon as it is complete.
+
+    A section that fails does not stop the others. ``SectionsFailed`` names them at the end.
+    """
     workspace_dir = Path(workspace["workspace_path"])
     sections = {s["key"]: s for s in material_items.read_sections(workspace_dir)}
     targets = [sections[k] for k in keys if k in sections and sections[k]["text"]]
@@ -205,30 +252,22 @@ async def extract_sections(
         raise ValueError("None of the chosen sections has any text.")
     system = f"{prompt.strip() or DEFAULT_ITEM_PROMPT}\n{_FORMAT}"
     count = 0
+    failed: list[str] = []
     for index, section in enumerate(targets):
         progress(index, len(targets), section["title"])
-        chunks = chunk_text(section["text"])
-
-        async def ask(part: str) -> Any:
-            user = f"Section: {section['code']} {section['title']}\n\n{part}"
-            options = {"label": f"Items: {section['title']}"[:80], "module_type": "textbook"}
-            answer = await client.chat_json(profile_id, system, user, **options)
-            try:
-                _check(answer)
-            except ValueError as exc:
-                answer = await client.chat_json(
-                    profile_id, system, f"{user}\n\nYour previous answer was rejected: {exc}", **options
-                )
-                _check(answer)
-            return answer
-
-        answers = await asyncio.gather(*(ask(part) for part in chunks))
-        with material_items.lock:
-            old = material_items.load(workspace_dir, section["key"])
-            data = build(section, list(answers), workspace["id"], (old or {}).get("version", 0) + 1)
-            data["model"] = model
-            data["extracted_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            material_items.save(workspace_dir, data)
+        try:
+            answers = await _answers(client, profile_id, system, section)
+            with material_items.lock:
+                old = material_items.load(workspace_dir, section["key"])
+                data = build(section, answers, workspace["id"], (old or {}).get("version", 0) + 1)
+                data["model"] = model
+                data["extracted_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                material_items.save(workspace_dir, data)
+        except Exception as exc:
+            name = f"{section['code']} {section['title']}".strip()
+            failed.append(f"{name}（{_reason(exc)}）")
+            failure(f"提取失败：{failed[-1]}")
+            continue
         if old:
             # The mappings of the replaced items point at nothing any more.
             gone = {i["id"] for i in old["items"]}
@@ -239,4 +278,11 @@ async def extract_sections(
                     mapping_store.update_status(db, row["id"], "stale")
         count += len(data["items"])
     progress(len(targets), len(targets), "")
+    if failed:
+        saved = len(targets) - len(failed)
+        raise SectionsFailed(
+            f"{len(failed)} 节提取失败：{'；'.join(failed)}。"
+            + (f"其余 {saved} 节已保存。" if saved else "")
+            + "再次提取失败的小节即可重试。"
+        )
     return {"sections": len(targets), "items": count}
