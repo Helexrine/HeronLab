@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formerPlace } from "../../components/framework/place";
 import { api, type KnowledgeCard, type KnowledgeGraph } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { MapFromButton } from "../../components/framework/materials/MapButtons";
@@ -21,7 +22,6 @@ import { MappingStart } from "./mapping/MappingStart";
 import { MappingView } from "./mapping/MappingView";
 import "./knowledge.css";
 
-const LAST_CARD_KEY = "heron.knowledge.lastCard.v1";
 /** Kept from before the map was a framework, so what a user chose stays. */
 const MAP_STORAGE_KEY = "heron.knowledge";
 
@@ -51,23 +51,8 @@ function entrancesFirst(cards: KnowledgeCard[]): KnowledgeCard[] {
   return [...cards.filter((c) => !listed.has(c.id)), ...cards.filter((c) => listed.has(c.id))];
 }
 
-function readStored(key: string): string {
-  try {
-    return window.localStorage.getItem(key) || "";
-  } catch {
-    return "";
-  }
-}
-
-function store(key: string, value: string) {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // ignore storage errors
-  }
-}
-
 export const KnowledgePage: React.FC<HeronModuleProps> = ({
+  place: kept,
   reloadToken,
   settings,
   onUpdateSettings,
@@ -179,9 +164,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       closeAll();
       setMsg("");
       setPlace(next);
-      store(LAST_CARD_KEY, next.cardId);
+      kept.write("item", next.cardId);
     },
-    [closeAll]
+    [closeAll, kept]
   );
 
   // "item:<id>" comes from another page asking to see one card.
@@ -197,10 +182,10 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     if (!cards || (place && byId.has(place.cardId))) return;
     closeAll();
     setHistory([]);
-    const last = readStored(LAST_CARD_KEY);
+    const last = kept.read("item", formerPlace("heron.knowledge.lastCard.v1"));
     const start = byId.get(last) || ordered[0];
     setPlace(start ? { cardId: start.id, expanded: new Set() } : null);
-  }, [cards, place, byId, ordered, closeAll]);
+  }, [cards, place, byId, ordered, closeAll, kept]);
 
   const enter = (cardId: string) => {
     if (!place || cardId === place.cardId) return;

@@ -16,7 +16,7 @@ import { CustomSelect } from "../../components/CustomSelect";
 import { FilePickerInput } from "../../components/FilePickerInput";
 import { RenameModal } from "../../components/RenameModal";
 import { MapToButtons } from "../../components/framework/materials/MapButtons";
-import { readPlace, useRememberedScroll, writePlace } from "../../components/framework/remember";
+import { resume, useRememberedScroll } from "../../components/framework/place";
 import { resetSnapBoardLayout, SnapBoard } from "../../components/framework/SnapBoard";
 import { useMappingText } from "../../components/mappingText";
 import type { SnapBlockDef, SnapRow } from "../../components/framework/types";
@@ -32,8 +32,6 @@ import { TextbookSettingsModal } from "./TextbookSettingsPanel";
 
 type ViewMode = "browse" | "maintain";
 
-const PLACE_BOOK = "heron.place.textbook.book";
-const placeOfMode = (id: string) => `heron.place.textbook.mode.${id}`;
 
 function hasBrowseContent(d: any): boolean {
   if (!d) return false;
@@ -53,6 +51,7 @@ const TEXTBOOK_DEFAULT_ROWS: SnapRow[] = [
 ];
 
 export const TextbookToolPage: React.FC<HeronModuleProps> = ({
+  place,
   settings,
   onUpdateSettings,
   onNavigateTab,
@@ -166,11 +165,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       ocrs[0]?.id ||
       "";
     setOcrProfileId((prev) => (!resetOcrDefault && ocrs.some((o) => o.id === prev) ? prev : preferred));
-    setActiveId((prev) => {
-      const there = (id: unknown) => wsList.some((w: any) => w.id === id);
-      const kept = [prev, wantedRef.current, readPlace(PLACE_BOOK, "")].find((id) => id && there(id));
-      return kept || wsList[0]?.id || "";
-    });
+    setActiveId((prev) => resume(wsList, prev, wantedRef.current, place.read("item", "")));
   }, []);
 
   const loadDetail = async (id: string) => {
@@ -188,7 +183,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     setPageOffset(d.state?.page_offset || 0);
     if (lastAutoModeIdRef.current !== id) {
       lastAutoModeIdRef.current = id;
-      setMode(readPlace<ViewMode>(placeOfMode(id), hasBrowseContent(d) ? "browse" : "maintain"));
+      setMode(place.read<ViewMode>("mode", hasBrowseContent(d) ? "browse" : "maintain", id));
     }
   };
 
@@ -207,7 +202,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     if (workspaces.some((w: any) => w.id === initialWorkspaceId)) {
       lastAutoModeIdRef.current = "";
       setActiveId(initialWorkspaceId);
-      writePlace(PLACE_BOOK, initialWorkspaceId);
+      place.write("item", initialWorkspaceId);
       onConsumeInitialWorkspace?.();
     }
   }, [initialWorkspaceId, workspaces, onConsumeInitialWorkspace]);
@@ -218,7 +213,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
   const chooseMode = (next: ViewMode, id = activeId) => {
     setMode(next);
-    if (id) writePlace(placeOfMode(id), next);
+    if (id) place.write("mode", next, id);
   };
 
   const handleCreateWorkspace = async (title: string) => {
@@ -228,7 +223,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       lastAutoModeIdRef.current = "";
       await loadList();
       setActiveId(ws.id);
-      writePlace(PLACE_BOOK, ws.id);
+      place.write("item", ws.id);
       chooseMode("maintain", ws.id);
       setMsg(`Created: ${ws.title}`);
     } catch (err: unknown) {
@@ -465,7 +460,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           setPreviewFilePath("");
         }
         setActiveId(id);
-        writePlace(PLACE_BOOK, id);
+        place.write("item", id);
       },
       onCreateItemClick: () => setCreateOpen((o) => !o),
       createItemTitle: t("textbook.newWorkspace"),
@@ -1039,7 +1034,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   }, [detail]);
 
   const loaded = Boolean(detail) && detail.id === activeId;
-  useRememberedScroll(activeId && !reviewKey ? `heron.place.textbook.scroll.${activeId}.${mode}` : "", loaded);
+  // The browse view keeps its own, chapter by chapter.
+  useRememberedScroll(place, activeId && !reviewKey && mode === "maintain" ? activeId : "", loaded);
 
   return (
     <div className="workbench-main">
@@ -1077,6 +1073,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         <ItemReview workspaceId={activeId} sectionKey={reviewKey} onClose={() => setReviewKey("")} />
       ) : mode === "browse" ? (
         <TextbookBrowseView
+          place={place}
           workspaceId={activeId}
           detail={detail}
           references={references}

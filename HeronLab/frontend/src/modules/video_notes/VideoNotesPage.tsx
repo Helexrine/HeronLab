@@ -14,7 +14,7 @@ import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { RenameModal } from "../../components/RenameModal";
 import { isActiveJob, useJobs } from "../../components/TaskProgressCenter";
-import { readPlace, writePlace } from "../../components/framework/remember";
+import { resume, useRememberedScroll } from "../../components/framework/place";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { errorText, formatTime, localize, localizeJobs } from "./messages";
@@ -34,12 +34,11 @@ const STATUS_LABELS: Record<VideoWorkspace["status"], TranslationKey> = {
   done: "video.status.done",
 };
 
-const PLACE_VIDEO = "heron.place.video.item";
-
 export const VideoNotesPage: React.FC<HeronModuleProps> = ({
   settings,
   onUpdateSettings,
   onOpenModelSettings,
+  place,
   registerDirectory,
   onActiveWorkspaceChange,
   reloadToken,
@@ -65,8 +64,8 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
   const wantedRef = useRef(initialWorkspaceId);
   const chooseVideo = useCallback((id: string) => {
     setActiveId(id);
-    writePlace(PLACE_VIDEO, id);
-  }, []);
+    place.write("item", id);
+  }, [place]);
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
 
@@ -80,16 +79,11 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
       ]);
       setVideos(list);
       setFolders(folderList);
-      setActiveId((id) => {
-        const kept = [id, wantedRef.current, readPlace(PLACE_VIDEO, "")].find(
-          (wanted) => wanted && list.some((v) => v.id === wanted)
-        );
-        return kept || (list[0]?.id ?? "");
-      });
+      setActiveId((id) => resume(list, id, wantedRef.current, place.read("item", "")));
     } catch (err) {
       fail(err);
     }
-  }, [fail]);
+  }, [fail, place]);
 
   const loadConfig = useCallback(async () => {
     try {
@@ -142,8 +136,8 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
     setDetail(null);
     setNotes(null);
     setMsg("");
-    if (activeId) void loadDetail(activeId, "");
-  }, [activeId, loadDetail]);
+    if (activeId) void loadDetail(activeId, place.read("tab", "", activeId));
+  }, [activeId, loadDetail, place]);
 
   useEffect(() => {
     if (!msg || msg.startsWith("Error:")) return;
@@ -192,6 +186,12 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
       cancelled = true;
     };
   }, [activeId, entry, tab, shownVersion, fail]);
+
+  useRememberedScroll(
+    place,
+    activeId && `${activeId}.${tab}`,
+    detail?.id === activeId && (tab === TRANSCRIPT || Boolean(notes))
+  );
 
   const saveNotes = async (request: Promise<VideoNotes>) => {
     setSaving(true);
@@ -354,6 +354,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
                     className={`md-mode-btn${tab === item.id ? " active" : ""}`}
                     onClick={() => {
                       setTab(item.id);
+                      place.write("tab", item.id, activeId);
                       setVersion(0);
                     }}
                   >

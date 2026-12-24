@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api, WorkspaceReferencesSummary } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
-import { readPlace, writePlace } from "../../components/framework/remember";
+import { type ModulePlace, useRememberedScroll } from "../../components/framework/place";
 import { useMaterialModules, useModuleName } from "../../components/framework/materials/useMaterialModules";
 import { MarkdownReader } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 import "./TextbookBrowse.css";
 
 export interface TextbookBrowseViewProps {
+  place: ModulePlace;
   workspaceId: string;
   detail: any;
   references: WorkspaceReferencesSummary | null;
@@ -83,6 +84,7 @@ function buildChapterEntries(detail: any): ChapterEntry[] {
 }
 
 export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
+  place,
   workspaceId,
   detail,
   references,
@@ -98,16 +100,15 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
   const nameOf = useModuleName();
   const chapters = useMemo(() => buildChapterEntries(detail), [detail]);
 
-  const placeKey = `heron.place.textbook.chapter.${workspaceId}`;
   const [picked, setPicked] = useState<{ workspaceId: string; chapterNo: string } | null>(null);
   // The one chosen here, else the one left open, else the first refined.
   const selectedChapterNo = useMemo(() => {
     const wanted = [
       picked?.workspaceId === workspaceId ? picked.chapterNo : "",
-      readPlace(placeKey, ""),
+      place.read("chapter", "", workspaceId),
     ].find((no) => chapters.some((c) => c.chapterNo === no));
     return wanted || (chapters.find((c) => c.isRefined) ?? chapters[0])?.chapterNo || "";
-  }, [chapters, picked, workspaceId, placeKey]);
+  }, [chapters, picked, workspaceId, place]);
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [mdContent, setMdContent] = useState<string>("");
   const [mdObsUri, setMdObsUri] = useState<string>("");
@@ -193,6 +194,8 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
       cancelled = true;
     };
   }, [workspaceId, selectedChapter?.chapterNo, selectedChapter?.isRefined, selectedChapter?.currentVersion, selectedVersion]);
+
+  useRememberedScroll(place, `${workspaceId}.${selectedChapterNo}`, Boolean(mdContent) && !mdLoading);
 
   const isViewingHistorical =
     selectedChapter !== null &&
@@ -296,7 +299,7 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
                     className={`tb-browse-ch-item${isActive ? " is-active" : ""}`}
                     onClick={() => {
                       setPicked({ workspaceId, chapterNo: ch.chapterNo });
-                      writePlace(placeKey, ch.chapterNo);
+                      place.write("chapter", ch.chapterNo, workspaceId);
                       setSelectedVersion(null);
                     }}
                     title={`Ch. ${ch.chapterNo}: ${ch.title}`}

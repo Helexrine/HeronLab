@@ -5,6 +5,7 @@ import type {
   DirectorySidebarRegistration,
   StartMapping,
 } from "./components/framework/types";
+import type { ModulePlace } from "./components/framework/place";
 import type { ModelsSubTab } from "./components/SettingsModal";
 import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
@@ -48,6 +49,8 @@ export type HeronTabIcon =
   | "modules";
 
 export interface HeronModuleProps {
+  /** Where the user was in this module; holds the fields its registry entry remembers. */
+  place: ModulePlace;
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onNavigateTab?: (tabId: string, workspaceId?: string) => void;
@@ -100,6 +103,11 @@ export interface HeronTabModule {
   navigationMode: HeronNavigationMode;
   usesAgentDock: boolean;
   togglable: boolean;
+  /**
+   * What the module keeps about where the user was (``frameworks/place.md``): the open item,
+   * tab, scroll position. ``"nothing"`` says it has no place to return to.
+   */
+  remembers: readonly string[] | "nothing";
   /** Reminder bar texts for modules whose backend manifest reports pending work. */
   attention?: {
     /** May contain `{count}`. */
@@ -125,6 +133,7 @@ export const HERON_TABS: HeronTabModule[] = [
     navigationMode: "directory",
     usesAgentDock: true,
     togglable: true,
+    remembers: ["item", "mode", "browseTab", "resultTab", "mapCenter", "scroll"],
     component: SyllabusToolPage,
     settingsComponent: SyllabusSettingsPanel,
   },
@@ -136,6 +145,7 @@ export const HERON_TABS: HeronTabModule[] = [
     navigationMode: "directory",
     usesAgentDock: true,
     togglable: true,
+    remembers: ["item", "mode", "chapter", "scroll"],
     component: TextbookToolPage,
     settingsComponent: TextbookSettingsPanel,
   },
@@ -147,6 +157,7 @@ export const HERON_TABS: HeronTabModule[] = [
     navigationMode: "directory",
     usesAgentDock: true,
     togglable: true,
+    remembers: ["item", "tab", "scroll"],
     component: VideoNotesPage,
     settingsComponent: VideoNotesSettingsPanel,
   },
@@ -158,6 +169,7 @@ export const HERON_TABS: HeronTabModule[] = [
     navigationMode: "grid",
     usesAgentDock: true,
     togglable: true,
+    remembers: ["item", "view", "scroll"],
     component: QuizToolPage,
     settingsComponent: QuizSettingsPanel,
     reviewFace: QuizReviewFace,
@@ -174,6 +186,7 @@ export const HERON_TABS: HeronTabModule[] = [
       textKey: "notice.reviewDue",
       actionKey: "notice.reviewGo",
     },
+    remembers: ["view", "scroll"],
     component: ReviewPage,
     settingsComponent: ReviewSettingsPanel,
     hostsReview: true,
@@ -186,6 +199,7 @@ export const HERON_TABS: HeronTabModule[] = [
     navigationMode: "none",
     usesAgentDock: false,
     togglable: true,
+    remembers: ["item", "scroll"],
     component: PastPapersPage,
   },
   {
@@ -197,6 +211,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: false,
     togglable: true,
     workspaceContainerClass: "container--knowledge",
+    remembers: ["item"],
     component: KnowledgePage,
     reviewFace: KnowledgeReviewFace,
   },
@@ -209,6 +224,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: false,
     togglable: false,
     workspaceContainerClass: "container--sessions",
+    remembers: ["open", "scope"],
     component: SessionManagerPage,
   },
   {
@@ -220,6 +236,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: false,
     togglable: false,
     workspaceContainerClass: "container--modules",
+    remembers: ["item", "tab"],
     component: ModuleManagerPage,
   },
 ];

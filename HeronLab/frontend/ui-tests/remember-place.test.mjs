@@ -116,3 +116,59 @@ test("the book left open comes back, and typed PDF pages are kept", async () => 
     await page.screenshot({ path: path.join(SHOTS, "step-c-d.png") });
   }
 });
+
+test("the other modules come back to where they were left", async () => {
+  await app.post("/api/knowledge/cards", { title: "Alkanes" });
+  await app.post("/api/knowledge/cards", { title: "Alkenes" });
+  // What the map remembered before this framework is carried over.
+  const cards = (await app.get("/api/knowledge/graph")).cards;
+  const page = await app.openTab("modules");
+  const former = cards.find((c) => c.title === "Alkenes").id;
+  await page.evaluate((id) => window.localStorage.setItem("heron.knowledge.lastCard.v1", id), former);
+  const go = async (tab) => {
+    await page.locator(`[data-rail-tab-id="${tab}"]`).click();
+    await page.mouse.move(700, 895);
+    await page.waitForTimeout(600);
+  };
+  await go("knowledge");
+  await page.locator('.kg-node[data-kg-node="Alkenes"]').first().waitFor();
+
+  await go("modules");
+  await page.locator(".mm-module-card").nth(1).click();
+  await page.locator(".mm-title").waitFor();
+  const heading = await page.locator(".mm-title").innerText();
+
+  // A chat page reopens the workspace whose instructions were open.
+  await app.post("/api/modules/textbook/workspaces", { title: "Chat book", subject: "Chemistry" });
+  await go("sessions");
+  await page.getByRole("button", { name: "按工作区" }).click();
+  const newChat = page.getByRole("button", { name: /: Chat book$/ });
+  if (!(await newChat.isVisible())) await page.getByRole("button", { name: /^教材/ }).first().click();
+  await newChat.click();
+  const chatTitle = page.locator(".sessions-detail-title-group");
+  await chatTitle.getByText("Chat book").waitFor();
+
+  await go("modules");
+  await page.locator(".mm-title").waitFor();
+  assert.equal(await page.locator(".mm-title").innerText(), heading);
+
+  await go("sessions");
+  await chatTitle.getByText("Chat book").waitFor();
+
+  // Review's settings page.
+  await go("review");
+  await page.getByRole("button", { name: "⚙" }).click();
+  const reviewSettings = await page.locator("main h1, main h2").first().innerText();
+  await go("textbook");
+  await go("review");
+  assert.equal(await page.locator("main h1, main h2").first().innerText(), reviewSettings);
+
+  // A quiz's list of questions is reopened.
+  const deck = await app.post("/api/modules/quiz/decks", { title: "Elements" });
+  await go("quiz");
+  await page.getByText("Elements", { exact: true }).first().click();
+  await go("textbook");
+  await go("quiz");
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => window.localStorage.getItem("heron.place.quiz.item")), JSON.stringify(deck.id ?? deck.deck?.id));
+});

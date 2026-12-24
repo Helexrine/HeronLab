@@ -45,7 +45,7 @@ import { SyllabusStep3Panel } from "./SyllabusStep3Panel";
 import { buildSyllabusMap } from "./syllabusMap";
 import { SYLLABUS_STORAGE_KEY, SyllabusMapView, useSyllabusMapLabels } from "./SyllabusMapView";
 import { useSyllabusMapPlace } from "./useSyllabusMapPlace";
-import { readPlace, usePref, writePlace } from "../../components/framework/remember";
+import { resume, usePlaceState, useRememberedScroll } from "../../components/framework/place";
 import "./syllabusMap.css";
 
 type ResultTab = "reader" | "points" | "coverage";
@@ -53,8 +53,6 @@ type MdKind = "points" | "toc" | "raw";
 type ViewMode = "browse" | "maintain";
 
 const POINTS_VIEW_KEY = "heron.syllabus.pointsView.v1";
-const PLACE_SYLLABUS = "heron.place.syllabus.item";
-const placeOfMode = (id: string) => `heron.place.syllabus.mode.${id}`;
 
 function readPointsView(): PointsView {
   try {
@@ -80,6 +78,7 @@ function emptyMetaDraft(): SyllabusMetaDraft {
 }
 
 export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
+  place,
   settings,
   onUpdateSettings,
   registerDirectory,
@@ -106,7 +105,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const [resetSignal, setResetSignal] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>("maintain");
   const lastAutoModeIdRef = useRef<string>("");
-  const [browseTab, setBrowseTab] = usePref<BrowseTab>("heron.place.syllabus.browseTab", "points");
+  const [browseTab, setBrowseTab] = usePlaceState<BrowseTab>(place, "browseTab", "points");
   const [pointsView, setPointsView] = useState<PointsView>(readPointsView);
   /** The directory of syllabuses, asked for while the outline takes its place. */
   const [showDirectory, setShowDirectory] = useState(false);
@@ -165,7 +164,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   }, [msg]);
 
   // Maintain results tabs & editor
-  const [resultTab, setResultTab] = usePref<ResultTab>("heron.place.syllabus.resultTab", "coverage");
+  const [resultTab, setResultTab] = usePlaceState<ResultTab>(place, "resultTab", "coverage");
   const [mdKind, setMdKind] = useState<MdKind>("points");
   const [mdContent, setMdContent] = useState("");
   const [editTitle, setEditTitle] = useState("");
@@ -200,10 +199,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     setDefaultMappingProfileId(cfg.mapping_profile_id || "");
 
     setActiveId((prev) => {
-      const kept = [keepId, prev, wantedRef.current, readPlace(PLACE_SYLLABUS, "")].find(
-        (id) => id && items.some((s) => s.id === id)
-      );
-      const target = kept || items[0]?.id || "";
+      const target = resume(items, keepId, prev, wantedRef.current, place.read("item", ""));
       if (!target) {
         setDetail(null);
         setCoverage(null);
@@ -270,7 +266,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
       if (lastAutoModeIdRef.current !== id) {
         lastAutoModeIdRef.current = id;
-        setViewMode(readPlace<ViewMode>(placeOfMode(id), isReadyForBrowse(d) ? "browse" : "maintain"));
+        setViewMode(place.read<ViewMode>("mode", isReadyForBrowse(d) ? "browse" : "maintain", id));
         setAnalysisWarnings([]);
         setExcludedSections([]);
       }
@@ -302,7 +298,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     if (!initialWorkspaceId || !list.some((s) => s.id === initialWorkspaceId)) return;
     lastAutoModeIdRef.current = initialWorkspaceId === activeId ? activeId : "";
     setActiveId(initialWorkspaceId);
-    writePlace(PLACE_SYLLABUS, initialWorkspaceId);
+    place.write("item", initialWorkspaceId);
     onConsumeInitialWorkspace?.();
   }, [initialWorkspaceId, list, activeId, onConsumeInitialWorkspace]);
 
@@ -338,7 +334,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   const chooseMode = (next: ViewMode, id = activeId) => {
     setViewMode(next);
-    if (id) writePlace(placeOfMode(id), next);
+    if (id) place.write("mode", next, id);
   };
 
   const handleCreate = async (title: string) => {
@@ -351,7 +347,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       lastAutoModeIdRef.current = "";
       await loadList(created.id);
       setActiveId(created.id);
-      writePlace(PLACE_SYLLABUS, created.id);
+      place.write("item", created.id);
       chooseMode("maintain", created.id);
       setMsg(`Created: ${created.title}`);
     } catch (err) {
@@ -615,11 +611,16 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     const loaded = coverage?.syllabus_id === detail.id ? coverage : null;
     return buildSyllabusMap(detail, loaded, route?.part_ids ?? [], t);
   }, [detail, coverage, routes, activeRouteId, t]);
-  const map = useSyllabusMapPlace(detail?.id ?? "", activeRouteId, mapData);
+  const map = useSyllabusMapPlace(place, detail?.id ?? "", activeRouteId, mapData);
   const mapLabels = useSyllabusMapLabels();
   const mapShown =
     Boolean(mapData) && viewMode === "browse" && browseTab === "points" && pointsView === "map";
   const outlineShown = mapShown && !showDirectory && !reviewing;
+  useRememberedScroll(
+    place,
+    reviewing || !activeId ? "" : `${activeId}.${viewMode}.${browseTab}`,
+    detail?.id === activeId && coverage?.syllabus_id === activeId
+  );
   const reviewAll = (pointId?: string) => setReviewing({ everything: true, units: [], routeId: "", pointId });
   const closeReview = () => {
     setReviewing(null);
@@ -665,7 +666,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
           lastAutoModeIdRef.current = "";
         }
         setActiveId(id);
-        writePlace(PLACE_SYLLABUS, id);
+        place.write("item", id);
       },
       onCreateItemClick: () => setCreateOpen((o) => !o),
       createItemTitle: t("syllabus.newBtn"),
