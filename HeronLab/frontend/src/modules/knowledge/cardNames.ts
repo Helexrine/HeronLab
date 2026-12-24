@@ -1,9 +1,7 @@
 import type { KnowledgeCard } from "../../api";
+import { normalizeName } from "../../components/framework/map/search";
 
-/** Same folding as `normalize_name` in the backend, so `PCl₃` equals `pcl3`. */
-export function normalizeName(name: string): string {
-  return name.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
-}
+export { searchItems as searchCards } from "../../components/framework/map/search";
 
 const namesOf = (card: KnowledgeCard) => [card.title, ...card.aliases];
 
@@ -18,24 +16,6 @@ export function findByName(
     if (namesOf(card).some((n) => normalizeName(n) === wanted)) return card;
   }
   return undefined;
-}
-
-/** Cards with the query in a name; names that begin with it come first. */
-export function searchCards(cards: KnowledgeCard[], query: string): KnowledgeCard[] {
-  const wanted = normalizeName(query);
-  if (!wanted) return cards;
-  const rank = (card: KnowledgeCard) =>
-    Math.min(
-      ...namesOf(card).map((n) => {
-        const at = normalizeName(n).indexOf(wanted);
-        return at < 0 ? Infinity : at === 0 ? 0 : 1;
-      })
-    );
-  return cards
-    .map((card) => ({ card, rank: rank(card) }))
-    .filter((r) => r.rank < Infinity)
-    .sort((a, b) => a.rank - b.rank)
-    .map((r) => r.card);
 }
 
 /** Drops what usually differs between two spellings of one name: punctuation, 的, articles, plurals. */

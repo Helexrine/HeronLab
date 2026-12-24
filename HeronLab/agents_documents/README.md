@@ -23,6 +23,7 @@
 | 开发/修改**视频笔记**（转写、AI 整理、页面） | `modules/video_notes/README.md` | 其它 `modules/*` |
 | 开发/修改**知识图谱**（卡片、导图、从教材映射） | `modules/knowledge/README.md`（底层权衡见 `decisions/ADR-011`、`ADR-012`；规划见 `roadmap/M4-*`） | 其它 `modules/*` |
 | 让模块核对转写、识别或 AI 清洗过的文字，或修改这套核对 | `frameworks/text_check.md` | 其它模块的业务代码 |
+| 让模块把内容画成导图和大纲，或修改这套导图 | `frameworks/map.md` | 其它模块的业务代码 |
 | **新建模块**，或让模块用上某个框架 | `NEW_MODULE.md` → `ui_design.md` | 其它模块的业务代码 |
 | 了解项目当前状态、已知坑点、待办或近期变更 | `project_state.md` → `changelog/UNRELEASED.md`（历史版本：`changelog/CHANGELOG.md` 索引 → 按需读取 `releases/<version>.md`） | 业务代码 |
 | 修改数据库表、磁盘目录布局、工作区/考纲新建改名删除归档或新增业务模块 | `DATA_SCHEMA.md` → 对应模块文档 + `project_architecture.md` | 无关前端样式 |

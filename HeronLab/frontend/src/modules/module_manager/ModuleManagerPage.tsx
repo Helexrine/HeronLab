@@ -29,6 +29,7 @@ const FRAMEWORK_LABEL_KEYS: Record<string, TranslationKey> = {
   ocr: "modules.framework.ocr",
   publish: "modules.framework.publish",
   directory: "modules.framework.directory",
+  map: "modules.framework.map",
   text_check: "modules.framework.text_check",
 };
 

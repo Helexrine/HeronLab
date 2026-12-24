@@ -19,7 +19,8 @@ import {
   requirementLabelKey,
 } from "./SyllabusShared";
 
-type BrowseTab = "coverage" | "reader" | "points";
+export type BrowseTab = "points" | "coverage" | "reader";
+export type PointsView = "map" | "list";
 type MdKind = "points" | "toc" | "raw";
 
 export interface SyllabusBrowseViewProps {
@@ -30,6 +31,12 @@ export interface SyllabusBrowseViewProps {
   mdKind: MdKind;
   mdContent: string;
   jobs: JobRecord[];
+  tab: BrowseTab;
+  onChangeTab: (tab: BrowseTab) => void;
+  pointsView: PointsView;
+  onChangePointsView: (view: PointsView) => void;
+  /** Missing while there are no points to draw. The map puts the switch on its own top line. */
+  renderMap?: (viewSwitch: React.ReactNode) => React.ReactNode;
   busyMappingId: string;
   publishingOutline: boolean;
   onSelectRoute: (routeId: string) => void;
@@ -50,6 +57,11 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
   mdKind,
   mdContent,
   jobs,
+  tab,
+  onChangeTab,
+  pointsView,
+  onChangePointsView,
+  renderMap,
   busyMappingId,
   publishingOutline,
   onSelectRoute,
@@ -62,7 +74,6 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
   onRecomputeChapter,
 }) => {
   const { t } = useI18n();
-  const [tab, setTab] = useState<BrowseTab>("coverage");
   const [collapsedParts, setCollapsedParts] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -142,6 +153,22 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
       .filter((g) => g.count > 0);
   }, [detail.points, detail.title, hasParts, parts, routes, activeRouteId, searchQuery, t]);
 
+  const viewSwitch = (
+    <div className="syl-view-switch" role="group" aria-label={t("syllabus.map.view")}>
+      {(["map", "list"] as PointsView[]).map((view) => (
+        <button
+          key={view}
+          type="button"
+          className={pointsView === view ? "primary" : ""}
+          aria-pressed={pointsView === view}
+          onClick={() => onChangePointsView(view)}
+        >
+          {t(`syllabus.map.view.${view}`)}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="panel syl-browse-panel">
       {hasParts && (
@@ -156,14 +183,14 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
       )}
 
       <div className="modal-tabs" role="tablist" style={{ marginBottom: 14 }}>
-        {(["coverage", "reader", "points"] as BrowseTab[]).map((tabId) => (
+        {(["points", "coverage", "reader"] as BrowseTab[]).map((tabId) => (
           <button
             key={tabId}
             type="button"
             role="tab"
             aria-selected={tab === tabId}
             className={`modal-tab-btn ${tab === tabId ? "active" : ""}`}
-            onClick={() => setTab(tabId)}
+            onClick={() => onChangeTab(tabId)}
           >
             {tabId === "points"
               ? t("syllabus.browse.pointsTitle")
@@ -317,7 +344,12 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
         </div>
       )}
 
-      {tab === "points" && (
+      {tab === "points" && renderMap && pointsView === "map" && renderMap(viewSwitch)}
+      {tab === "points" && renderMap && pointsView === "list" && (
+        <div className="syl-points-view">{viewSwitch}</div>
+      )}
+
+      {tab === "points" && !(renderMap && pointsView === "map") && (
         <div className="syl-readonly-points">
           <div className="row" style={{ marginBottom: 10 }}>
             <input
