@@ -85,6 +85,7 @@ _2026-12-25_
 - 题库左侧新增目录栏，每门课或每本练习册一项，可建文件夹和拖动排序；添加试卷时可勾选多套一次下载，一套失败不影响其它。
 
 ### Changed
+- 拆分 `HarnessChatView.tsx`（1,487 行）为薄编排层 + `components/framework/chat/` 下 4 个子模块（`chatFormatters.ts` / `useHarnessChatStream.ts` / `ChatMessageList.tsx` / `ChatComposer.tsx`），对外签名与行为完全不变。
 - 模块化拆分 3 个高频冲突大文件：`frontend/src/i18n/index.ts` → `i18n/locales/*.ts`、`frontend/src/api.ts` → `api/*.ts`、`backend/core/db.py` → `db_parts/*.py`（对外导出与行为完全不变，并新增 `tests/test_i18n_keys.py` 守护中英文键一致）。
 - 「真题题库」改名「题库」，各来源改用同一种导入格式；已有的 9MA0 试卷、校对和核对结果不变。
 - 权限申请一直等用户回答，不再 3 分钟后自动拒绝。
