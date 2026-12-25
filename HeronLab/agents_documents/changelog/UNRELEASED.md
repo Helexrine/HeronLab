@@ -86,6 +86,7 @@ _2026-12-25_
 
 ### Changed
 - 样式两层模块化：全局 `styles.css`（6,856 行）拆为 `styles/` 下 8 个主题/框架文件（`tokens` / `base` / `controls` / `modals` / `navigation` / `markdown` / `framework` / `harnessChat`），教材/考纲/测验/会话样式迁回各自 `modules/<name>/*.css`，清理全部模块 CSS 硬编码颜色，并新增 `tests/test_css_contract.py` 守护（视觉与行为不变）。
+- 拆分 `HarnessChatView.tsx`（1,487 行）为薄编排层 + `components/framework/chat/` 下 4 个子模块（`chatFormatters.ts` / `useHarnessChatStream.ts` / `ChatMessageList.tsx` / `ChatComposer.tsx`），对外签名与行为完全不变。
 - 模块化拆分 3 个高频冲突大文件：`frontend/src/i18n/index.ts` → `i18n/locales/*.ts`、`frontend/src/api.ts` → `api/*.ts`、`backend/core/db.py` → `db_parts/*.py`（对外导出与行为完全不变，并新增 `tests/test_i18n_keys.py` 守护中英文键一致）。
 - 「真题题库」改名「题库」，各来源改用同一种导入格式；已有的 9MA0 试卷、校对和核对结果不变。
 - 权限申请一直等用户回答，不再 3 分钟后自动拒绝。
