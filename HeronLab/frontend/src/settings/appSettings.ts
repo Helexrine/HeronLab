@@ -43,6 +43,16 @@ export const DEFAULT_QUIZ_SHORTCUTS: QuizShortcutSettings = {
   sequentialNext: "Enter",
 };
 
+export interface NotificationSettings {
+  inAppToast: boolean;
+  desktopSystem: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  inAppToast: true,
+  desktopSystem: true,
+};
+
 export interface AppSettings {
   theme: ThemePreference;
   language: AppLanguage;
@@ -61,6 +71,7 @@ export interface AppSettings {
   agentDefaultEngineId: string;
   agentCommandPolicy: AgentCommandPolicySetting;
   hiddenModules: string[];
+  notifications: NotificationSettings;
   quizShortcuts: QuizShortcutSettings;
   reviewShortcuts: ReviewShortcutSettings;
 }
@@ -137,6 +148,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   agentDefaultEngineId: "api",
   agentCommandPolicy: "ask",
   hiddenModules: [],
+  notifications: { ...DEFAULT_NOTIFICATION_SETTINGS },
   quizShortcuts: { ...DEFAULT_QUIZ_SHORTCUTS },
   reviewShortcuts: { ...DEFAULT_REVIEW_SHORTCUTS },
 };
@@ -290,6 +302,21 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
       )
     : [];
 
+  const rawNotif =
+    obj.notifications && typeof obj.notifications === "object"
+      ? (obj.notifications as Partial<NotificationSettings>)
+      : {};
+  const notifications: NotificationSettings = {
+    inAppToast:
+      typeof rawNotif.inAppToast === "boolean"
+        ? rawNotif.inAppToast
+        : DEFAULT_NOTIFICATION_SETTINGS.inAppToast,
+    desktopSystem:
+      typeof rawNotif.desktopSystem === "boolean"
+        ? rawNotif.desktopSystem
+        : DEFAULT_NOTIFICATION_SETTINGS.desktopSystem,
+  };
+
   return {
     theme,
     language,
@@ -308,6 +335,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     agentDefaultEngineId,
     agentCommandPolicy,
     hiddenModules,
+    notifications,
     quizShortcuts: normalizeQuizShortcuts(obj.quizShortcuts),
     reviewShortcuts: normalizeReviewShortcuts(obj as Record<string, unknown>),
   };
@@ -342,6 +370,9 @@ export function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
     ...current,
     ...patch,
     fonts: mergedFonts,
+    notifications: patch.notifications
+      ? { ...current.notifications, ...patch.notifications }
+      : current.notifications,
     quizShortcuts: patch.quizShortcuts
       ? { ...current.quizShortcuts, ...patch.quizShortcuts }
       : current.quizShortcuts,

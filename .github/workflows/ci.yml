@@ -59,3 +59,23 @@ jobs:
             exit 1
           fi
           HERON_UI_BROWSER="$CHROME" npm run test:ui
+
+  tauri-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create stub frontendDist and sidecar binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "HeronLab/frontend/dist" | Out-Null
+          Set-Content -Path "HeronLab/frontend/dist/index.html" -Value "<!doctype html><html><body></body></html>" -Encoding utf8
+          New-Item -ItemType Directory -Force -Path "HeronLab/src-tauri/binaries" | Out-Null
+          Set-Content -Path "HeronLab/src-tauri/binaries/heron-backend-x86_64-pc-windows-msvc.exe" -Value "" -Encoding ascii
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: HeronLab/src-tauri
+      - name: Check Tauri Rust shell
+        working-directory: HeronLab/src-tauri
+        run: cargo check
+

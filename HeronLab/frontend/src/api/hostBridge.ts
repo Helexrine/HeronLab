@@ -10,6 +10,11 @@ export interface DesktopHostApi {
     extensions?: string[];
     initialDir?: string;
   }): Promise<string | null>;
+  sendNotification(opts: {
+    title: string;
+    body?: string;
+    requestPermission?: boolean;
+  }): Promise<boolean>;
 }
 
 interface TauriInternals {
@@ -125,5 +130,54 @@ export const hostBridge: DesktopHostApi = {
       initialDir: opts.initialDir || null,
     });
     return picked && typeof picked === "string" && picked.trim() ? picked.trim() : null;
+  },
+
+  async sendNotification(opts: {
+    title: string;
+    body?: string;
+    requestPermission?: boolean;
+  }): Promise<boolean> {
+    const title = opts.title.trim();
+    const body = (opts.body || "").trim();
+    if (!title) return false;
+
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      try {
+        return Boolean(
+          await invoke<boolean>("send_notification", {
+            title,
+            body: body || null,
+          })
+        );
+      } catch {
+        return false;
+      }
+    }
+
+    if (typeof window !== "undefined" && "Notification" in window) {
+      const Notif = window.Notification;
+      if (Notif.permission === "granted") {
+        new Notif(title, body ? { body } : undefined);
+        return true;
+      }
+      if (
+        opts.requestPermission &&
+        Notif.permission === "default" &&
+        typeof Notif.requestPermission === "function"
+      ) {
+        try {
+          const perm = await Notif.requestPermission();
+          if (perm === "granted") {
+            new Notif(title, body ? { body } : undefined);
+            return true;
+          }
+        } catch {
+          return false;
+        }
+      }
+    }
+
+    return false;
   },
 };

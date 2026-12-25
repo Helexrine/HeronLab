@@ -280,6 +280,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <hr className="panel-divider" />
 
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <h3 style={{ margin: 0 }}>{t("settings.notifications.title")}</h3>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const sent = await hostBridge.sendNotification({
+                      title: t("settings.notifications.testTitle"),
+                      body: t("settings.notifications.testBody"),
+                      requestPermission: true,
+                    });
+                    if (sent) {
+                      setErrorMsg("");
+                      setStatusMsg(t("settings.notifications.testSent"));
+                    } else {
+                      setStatusMsg("");
+                      setErrorMsg(t("settings.notifications.testUnavailable"));
+                    }
+                  }}
+                >
+                  {t("settings.notifications.testBtn")}
+                </button>
+              </div>
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 8, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  data-tick="single"
+                  checked={settings.notifications.inAppToast}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      notifications: {
+                        ...settings.notifications,
+                        inAppToast: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                <span>{t("settings.notifications.inAppToast")}</span>
+              </label>
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  data-tick="single"
+                  checked={settings.notifications.desktopSystem}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      notifications: {
+                        ...settings.notifications,
+                        desktopSystem: e.target.checked,
+                      },
+                    })
+                  }
+                />
+                <span>{t("settings.notifications.desktopSystem")}</span>
+              </label>
+
+              <hr className="panel-divider" />
+
               <h3 style={{ marginTop: 0 }}>{t("settings.storage.title")}</h3>
               <label className="field">
                 {t("settings.storage.dataRoot")}

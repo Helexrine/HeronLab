@@ -62,7 +62,8 @@
 
 ## 8. 提醒与任务
 
-- **新提醒一律进右上角「消息」**（`components/framework/MessageCenter.tsx`），不得再在顶部加横条。当场弹出的只有模型申请权限和撤销。
+- **新提醒一律进右上角「消息」**（`components/framework/MessageCenter.tsx`），不得再在顶部加横条。当场弹出的只有模型申请权限、撤销，以及 `NotificationToasts` 短时轻气泡（任务完成/失败、非当前页 AI 回复，自动淡出且不遮挡消息面板与权限弹窗）。
+- 窗口在后台或最小化时，重要事件（任务完成/失败、AI 申请权限、AI 回复完成）通过 `hostBridge.sendNotification` 发送系统通知（桌面端走 Tauri v2 原生通知）。「设置 › 常规」提供两个独立开关与「发送测试通知」按钮。
 - 模块的待办靠 manifest 的 `get_attention` 和前端注册的 `attention` 文字进「今天」；后台任务靠 `jobKinds` 前缀找回所属页面。
 - 等别的任务占着的资源时用 `backend/core/jobs.py` 的 `waiting(reason)`，任务显示为排队中，等待不计入用时。
 
