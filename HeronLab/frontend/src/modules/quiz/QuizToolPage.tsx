@@ -24,6 +24,8 @@ import {
 } from "./QuizHomePanels";
 import { pauseReviewWithUndo } from "./quizUndo";
 import "./quizHub.css";
+import { ModuleSettingsButton } from "../../components/framework/ModuleSettingsButton";
+import { QuizSettingsPanel } from "./QuizSettingsPanel";
 import { QuizImportModal, type QuizImportModalTab } from "./QuizImportModal";
 import { QuizPlayerView, type QuizPlayerMode } from "./QuizPlayerView";
 import { useQuizLibrary } from "./useQuizLibrary";
@@ -76,6 +78,9 @@ async function downloadDeckJson(deck: QuizDeckSummary) {
 }
 
 export const QuizToolPage: React.FC<HeronModuleProps> = ({
+  settings,
+  onUpdateSettings,
+  onOpenArchive,
   onActiveWorkspaceChange,
   reloadToken,
   place,
@@ -489,14 +494,27 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         onRefresh={() => void reload()}
         refreshDisabled={loading}
         actions={
-          <button
-            type="button"
-            className="primary"
-            onClick={() => setImportTab(pendingDraftCount > 0 ? "drafts" : "json")}
-          >
-            {t("quiz.import.openBtn")}
-            {pendingDraftCount > 0 && ` (${pendingDraftCount})`}
-          </button>
+          <>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => setImportTab(pendingDraftCount > 0 ? "drafts" : "json")}
+            >
+              {t("quiz.import.openBtn")}
+              {pendingDraftCount > 0 && ` (${pendingDraftCount})`}
+            </button>
+            {onOpenArchive && (
+              <button type="button" onClick={onOpenArchive}>
+                {t("modules.tab.archived")}
+              </button>
+            )}
+            <ModuleSettingsButton
+              title={t("quiz.settings.title")}
+              panel={QuizSettingsPanel}
+              settings={settings}
+              onUpdateSettings={onUpdateSettings}
+            />
+          </>
         }
         menuItems={[
           {

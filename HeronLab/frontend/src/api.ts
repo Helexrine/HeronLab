@@ -2962,6 +2962,14 @@ export const api = {
       jsonBody("POST", { action })
     ),
 
+  addKnowledgeBranchToReview: (branchId: string) =>
+    req<{ added: string[]; without_text: number; graph: KnowledgeGraph }>(
+      `/api/knowledge/branches/${encodeURIComponent(branchId)}/review`,
+      { method: "POST" }
+    ),
+  pauseKnowledgeReviews: (cardIds: string[]) =>
+    req<KnowledgeGraph>("/api/knowledge/review/pause", jsonBody("POST", { card_ids: cardIds })),
+
   // Review (modules/review)
   getReviewSettings: () => req<ReviewSettings>("/api/modules/review/settings"),
   saveReviewSettings: (settings: ReviewSettings) =>

@@ -11,7 +11,7 @@
 | 模块声明 | `backend/modules/knowledge/manifest.py` |
 | 卡片、分支、名称查重、短文、格子位置 | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
 | 示例卡片 | `sample.py` |
-| 加入复习、复习时怎么显示 | `store.py`；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
+| 加入复习、复习时怎么显示 | `store.py`；分支菜单「整支加入复习」在 `branch_review.py` 与 `useBranchReview.ts`（下级分支连同更下层一起，相关分支只算列出的卡片）；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
 | 删除卡片与撤销 | `store.delete_card`、`restore_card`；前端 `knowledgeUndo.ts` |
 | 一次映射的卡片清单、草稿与出处检查 | `runs.py`（归属与重复的规则在 `backend/core/mapping_review.py`，见 `frameworks/mapping_review.md`）；接口在 `mapping_router.py`（`/api/knowledge/mapping/*`） |
 | 卡片的全部材料、短文里有没有、材料变化、书名缩写 | `material.py` |

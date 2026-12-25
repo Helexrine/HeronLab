@@ -3332,6 +3332,11 @@ tbody tr:hover {
   min-height: 28px;
 }
 
+.dir-archive-link {
+  flex: none;
+  margin: auto 0 0;
+}
+
 .dir-ungrouped-label {
   font-family: var(--font-badge);
   font-size: 11px;

@@ -327,3 +327,27 @@ def test_cards_deleted_one_after_another_all_come_back(env) -> None:
         for token in reversed(tokens):
             store.restore_card(db, token)
         assert _tables(db) == before
+
+
+def test_a_branch_goes_into_review_with_everything_below_it(env) -> None:
+    client, db = env
+    client.post("/api/knowledge/sample")
+    nitrogen = _cards(db)["氮族"]
+    branch = {b["title"]: b for b in nitrogen["branches"]}
+
+    first = client.post(f"/api/knowledge/branches/{branch['元素']['id']}/review").json()
+    in_review = {c["id"] for c in first["graph"]["cards"] if c["review"] == "active"}
+    assert set(first["added"]) == in_review
+    assert _cards(db)["PCl₃"]["id"] in in_review  # filed below 磷, not in the branch itself
+    assert first["without_text"] > 0
+
+    again = client.post(f"/api/knowledge/branches/{branch['元素']['id']}/review").json()
+    assert again["added"] == []
+
+    back = client.post("/api/knowledge/review/pause", json={"card_ids": first["added"]}).json()
+    assert not [c for c in back["cards"] if c["review"] == "active"]
+
+    # A related branch has no level below it.
+    related = client.post(f"/api/knowledge/branches/{branch['适用规律']['id']}/review").json()
+    assert set(related["added"]) <= set(branch["适用规律"]["card_ids"])
+    assert client.post("/api/knowledge/branches/none/review").status_code == 404

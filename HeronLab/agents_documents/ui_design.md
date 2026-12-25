@@ -39,7 +39,8 @@
 
 ## 6. 列表、按钮与确认语义
 
-- **可撤销**：删除或移出类操作完成后用 `components/framework/undo.ts` 的 `offerUndo` 给出撤销提示；列表里两次点击的删除按钮用 `useGuardedConfirm` 防连点。
+- **可撤销**：删除或移出类操作完成后用 `components/framework/undo.ts` 的 `offerUndo` 给出撤销提示；列表里两次点击的删除按钮用 `useGuardedConfirm` 防连点。提示一直留着，直到撤销或手动关掉。
+- **模块页上要有入口**：模块设置在自己的页面上打开（`components/framework/ModuleSettingsButton.tsx`，弹窗里就是模块管理用的那个面板）；可归档的模块在注册表里设 `hasArchive`，目录侧栏底部或网格页头的「已归档」跳到 模块管理 › 该模块 › 已归档。
 
 - **危险操作**：如解除考纲绑定等破坏性操作，必须使用**红色按钮**并附带**二次确认**弹窗。
 - **任务条「终止」与关闭小叉**：统一使用 `.job-stop-btn`（直角、`2px` 红描边、红字、无阴影位移、与旁侧按钮等高），关闭小叉追加 `.job-stop-btn--square` 保持正方形。
