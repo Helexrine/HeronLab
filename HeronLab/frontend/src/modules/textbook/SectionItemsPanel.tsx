@@ -122,6 +122,7 @@ export const SectionItemsPanel: React.FC<Props> = ({
                     <td>
                       <input
                         type="checkbox"
+                        data-tick="row"
                         aria-label={`${s.code} ${s.title}`}
                         checked={picked.has(s.key)}
                         disabled={!family.some((f) => f.has_text)}

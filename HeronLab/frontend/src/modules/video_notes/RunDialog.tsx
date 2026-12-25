@@ -219,7 +219,7 @@ export const RunDialog: React.FC<RunDialogProps> = ({
 
       {video?.transcript && writesNotes && (
         <label className="vn-check">
-          <input type="checkbox" checked={again} onChange={(e) => setAgain(e.target.checked)} />
+          <input type="checkbox" data-tick="single" checked={again} onChange={(e) => setAgain(e.target.checked)} />
           {t("video.run.again")}
         </label>
       )}
@@ -238,6 +238,7 @@ export const RunDialog: React.FC<RunDialogProps> = ({
             <label className="vn-check">
               <input
                 type="checkbox"
+                data-tick="single"
                 checked={useSubtitles}
                 onChange={(e) => setUseSubtitles(e.target.checked)}
               />
@@ -262,6 +263,7 @@ export const RunDialog: React.FC<RunDialogProps> = ({
         <label className="vn-check">
           <input
             type="checkbox"
+            data-tick="single"
             checked={allowUpload}
             onChange={(e) => setAllowUpload(e.target.checked)}
           />

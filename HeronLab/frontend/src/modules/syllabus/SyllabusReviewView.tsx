@@ -132,11 +132,11 @@ export const SyllabusReviewView: React.FC<Props> = ({
         onUpdateSettings={onUpdateSettings}
       >
         <label className="map-row">
-          <input type="checkbox" checked={onlyPending} onChange={(e) => setOnlyPending(e.target.checked)} />
+          <input type="checkbox" data-tick="single" checked={onlyPending} onChange={(e) => setOnlyPending(e.target.checked)} />
           {rt("onlyPending")}
         </label>
         <label className="map-row">
-          <input type="checkbox" checked={onlyAuto} onChange={(e) => setOnlyAuto(e.target.checked)} />
+          <input type="checkbox" data-tick="single" checked={onlyAuto} onChange={(e) => setOnlyAuto(e.target.checked)} />
           {rt("onlyAuto")}
         </label>
       </TargetSidebar>

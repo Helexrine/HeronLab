@@ -8,6 +8,7 @@ import {
 } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
+import { picked, useDragPick } from "../../components/framework/useDragPick";
 import { useI18n } from "../../i18n";
 import { requirementLabelKey } from "./SyllabusShared";
 
@@ -206,6 +207,8 @@ export const SyllabusRouteManagerModal: React.FC<SyllabusRouteManagerModalProps>
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose, deleteTarget]);
 
+  const dragPick = useDragPick((ids, on) => setSelectedIds((prev) => [...picked(new Set(prev), ids, on)]));
+
   if (!open) return null;
 
   const partCodeById = new Map(parts.map((p) => [p.id, p.part_code || p.id]));
@@ -360,16 +363,17 @@ export const SyllabusRouteManagerModal: React.FC<SyllabusRouteManagerModalProps>
               <div className="field-label" style={{ marginBottom: 6 }}>
                 {t("syllabus.route.selectParts")}
               </div>
-              <div className="syl-route-parts-scroll">
+              <div className="syl-route-parts-scroll" ref={dragPick}>
                 {parts.map((p) => {
                   const checked = selectedIds.includes(p.id);
                   const prereqs = (p.requires_part_ids || [])
                     .map((rid) => partCodeById.get(rid) || rid)
                     .filter(Boolean);
                   return (
-                    <label key={p.id} className="syl-route-part-row">
+                    <label key={p.id} className="syl-route-part-row" data-pick-id={p.id}>
                       <input
                         type="checkbox"
+                        data-tick="row"
                         checked={checked}
                         onChange={() => togglePart(p.id)}
                       />
@@ -389,6 +393,7 @@ export const SyllabusRouteManagerModal: React.FC<SyllabusRouteManagerModalProps>
               <label className="row" style={{ marginTop: 10, cursor: "pointer" }}>
                 <input
                   type="checkbox"
+                  data-tick="single"
                   checked={setActive}
                   onChange={(e) => setSetActive(e.target.checked)}
                 />
