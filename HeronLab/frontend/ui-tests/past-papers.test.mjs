@@ -303,7 +303,7 @@ test("a question file is refused with its problems, then stored", async () => {
 
 test("the window shows how to connect an AI, and what one sent", async () => {
   const dialog = await importFrom(/外部 AI 推送/);
-  const config = JSON.parse(await dialog.locator("pre").innerText());
+  const config = JSON.parse(await dialog.locator("pre", { hasText: "mcpServers" }).innerText());
   assert.deepEqual(config.mcpServers["heron-questions"].args.slice(-2), ["mcp", "past_papers"]);
   await dialog.getByText("第 12 章 电极电势").waitFor();
   await shot("16-mcp");
