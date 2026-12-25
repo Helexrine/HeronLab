@@ -119,6 +119,7 @@ export const SyllabusSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
         <label className="map-row">
           <input
             type="checkbox"
+            data-tick="single"
             checked={settings.auto_confirm !== "off"}
             onChange={(e) => setSettings({ ...settings, auto_confirm: e.target.checked ? "on" : "off" })}
           />

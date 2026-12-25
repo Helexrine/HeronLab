@@ -137,6 +137,7 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
       <label className="quiz-settings-option">
         <input
           type="checkbox"
+          data-tick="single"
           checked={settings.default_shuffle}
           onChange={(e) =>
             setSettings({ ...settings, default_shuffle: e.target.checked })
@@ -151,6 +152,7 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
       <label className="quiz-settings-option">
         <input
           type="checkbox"
+          data-tick="single"
           checked={settings.auto_advance_on_locate_correct}
           onChange={(e) =>
             setSettings({
@@ -168,6 +170,7 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
       <label className="quiz-settings-option">
         <input
           type="checkbox"
+          data-tick="single"
           checked={settings.allow_fuzzy_spelling ?? true}
           onChange={(e) =>
             setSettings({
