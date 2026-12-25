@@ -18,8 +18,10 @@ from typing import Any
 
 from backend.core import review
 from backend.core.db import HeronDB, utc_now
+from backend.core.import_sources import SourceDisabledError
 from backend.core.mcp import McpServer, McpToolError, handle_jsonrpc
 
+from . import sources
 from .review_items import REVIEW_ID
 from .schema import (
     CONFLICT_POLICIES,
@@ -859,7 +861,13 @@ def handle_mcp_jsonrpc(
 
     def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         try:
+            if name != "quiz_validate_payload":
+                sources.require_enabled(db, sources.MCP)
             return execute_quiz_mcp_tool(db, name, arguments, channel=channel, workspace_dir=workspace_dir)
+        except SourceDisabledError as exc:
+            raise McpToolError(
+                "SOURCE_DISABLED", "The user has switched off decks from outside AIs. Nothing was stored."
+            ) from exc
         except QuizError as exc:
             raise McpToolError(exc.code, str(exc), exc.details) from exc
 

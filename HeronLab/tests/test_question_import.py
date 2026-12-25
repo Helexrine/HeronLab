@@ -277,7 +277,7 @@ def test_a_website_switched_off_is_not_asked(env, monkeypatch: pytest.MonkeyPatc
     refused = client.post(f"{api}/papers", json={"collection": "9ma0", "papers": [paper]})
     assert refused.status_code == 409 and "已停用" in refused.json()["detail"]
     assert _switch(client, "nope", False).status_code == 404
-    assert client.get("/api/import-sources/quiz").status_code == 404
+    assert client.get("/api/import-sources/textbook").status_code == 404
 
 
 def test_the_question_bank_can_use_an_engine_of_its_own(env, monkeypatch: pytest.MonkeyPatch) -> None:

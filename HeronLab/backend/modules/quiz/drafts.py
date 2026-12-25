@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from backend.core.db import get_db, utc_now
 
+from . import sources
 from .ingestion import ingest_payload, list_import_audits, validate_payload
 from .schema import (
     IngestionResult,
@@ -180,6 +181,18 @@ def update_draft(
     return updated
 
 
+def _pushed_through(db: "HeronDB", draft_id: str) -> str:
+    """The MCP channel a draft came in by; empty for drafts made in the app."""
+    with db.connect() as conn:
+        row = conn.execute(
+            """SELECT channel FROM quiz_import_audits
+               WHERE result = 'drafted' AND channel LIKE 'mcp%'
+                 AND json_extract(summary_json, '$.draft_id') = ?""",
+            (draft_id,),
+        ).fetchone()
+    return row["channel"] if row else ""
+
+
 def commit_draft(
     db: "HeronDB",
     draft_id: str,
@@ -201,7 +214,7 @@ def commit_draft(
         draft["payload"],
         mode="commit",
         conflict_policy=conflict_policy,
-        channel=channel,
+        channel=_pushed_through(db, draft_id) or channel,
     )
     now = utc_now()
     with db.connect() as conn:
@@ -330,9 +343,11 @@ def api_validate_payload(body: dict[str, Any]) -> dict[str, Any]:
 
 @ingest_router.post("/import/ingest")
 def api_ingest_payload(body: IngestRequest) -> dict[str, Any]:
+    db = get_db()
+    sources.require_enabled_http(db, sources.JSON)
     try:
         return ingest_payload(
-            get_db(),
+            db,
             body.payload,
             mode=body.mode,
             conflict_policy=body.conflict_policy,

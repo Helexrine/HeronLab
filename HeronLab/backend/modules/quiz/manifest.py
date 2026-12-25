@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from backend.core.import_sources import ImportSources, SourceUsage
 from backend.core.module_registry import (
     AgentToolContext,
     ModuleAgentCapability,
@@ -268,6 +269,18 @@ _PRESET_GOALS = [
 ]
 
 
+def _source_ids() -> list[str]:
+    from backend.modules.quiz import sources
+
+    return sources.list_ids()
+
+
+def _source_usage(db: "HeronDB") -> dict[str, SourceUsage]:
+    from backend.modules.quiz import sources
+
+    return sources.usage(db)
+
+
 def _routers() -> list["APIRouter"]:
     from backend.modules.quiz.mcp_router import router as mcp_router
     from backend.modules.quiz.router import router
@@ -283,7 +296,8 @@ MANIFEST = ModuleManifest(
     ),
     role="tool",
     api_prefix="/api/modules/quiz",
-    uses=("jobs", "ocr", "review"),
+    uses=("jobs", "ocr", "review", "import_sources"),
+    import_sources=ImportSources(list_ids=_source_ids, usage=_source_usage),
     supports_workspaces=True,
     supports_agent_dock=True,
     supports_directory_sidebar=False,

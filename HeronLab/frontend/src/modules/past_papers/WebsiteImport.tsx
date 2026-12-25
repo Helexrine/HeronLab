@@ -108,7 +108,7 @@ export const WebsiteImport: React.FC<{
         footer={
           <>
             <button type="button" onClick={() => setFollowed(null)}>
-              {t("papers.importMore")}
+              {t("import.more")}
             </button>
             {closeButton}
           </>

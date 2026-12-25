@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, type LLMProfile, type QuestionBankSettings } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
-import { ImportSourcesTable } from "../../components/framework/import/ImportSourcesTable";
-import { useImportSources } from "../../components/framework/import/useImportSources";
+import { ImportSourcesSettings } from "../../components/framework/import/ImportSourcesSettings";
 import { useNoteModels } from "../../components/textModels";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
@@ -18,7 +17,6 @@ export const PastPapersSettingsPanel: React.FC<HeronModuleSettingsProps> = () =>
   const [error, setError] = useState("");
   const models = useNoteModels(profiles);
   const bank = useBankSources();
-  const switches = useImportSources("past_papers");
 
   const fail = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
 
@@ -41,7 +39,7 @@ export const PastPapersSettingsPanel: React.FC<HeronModuleSettingsProps> = () =>
     options.some((o) => o.value === id) ? id : "";
   const engineOptions = engines.map((e) => ({ value: e.id, label: e.name }));
 
-  const problem = error || bank.error || switches.error;
+  const problem = error || bank.error;
   return (
     <div className="pp-settings">
       {problem && <div className="status-inline status-inline--error">{problem}</div>}
@@ -69,15 +67,11 @@ export const PastPapersSettingsPanel: React.FC<HeronModuleSettingsProps> = () =>
           </div>
         </>
       )}
-      <h3>{t("import.manage")}</h3>
-      {bank.sources && switches.states && (
-        <ImportSourcesTable
-          sources={bank.sources}
-          states={switches.states}
-          countText={(count) => t("papers.sets", { count })}
-          onSwitch={(id, enabled) => void switches.setEnabled(id, enabled)}
-        />
-      )}
+      <ImportSourcesSettings
+        module="past_papers"
+        sources={bank.sources}
+        countText={(count) => t("papers.sets", { count })}
+      />
     </div>
   );
 };
