@@ -189,6 +189,7 @@ export const MappingReview: React.FC<Props> = ({
     <label className="map-row">
       <input
         type="checkbox"
+        data-tick="single"
         checked={filtered}
         onChange={() => {
           setOnlyAuto(!filtered);
@@ -202,6 +203,9 @@ export const MappingReview: React.FC<Props> = ({
 
   const pickHomes = useDragPick((ids, on) => setPicked((old) => ticked(old, ids.map(Number), on)));
   const pickDups = useDragPick((ids, on) => setPickedDups((old) => ticked(old, ids, on)));
+  const pickTargets = useDragPick((ids, on) =>
+    setDialog((old) => old?.type === "move" ? { ...old, cids: [...ticked(new Set(old.cids), ids, on)] } : old)
+  );
 
   const duplicateBox = (d: Duplicate) => (
     <div key={d.id} className="map-box" data-pick-id={d.id}>
@@ -209,6 +213,7 @@ export const MappingReview: React.FC<Props> = ({
         <label className="map-row">
           <input
             type="checkbox"
+            data-tick="row"
             checked={pickedDups.has(d.id)}
             disabled={Boolean(d.status) && !d.auto}
             onChange={() => setPickedDups((s) => toggled(s, d.id))}
@@ -305,6 +310,7 @@ export const MappingReview: React.FC<Props> = ({
               <label className="map-row">
                 <input
                   type="checkbox"
+                  data-tick="single"
                   checked={mine.length > 0 && selected.length === mine.length}
                   onChange={() =>
                     setPicked(selected.length === mine.length ? new Set() : new Set(mine.map((i) => i.n)))
@@ -370,6 +376,7 @@ export const MappingReview: React.FC<Props> = ({
                       <td>
                         <input
                           type="checkbox"
+                          data-tick="row"
                           aria-label={item.text}
                           checked={picked.has(item.n)}
                           onChange={() => setPicked((s) => toggled(s, item.n))}
@@ -439,6 +446,7 @@ export const MappingReview: React.FC<Props> = ({
               <label className="map-row">
                 <input
                   type="checkbox"
+                  data-tick="single"
                   checked={dups.length > 0 && selectedDups.length === dups.length}
                   onChange={() =>
                     setPickedDups(selectedDups.length === dups.length ? new Set() : new Set(dups.map((d) => d.id)))
@@ -579,15 +587,16 @@ export const MappingReview: React.FC<Props> = ({
                   onChange={(e) => setQuery(e.target.value)}
                 />
               )}
-              <div className="map-targets">
+              <div className="map-targets" ref={pickTargets}>
                 {targets
                   .filter((t) => t.title.toLowerCase().includes(query.trim().toLowerCase()))
                   .map((t, i, shown) => (
                     <React.Fragment key={t.id}>
                       {t.group && t.group !== shown[i - 1]?.group && <div className="map-side-group muted">{t.group}</div>}
-                      <label className="map-row">
+                      <label className="map-row" data-pick-id={t.id}>
                         <input
                           type="checkbox"
+                          data-tick="row"
                           checked={dialog.cids.includes(t.id)}
                           onChange={() =>
                             setDialog({

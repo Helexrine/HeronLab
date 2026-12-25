@@ -353,6 +353,7 @@ export const AttentionView: React.FC<AttentionViewProps> = ({
         {view === "needs" && (
           <input
             type="checkbox"
+            data-tick="row"
             aria-label={item.text}
             checked={tickedHomes.has(item.n)}
             onChange={(e) => {
@@ -590,6 +591,7 @@ export const AttentionView: React.FC<AttentionViewProps> = ({
                   <label className="map-row muted map-attn-opt">
                     <input
                       type="checkbox"
+                      data-tick="single"
                       checked={autoAdvance}
                       onChange={(e) => setAutoAdvance(e.target.checked)}
                     />
@@ -601,6 +603,7 @@ export const AttentionView: React.FC<AttentionViewProps> = ({
                     <label className="map-row muted map-attn-opt">
                       <input
                         type="checkbox"
+                        data-tick="single"
                         checked={chosenDoubts.length === openDoubts.length}
                         onChange={() =>
                           setTickedDoubts(
@@ -654,6 +657,7 @@ export const AttentionView: React.FC<AttentionViewProps> = ({
                     <div className="map-attn-doubt-row">
                       <input
                         type="checkbox"
+                        data-tick="row"
                         aria-label={t("doubt.tick", { text: doubt.from })}
                         checked={tickedDoubts.has(uid)}
                         onClick={(e) => e.stopPropagation()}
@@ -828,6 +832,7 @@ export const AttentionView: React.FC<AttentionViewProps> = ({
                   <label className="map-row muted map-attn-opt">
                     <input
                       type="checkbox"
+                      data-tick="single"
                       checked={chosenHomes.length === openHomes.length}
                       onChange={() =>
                         setTickedHomes(

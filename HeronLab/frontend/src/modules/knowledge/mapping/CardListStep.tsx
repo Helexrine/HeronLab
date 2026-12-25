@@ -166,6 +166,7 @@ export const CardListStep: React.FC<Props> = ({ run, busy, onSave, onChat, onDec
                 <td onClick={(e) => e.stopPropagation()}>
                   <input
                     type="checkbox"
+                    data-tick="row"
                     aria-label={card.title}
                     disabled={locked}
                     checked={card.include}
