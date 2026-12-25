@@ -15,6 +15,8 @@ export interface DirectorySidebarProps {
   width: number;
   onToggleCollapsed: () => void;
   onWidthChange: (w: number) => void;
+  /** Shows a link to the module's archived items under the list. */
+  onOpenArchive?: () => void;
 }
 
 type DragPayload =
@@ -36,6 +38,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
   width,
   onToggleCollapsed,
   onWidthChange,
+  onOpenArchive,
 }) => {
   const { t } = useI18n();
 
@@ -625,6 +628,11 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
                 </div>
               </div>
             </>
+          )}
+          {onOpenArchive && (
+            <button type="button" className="dir-archive-link" onClick={onOpenArchive}>
+              {t("modules.tab.archived")}
+            </button>
           )}
         </div>
       </SidebarFrame>

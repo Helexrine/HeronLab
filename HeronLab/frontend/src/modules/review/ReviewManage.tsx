@@ -218,6 +218,7 @@ export const ReviewManage: React.FC<ReviewManageProps> = ({
                     <th className="rv-manage-check">
                       <input
                         type="checkbox"
+                        data-tick="single"
                         aria-label={t("review.manage.selectAll")}
                         checked={all}
                         onChange={() => setTicked(new Set(all ? [] : filtered.map(keyOf)))}
@@ -238,6 +239,7 @@ export const ReviewManage: React.FC<ReviewManageProps> = ({
                         <td className="rv-manage-check">
                           <input
                             type="checkbox"
+                            data-tick="row"
                             aria-label={t("review.manage.select", { title: item.title })}
                             checked={ticked.has(key)}
                             onChange={(e) =>

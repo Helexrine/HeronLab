@@ -291,7 +291,7 @@ export const OcrProfilesPanel: React.FC<{ onStatus: (msg: string) => void }> = (
 
         <div className="row">
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <input type="checkbox" checked={draft.is_default} onChange={(e) => setDraft({ ...draft, is_default: e.target.checked })} />
+            <input type="checkbox" data-tick="single" checked={draft.is_default} onChange={(e) => setDraft({ ...draft, is_default: e.target.checked })} />
             {t("settings.ocr.makeDefault")}
           </label>
           <button type="submit" className="primary">

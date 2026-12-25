@@ -39,6 +39,10 @@
 
 页面把 `count_by_rule()` 的数字传给 `byRule`，大于 0 时出现“按规则处理已有的”。任务结束的说明用 `outcome()`。
 
+## 和目标上原有的条目比较
+
+目标模块可以把这次以外的条目放进 `run["others"]`（编号接在自己的后面，带 `book`；材料已不在的用 `gone` 写明剩下的文字）。`resolve_items()` 会一起读出，但它们没有归属。重复组可以同时含两边的编号，确认规则相同；页面把它们经 `otherItems` 传给 `MappingReview`。只处理重复用 `confirm_repeats_by_rule()`。例子见 `backend/modules/knowledge/runs.py`。
+
 ## 文字核对的规则
 
 - 有**没把握且没决定**的存疑：不预先勾选，不能批准，显示“先核对文字”。后端同样拦截。

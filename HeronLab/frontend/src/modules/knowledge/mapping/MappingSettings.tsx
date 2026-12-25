@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, type LLMProfile, type MaterialSource } from "../../../api";
+import { api, type LLMProfile, type MappingSettings as Saved, type MaterialSource } from "../../../api";
 import { CustomSelect } from "../../../components/CustomSelect";
 import { type IsTabVisible, useModuleName } from "../../../components/framework/materials/useMaterialModules";
 import { useMaterialSources } from "../../../components/framework/materials/useMaterialSources";
@@ -22,7 +22,8 @@ interface Step {
 
 interface Props {
   isTabVisible?: IsTabVisible;
-  onClose: () => void;
+  /** Without it the settings stand in the page, as in the module manager, not in a dialog. */
+  onClose?: () => void;
 }
 
 /** The model and prompt of preparing material and of each step after it. */
@@ -36,7 +37,10 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const [autoConfirm, setAutoConfirm] = useState(true);
   const [reviewUnsureDuplicates, setReviewUnsureDuplicates] = useState(false);
   const [promptWriteAllAfterReview, setPromptWriteAllAfterReview] = useState(true);
+  const [books, setBooks] = useState<Saved["books"]>([]);
+  const [bookNames, setBookNames] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
   const models = useNoteModels(profiles);
 
   useEffect(() => {
@@ -51,6 +55,8 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
         setProfiles(pool);
         setAutoConfirm(graph.settings.auto_confirm !== "off");
         setReviewUnsureDuplicates(Boolean(graph.settings.review_unsure_duplicates));
+        setBooks(graph.books);
+        setBookNames(graph.settings.book_names ?? {});
         setPromptWriteAllAfterReview(graph.settings.prompt_write_all_after_review !== false);
         setSteps([
           ...own.map((source, i) => ({
@@ -74,13 +80,16 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   }, [sources]);
 
   const step = steps?.find((s) => s.id === active) ?? steps?.[0];
-  const set = (patch: Partial<Step>) =>
+  const set = (patch: Partial<Step>) => {
+    setSaved(false);
     setSteps((all) => all && all.map((s) => (s.id === step?.id ? { ...s, ...patch } : s)));
+  };
 
   const save = async () => {
     if (!steps) return;
     try {
-      const patch: Record<string, string | boolean> = {
+      const patch: Parameters<typeof api.saveMappingSettings>[0] = {
+        book_names: bookNames,
         auto_confirm: autoConfirm ? "on" : "off",
         review_unsure_duplicates: reviewUnsureDuplicates,
         prompt_write_all_after_review: promptWriteAllAfterReview,
@@ -90,7 +99,9 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
         else Object.assign(patch, { [`${id}_profile_id`]: model, [`${id}_prompt`]: prompt });
       }
       await api.saveMappingSettings(patch);
-      onClose();
+      setError("");
+      if (onClose) onClose();
+      else setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -98,22 +109,8 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
 
   const modelName = (id: string) => models.find((m) => m.value === id)?.label ?? mt("firstModel");
 
-  return (
-    <ModalDialog
-      open
-      title={mt("settings")}
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" onClick={onClose}>
-            ×
-          </button>
-          <button type="button" className="primary" disabled={!steps} onClick={() => void save()}>
-            ✓
-          </button>
-        </>
-      }
-    >
+  const content = (
+    <div onChange={() => setSaved(false)}>
       {error && <div className="status-inline status-inline--error">{error}</div>}
       {steps && step && (
         <div className="map-settings">
@@ -160,13 +157,14 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
             {step.id === "assign" && (
               <>
                 <label className="map-row">
-                  <input type="checkbox" checked={autoConfirm} onChange={(e) => setAutoConfirm(e.target.checked)} />
+                  <input type="checkbox" data-tick="single" checked={autoConfirm} onChange={(e) => setAutoConfirm(e.target.checked)} />
                   {mt("autoSetting")}
                 </label>
                 <div className="muted">{mt("autoSettingHint")}</div>
                 <label className="map-row" style={{ marginTop: 8 }}>
                   <input
                     type="checkbox"
+                    data-tick="single"
                     checked={reviewUnsureDuplicates}
                     onChange={(e) => setReviewUnsureDuplicates(e.target.checked)}
                   />
@@ -180,17 +178,69 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
                 <label className="map-row" style={{ marginTop: 8 }}>
                   <input
                     type="checkbox"
+                    data-tick="single"
                     checked={promptWriteAllAfterReview}
                     onChange={(e) => setPromptWriteAllAfterReview(e.target.checked)}
                   />
                   {mt("promptWriteAllSetting")}
                 </label>
                 <div className="muted">{mt("promptWriteAllHint")}</div>
+                {books.length > 0 && (
+                  <fieldset className="map-book-names">
+                    <legend>{mt("bookNames")}</legend>
+                    {books.map((book) => (
+                      <label key={book.id}>
+                        <span>{book.title}</span>
+                        <input
+                          type="text"
+                          maxLength={24}
+                          placeholder={bookNames[book.id] === undefined ? book.short : ""}
+                          value={bookNames[book.id] ?? ""}
+                          onChange={(e) => setBookNames((old) => ({ ...old, [book.id]: e.target.value }))}
+                        />
+                      </label>
+                    ))}
+                    <div className="muted">{mt("bookNamesHint")}</div>
+                  </fieldset>
+                )}
               </>
             )}
           </div>
         </div>
       )}
+    </div>
+  );
+  const confirm = (label: string) => (
+    <button type="button" className="primary" disabled={!steps} onClick={() => void save()}>
+      {label}
+    </button>
+  );
+
+  if (!onClose)
+    return (
+      <div className="panel">
+        {content}
+        <div className="map-row" style={{ justifyContent: "flex-end" }}>
+          {saved && <span className="muted">{mt("saved")}</span>}
+          {confirm(mt("save"))}
+        </div>
+      </div>
+    );
+  return (
+    <ModalDialog
+      open
+      title={mt("settings")}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose}>
+            ×
+          </button>
+          {confirm("✓")}
+        </>
+      }
+    >
+      {content}
     </ModalDialog>
   );
 };

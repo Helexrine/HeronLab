@@ -28,7 +28,8 @@ function isFlush(prev: HTMLElement, next: HTMLElement): boolean {
   const prevRect = prev.getBoundingClientRect();
   const nextRect = next.getBoundingClientRect();
   // Cards separated by vertical margin stay as separate frames instead of broken side borders.
-  return nextRect.top - prevRect.bottom <= 2;
+  // Cards side by side in a grid are not on top of one another, so each keeps its own frame.
+  return Math.abs(nextRect.top - prevRect.bottom) <= 2;
 }
 
 /** Whether two visible pickable rows meet with no visible non-pickable row or gap between them. */

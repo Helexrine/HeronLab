@@ -106,11 +106,11 @@ def test_rating_is_guarded_and_can_be_undone(db: HeronDB) -> None:
     assert _log_count(db) == 1
 
     options = review.ReviewOptions()
-    assert review.undo_last(db, ["other"], options, now=NOW, tz=UTC) is None
-    assert review.undo_last(db, ["a"], options, now=NOW, tz=UTC) == ("a", "x1")
+    assert review.undo_last(db, ["other"], options, now=NOW, tz=UTC) == []
+    assert review.undo_last(db, ["a"], options, now=NOW, tz=UTC) == [("a", "x1")]
     assert {**review.statuses(db, "a")["x1"], "updated_at": ""} == {**fresh, "updated_at": ""}
     assert _log_count(db) == 0
-    assert review.undo_last(db, ["a"], options, now=NOW, tz=UTC) is None
+    assert review.undo_last(db, ["a"], options, now=NOW, tz=UTC) == []
 
 
 def test_undo_can_be_limited_to_one_group(db: HeronDB) -> None:
@@ -123,16 +123,32 @@ def test_undo_can_be_limited_to_one_group(db: HeronDB) -> None:
         return review.undo_last(db, ["a"], options, group_id=group, offered=offered, now=NOW, tz=UTC)
 
     # The later rating belongs to another group and stays.
-    assert undo("x") == ("a", "x1")
+    assert undo("x") == [("a", "x1")]
     assert review.statuses(db, "a")["y1"]["reps"] == 1
-    assert undo("x") is None
-    assert undo("y") == ("a", "y1")
+    assert undo("x") == []
+    assert undo("y") == [("a", "y1")]
+
+
+def test_one_undo_takes_back_every_rating_of_a_batch(db: HeronDB) -> None:
+    review.add(db, "a", ["x1", "x2", "y1"])
+    options = review.ReviewOptions()
+    fresh = {k: {**v, "updated_at": ""} for k, v in review.statuses(db, "a").items()}
+    _rate(db, "y1", now=NOW - timedelta(minutes=2))
+    for item, rating in (("x1", 3), ("x2", 1)):
+        review.rate(db, "a", item, rating, options, batch="press-1", now=NOW)
+
+    assert sorted(review.undo_last(db, ["a"], options, now=NOW, tz=UTC)) == [("a", "x1"), ("a", "x2")]
+    after = {k: {**v, "updated_at": ""} for k, v in review.statuses(db, "a").items()}
+    assert (after["x1"], after["x2"]) == (fresh["x1"], fresh["x2"])
+    # What was rated on its own before the press is a step of its own.
+    assert after["y1"]["reps"] == 1 and _log_count(db) == 1
+    assert review.undo_last(db, ["a"], options, now=NOW, tz=UTC) == [("a", "y1")]
 
 
 def test_undo_only_reaches_back_to_the_start_of_today(db: HeronDB) -> None:
     review.add(db, "a", ["x1"])
     _rate(db, "x1", now=NOW - timedelta(days=1))
-    assert review.undo_last(db, ["a"], review.ReviewOptions(), now=NOW, tz=UTC) is None
+    assert review.undo_last(db, ["a"], review.ReviewOptions(), now=NOW, tz=UTC) == []
 
 
 # ---- The day's queue ----
@@ -459,7 +475,7 @@ def test_review_api_over_two_modules(client: TestClient, db: HeronDB) -> None:
     elsewhere = {**both, "module": "knowledge", "group": card}
     assert client.post(f"{base}/undo", json=elsewhere).status_code == 404
     assert client.post(f"{base}/undo", json=both).json() == {
-        "module_id": "quiz", "item_id": word, "title": "car",
+        "items": [{"module_id": "quiz", "item_id": word}], "title": "car",
     }
     assert client.post(f"{base}/undo", json=both).status_code == 404
 

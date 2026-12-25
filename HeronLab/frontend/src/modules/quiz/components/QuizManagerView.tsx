@@ -698,6 +698,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
           <label className="quiz-manager-batch-count">
             <input
               type="checkbox"
+              data-tick="single"
               checked={allFilteredSelected}
               disabled={filteredRows.length === 0}
               onChange={toggleSelectAllFiltered}
@@ -739,6 +740,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
                 <th className="col-check">
                   <input
                     type="checkbox"
+                    data-tick="single"
                     checked={allFilteredSelected}
                     onChange={toggleSelectAllFiltered}
                     aria-label={t("quiz.manage.selectAll")}
@@ -795,6 +797,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
                         <td className="col-check">
                           <input
                             type="checkbox"
+                            data-tick="row"
                             checked={isSelected}
                             onChange={() => toggleSelectRow(item.id)}
                             aria-label={promptText}

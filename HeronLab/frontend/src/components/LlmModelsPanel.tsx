@@ -333,6 +333,7 @@ export const LlmModelsPanel: React.FC<LlmModelsPanelProps> = ({
               <label style={{ display: "flex", alignItems: "center", gap: 6, height: 36 }}>
                 <input
                   type="checkbox"
+                  data-tick="single"
                   checked={supportsVision}
                   onChange={(e) => setSupportsVision(e.target.checked)}
                 />
