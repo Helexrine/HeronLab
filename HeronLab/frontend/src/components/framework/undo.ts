@@ -18,14 +18,11 @@ export interface UndoEntry {
   count: number;
   message: (count: number) => string;
   steps: Array<{ count: number; undo: () => Promise<void> }>;
-  /** Changes whenever something is added, to restart the countdown. */
-  stamp: number;
   busy: boolean;
   error: string;
 }
 
 let entries: UndoEntry[] = [];
-let stamp = 0;
 const listeners = new Set<() => void>();
 
 function emit(next: UndoEntry[]) {
@@ -51,7 +48,6 @@ export function offerUndo({ groupKey, count = 1, message, undo }: UndoOffer): vo
     count: (previous?.count ?? 0) + count,
     message,
     steps,
-    stamp: ++stamp,
     busy: previous?.busy ?? false,
     error: "",
   };

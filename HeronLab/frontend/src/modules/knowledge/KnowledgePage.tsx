@@ -23,6 +23,7 @@ import { useCardText } from "./mapping/cardText";
 import { MappingRecords } from "./mapping/MappingRecords";
 import { MappingStart } from "./mapping/MappingStart";
 import { MappingView } from "./mapping/MappingView";
+import { useBranchReview } from "./useBranchReview";
 import "./knowledge.css";
 
 /** Kept from before the map was a framework, so what a user chose stays. */
@@ -378,6 +379,19 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     }
   };
 
+  const applyGraph = useCallback((graph: KnowledgeGraph) => {
+    setCards(graph.cards);
+    setPositions(graph.positions);
+  }, []);
+  const settleTexts = useCallback(() => Promise.all(savingRef.current.values()), []);
+  const branchReviewItem = useBranchReview({
+    byId,
+    apply: applyGraph,
+    reload,
+    settle: settleTexts,
+    onMessage: setMsg,
+  });
+
   const reviewItem = (card: KnowledgeCard): PageHeaderMenuItem => {
     const on = card.review === "active";
     return {
@@ -466,6 +480,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         onSelect: () =>
           setDialog({ type: "add", card, branchId, onAdded: ownerKey ? showAdded(ownerKey) : undefined }),
       },
+      ...(reviewAvailable ? [branchReviewItem(card, branchId)] : []),
       {
         id: "rename",
         label: t("knowledge.renameBranch"),

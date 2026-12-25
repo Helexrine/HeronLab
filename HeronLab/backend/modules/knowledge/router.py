@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.db import get_db
 
+from . import branch_review
 from . import store as knowledge_store
 from .runs import material_of
 from .sample import SAMPLE_CARDS
@@ -64,6 +65,10 @@ class ReviewChange(BaseModel):
     action: Literal["add", "pause"]
 
 
+class ReviewCards(BaseModel):
+    card_ids: list[str]
+
+
 @contextmanager
 def _http_errors() -> Iterator[None]:
     try:
@@ -93,6 +98,20 @@ def get_card(card_id: str) -> dict[str, Any]:
 def set_review(card_id: str, payload: ReviewChange) -> dict[str, Any]:
     with _http_errors():
         knowledge_store.set_review(get_db(), card_id, payload.action)
+    return get_graph()
+
+
+@router.post("/branches/{branch_id}/review")
+def add_branch_to_review(branch_id: str) -> dict[str, Any]:
+    with _http_errors():
+        result = branch_review.add(get_db(), branch_id)
+    return {**result, "graph": get_graph()}
+
+
+@router.post("/review/pause")
+def pause_reviews(payload: ReviewCards) -> dict[str, Any]:
+    """Takes back a batch that was just added."""
+    branch_review.pause(get_db(), payload.card_ids)
     return get_graph()
 
 

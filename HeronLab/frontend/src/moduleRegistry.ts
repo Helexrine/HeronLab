@@ -77,6 +77,8 @@ export interface HeronModuleProps {
   onActiveSessionChange?: (sessionId: string | null) => void;
   /** Some module that is switched on hosts review, so items can be added to it. */
   reviewAvailable?: boolean;
+  /** Goes to this module's archived items; given only to modules with ``hasArchive``. */
+  onOpenArchive?: () => void;
 }
 
 /** How one of a module's items is shown while reviewing (``frameworks/review.md``). */
@@ -124,6 +126,8 @@ export interface HeronTabModule {
   workspaceContainerClass?: string;
   component: React.FC<HeronModuleProps>;
   settingsComponent?: React.FC<HeronModuleSettingsProps>;
+  /** Its items can be archived; its home page leads to the archived ones. */
+  hasArchive?: boolean;
   /** For modules whose items can be reviewed. */
   reviewFace?: React.FC<ReviewFaceProps>;
   /** This module is a place where review happens. */
@@ -142,6 +146,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     remembers: ["item", "mode", "browseTab", "resultTab", "mapCenter", "scroll"],
+    hasArchive: true,
     component: SyllabusToolPage,
     settingsComponent: SyllabusSettingsPanel,
   },
@@ -155,6 +160,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     remembers: ["item", "mode", "chapter", "scroll"],
+    hasArchive: true,
     component: TextbookToolPage,
     settingsComponent: TextbookSettingsPanel,
   },
@@ -168,6 +174,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     remembers: ["item", "tab", "scroll"],
+    hasArchive: true,
     component: VideoNotesPage,
     settingsComponent: VideoNotesSettingsPanel,
   },
@@ -181,6 +188,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     remembers: ["item", "view", "scroll"],
+    hasArchive: true,
     component: QuizToolPage,
     settingsComponent: QuizSettingsPanel,
     reviewFace: QuizReviewFace,
