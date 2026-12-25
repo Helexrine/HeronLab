@@ -11,6 +11,7 @@ from backend.core.db import get_db
 
 from . import branch_review
 from . import store as knowledge_store
+from . import text_search
 from .runs import material_of
 from .sample import SAMPLE_CARDS
 
@@ -113,6 +114,11 @@ def pause_reviews(payload: ReviewCards) -> dict[str, Any]:
     """Takes back a batch that was just added."""
     branch_review.pause(get_db(), payload.card_ids)
     return get_graph()
+
+
+@router.get("/search")
+def search_texts(q: str) -> list[dict[str, Any]]:
+    return text_search.search_texts(get_db(), q)
 
 
 @router.get("/cards/{card_id}/body")

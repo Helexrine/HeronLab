@@ -60,6 +60,14 @@ export interface KnowledgePlacement {
   from_branch_id?: string;
 }
 
+export interface KnowledgeTextHit {
+  card_id: string;
+  before: string;
+  match: string;
+  after: string;
+  count: number;
+}
+
 /** What question sets belong to: one subject of an exam board, a workbook, a topic. */
 export interface QuestionCollection {
   id: string;
@@ -3118,6 +3126,8 @@ export const api = {
       `/api/knowledge/cards/${encodeURIComponent(cardId)}/versions/${encodeURIComponent(versionId)}/restore`,
       { method: "POST" }
     ),
+  searchKnowledgeTexts: (q: string) =>
+    req<KnowledgeTextHit[]>(`/api/knowledge/search?q=${encodeURIComponent(q)}`),
   getKnowledgeCardBody: (cardId: string) =>
     req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`),
   saveKnowledgeCardBody: (cardId: string, body: string) =>
