@@ -5,6 +5,7 @@ import { ImportSourcesSettings } from "../../components/framework/import/ImportS
 import { useNoteModels } from "../../components/textModels";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
+import { RemovedList } from "./RemovedList";
 import { useBankSources } from "./bankSources";
 import "./pastPapers.css";
 
@@ -72,6 +73,7 @@ export const PastPapersSettingsPanel: React.FC<HeronModuleSettingsProps> = () =>
         sources={bank.sources}
         countText={(count) => t("papers.sets", { count })}
       />
+      <RemovedList />
     </div>
   );
 };

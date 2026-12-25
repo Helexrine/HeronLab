@@ -3,6 +3,7 @@ import { api, type JobRecord, type QuestionPaper } from "../../api";
 import { ImportDialog } from "../../components/framework/import/ImportDialog";
 import { McpImport } from "../../components/framework/import/McpImport";
 import { useI18n } from "../../i18n";
+import { ManualEntry } from "./ManualEntry";
 import { PdfImport } from "./PdfImport";
 import { QuestionFileImport } from "./QuestionFileImport";
 import { SetRow } from "./SetRow";
@@ -48,6 +49,7 @@ export const BankImportDialog: React.FC<{
     file: () => (
       <QuestionFileImport papers={papers} onChanged={onChanged} onOpen={onOpen} onClose={onClose} />
     ),
+    manual: () => <ManualEntry papers={papers} onChanged={onChanged} onOpen={onOpen} />,
     mcp: () => (
       <McpImport module="past_papers" intro={t("papers.mcpIntro")} onReturn={onChanged}>
         <h3>{t("import.received")}</h3>

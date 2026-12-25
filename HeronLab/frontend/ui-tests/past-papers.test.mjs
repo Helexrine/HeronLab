@@ -303,7 +303,7 @@ test("a question file is refused with its problems, then stored", async () => {
 
 test("the window shows how to connect an AI, and what one sent", async () => {
   const dialog = await importFrom(/外部 AI 推送/);
-  const config = JSON.parse(await dialog.locator("pre").innerText());
+  const config = JSON.parse(await dialog.locator("pre", { hasText: "mcpServers" }).innerText());
   assert.deepEqual(config.mcpServers["heron-questions"].args.slice(-2), ["mcp", "past_papers"]);
   await dialog.getByText("第 12 章 电极电势").waitFor();
   await shot("16-mcp");
@@ -344,4 +344,94 @@ doc.save(sys.argv[1])
   await page.getByRole("menuitem", { name: "打开试卷 PDF" }).click();
   await page.waitForTimeout(200);
   assert.match(opened, /ocr-h556-2020-11-p02/);
+});
+
+const group = (words) => page.locator(".pp-group", { hasText: words });
+const choose = async (scope, name) => {
+  await scope.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name }).click();
+};
+
+test("questions are typed in one after the other, with a pasted picture", async () => {
+  // A question is still open: the sidebar's "+" must open the window there too.
+  const dialog = await importFrom(/手动录入/);
+  await dialog.getByLabel("题目集（例如一本练习册）").fill("自编练习");
+  await dialog.getByLabel("章节或套题").fill("第 2 章");
+  const text = dialog.getByRole("textbox", { name: "题目（公式为 LaTeX）", exact: true });
+  await text.fill("求 $x^2 = 4$ 的解。\n\n");
+  await text.evaluate((area) => {
+    const bytes = Uint8Array.from(
+      atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="),
+      (c) => c.charCodeAt(0),
+    );
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], "x.png", { type: "image/png" }));
+    area.setSelectionRange(area.value.length, area.value.length);
+    area.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await dialog.locator('.pp-preview-box img[src^="data:image/png"]').waitFor();
+  await dialog.locator(".pp-preview-box .katex").first().waitFor();
+  await shot("19-manual");
+  await button("加入题库", dialog).click();
+  await dialog.getByText("已加入“第 2 章”第 1 题").waitFor();
+  assert.equal(await dialog.getByLabel("题号").inputValue(), "2");
+  assert.equal(await text.inputValue(), "");
+  await text.fill("再求 $x^2 = 9$ 的解。");
+  await button("加入题库", dialog).click();
+  await dialog.getByText("已加入“第 2 章”第 2 题").waitFor();
+  await button("查看", dialog).click();
+  await group("第 2 章").locator("button.pp-row").nth(1).waitFor();
+});
+
+test("deleting says what is lost, and undoing or restoring brings it back", async () => {
+  await group("第 2 章").locator("button.pp-row").nth(1).click();
+  await choose(page, "删除这道题");
+  await shot("20-delete-question");
+  await button("删除", page.getByRole("dialog")).click();
+  await page.locator(".undo-toast").getByText("已删除").waitFor();
+  await group("第 2 章").locator("button.pp-row").nth(1).waitFor({ state: "detached" });
+  await group("第 2 章").locator("button.pp-row").first().waitFor();
+  await button("撤销", page.locator(".undo-toast")).click();
+  await group("第 2 章").locator("button.pp-row").nth(1).waitFor();
+
+  await page.locator(".ws-card", { hasText: "9MA0" }).click();
+  await page.locator("button.pp-row").first().click();
+  await button("采用").first().click();
+  await page.getByText("已采用").first().waitFor();
+  await page.locator(".ws-card", { hasText: "9MA0" }).click();
+  await choose(group("Paper 1"), "删除整套");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(/题校对过或改过/).waitFor();
+  await shot("21-delete-set");
+  await button("删除", dialog).click();
+  await page.locator(".undo-toast").getByText("已删除").waitFor();
+  await group("Paper 1").waitFor({ state: "detached" });
+  await shot("22-undo");
+  await page.locator(".undo-toast").getByLabel("关闭").click();
+
+  await page.locator('[data-rail-tab-id="modules"]').click();
+  // The module may still be unfolded from the test on switched-off sources.
+  const heading = page.getByRole("heading", { name: "最近删除" });
+  if (!(await heading.isVisible())) await page.locator("main").getByText("题库", { exact: true }).click();
+  await heading.scrollIntoViewIfNeeded();
+  await shot("23-removed");
+  await button("恢复").first().click();
+  await page.getByText("没有内容。").waitFor();
+  await page.locator('[data-rail-tab-id="past_papers"]').click();
+  await page.locator(".ws-card", { hasText: "9MA0" }).click();
+  await group("Paper 1").getByText(/待核对/).first().waitFor();
+  await page.locator("button.pp-row").first().click();
+  await page.getByText("已采用").first().waitFor(); // the decision came back too
+});
+
+test("a paper is cut again and can be taken back", async () => {
+  await page.locator(".ws-card", { hasText: "物理" }).click();
+  await choose(group("How many made up gears"), "重新切题");
+  await page.getByRole("dialog").getByText("用原始 PDF").waitFor();
+  await shot("24-cut-again");
+  await button("重新切题", page.getByRole("dialog")).click();
+  await page.locator(".undo-toast").getByText("重新切题完成").waitFor();
+  await button("撤销", page.locator(".undo-toast")).click();
+  await page.locator(".undo-toast").waitFor({ state: "detached" });
+  await page.getByText("How many made up gears").first().waitFor();
 });

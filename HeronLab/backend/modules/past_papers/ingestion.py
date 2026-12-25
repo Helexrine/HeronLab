@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import re
 import shutil
 from pathlib import Path
@@ -15,7 +16,7 @@ from backend.core.db import HeronDB
 from . import store
 from .payload import Question, QuestionSetPayload
 
-OWN_SOURCES = ("pdf", "file", "mcp")
+OWN_SOURCES = ("pdf", "file", "manual", "mcp")
 """Import sources besides the websites; ``source_type`` of a set names the one it came through."""
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -188,6 +189,42 @@ def ingest_pushed(db: HeronDB, raw: Any, source_type: str) -> dict[str, Any]:
             shutil.rmtree(folder, ignore_errors=True)
         raise
     return summary(payload)
+
+
+def add_by_hand(
+    db: HeronDB, *, collection: str, set: str, label: str, marks: int | None, markdown: str, answer: str,
+    assets: list[dict[str, str]],
+) -> dict[str, str]:
+    """Add one typed question to the set called ``set`` in ``collection``; either is made when it is not there."""
+    collection, set, label = collection.strip(), set.strip(), label.strip()
+    known = next((c for c in store.list_collections(db) if c["title"] == collection), None)
+    about = {key: known[key] for key in ("id", "title", "subject", "board", "kind")} if known else {
+        "id": "own-" + hashlib.sha1(collection.encode()).hexdigest()[:10], "title": collection, "kind": "exercise",
+    }
+    question: dict[str, Any] = {"label": label, "marks": marks, "markdown": markdown}
+    if answer.strip():
+        question["answer"] = {"markdown": answer}
+    raw = {"collection": about, "set": {"title": set}, "questions": [question], "assets": assets}
+    with store.lock:
+        payload, images = parse(raw)
+        pid = payload.set_id
+        if not store.get_paper(db, pid):
+            ingest_pushed(db, raw, "manual")
+            return {"paper_id": pid, "question_id": store.question_ids(db, pid)[0]}
+        payload = _with_stored_names(payload)
+        folder = db.get_data_root() / payload.relative_dir
+        written = [folder / _stored_name(name) for name in images]
+        if any(path.exists() for path in written):
+            raise ValueError("图片重名，请重新粘贴图片")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            for path, content in zip(written, images.values()):
+                path.write_bytes(content)
+            return {"paper_id": pid, "question_id": store.append_question(db, pid, payload.questions[0])}
+        except BaseException:
+            for path in written:
+                path.unlink(missing_ok=True)
+            raise
 
 
 def summary(payload: QuestionSetPayload) -> dict[str, Any]:

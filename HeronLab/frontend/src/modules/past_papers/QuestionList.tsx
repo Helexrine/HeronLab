@@ -1,10 +1,12 @@
 import React from "react";
 import type { QuestionPaper, QuestionSummary } from "../../api";
 import { CaretIcon } from "../../components/framework/icons";
+import { MoreMenu } from "../../components/framework/PageHeader";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 import type { CheckTarget } from "./CheckDialog";
 import { PaperImage } from "./PaperImage";
+import type { RemoveTarget } from "./RemoveDialog";
 import { setName } from "./names";
 import { usePref } from "./usePref";
 
@@ -27,7 +29,8 @@ export const QuestionList: React.FC<{
   /** A job is running. */
   busy: boolean;
   onCheck: (target: CheckTarget) => void;
-}> = ({ papers, questions, images, cannotTranscribe, onOpen, onTranscribe, busy, onCheck }) => {
+  onRemove: (target: RemoveTarget) => void;
+}> = ({ papers, questions, images, cannotTranscribe, onOpen, onTranscribe, busy, onCheck, onRemove }) => {
   const { t } = useI18n();
   const [closed, setClosed] = usePref<string[]>("closedPapers", []);
 
@@ -35,7 +38,8 @@ export const QuestionList: React.FC<{
     <>
       {papers.map((paper) => {
         const own = questions.filter((q) => q.paper_id === paper.id);
-        if (own.length === 0) return null;
+        // A set without any question is still shown, so that it can be deleted.
+        if (own.length === 0 && paper.question_count > 0) return null;
         const open = !closed.includes(paper.id);
         const name = setName(paper, t);
         return (
@@ -87,6 +91,27 @@ export const QuestionList: React.FC<{
                   {t("papers.aiCheckPaper")}
                 </button>
               )}
+              <MoreMenu
+                items={[
+                  ...(paper.can_cut_again
+                    ? [
+                        {
+                          id: "cut",
+                          label: t("papers.cutAgain"),
+                          disabled: busy,
+                          onSelect: () => onRemove({ action: "cutAgain", paperId: paper.id, title: name }),
+                        },
+                      ]
+                    : []),
+                  {
+                    id: "delete",
+                    label: t("papers.deleteSet"),
+                    danger: true,
+                    disabled: busy,
+                    onSelect: () => onRemove({ action: "deleteSet", paperId: paper.id, title: name }),
+                  },
+                ]}
+              />
             </div>
             {open && (
               <ul className="pp-list">

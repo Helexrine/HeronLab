@@ -24,7 +24,7 @@
 │   │       └── <archive>/
 │   │           ├── .heron_archive.json
 │   │           └── .heron_archive_state.json # 题目、作答记录与复习排期的数据库行
-│   ├── past_papers/             # 题库：catalog-<题目集>.json 与 <题目集>/[<YYYY-MM>-]p<卷号>/（PDF、题目图；不归档、不建工作区）
+│   ├── past_papers/             # 题库：catalog-<题目集>.json 与 <题目集>/[<YYYY-MM>-]p<卷号>/（PDF、题目图；不归档、不建工作区）；.trash/ 是最近删除，留 30 天
 │   ├── video_notes/
 │   │   ├── <视频 key>/          # raw/、parsed/transcript.json、output/<模板>/vNNNN.{json,md}
 │   │   └── ARCHIVED/

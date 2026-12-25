@@ -44,7 +44,8 @@ const RenameIcon: React.FC = () => (
   </svg>
 );
 
-const MoreMenu: React.FC<{ items: PageHeaderMenuItem[] }> = ({ items }) => {
+/** The "⋯" button with its menu; also for rows and groups inside a page. */
+export const MoreMenu: React.FC<{ items: PageHeaderMenuItem[] }> = ({ items }) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);

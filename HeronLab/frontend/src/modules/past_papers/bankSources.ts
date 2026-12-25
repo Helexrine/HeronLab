@@ -23,6 +23,7 @@ export function useBankSources(): { sources: ImportSource[] | null; error: strin
     })),
     { id: "pdf", title: t("papers.sourcePdf"), note: t("papers.sourcePdfNote"), group: t("papers.sourceFiles") },
     { id: "file", title: t("papers.sourceFile"), note: t("papers.sourceFileNote"), group: t("papers.sourceFiles") },
+    { id: "manual", title: t("papers.sourceManual"), note: t("papers.sourceManualNote"), group: t("papers.sourceOther") },
     { id: "mcp", title: t("papers.sourceMcp"), note: "MCP", group: t("papers.sourceOther") },
   ];
   return { sources, error };
