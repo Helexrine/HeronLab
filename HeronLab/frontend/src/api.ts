@@ -69,6 +69,15 @@ export interface QuestionCollection {
   kind: "past_paper" | "exercise" | "other";
 }
 
+/** A subject whose papers can be cut from the user's own PDFs. */
+export interface PdfSubject {
+  id: string;
+  title: string;
+  papers: { code: string; name: string }[];
+  /** The months that name its sittings: summer, autumn. */
+  months: string[];
+}
+
 /** One in the sidebar. */
 export interface StoredCollection extends QuestionCollection {
   folder_id: string;
@@ -112,8 +121,9 @@ export interface QuestionPaper {
   title: string;
   series: string;
   paper_code: string;
-  /** "mcp" when an outside AI handed it in; empty in sets older than this field. */
+  /** A website, or "pdf", "file", "mcp" (handed in by an AI); empty in sets older than this field. */
   source_type: string;
+  created_at: string;
   total_marks: number;
   warnings: string[];
   question_count: number;
@@ -157,6 +167,8 @@ export interface QuestionPart {
 }
 
 export interface QuestionDetail {
+  /** Which original PDFs are there: "paper.pdf", "ms.pdf". */
+  pdfs: string[];
   id: string;
   paper_id: string;
   series: string;
@@ -2759,6 +2771,8 @@ export const api = {
     }),
 
   // Import sources of a module
+  /** The entry for the settings of an AI tool that hands content to the module. */
+  getMcpConfig: (module: string) => req<Record<string, unknown>>(`/api/mcp-config/${module}`),
   listImportSources: (module: string) =>
     req<{ sources: ImportSourceState[] }>(`/api/import-sources/${module}`),
   setImportSource: (module: string, source: string, enabled: boolean) =>
@@ -2774,6 +2788,27 @@ export const api = {
     req<QuestionBankSettings>(`${PAPERS_API}/settings`, jsonBody("PUT", patch)),
   dismissPaperWarnings: (paperId: string) =>
     req<{ ok: boolean }>(`${PAPERS_API}/papers/${paperId}/dismiss-warnings`, { method: "POST" }),
+  /** The subjects whose PDFs can be cut. */
+  listPdfSubjects: () => req<{ subjects: PdfSubject[] }>(`${PAPERS_API}/paper-pdf/subjects`),
+  /** Null when the cover names none of the known subjects. */
+  readPaperCover: (path: string) =>
+    req<{ cover: { collection: string; series: string; paper_code: string } | null }>(
+      `${PAPERS_API}/paper-pdf/cover`,
+      jsonBody("POST", { path })
+    ),
+  importPaperPdf: (body: {
+    paper_path: string;
+    scheme_path: string;
+    collection: string;
+    series: string;
+    paper_code: string;
+  }) => req<{ job: JobRecord }>(`${PAPERS_API}/paper-pdf`, jsonBody("POST", body)),
+  getQuestionFileFormat: () => req<{ text: string }>(`${PAPERS_API}/question-file/format`),
+  importQuestionFile: (body: { path: string } | { text: string }) =>
+    req<{ set_id: string }>(`${PAPERS_API}/question-file`, jsonBody("POST", body)),
+  /** Opens an original PDF in the user's PDF program. */
+  openPaperPdf: (paperId: string, name: string) =>
+    req<{ ok: boolean }>(`${PAPERS_API}/papers/${paperId}/open/${name}`, { method: "POST" }),
   listPaperSources: () => req<{ sources: QuestionCollection[] }>(`${PAPERS_API}/sources`),
   getPaperCatalog: (collection: string) =>
     req<PaperCatalog>(`${PAPERS_API}/catalog/${collection}`),

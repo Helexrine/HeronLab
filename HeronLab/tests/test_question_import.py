@@ -256,7 +256,7 @@ def test_a_source_switched_off_takes_nothing_new_and_keeps_what_it_brought(env) 
     client, db = env
     _call(client, "question_add_set", _set())
     sources = {s["id"]: s for s in client.get("/api/import-sources/past_papers").json()["sources"]}
-    assert set(sources) == {"9ma0", "ocr-h432", "ocr-h556", "mcp"}
+    assert set(sources) == {"9ma0", "ocr-h432", "ocr-h556", "pdf", "file", "mcp"}
     assert sources["mcp"]["count"] == 1 and sources["mcp"]["last_used"] and sources["9ma0"]["count"] == 0
 
     assert _switch(client, "mcp", False).status_code == 200
@@ -308,3 +308,42 @@ def test_warnings_about_a_set_can_be_dismissed(env) -> None:
     assert client.post(url.format(paper["id"])).status_code == 200
     assert store.list_papers(db)[0]["warnings"] == []
     assert client.post(url.format("nope")).status_code == 404
+
+
+# ---- the user's own files, and AI tools ----
+def test_a_question_file_is_stored_or_refused_with_its_problems(env) -> None:
+    client, db = env
+    url = "/api/modules/past_papers/question-file"
+    path = db.get_data_root() / "mine.json"
+    path.write_text(json.dumps(_set()), encoding="utf-8-sig")
+    assert client.post(url, json={"path": str(path)}).json()["questions"] == 2
+    assert store.list_papers(db)[0]["source_type"] == "file"
+    assert client.post(url, json={"path": str(path)}).status_code == 409
+
+    broken = client.post(url, json={"text": json.dumps(_set(set={}))})
+    assert broken.status_code == 422 and "set.title" in broken.json()["detail"]["message"]
+    assert client.post(url, json={"text": "{"}).status_code == 422
+    assert client.post(url, json={"path": str(path.with_suffix(".txt"))}).status_code == 400
+    assert "QuestionSet" in client.get(f"{url}/format").json()["text"]
+
+    _switch(client, "file", False)
+    assert client.post(url, json={"text": json.dumps(_set(set={"title": "Chapter 13"}))}).status_code == 409
+
+
+def test_ai_tools_start_the_backend_with_the_module_they_push_to(env) -> None:
+    client, db = env
+    [(name, entry)] = client.get("/api/mcp-config/past_papers").json()["mcpServers"].items()
+    assert name == "heron-questions" and entry["env"] == {"HERON_POINTER_DIR": os.environ["HERON_POINTER_DIR"]}
+    assert client.get("/api/mcp-config/textbook").status_code == 404
+
+    # The data has never been moved: there is no pointer yet, and the data stands beside where it would be.
+    home = db.get_data_root().parent / "pointer"
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "question_add_set", "arguments": {"payload": _set()}}}
+    env_vars = {k: v for k, v in os.environ.items() if k != "HERON_DATA_ROOT"} | entry["env"]
+    done = subprocess.run(
+        [entry["command"], *entry["args"]], input=json.dumps(message) + "\n", capture_output=True,
+        encoding="utf-8", timeout=60, env=env_vars, cwd=home.parent,
+    )
+    assert json.loads(done.stdout)["result"]["structuredContent"]["questions"] == 2, done.stderr
+    assert len(store.list_papers(HeronDB(db_path=home / "heron_data" / "heron.db"))) == 1

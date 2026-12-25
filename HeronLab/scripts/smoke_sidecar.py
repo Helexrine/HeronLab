@@ -1,6 +1,7 @@
 """Deterministic smoke test for the PyInstaller heron-backend sidecar."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -14,9 +15,28 @@ DATA_ROOT = ROOT / "tests" / ".test_tmp" / "sidecar_smoke"
 PORT = 18790
 
 
+def push_a_question(env: dict[str, str]) -> bool:
+    """An AI tool starts the packaged backend itself and hands in a question."""
+    payload = {
+        "collection": {"id": "smoke", "title": "Smoke test"}, "set": {"title": f"Run {time.time()}"},
+        "questions": [{"label": "1", "markdown": "Invented question."}],
+    }
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "question_add_set", "arguments": {"payload": payload}}}
+    done = subprocess.run(
+        [str(SIDECAR), "mcp", "past_papers"], input=json.dumps(message) + "\n", env=env,
+        capture_output=True, encoding="utf-8", timeout=60,
+    )
+    ok = '"isError": false' in done.stdout
+    print("MCP_OK" if ok else f"MCP push failed: {done.stdout}{done.stderr}")
+    return ok
+
+
 def main() -> int:
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, HERON_DATA_ROOT=str(DATA_ROOT))
+    if not push_a_question(env):
+        return 1
     proc = subprocess.Popen(
         [str(SIDECAR), "--host", "127.0.0.1", "--port", str(PORT)],
         env=env,

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from backend.core.import_sources import ImportSources, SourceUsage
+from backend.core.mcp import McpModule
 from backend.core.module_registry import (
     AgentToolContext,
     ModuleAgentCapability,
@@ -281,6 +282,14 @@ def _source_usage(db: "HeronDB") -> dict[str, SourceUsage]:
     return sources.usage(db)
 
 
+def _mcp() -> McpModule:
+    from backend.modules.quiz.mcp_service import SERVER, handle_mcp_jsonrpc
+
+    return McpModule(
+        "heron-quiz", SERVER, lambda db, message: handle_mcp_jsonrpc(db, message, channel="mcp_stdio")
+    )
+
+
 def _routers() -> list["APIRouter"]:
     from backend.modules.quiz.mcp_router import router as mcp_router
     from backend.modules.quiz.router import router
@@ -297,6 +306,7 @@ MANIFEST = ModuleManifest(
     role="tool",
     api_prefix="/api/modules/quiz",
     uses=("jobs", "ocr", "review", "import_sources"),
+    mcp=_mcp,
     import_sources=ImportSources(list_ids=_source_ids, usage=_source_usage),
     supports_workspaces=True,
     supports_agent_dock=True,

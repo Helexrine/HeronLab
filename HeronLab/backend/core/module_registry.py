@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from .db import HeronDB
     from .import_sources import ImportSources
+    from .mcp import McpModule
     from .materials import MappingTarget, MaterialSource
 
 
@@ -177,6 +178,8 @@ class ModuleManifest:
     mapping_target: "MappingTarget | None" = None
     # The ways content comes in, which the user can switch off one by one.
     import_sources: "ImportSources | None" = None
+    # Lets AI tools outside the app hand content in (``backend.core.mcp``).
+    mcp: "Callable[[], McpModule] | None" = None
     # HTTP routes mounted by ``create_app``.
     get_routers: Callable[[], list["APIRouter"]] | None = None
     # Idempotent setup of the module's files (presets, legacy layouts); runs at

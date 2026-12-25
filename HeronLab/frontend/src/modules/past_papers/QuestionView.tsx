@@ -307,6 +307,11 @@ export const QuestionView: React.FC<{
           </>
         }
         menuItems={[
+          ...(question?.pdfs ?? []).map((name) => ({
+            id: name,
+            label: t(name === "ms.pdf" ? "papers.openSchemePdf" : "papers.openPaperPdf"),
+            onSelect: () => void api.openPaperPdf(question!.paper_id, name).catch(fail),
+          })),
           ...(question && Object.keys(question.text_check).length > 0
             ? [
                 {

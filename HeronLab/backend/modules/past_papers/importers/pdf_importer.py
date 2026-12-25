@@ -1,11 +1,14 @@
 """What importers share whose papers are two PDFs, a question paper and a mark scheme."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Callable
 
+import pymupdf
+
 from ..payload import Answer, Part, Question, QuestionSet, QuestionSetPayload
-from .base import Entry, QuestionImporter, Report
+from .base import Entry, QuestionImporter, Report, SourceError
 from .layout import MarkScheme, QuestionPaper
 from .web import WebClient
 
@@ -16,6 +19,33 @@ class PdfPairImporter(QuestionImporter):
     """(PDF, folder for the images) of the question paper."""
     split_scheme: Callable[[Path, Path, int], MarkScheme]
     """The same for the mark scheme, with the number of questions to look for."""
+
+    units: dict[str, str]
+    """The code each subject has on the cover of its papers, by collection."""
+    names: dict[str, dict[str, str]]
+    """What the papers of each collection are called, by paper code."""
+    autumn: str
+    """The month that names the sitting held in October."""
+
+    def paper_name(self, paper: dict[str, str]) -> str:
+        return self.names[paper["spec"]].get(paper["paper_code"], paper["paper_code"])
+
+    def read_cover(self, pdf: Path) -> dict[str, str] | None:
+        """Subject, sitting and paper as printed on the cover; None for a paper of another subject."""
+        try:
+            with pymupdf.open(pdf) as doc:
+                cover = doc[0].get_text()
+        except (RuntimeError, ValueError, IndexError) as exc:
+            raise SourceError("这个文件不是能打开的 PDF") from exc
+        for collection, unit in self.units.items():
+            code = re.search(rf"\b{unit}\s*/\s*(\d\d)\b", cover)
+            if code and code[1] in self.names[collection]:
+                date = re.search(r"\b(May|June|October|November)\s+(20\d\d)\b", cover)
+                month = "" if not date else "06" if date[1] in ("May", "June") else self.autumn
+                return {
+                    "collection": collection, "paper_code": code[1], "series": f"{date[2]}-{month}" if date else "",
+                }
+        return None
 
     def fetch(self, entry: Entry, folder: Path, report: Report) -> None:
         report("下载试卷", 0.05)

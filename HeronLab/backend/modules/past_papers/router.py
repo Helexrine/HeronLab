@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -13,10 +15,13 @@ from backend.core import import_sources, text_check
 from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.mcp import http_router
+from backend.core.open_file import open_with_default_app
 from backend.core.text_models import TextClient, text_model_name
 
 from . import check, importers, ingestion, mcp_service, service, store
 from .importers.base import Entry, QuestionImporter, SourceError
+from .importers.local_pdf import LocalPdfImporter
+from .importers.pdf_importer import PdfPairImporter
 from .payload import set_id
 
 router = APIRouter(prefix="/api/modules/past_papers", tags=["past_papers"])
@@ -27,6 +32,7 @@ mcp_router = http_router(
 _FILE_RE = re.compile(
     r"^(q\d{2}\.png|ms\d{2}-\d{1,2}\.png|fig-[A-Za-z0-9_.-]+\.(png|jpg|jpeg|gif|webp)|paper\.pdf|ms\.pdf)$", re.I
 )
+_PDFS = ("paper.pdf", "ms.pdf")
 _JOB_KIND = "past_papers"
 
 
@@ -155,6 +161,107 @@ async def import_papers(payload: ImportRequest) -> dict[str, Any]:
     collection = next(c for c in importer.collections if c.id == payload.collection)
     name = f"{entries[0]['series']} {entries[0]['paper_name']}" if len(entries) == 1 else f"{len(entries)} 套试卷"
     return {"job": job_manager.submit(_JOB_KIND, payload.collection, f"下载 {collection.title} {name}", _run).to_dict()}
+
+
+# ---- the user's own files ----
+def _local_file(raw: str, suffix: str) -> Path:
+    path = Path(raw.strip().strip('"'))
+    if path.suffix.lower() != suffix or not path.is_file():
+        raise HTTPException(status_code=400, detail=f"找不到这个 {suffix} 文件：{raw}")
+    return path
+
+
+@router.get("/paper-pdf/subjects")
+def list_pdf_subjects() -> dict[str, Any]:
+    """The subjects whose printed layout can be cut, with their papers and sittings."""
+    return {
+        "subjects": [
+            {
+                "id": collection.id, "title": f"{collection.title} {collection.subject}",
+                "papers": [{"code": code, "name": name} for code, name in importer.names[collection.id].items()],
+                "months": ["06", importer.autumn],
+            }
+            for importer in importers.IMPORTERS if isinstance(importer, PdfPairImporter)
+            for collection in importer.collections
+        ]
+    }
+
+
+class CoverRequest(BaseModel):
+    path: str
+
+
+@router.post("/paper-pdf/cover")
+def read_cover(payload: CoverRequest) -> dict[str, Any]:
+    """What the cover says the paper is; ``cover`` is null when it is none of the known subjects."""
+    path = _local_file(payload.path, ".pdf")
+    try:
+        found = (i.read_cover(path) for i in importers.IMPORTERS if isinstance(i, PdfPairImporter))
+        return {"cover": next(filter(None, found), None)}
+    except SourceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class PdfImport(BaseModel):
+    paper_path: str
+    scheme_path: str = ""
+    collection: str
+    series: str = Field(pattern=r"^\d{4}-\d{2}$")
+    paper_code: str
+
+
+@router.post("/paper-pdf")
+async def import_pdf(payload: PdfImport) -> dict[str, Any]:
+    """Cut the user's own copy of a paper in a job, as if it had been downloaded."""
+    _require_enabled("pdf")
+    layout = _importer_or_404(payload.collection)
+    if not isinstance(layout, PdfPairImporter) or payload.paper_code not in layout.names[payload.collection]:
+        raise HTTPException(status_code=400, detail="没有这张卷子")
+    paper = _local_file(payload.paper_path, ".pdf")
+    scheme = _local_file(payload.scheme_path, ".pdf") if payload.scheme_path.strip() else None
+    if _busy(payload.collection):
+        raise HTTPException(status_code=409, detail="这门课正在下载或导入，请等它完成")
+    if store.get_paper(get_db(), set_id(payload.collection, payload.series, payload.paper_code)):
+        raise HTTPException(status_code=409, detail="题库里已经有这套卷子了")
+    entry: Entry = {
+        "series": payload.series, "paper_code": payload.paper_code, "qp_url": "", "ms_url": "",
+        "paper_name": layout.names[payload.collection][payload.paper_code],
+    }
+    importer, profile = LocalPdfImporter(layout, paper, scheme), _auto_ocr_profile()
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        return await service.import_papers(
+            get_db(), importer, payload.collection, [entry], profile, job_manager.reporter(job)
+        )
+
+    return {"job": job_manager.submit(_JOB_KIND, payload.collection, f"导入 {paper.name}", _run).to_dict()}
+
+
+@router.get("/question-file/format")
+def question_file_format() -> dict[str, str]:
+    """Instructions for an AI that is to write a question file."""
+    return {"text": mcp_service.file_instructions()}
+
+
+class QuestionFile(BaseModel):
+    # One of the two.
+    path: str = ""
+    text: str = ""
+
+
+@router.post("/question-file")
+def import_question_file(payload: QuestionFile) -> dict[str, Any]:
+    _require_enabled("file")
+    try:
+        text = _local_file(payload.path, ".json").read_text(encoding="utf-8-sig") if payload.path else payload.text
+        return ingestion.ingest_pushed(get_db(), json.loads(text), "file")
+    except ingestion.PayloadError as exc:
+        issues = [f"{issue['path']}: {issue['message']}" for issue in exc.issues]
+        raise HTTPException(status_code=422, detail={"code": "BAD_FILE", "message": "\n".join(issues)}) from exc
+    except ValueError as exc:  # neither UTF-8 nor JSON
+        raise HTTPException(status_code=422, detail={"code": "BAD_FILE", "message": f"JSON: {exc}"}) from exc
+    except ingestion.DuplicateSetError as exc:
+        raise HTTPException(status_code=409, detail="题库里已经有这一套了，没有改动它") from exc
 
 
 class RecogniseRequest(BaseModel):
@@ -304,9 +411,11 @@ def _question_or_404(question_id: str) -> dict[str, Any]:
 @router.get("/questions/{question_id}")
 def get_question(question_id: str) -> dict[str, Any]:
     question = _question_or_404(question_id)
-    question.pop("dir", None)
+    folder = service.paper_dir(get_db(), question)
+    question.pop("dir")
     question.pop("ms_text", None)
     question["has_user_work"] = _has_user_work(question)
+    question["pdfs"] = [name for name in _PDFS if (folder / name).is_file()]
     question["text_check"] = {}
     for side, state in question.pop("checks").items():
         _, marks = text_check.shown(side, state["base"], state["doubts"])
@@ -405,12 +514,23 @@ def accept_confident(question_id: str, side: str) -> dict[str, Any]:
     return _change_doubts(question_id, side, text_check.accept_confident)
 
 
+def _paper_path(paper_id: str, name: str) -> Path:
+    paper = store.get_paper(get_db(), paper_id)
+    path = service.paper_dir(get_db(), paper) / name if paper and _FILE_RE.match(name) else None
+    if not path or not path.is_file():
+        raise HTTPException(status_code=404, detail="没有这个文件")
+    return path
+
+
 @router.get("/papers/{paper_id}/files/{name}")
 def paper_file(paper_id: str, name: str) -> FileResponse:
-    paper = store.get_paper(get_db(), paper_id)
-    if not paper or not _FILE_RE.match(name):
+    return FileResponse(_paper_path(paper_id, name))
+
+
+@router.post("/papers/{paper_id}/open/{name}")
+def open_pdf(paper_id: str, name: str) -> dict[str, bool]:
+    """Show an original PDF in the program the user reads PDFs with."""
+    if name not in _PDFS:
         raise HTTPException(status_code=404, detail="没有这个文件")
-    path = service.paper_dir(get_db(), paper) / name
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="没有这个文件")
-    return FileResponse(path)
+    open_with_default_app(_paper_path(paper_id, name))
+    return {"ok": True}

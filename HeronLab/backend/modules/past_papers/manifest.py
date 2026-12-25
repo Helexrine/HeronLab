@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from backend.core.import_sources import ImportSources, SourceUsage
+from backend.core.mcp import McpModule
 from backend.core.module_registry import ModuleManifest
 
 if TYPE_CHECKING:
@@ -26,15 +27,21 @@ def _prepare_data(db: "HeronDB") -> None:
 
 def _source_ids() -> list[str]:
     """Each subject of a website is a source of its own, named by its collection."""
-    from . import importers, mcp_service
+    from . import importers, ingestion
 
-    return [*(collection.id for collection in importers.collections()), mcp_service.SOURCE_TYPE]
+    return [*(collection.id for collection in importers.collections()), *ingestion.OWN_SOURCES]
 
 
 def _source_usage(db: "HeronDB") -> dict[str, SourceUsage]:
-    from . import mcp_service, store
+    from . import ingestion, store
 
-    return store.usage_by_source(db, pushed=mcp_service.SOURCE_TYPE)
+    return store.usage_by_source(db, ingestion.OWN_SOURCES)
+
+
+def _mcp() -> McpModule:
+    from . import mcp_service
+
+    return McpModule("heron-questions", mcp_service.SERVER, mcp_service.handle)
 
 
 MANIFEST = ModuleManifest(
@@ -48,6 +55,7 @@ MANIFEST = ModuleManifest(
     supports_directory_sidebar=True,
     has_module_settings=True,
     uses=("directory", "jobs", "ocr", "text_check", "import_sources"),
+    mcp=_mcp,
     import_sources=ImportSources(list_ids=_source_ids, usage=_source_usage),
     get_routers=_routers,
     prepare_data=_prepare_data,

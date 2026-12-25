@@ -24,6 +24,7 @@ from backend.core.text_models import TextClient
 from backend.main import create_app
 from backend.modules.past_papers import check, ingestion, router, service, store
 from backend.modules.past_papers.importers import edexcel as source, edexcel_split as split, ocr, ocr_split
+from backend.modules.past_papers.payload import QuestionSetPayload
 from backend.modules.past_papers.importers.base import SourceError, SourceUnavailable
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
@@ -1098,3 +1099,64 @@ def test_ocr_paper_is_downloaded_and_stored(env, monkeypatch: pytest.MonkeyPatch
     assert paper["warnings"] == []
     [collection] = client.get(f"{api}/collections").json()["collections"]
     assert (collection["id"], collection["title"]) == ("ocr-h556", "OCR H556")
+
+
+# --- the user's own PDFs --------------------------------------------------------------------------------------
+
+def _own_paper(path: Path, cover: str) -> str:
+    with pymupdf.open(stream=_ocr_question_paper()) as doc:
+        for index, line in enumerate(cover.splitlines()):
+            doc[0].insert_text((60, 300 + 20 * index), line, fontsize=11)
+        doc.save(path)
+    return str(path)
+
+
+def test_own_pdfs_are_recognised_by_their_cover_and_cut(env, folder: Path, monkeypatch) -> None:
+    client, db, _downloads = env
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: None)
+    api = "/api/modules/past_papers"
+    paper = _own_paper(folder / "my paper.pdf", "Thursday 8 October 2020\nH432/01 Made up chemistry")
+    (folder / "my scheme.pdf").write_bytes(_ocr_mark_scheme())
+
+    cover = client.post(f"{api}/paper-pdf/cover", json={"path": paper}).json()["cover"]
+    assert cover == {"collection": "ocr-h432", "series": "2020-11", "paper_code": "01"}
+    subject = next(s for s in client.get(f"{api}/paper-pdf/subjects").json()["subjects"] if s["id"] == "ocr-h432")
+    assert cover["series"][5:] in subject["months"] and "01" in [p["code"] for p in subject["papers"]]
+
+    body = {"paper_path": paper, "scheme_path": str(folder / "my scheme.pdf"), **cover}
+    job = _finish(client, client.post(f"{api}/paper-pdf", json=body).json()["job"]["id"])
+    assert job["status"] == "done" and job["result"]["paper_ids"] == ["ocr-h432-2020-11-p01"]
+    [stored] = store.list_papers(db)
+    assert (stored["source_type"], stored["question_count"], stored["warnings"]) == ("pdf", 3, [])
+    assert client.get(f"{api}/questions/ocr-h432-2020-11-p01-q1").json()["pdfs"] == ["paper.pdf", "ms.pdf"]
+    assert client.post(f"{api}/paper-pdf", json=body).status_code == 409
+
+
+def test_a_pdf_without_questions_leaves_nothing_behind(env, folder: Path) -> None:
+    client, db, _downloads = env
+    api = "/api/modules/past_papers"
+    (folder / "scan.pdf").write_bytes(_ocr_pdf([[(60, 100, "Nothing to cut.")]]))
+    path = str(folder / "scan.pdf")
+    assert client.post(f"{api}/paper-pdf/cover", json={"path": path}).json() == {"cover": None}
+    body = {"paper_path": path, "collection": "ocr-h432", "series": "2020-11", "paper_code": "01"}
+    job = _finish(client, client.post(f"{api}/paper-pdf", json=body).json()["job"]["id"])
+    assert job["status"] == "failed" and "没有切出任何题目" in job["error"]
+    assert store.list_papers(db) == []
+    assert not list((db.get_data_root() / "workspaces" / "past_papers").rglob("*.pdf"))
+
+
+def test_the_original_pdf_opens_in_the_users_program(env, folder: Path, monkeypatch) -> None:
+    client, db, _downloads = env
+    opened: list[Path] = []
+    monkeypatch.setattr("backend.modules.past_papers.router.open_with_default_app", opened.append)
+    paper_id = ingestion.ingest(db, QuestionSetPayload.model_validate({
+        "collection": {"id": "made-up", "title": "Made up"}, "set": {"title": "One"},
+        "questions": [{"label": "1", "markdown": "Invented."}],
+    }), "file")
+    url = f"/api/modules/past_papers/papers/{paper_id}/open"
+    assert client.post(f"{url}/paper.pdf").status_code == 404
+    pdf = service.paper_dir(db, store.get_paper(db, paper_id)) / "paper.pdf"
+    pdf.parent.mkdir(parents=True, exist_ok=True)
+    pdf.write_bytes(b"%PDF")
+    assert client.post(f"{url}/paper.pdf").status_code == 200 and opened == [pdf]
+    assert client.post(f"{url}/q01.png").status_code == 404

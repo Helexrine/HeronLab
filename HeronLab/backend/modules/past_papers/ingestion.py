@@ -15,6 +15,9 @@ from backend.core.db import HeronDB
 from . import store
 from .payload import Question, QuestionSetPayload
 
+OWN_SOURCES = ("pdf", "file", "mcp")
+"""Import sources besides the websites; ``source_type`` of a set names the one it came through."""
+
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
 _IMAGE_REF = re.compile(r"(!\[[^\]]*\]\(\s*|<img\b[^>]*?\bsrc\s*=\s*[\"']?)([^)\s\"'>]+)", re.I)

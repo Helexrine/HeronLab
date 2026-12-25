@@ -73,8 +73,11 @@ def get_bootstrap_data_root() -> Path:
     if env_root:
         root = Path(env_root)
     else:
-        pointer_root = read_pointer_data_root()
-        root = pointer_root if pointer_root is not None else _resolve_default_data_root()
+        root = read_pointer_data_root()
+        if root is None:
+            # As the desktop app does it (``resolve_data_root`` in ``src-tauri/src/lib.rs``).
+            pointer_dir = os.environ.get("HERON_POINTER_DIR", "").strip()
+            root = Path(pointer_dir) / "heron_data" if pointer_dir else _resolve_default_data_root()
     ensure_data_root_layout(root)
     return root
 
