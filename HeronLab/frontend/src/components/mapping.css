@@ -111,3 +111,13 @@ button.map-side-card--pinned { border-width: var(--border-width-strong); }
 .map-draft-table th.is-action, .map-draft-table td.is-action { width: 64px; text-align: right; white-space: nowrap; }
 .map-draft-badges { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .map-draft-footer { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-row-divider); }
+.map-draft-single > div > .md-prose, .map-seg .md-prose { padding: 0; background: none; border: none; }
+.map-seg { margin: 10px 0; padding: 4px 10px; border-left: 4px solid var(--color-border); }
+.map-seg.is-added, .map-seg.is-changed { background: color-mix(in srgb, var(--color-accent) 18%, transparent); border-left-color: var(--color-accent); }
+.map-seg.is-removed { color: var(--color-danger-text); background: var(--color-danger-bg); text-decoration: line-through; }
+.map-seg-label { font-size: 12px; font-weight: 700; }
+.map-seg-skip { margin: 8px 0; }
+.map-checks { margin-top: 6px; flex-wrap: wrap; }
+.map-book-names { margin: 12px 0 0; padding: 8px 12px; border: var(--border-width) solid var(--color-border); }
+.map-book-names label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.map-book-names label input { width: 160px; flex: none; }

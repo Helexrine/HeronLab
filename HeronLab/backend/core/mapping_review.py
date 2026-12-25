@@ -132,9 +132,13 @@ def choose_units(db: HeronDB, units: list[dict[str, str]]) -> dict[str, list[dic
     return {"sections": sections, "items": [{"n": n, **item} for n, item in enumerate(items, start=1)]}
 
 
+def _titles(run: Run) -> dict[str, str]:
+    return {s["workspace_id"]: s["book"] for s in [*run.get("others", []), *run["sections"]]}
+
+
 def _short_names(run: Run) -> dict[str, str]:
     """``H`` for Housecroft in citations, the full title where initials collide."""
-    titles = {s["workspace_id"]: s["book"] for s in run["sections"]}
+    titles = _titles(run)
     initials = [t.strip()[:1].upper() for t in titles.values()]
     return {
         ws: t.strip()[:1].upper() if initials.count(t.strip()[:1].upper()) == 1 else t
@@ -148,11 +152,15 @@ def is_blocked(doubts: list[dict[str, Any]]) -> bool:
 
 
 def resolve_items(db: HeronDB, run: Run, numbers: set[int] | None = None) -> dict[int, dict[str, Any]]:
-    """The run's items as they read now, by number; those that are gone are left out."""
-    titles = {s["workspace_id"]: s["book"] for s in run["sections"]}
+    """The run's items as they read now, by number; those that are gone are left out.
+
+    ``run["others"]``, if the target module keeps it, refers to items from outside the run that
+    its own ones are compared with. They have numbers and a ``book``, but no home.
+    """
+    titles = _titles(run)
     short = _short_names(run)
     units: dict[tuple[str, str, str], dict[str, None]] = {}
-    refs = [ref for ref in run["items"] if numbers is None or ref["n"] in numbers]
+    refs = [ref for ref in [*run["items"], *run.get("others", [])] if numbers is None or ref["n"] in numbers]
     for ref in refs:
         if ref.get("gone"):
             continue
@@ -291,6 +299,12 @@ def confirm_by_rule(db: HeronDB, run: Run, targets: "ReviewTargets") -> None:
         duplicate.update(status="approved", auto=True)
     if chosen:
         targets.homes.write(db, run, targets, homes, set(chosen))
+
+
+def confirm_repeats_by_rule(db: HeronDB, run: Run) -> None:
+    """Only the repeats: homes that wait are left alone."""
+    for duplicate in _repeats_by_rule(run, resolve_items(db, run)):
+        duplicate.update(status="approved", auto=True)
 
 
 def confirm_settled(db: HeronDB, run: Run, targets: "ReviewTargets") -> None:
@@ -554,6 +568,8 @@ def _sync_mappings(
                 "status": "confirmed",
                 "evidence": {
                     **item["evidence"],
+                    # Without its unit, an item could not be read again once this run is forgotten.
+                    "unit": ref["key"],
                     **_claimed_by([*shared.get(target_id, []), run["id"]]),
                     **({"confirmed_by": mapping_store.AUTO} if home.get("auto") and target_id not in by_user else {}),
                 },

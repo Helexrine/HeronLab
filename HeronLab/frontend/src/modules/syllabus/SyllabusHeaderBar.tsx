@@ -18,6 +18,8 @@ export interface SyllabusHeaderBarProps {
   onEnterMaintain: () => void;
   /** Buttons before the one that switches the mode. */
   extraActions?: React.ReactNode;
+  /** Module-wide buttons, there whether or not a syllabus is open. */
+  moduleActions?: React.ReactNode;
 }
 
 export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
@@ -33,6 +35,7 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
   onDeleteClick,
   onEnterMaintain,
   extraActions,
+  moduleActions,
 }) => {
   const { t } = useI18n();
   const isMaintain = mode === "maintain";
@@ -45,7 +48,9 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
   );
 
   if (!detail) {
-    return <PageHeader title={t("tab.syllabus")} banner={banner} msg={msg} />;
+    return (
+      <PageHeader title={t("tab.syllabus")} actions={moduleActions} banner={banner} msg={msg} />
+    );
   }
 
   return (
@@ -66,6 +71,7 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
           <button type="button" className={isMaintain ? "primary" : ""} onClick={onToggleMode}>
             {isMaintain ? t("syllabus.mode.backToBrowse") : t("syllabus.mode.maintain")}
           </button>
+          {moduleActions}
         </>
       }
       menuItems={[

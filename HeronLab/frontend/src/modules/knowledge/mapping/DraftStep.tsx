@@ -5,6 +5,14 @@ import { MarkdownBody } from "../../../components/MarkdownReader";
 import { citationAt, PageImageModal, type PageRef } from "../../../components/PageImage";
 import { picked, useDragPick } from "../../../components/framework/useDragPick";
 import { useCardText } from "./cardText";
+import {
+  asUpdate,
+  updateNeedsAttention,
+  UpdateChecks,
+  UpdateSources,
+  UpdateText,
+  type UpdateTab,
+} from "./UpdateDraft";
 
 export type DraftViewMode = "reader" | "list";
 type DraftListFilter = "all" | "unread" | "attention" | "written";
@@ -35,10 +43,12 @@ function isWritten(card: RunCardView): boolean {
   return card.draft?.written === "replace" || card.draft?.written === "append";
 }
 
-function needsAttention(card: RunCardView): boolean {
+export function needsAttention(card: RunCardView): boolean {
   const d = card.draft;
   if (!d) return false;
-  return d.unsupported.length > 0 || d.unused.length > 0 || (!d.written && card.body.trim() !== "");
+  if (d.unsupported.length > 0 || d.unused.length > 0) return true;
+  const update = asUpdate(d);
+  return update ? updateNeedsAttention(update) : !d.written && card.body.trim() !== "";
 }
 
 /** Outlines unsupported numbers where they stand in plain text. */
@@ -82,6 +92,7 @@ export const DraftStep: React.FC<Props> = ({
   onMarkRead,
 }) => {
   const mt = useCardText();
+  const [tab, setTab] = useState<UpdateTab>("changes");
   const [editing, setEditing] = useState<string | null>(null);
   const [rewriting, setRewriting] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -99,6 +110,7 @@ export const DraftStep: React.FC<Props> = ({
   const safeIndex = index >= 0 ? index : 0;
   const card = cards[safeIndex] ?? null;
   const draft = card?.draft ?? null;
+  const update = asUpdate(draft);
 
   const approvedCards = useMemo(() => cards.filter((c) => cardApprovedCount(run, c.cid) > 0), [cards, run]);
   const missingCards = useMemo(() => approvedCards.filter((c) => !c.draft), [approvedCards]);
@@ -108,6 +120,7 @@ export const DraftStep: React.FC<Props> = ({
     setEditing(null);
     setRewriting(false);
     setFeedback("");
+    setTab("changes");
   }, [cid]);
 
   useLayoutEffect(() => {
@@ -246,8 +259,12 @@ export const DraftStep: React.FC<Props> = ({
 
   const handleApplyMany = () => {
     if (!applyTargets.length) return;
-    // Cards that already have text are skipped, so their drafts are not at stake.
-    publish(selectedCards.filter((c) => applyTargets.includes(c.cid) && !c.body.trim()), () => void applyMany());
+    // Drafts that do not know the text of their card are skipped, so they are not at stake.
+    const known = (c: RunCardView) => {
+      const u = asUpdate(c.draft);
+      return u ? !u.outdated : !c.body.trim();
+    };
+    publish(selectedCards.filter((c) => applyTargets.includes(c.cid) && known(c)), () => void applyMany());
   };
 
   const handleRewriteSelected = () => {
@@ -271,8 +288,11 @@ export const DraftStep: React.FC<Props> = ({
       const res = await act(() => api.decideRunDraft(run.id, card.cid, mode));
       if (res) goNext();
     };
-    if (mode === "keep") void go();
-    else publish([card], () => void go());
+    if (mode === "keep") return void go();
+    const outside = card.draft?.outside ?? 0;
+    if (mode === "replace" && outside > 0) {
+      setAsking({ message: mt("confirmReplaceOutside", { count: outside }), go: () => publish([card], () => void go()) });
+    } else publish([card], () => void go());
   };
 
   const jumpToUnsupported = () => {
@@ -323,7 +343,27 @@ export const DraftStep: React.FC<Props> = ({
         </span>
       );
     }
-    if (!d.written && c.body.trim()) {
+    const u = asUpdate(d);
+    if (u) {
+      items.push(
+        <span key="update" className="badge">
+          {u.added.total ? mt("updateNote", { count: u.added.total }) : mt("updateNoteNone")}
+        </span>
+      );
+      if (u.outdated) {
+        items.push(
+          <span key="outdated" className="badge failed">
+            {mt("outdatedBadge")}
+          </span>
+        );
+      } else if (updateNeedsAttention(u)) {
+        items.push(
+          <span key="check" className="badge running">
+            {mt("needsCheck")}
+          </span>
+        );
+      }
+    } else if (!d.written && c.body.trim()) {
       items.push(
         <span key="hasbody" className="badge running">
           {mt("hasBodyBadge")}
@@ -452,6 +492,29 @@ export const DraftStep: React.FC<Props> = ({
             )}
           </div>
 
+          {update && (
+            <div className="map-spread" style={{ marginBottom: 10 }}>
+              <UpdateSources draft={update} />
+              {editing === null && (
+                <div className="map-row" role="tablist" aria-label={card.title}>
+                  {(["changes", "whole", "current"] as const).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === key}
+                      className={tab === key ? "primary" : ""}
+                      onClick={() => setTab(key)}
+                    >
+                      {mt(key === "changes" ? "seeChanges" : key === "whole" ? "seeWhole" : "seeCurrent")}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {update?.outdated && <div className="status-inline status-inline--error">{mt("outdated")}</div>}
+
           {!draft ? (
             <div className="map-draft-single">
               {!approved && <p className="muted">{mt("noApproved")}</p>}
@@ -492,7 +555,19 @@ export const DraftStep: React.FC<Props> = ({
                 </div>
               )}
 
-              {hasExistingBody ? (
+              {update ? (
+                <div className="map-draft-single">
+                  {editing !== null ? (
+                    <textarea rows={18} autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} />
+                  ) : tab === "current" ? (
+                    <MarkdownBody markdown={card.body} />
+                  ) : (
+                    <div ref={draftRef} key={`${tab}${draft.rendered}`}>
+                      <UpdateText draft={update} whole={tab === "whole"} />
+                    </div>
+                  )}
+                </div>
+              ) : hasExistingBody ? (
                 <div className="map-cols">
                   <div className="map-box">
                     <div className="muted" style={{ marginBottom: 6 }}>
@@ -528,6 +603,7 @@ export const DraftStep: React.FC<Props> = ({
                 </div>
               )}
 
+              {update && <UpdateChecks draft={update} />}
               {(draft.unsupported.length > 0 || draft.unused.length > 0) && (
                 <div className="map-box" ref={attentionRef}>
                   <strong>{mt("attention")}</strong>
@@ -545,21 +621,25 @@ export const DraftStep: React.FC<Props> = ({
 
               <div className="map-spread map-draft-footer">
                 <span className="muted">
-                  {draft.written ? mt(`written_${draft.written}`) : mt("beforeWrite")}
+                  {draft.written ? mt(`written_${draft.written}`) : mt(update ? "keepsOld" : "beforeWrite")}
                 </span>
                 {!draft.written && editing === null && (
                   <div className="map-row">
-                    {hasExistingBody ? (
+                    {hasExistingBody && !update ? (
                       <>
                         <button type="button" onClick={() => decideAndAdvance("keep")}>
                           {mt("keepCurrent")}
                         </button>
-                        <button type="button" onClick={() => decideAndAdvance("append")}>
+                        <button
+                          type="button"
+                          className={draft.outside > 0 ? "primary" : ""}
+                          onClick={() => decideAndAdvance("append")}
+                        >
                           {mt("appendText")}
                         </button>
                         <button
                           type="button"
-                          className="primary"
+                          className={draft.outside > 0 ? "" : "primary"}
                           onClick={() => decideAndAdvance("replace")}
                         >
                           {mt("replaceText")}
@@ -577,6 +657,7 @@ export const DraftStep: React.FC<Props> = ({
                         <button
                           type="button"
                           className="primary"
+                          disabled={update?.outdated}
                           onClick={() => decideAndAdvance("replace")}
                         >
                           {mt("writeCard")}
@@ -727,8 +808,8 @@ export const DraftStep: React.FC<Props> = ({
         message={asking?.message ?? ""}
         detail={asking?.detail}
         onConfirm={() => {
-          asking?.go();
           setAsking(null);
+          asking?.go();
         }}
         onCancel={() => setAsking(null)}
       />

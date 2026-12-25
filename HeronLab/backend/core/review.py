@@ -359,9 +359,13 @@ def rate(
     options: ReviewOptions,
     *,
     reps: int | None = None,
+    batch: str = "",
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Rate an item. ``reps`` is what the page showed; a different value is refused."""
+    """Rate an item. ``reps`` is what the page showed; a different value is refused.
+
+    Ratings given one ``batch`` name were made by one press and are taken back together.
+    """
     if rating not in RATINGS:
         raise ReviewError(f"Rating must be 1, 2 or 3, got {rating!r}")
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -384,7 +388,10 @@ def rate(
             " VALUES (?, ?, ?, ?, ?, ?)",
             (
                 module_id, item_id, rating, int(row["reps"] == 0), format_utc_iso(now),
-                json.dumps({name: row[name] for name in _SCHEDULE_FIELDS}),
+                json.dumps(
+                    {name: row[name] for name in _SCHEDULE_FIELDS}
+                    | ({"batch": batch} if batch else {})
+                ),
             ),
         )
         conn.execute(
@@ -404,15 +411,18 @@ def undo_last(
     offered: dict[str, ReviewSource] | None = None,
     now: datetime | None = None,
     tz: tzinfo | None = None,
-) -> Key | None:
-    """Take back today's latest rating among these modules; ``None`` when there is none.
+) -> list[Key]:
+    """Take back today's latest rating among these modules, latest first.
+
+    A rating made in a batch brings the rest of its batch with it. Empty when there is
+    nothing to take back.
 
     With ``group_id`` only ratings of items in that group count; ``offered`` says
     who can tell an item's group, and defaults to the modules' own sources.
     """
     ids = list(module_ids)
     if not ids:
-        return None
+        return []
     start, _ = day_bounds(now or datetime.now(timezone.utc), options.day_start_hour, tz=tz)
     query = (
         f"SELECT * FROM review_log WHERE module_id IN ({_marks(ids)}) AND reviewed_at >= ?"
@@ -427,24 +437,28 @@ def undo_last(
         allowed = {key for key, item in items.items() if item.group_id == group_id}
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        last = next(
-            (
-                row
-                for row in conn.execute(query, args)
-                if allowed is None or (row["module_id"], row["item_id"]) in allowed
-            ),
-            None,
-        )
-        if last is None:
-            return None
-        previous = json.loads(last["previous_json"])
-        conn.execute(
-            f"UPDATE review_schedule SET {', '.join(f'{n} = ?' for n in _SCHEDULE_FIELDS)},"
-            " updated_at = ? WHERE module_id = ? AND item_id = ?",
-            (*(previous[n] for n in _SCHEDULE_FIELDS), utc_now(), last["module_id"], last["item_id"]),
-        )
-        conn.execute("DELETE FROM review_log WHERE id = ?", (last["id"],))
-    return (str(last["module_id"]), str(last["item_id"]))
+        rows = [
+            row
+            for row in conn.execute(query, args)
+            if allowed is None or (row["module_id"], row["item_id"]) in allowed
+        ]
+        if not rows:
+            return []
+        batch = json.loads(rows[0]["previous_json"]).get("batch")
+        if batch:
+            rows = [r for r in rows if json.loads(r["previous_json"]).get("batch") == batch]
+        else:
+            rows = rows[:1]
+        # Latest first, so that the earliest state of an item is the one that stays.
+        for row in rows:
+            previous = json.loads(row["previous_json"])
+            conn.execute(
+                f"UPDATE review_schedule SET {', '.join(f'{n} = ?' for n in _SCHEDULE_FIELDS)},"
+                " updated_at = ? WHERE module_id = ? AND item_id = ?",
+                (*(previous[n] for n in _SCHEDULE_FIELDS), utc_now(), row["module_id"], row["item_id"]),
+            )
+            conn.execute("DELETE FROM review_log WHERE id = ?", (row["id"],))
+    return [(str(r["module_id"]), str(r["item_id"])) for r in rows]
 
 
 # ---- The day's queue ----

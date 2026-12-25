@@ -541,6 +541,27 @@ CREATE TABLE IF NOT EXISTS kg_positions (
     side TEXT NOT NULL, -- right, left, down or up of that node
     PRIMARY KEY (center_id, node_key)
 );
+
+-- Texts a card has had, oldest first by rowid, each with the items it was written from
+CREATE TABLE IF NOT EXISTS kg_card_versions (
+    id TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL,
+    body_md TEXT NOT NULL,
+    kind TEXT NOT NULL, -- written, edited (kept before a change), restored or merged
+    sources_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kcv_card ON kg_card_versions(card_id);
+
+-- Items the user or the rule found to repeat each other, kept from passes that were forgotten
+CREATE TABLE IF NOT EXISTS kg_repeats (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL, -- same or differs
+    status TEXT NOT NULL, -- approved or rejected
+    items_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 

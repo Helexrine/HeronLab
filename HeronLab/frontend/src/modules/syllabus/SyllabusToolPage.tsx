@@ -30,7 +30,9 @@ import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type BrowseTab, type PointsView, SyllabusBrowseView } from "./SyllabusBrowseView";
 import { SyllabusCoverageEvidenceTable } from "./SyllabusCoverageEvidenceTable";
+import { ModuleSettingsButton } from "../../components/framework/ModuleSettingsButton";
 import { SyllabusHeaderBar } from "./SyllabusHeaderBar";
+import { SyllabusSettingsPanel } from "./SyllabusSettingsPanel";
 import { SyllabusLogsModal } from "./SyllabusLogsModal";
 import { SyllabusMappingStart } from "./SyllabusMappingStart";
 import { type ReviewSelection, SyllabusReviewView } from "./SyllabusReviewView";
@@ -1058,6 +1060,14 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
         }}
         onDeleteClick={() => setConfirmDelete(true)}
         onEnterMaintain={() => chooseMode("maintain")}
+        moduleActions={
+          <ModuleSettingsButton
+            title={t("syllabus.settings.title")}
+            panel={SyllabusSettingsPanel}
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+          />
+        }
         extraActions={
           detail &&
           (detail.points?.length ?? 0) > 0 && (

@@ -158,7 +158,7 @@ test("cards: certain text, homes and repeats need nobody, the rest waits", async
   await finished(job);
 
   page = await app.openTab("knowledge", SIZE);
-  await button("从材料映射").click();
+  await button("映射记录 1").click();
   await button("继续").first().click();
   await button("确认清单：新建 1 张，并入 0 张").click();
   // The power of ten cannot be checked against this book, so its item waits.
