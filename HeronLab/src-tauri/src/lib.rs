@@ -37,6 +37,25 @@ fn get_backend_url(state: tauri::State<'_, BackendState>) -> String {
 }
 
 #[tauri::command]
+fn send_notification(app: tauri::AppHandle, title: String, body: Option<String>) -> bool {
+    use tauri_plugin_notification::NotificationExt;
+
+    let clean_title = title.trim();
+    if clean_title.is_empty() {
+        return false;
+    }
+    let mut builder = app.notification().builder().title(clean_title);
+    if let Some(clean_body) = body.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        builder = builder.body(clean_body);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.sound("Default");
+    }
+    builder.show().is_ok()
+}
+
+#[tauri::command]
 fn list_system_fonts() -> Vec<String> {
     #[cfg(target_os = "windows")]
     {
@@ -316,6 +335,7 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
             #[cfg(target_os = "windows")]
             for window in app.webview_windows().values() {
@@ -365,6 +385,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_backend_url,
+            send_notification,
             list_system_fonts,
             pick_folder,
             pick_file

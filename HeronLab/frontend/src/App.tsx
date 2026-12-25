@@ -399,6 +399,7 @@ const AppContent: React.FC<{
               tabs={visibleOrderedTabs}
               attention={attention}
               focusedSessionId={focusedSessionId}
+              notifications={settings.notifications}
               onNavigateToSession={handleNavigateToSession}
               onNavigateTab={handleNavigateTab}
               onActiveRunsChange={setActiveRuns}

@@ -15,9 +15,8 @@
 
 | 工具 / 分支 | 负责范围 | 状态 |
 | --- | --- | --- |
-| Antigravity · `chore/phase1-ci-board-k9-pdf`（PR #70） | 第一阶段 PR 1：修 2 条跨平台路径测试、GitHub Actions CI、白板与 M6 路线图、摘取 K9 搜索短文并关闭 #67、修复 PDF 预览适配整页与可调高度 | 已提 PR，待审合并 |
-| Antigravity · `refactor/modularize-global-files`（PR 2，叠在 #70 上） | 第一阶段 PR 2：模块化拆分 `i18n/index.ts`、`api.ts`、`backend/core/db.py`（零行为变更） | 已提 PR，待审合并 |
-| Claude Code | 空闲（待第一阶段合并与本机验收后领第二阶段任务） | 待分配 |
+| Antigravity · `feat/notifications-toast-and-windows` | M6 消息通知：应用内右下角提醒气泡 + Tauri v2 Windows 原生通知 + 设置开关与测试按钮 + Windows CI 编译检查 | 已提 PR，待审合并 |
+| Claude Code | 空闲（可待本批收口后领知识图谱 2.0） | 待分配 |
 
 ## 3. 待本机打包验收清单（人话）
 

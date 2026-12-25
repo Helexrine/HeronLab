@@ -1,7 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, type AgentActiveRun, type JobRecord } from "../../api";
+import { hostBridge } from "../../api/hostBridge";
 import { useI18n } from "../../i18n";
 import type { HeronTabModule } from "../../moduleRegistry";
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  type NotificationSettings,
+} from "../../settings/appSettings";
 import {
   CancelJobConfirmModal,
   isActiveJob,
@@ -10,10 +15,18 @@ import {
   useJobs,
 } from "../TaskProgressCenter";
 import type { ModuleAttentionState } from "./ModuleAttention";
+import { NotificationToasts, type ToastNotice } from "./NotificationToasts";
 import "./messageCenter.css";
 
 const STORE_KEY = "heron.messages.v1";
 const KEPT = 200;
+const TOAST_LIMIT = 3;
+const NOTIFIED_LIMIT = 400;
+
+function isAppBackgrounded(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
+}
 
 /** A reply that ended while its chat was not on screen. */
 interface Reply {
@@ -190,6 +203,7 @@ export interface MessageCenterProps {
   attention: ModuleAttentionState;
   /** The chat on screen: its requests and replies are not repeated here. */
   focusedSessionId: string | null;
+  notifications?: NotificationSettings;
   onNavigateToSession: (moduleType: string, workspaceId: string, sessionId: string) => void;
   onNavigateTab: (tabId: string, workspaceId?: string) => void;
   onActiveRunsChange: (runs: AgentActiveRun[]) => void;
@@ -200,6 +214,7 @@ export const MessageCenter: React.FC<MessageCenterProps> = ({
   tabs,
   attention,
   focusedSessionId,
+  notifications = DEFAULT_NOTIFICATION_SETTINGS,
   onNavigateToSession,
   onNavigateTab,
   onActiveRunsChange,
@@ -210,11 +225,119 @@ export const MessageCenter: React.FC<MessageCenterProps> = ({
   const [stored, setStored] = useState(loadStored);
   const [answered, setAnswered] = useState<string[]>([]);
   const [closedCards, setClosedCards] = useState<string[]>([]);
-  const { jobs, reload } = useJobs(undefined);
-  const cancel = useJobCancelAction(() => void reload());
+  const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const wrapRef = useRef<HTMLDivElement>(null);
   const focusedRef = useRef(focusedSessionId);
   focusedRef.current = focusedSessionId;
+  const notificationsRef = useRef(notifications);
+  notificationsRef.current = notifications;
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const navSessionRef = useRef(onNavigateToSession);
+  navSessionRef.current = onNavigateToSession;
+  const navTabRef = useRef(onNavigateTab);
+  navTabRef.current = onNavigateTab;
+  const notifiedIdsRef = useRef<Set<string>>(new Set());
+  const runsInitializedRef = useRef(false);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+
+  const rememberNotified = useCallback((key: string): boolean => {
+    const set = notifiedIdsRef.current;
+    if (set.has(key)) return false;
+    set.add(key);
+    if (set.size > NOTIFIED_LIMIT) {
+      const oldest = set.values().next().value;
+      if (oldest) set.delete(oldest);
+    }
+    return true;
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (notice: ToastNotice) => {
+      const prevTimer = toastTimersRef.current.get(notice.id);
+      if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+      setToasts((prev) => {
+        const next = [notice, ...prev.filter((item) => item.id !== notice.id)];
+        const dropped = next.slice(TOAST_LIMIT);
+        for (const item of dropped) {
+          const timer = toastTimersRef.current.get(item.id);
+          if (timer !== undefined) {
+            window.clearTimeout(timer);
+            toastTimersRef.current.delete(item.id);
+          }
+        }
+        return next.slice(0, TOAST_LIMIT);
+      });
+      const delay = notice.tone === "danger" ? 8000 : 5000;
+      const timer = window.setTimeout(() => dismissToast(notice.id), delay);
+      toastTimersRef.current.set(notice.id, timer);
+    },
+    [dismissToast]
+  );
+
+  useEffect(() => {
+    return () => {
+      for (const timer of toastTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      toastTimersRef.current.clear();
+    };
+  }, []);
+
+  const handleJobFinished = useCallback(
+    (job: JobRecord) => {
+      if (job.status !== "done" && job.status !== "failed") return;
+      const key = `job:${job.id}:${job.status}`;
+      if (!rememberNotified(key)) return;
+      const notif = notificationsRef.current;
+      const failed = job.status === "failed";
+      const title = tRef.current(failed ? "msg.jobFailed" : "msg.jobDone", {
+        title: job.title,
+      });
+      const body = job.message || "";
+      if (isAppBackgrounded()) {
+        if (notif.desktopSystem) {
+          void hostBridge.sendNotification({ title, body });
+        }
+      } else if (notif.inAppToast) {
+        pushToast({
+          id: key,
+          tone: failed ? "danger" : "success",
+          title,
+          sub: body || undefined,
+          onView: () => {
+            const tab = tabsRef.current.find((item) =>
+              item.jobKinds?.some((prefix) => job.kind.startsWith(prefix))
+            );
+            if (!tab) {
+              setOpen(true);
+              return;
+            }
+            setOpen(false);
+            navTabRef.current(
+              tab.id,
+              tab.navigationMode === "directory" ? job.workspace_id : undefined
+            );
+          },
+        });
+      }
+    },
+    [pushToast, rememberNotified]
+  );
+
+  const { jobs, reload } = useJobs(undefined, { onFinished: handleJobFinished });
+  const cancel = useJobCancelAction(() => void reload());
 
   useEffect(() => {
     let stopped = false;
@@ -225,6 +348,59 @@ export const MessageCenter: React.FC<MessageCenterProps> = ({
         setRuns(next);
         onActiveRunsChange(next);
         setStored((prev) => fileRuns(prev, next, focusedRef.current));
+
+        if (!runsInitializedRef.current) {
+          runsInitializedRef.current = true;
+          for (const run of next) {
+            if (run.status === "waiting_approval" && run.pending_approval?.approval_id) {
+              rememberNotified(`apr:${run.pending_approval.approval_id}`);
+            } else if (run.status === "done" || run.status === "error") {
+              rememberNotified(`run:${run.run_id}:${run.status}`);
+            }
+          }
+          return;
+        }
+
+        const notif = notificationsRef.current;
+        const backgrounded = isAppBackgrounded();
+        for (const run of next) {
+          const workspace = run.workspace_title || run.workspace_id;
+          if (run.status === "waiting_approval" && run.pending_approval?.approval_id) {
+            const key = `apr:${run.pending_approval.approval_id}`;
+            if (rememberNotified(key) && backgrounded && notif.desktopSystem) {
+              const title = tRef.current("msg.desktopApproval", {
+                title: run.pending_approval.title || tRef.current("msg.approval"),
+              });
+              const body = run.pending_approval.summary || run.pending_approval.command || workspace;
+              void hostBridge.sendNotification({ title, body });
+            }
+            continue;
+          }
+          if (run.status !== "done" && run.status !== "error") continue;
+          const key = `run:${run.run_id}:${run.status}`;
+          if (!rememberNotified(key)) continue;
+          const failed = run.status === "error";
+          const title = tRef.current(failed ? "msg.replyError" : "msg.replyDone", {
+            title: run.session_title,
+          });
+          if (backgrounded) {
+            if (notif.desktopSystem) {
+              void hostBridge.sendNotification({ title, body: workspace });
+            }
+          } else if (run.session_id !== focusedRef.current && notif.inAppToast) {
+            pushToast({
+              id: key,
+              tone: failed ? "danger" : "success",
+              title,
+              sub: workspace,
+              onView: () => {
+                setOpen(false);
+                setStored((prev) => markSeen(prev, [run.run_id]));
+                navSessionRef.current(run.module_type, run.workspace_id, run.session_id);
+              },
+            });
+          }
+        }
       } catch {
         // ignore transient polling errors
       }
@@ -235,7 +411,7 @@ export const MessageCenter: React.FC<MessageCenterProps> = ({
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [onActiveRunsChange]);
+  }, [onActiveRunsChange, pushToast, rememberNotified]);
 
   useEffect(() => {
     if (!focusedSessionId) return;
@@ -416,6 +592,10 @@ export const MessageCenter: React.FC<MessageCenterProps> = ({
             }
           />
         </div>
+      )}
+
+      {!open && cards.length === 0 && (
+        <NotificationToasts items={toasts} onDismiss={dismissToast} />
       )}
 
       <CancelJobConfirmModal
