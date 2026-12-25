@@ -5228,13 +5228,13 @@ tbody tr:hover {
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 4px;
 }
 
 .syl-prereq-option {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 3px 4px;
   font-size: 12px;
   cursor: pointer;
 }
@@ -5438,7 +5438,6 @@ tbody tr:hover {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 5px;
   padding-right: 4px;
 }
 
@@ -5447,8 +5446,9 @@ tbody tr:hover {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 8px;
   background: var(--bg-surface-alt);
+  border-bottom: 1px solid var(--color-row-divider);
   cursor: pointer;
   font-size: 12.5px;
 }

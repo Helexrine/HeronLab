@@ -286,6 +286,7 @@ export const SessionList: React.FC<SessionListProps> = ({
           <label>
             <input
               type="checkbox"
+              data-tick="single"
               checked={allPicked}
               disabled={matching.length === 0}
               onChange={() =>

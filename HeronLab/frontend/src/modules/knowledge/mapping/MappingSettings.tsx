@@ -157,13 +157,14 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
             {step.id === "assign" && (
               <>
                 <label className="map-row">
-                  <input type="checkbox" checked={autoConfirm} onChange={(e) => setAutoConfirm(e.target.checked)} />
+                  <input type="checkbox" data-tick="single" checked={autoConfirm} onChange={(e) => setAutoConfirm(e.target.checked)} />
                   {mt("autoSetting")}
                 </label>
                 <div className="muted">{mt("autoSettingHint")}</div>
                 <label className="map-row" style={{ marginTop: 8 }}>
                   <input
                     type="checkbox"
+                    data-tick="single"
                     checked={reviewUnsureDuplicates}
                     onChange={(e) => setReviewUnsureDuplicates(e.target.checked)}
                   />
@@ -177,6 +178,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
                 <label className="map-row" style={{ marginTop: 8 }}>
                   <input
                     type="checkbox"
+                    data-tick="single"
                     checked={promptWriteAllAfterReview}
                     onChange={(e) => setPromptWriteAllAfterReview(e.target.checked)}
                   />

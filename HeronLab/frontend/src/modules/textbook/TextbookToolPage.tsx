@@ -800,6 +800,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                           <td>
                             <input
                               type="checkbox"
+                              data-tick="row"
                               aria-label={`${ch.chapter_no} ${ch.title}`}
                               checked={!!toRecognize[String(ch.chapter_no)] && !ch.recognized}
                               disabled={!!ch.recognized}
@@ -1027,6 +1028,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                           <td>
                             <input
                               type="checkbox"
+                              data-tick="row"
                               checked={!!selectedChapters[cno]}
                               onChange={(e) =>
                                 setSelectedChapters({ ...selectedChapters, [cno]: e.target.checked })
