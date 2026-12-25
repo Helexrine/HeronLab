@@ -126,6 +126,24 @@ test("a book is mapped from its page, reviewed, and the map follows the decision
   await page.getByRole("heading", { name: "审核归属 · 7.1 First principles" }).waitFor();
   await button("批准所选（2）").click();
   await page.getByText("已批准").first().waitFor();
+
+  // The targets of one item are picked by a box as well, and share one frame.
+  await page.locator("table button", { hasText: "改归属" }).first().click();
+  const targets = page.locator(".map-targets label[data-pick-id]");
+  await targets.nth(1).waitFor();
+  const boxes = targets.locator("input");
+  for (let i = 0; i < 2; i++) if (await boxes.nth(i).isChecked()) await boxes.nth(i).click();
+  const [a, b] = [await boxes.nth(0).boundingBox(), await boxes.nth(1).boundingBox()];
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  assert.equal((await boxes.nth(0).isChecked()) && (await boxes.nth(1).isChecked()), true);
+  assert.match(await targets.nth(0).getAttribute("data-picked"), /top|single/);
+  await shot("5-改归属", page.getByRole("dialog"));
+  await page.keyboard.press("Escape");
+  await page.locator(".map-targets").waitFor({ state: "detached" });
   await button("返回考纲").click();
   // The map is where it was left, with the point still open.
   await page.getByRole("region", { name: "7.1 First principles" }).getByRole("button", { name: "关闭" }).or(button("×")).first().click();

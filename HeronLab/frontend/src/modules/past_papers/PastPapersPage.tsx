@@ -334,6 +334,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
                 <label className="pp-check">
                   <input
                     type="checkbox"
+                    data-tick="single"
                     checked={flagged}
                     onChange={(e) => setFlagged(e.target.checked)}
                   />
@@ -344,6 +345,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
                 <label className="pp-check">
                   <input
                     type="checkbox"
+                    data-tick="single"
                     checked={doubtful}
                     onChange={(e) => setDoubtful(e.target.checked)}
                   />
