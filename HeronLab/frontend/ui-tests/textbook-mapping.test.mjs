@@ -374,6 +374,8 @@ test("a large book shows its contents first, and the mapping tree folds and sear
   // The page images zoom by the slider's buttons and Ctrl with the wheel, and are dragged about.
   const pane = page.locator(".zoom-pane", { has: page.getByRole("img", { name: "PDF 1", exact: true }) }).first();
   const view = pane.locator(".page-image-scroll");
+  await button("适应宽度", pane).click();
+  await button("100%", pane).waitFor();
   await button("放大", pane).click();
   await button("125%", pane).waitFor();
   await view.hover();

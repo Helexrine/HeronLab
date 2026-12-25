@@ -103,6 +103,38 @@ test("a chosen chapter shows its page by the offset, and a typed number goes the
   await page.waitForTimeout(700);
   assert.equal(await number.inputValue(), "47");
 
+  // Fit-page fits the whole portrait PDF page inside the preview pane instead of clipping to a thin strip.
+  const imgBox = await page.getByRole("img", { name: "PDF 47", exact: true }).boundingBox();
+  const paneBox = await page.locator(".chapter-preview .page-image-scroll").boundingBox();
+  assert.ok(imgBox && paneBox, "image and preview pane boxes exist");
+  assert.ok(
+    imgBox.height <= paneBox.height + 4,
+    `expected fit-page image height (${imgBox.height}) <= pane height (${paneBox.height})`
+  );
+  // Toggle fit-width -> 100%, then back to fit-page.
+  await page.getByRole("button", { name: "适应宽度" }).click();
+  assert.equal(await page.locator(".chapter-preview .zoom-value").innerText(), "100%");
+  await page.getByRole("button", { name: "适应整页" }).click();
+  await page.getByRole("button", { name: "适应宽度" }).waitFor();
+
+  // Dragging the resize handle changes preview height.
+  const handle = page.locator(".chapter-preview .zoom-resize-handle");
+  const handleBox = await handle.boundingBox();
+  assert.ok(handleBox, "resize handle exists");
+  const heightBefore = (await page.locator(".chapter-preview .page-image-scroll").boundingBox()).height;
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2 + 120);
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  const heightAfter = (await page.locator(".chapter-preview .page-image-scroll").boundingBox()).height;
+  assert.ok(heightAfter > heightBefore + 40, `expected resized height (${heightAfter}) > before (${heightBefore})`);
+
+  // Pop-out opens a large modal displaying the current page.
+  await page.getByRole("button", { name: "大图", exact: true }).click();
+  await page.getByRole("img", { name: "PDF 47 modal", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+
   if (SHOTS) {
     await page.getByRole("checkbox", { name: "7 Part 7" }).click();
     await page.getByRole("img", { name: "PDF 67" }).waitFor();
