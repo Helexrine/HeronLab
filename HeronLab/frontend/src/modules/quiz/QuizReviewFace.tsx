@@ -19,6 +19,7 @@ import {
   resolveItemPrompt,
   resolveItemPromptSub,
 } from "./utils/quizI18n";
+import "./quiz.css";
 import "./quizHub.css";
 import "./quizPlayer.css";
 

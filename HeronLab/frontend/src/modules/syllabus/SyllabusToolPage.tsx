@@ -48,6 +48,7 @@ import { buildSyllabusMap } from "./syllabusMap";
 import { SYLLABUS_STORAGE_KEY, SyllabusMapView, useSyllabusMapLabels } from "./SyllabusMapView";
 import { useSyllabusMapPlace } from "./useSyllabusMapPlace";
 import { resume, usePlaceState, useRememberedScroll } from "../../components/framework/place";
+import "./syllabus.css";
 import "./syllabusMap.css";
 
 type ResultTab = "reader" | "points" | "coverage";

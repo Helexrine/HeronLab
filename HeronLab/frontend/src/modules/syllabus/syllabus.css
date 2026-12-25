@@ -1,0 +1,782 @@
+/* ============================================================================
+   Syllabus v2 (Browse/Maintain mode, routes, part editor, point delete modal)
+   ============================================================================ */
+.syl-route-bar-wrap {
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.syl-route-bar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.syl-route-select-field {
+  min-width: 200px;
+  max-width: 320px;
+  flex: 0 1 260px;
+  margin-bottom: 0;
+}
+
+.syl-route-rules-hint {
+  font-size: 12px;
+  padding-bottom: 8px;
+}
+
+.syl-validation-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  border: 1.5px solid var(--color-border);
+}
+
+.syl-validation-banner--warning {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning);
+}
+
+.syl-validation-banner--info {
+  background: var(--bg-surface-alt);
+  border-color: var(--color-select-border);
+}
+
+.syl-validation-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.syl-coverage-summary-box {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--bg-surface-alt);
+  border: 1.5px solid var(--color-border);
+}
+
+.syl-parts-cov-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.syl-cov-part-section {
+  padding: 10px 12px;
+  border: 1.5px solid var(--color-border);
+  background: var(--bg-surface);
+}
+
+.syl-table-scroll {
+  max-height: 460px;
+  overflow: auto;
+  border-top: 1px solid var(--color-row-divider);
+}
+
+.syl-table-scroll--compact {
+  max-height: 280px;
+}
+
+.syl-mono-code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.syl-readonly-scroll {
+  max-height: 560px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+.syl-ro-part-group {
+  padding: 10px 12px;
+  border: 1.5px solid var(--color-border);
+  background: var(--bg-surface);
+}
+
+.syl-ro-topic-group {
+  margin-top: 8px;
+}
+
+.syl-ro-topic-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--color-row-divider);
+  margin-bottom: 6px;
+}
+
+.syl-ro-point-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.syl-ro-point-item {
+  padding: 6px 8px;
+  background: var(--bg-surface-alt);
+}
+
+.syl-ro-point-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.syl-ro-pages {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+}
+
+.syl-ro-point-desc {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.syl-ro-point-guidance {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+/* Stage 1 Part editor */
+.syl-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.syl-meta-strip {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.syl-meta-strip > .field {
+  flex: 1 1 110px;
+  min-width: 96px;
+}
+
+.syl-meta-checkbox {
+  padding-bottom: 9px;
+}
+
+.syl-prereq-cell {
+  position: relative;
+}
+
+.syl-prereq-trigger {
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+  padding: 5px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.syl-prereq-list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 30;
+  min-width: 140px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--bg-surface);
+  border: var(--border-width) solid var(--color-border);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+}
+
+.syl-prereq-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.syl-ranges-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.syl-range-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.syl-range-page-input {
+  width: 58px !important;
+  padding: 4px 5px !important;
+  font-size: 12px;
+}
+
+.syl-range-role-select {
+  width: 96px;
+  flex-shrink: 0;
+}
+
+.syl-range-btn {
+  padding: 4px 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.syl-range-add-btn {
+  align-self: flex-start;
+  padding: 2px 8px;
+  font-size: 11.5px;
+}
+
+.syl-excluded-box {
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--color-row-divider);
+}
+
+.syl-excluded-scroll {
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+/* Step 3 per-part status */
+.syl-step3-parts {
+  margin-top: 12px;
+}
+
+.syl-step3-parts-scroll {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.syl-step3-part-item {
+  padding: 6px 8px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--color-row-divider);
+}
+
+.syl-step3-part-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.syl-step3-part-title {
+  flex: 1 1 110px;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.syl-warn-toggle {
+  padding: 2px 7px;
+  font-size: 11.5px;
+  color: var(--color-warning);
+}
+
+.syl-step3-warnings-list {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--color-row-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Modals */
+.syl-modal-wide {
+  width: min(880px, 94vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.syl-modal-medium {
+  width: min(620px, 92vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.syl-preview-body,
+.syl-route-modal-body,
+.syl-delete-modal-body {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.syl-preview-scroll {
+  max-height: 55vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 12px;
+  font-size: 12.5px;
+}
+
+.syl-text-danger {
+  color: var(--color-danger-text);
+}
+
+.syl-route-modal-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.9fr) minmax(260px, 1.3fr);
+  gap: 14px;
+}
+
+@media (max-width: 720px) {
+  .syl-route-modal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.syl-route-list-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.syl-route-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--bg-surface-alt);
+  border: 1.5px solid var(--color-border);
+}
+
+.syl-route-list-item.is-selected {
+  border-color: var(--color-accent);
+  background: var(--bg-select-selected);
+}
+
+.syl-route-list-select {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  padding: 2px 4px;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.syl-route-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.syl-route-list-actions button {
+  padding: 3px 7px;
+  font-size: 11.5px;
+}
+
+.syl-route-parts-scroll {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding-right: 4px;
+}
+
+.syl-route-part-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px;
+  background: var(--bg-surface-alt);
+  border-bottom: 1px solid var(--color-row-divider);
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.syl-route-part-title {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.syl-route-prereq {
+  font-size: 11.5px;
+}
+
+/* Delete/migrate point modal */
+.syl-delete-point-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-row-divider);
+}
+
+.syl-ref-summary {
+  margin-top: 12px;
+  padding: 10px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--color-row-divider);
+}
+
+.syl-ref-ws-scroll {
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.syl-ref-ws-item {
+  padding: 6px 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--color-row-divider);
+  font-size: 12.5px;
+}
+
+.syl-ref-ws-counts {
+  font-size: 11.5px;
+}
+
+.syl-ref-chapters {
+  margin-top: 3px;
+  font-size: 11.5px;
+}
+
+.syl-delete-modes {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.syl-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1.5px solid var(--color-border);
+  background: var(--bg-surface-alt);
+  cursor: pointer;
+}
+
+.syl-mode-option.is-selected {
+  border-color: var(--color-accent);
+}
+
+.syl-mode-option--danger.is-selected {
+  border-color: var(--color-danger);
+  background: var(--color-danger-bg);
+}
+
+/* M2-4 Syllabus Mapping Hub & Evidence Table */
+.syl-stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  border: 1.5px solid var(--color-warning);
+  background: var(--color-warning-bg);
+}
+
+.syl-badge-stale {
+  border-color: var(--color-warning);
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+}
+
+.syl-badge-rejected {
+  border-color: var(--color-danger);
+  color: var(--color-danger-text);
+  background: var(--color-danger-bg);
+}
+
+.syl-cov-point-row {
+  cursor: pointer;
+}
+
+.syl-cov-point-row:hover {
+  background: var(--bg-surface-alt);
+}
+
+.syl-cov-point-row.is-expanded {
+  background: var(--bg-surface-alt);
+}
+
+.syl-row-tri {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 4.5px solid transparent;
+  border-bottom: 4.5px solid transparent;
+  border-left: 6px solid var(--text-secondary);
+  transition: transform 0.12s ease;
+}
+
+.syl-row-tri.is-open {
+  transform: rotate(90deg);
+}
+
+.syl-cov-status-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.syl-cov-book-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.syl-book-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  font-size: 11.5px;
+  border: 1px solid var(--color-row-divider);
+  background: var(--bg-surface-alt);
+  color: var(--text-secondary);
+}
+
+.syl-book-pill.is-confirmed {
+  border-color: var(--color-accent);
+  color: var(--text-primary);
+}
+
+.syl-book-pill.is-stale {
+  border-color: var(--color-warning);
+  color: var(--color-warning);
+}
+
+.syl-evidence-row td {
+  background: var(--bg-surface-alt);
+  padding: 10px 12px;
+}
+
+.syl-evidence-empty {
+  font-size: 12.5px;
+  padding: 4px 2px;
+}
+
+.syl-evidence-books {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.syl-evidence-book-card {
+  border: 1px solid var(--color-border);
+  background: var(--bg-surface);
+  padding: 8px 10px;
+}
+
+.syl-evidence-book-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--color-row-divider);
+  font-size: 12.5px;
+}
+
+.syl-evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.syl-evidence-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--color-row-divider);
+}
+
+.syl-evidence-item.is-rejected {
+  opacity: 0.65;
+}
+
+.syl-evidence-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.syl-evidence-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.syl-evidence-title {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.syl-evidence-note {
+  font-size: 12px;
+}
+
+.syl-evidence-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+button.syl-ev-btn {
+  padding: 3px 7px;
+  font-size: 11.5px;
+  box-shadow: none;
+  transform: none;
+}
+
+button.syl-ev-btn:hover:not(:disabled),
+button.syl-ev-btn:active:not(:disabled) {
+  box-shadow: none;
+  transform: none;
+}
+
+button.syl-ev-btn--danger {
+  color: var(--color-danger-text);
+  border-color: var(--color-danger);
+}
+
+button.syl-ev-btn--danger:hover:not(:disabled) {
+  background: var(--color-danger-bg);
+}
+
+.syl-mapping-modal-body {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.syl-mapping-book-list {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding-right: 4px;
+}
+
+.syl-mapping-book-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1.5px solid var(--color-border);
+  background: var(--bg-surface-alt);
+  cursor: pointer;
+}
+
+.syl-mapping-book-item.is-selected {
+  border-color: var(--color-accent);
+  background: var(--bg-select-selected);
+}
+
+.syl-mapping-book-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.syl-mapping-book-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.syl-mapping-book-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.syl-mapping-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--color-row-divider);
+  background: var(--bg-surface-alt);
+}
+
+
+
+/* Formulas in short texts keep the look of the text around them. */
+.syl-point-panel .md-prose.md-inline,
+.syl-evidence-main .md-prose.md-inline {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.syl-evidence-main .md-prose.syl-evidence-title { color: var(--text-primary); font-size: 12.5px; }
+.syl-evidence-main .md-prose.syl-evidence-note { font-size: 12px; }
+.syl-point-panel .md-inline p,
+.syl-evidence-main .md-inline p { margin: 0; }

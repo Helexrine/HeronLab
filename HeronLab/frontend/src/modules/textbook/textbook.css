@@ -1,0 +1,202 @@
+/* Textbook binding badges & alignment */
+.badge.tb-badge-bound {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  border-color: var(--color-success);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge.tb-badge-unbound {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+  border-color: var(--color-danger-text);
+  white-space: nowrap;
+}
+
+.tb-bind-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tb-bind-btn {
+  height: 36px;
+  padding: 0 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+
+/* Chapter refinement hyperlink & version modal */
+.tb-chapter-link {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--color-accent);
+  text-decoration: underline;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tb-chapter-link:hover {
+  color: var(--text-primary);
+  background: transparent;
+  transform: none;
+  box-shadow: none;
+}
+
+.tb-version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 4px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.tb-version-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.tb-version-row--active .tb-version-item {
+  border-color: var(--color-accent);
+  background: var(--bg-select-selected);
+}
+
+.tb-version-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tb-version-activate-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.tb-version-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--bg-surface-alt);
+  border: 1.5px solid var(--color-border);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.tb-version-item:hover {
+  border-color: var(--color-accent);
+  background: var(--bg-select-selected);
+  transform: none;
+  box-shadow: none;
+}
+
+.tb-version-item-top,
+.tb-version-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.tb-version-item-meta {
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+}
+
+
+/* M2-5 Textbook Read-only References Summary Bar */
+.tb-ref-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-row-divider);
+  font-size: 12.5px;
+}
+
+.tb-ref-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button.tb-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  font-size: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--bg-surface-alt);
+  color: var(--text-primary);
+  box-shadow: none;
+  transform: none;
+}
+
+button.tb-ref-chip:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  box-shadow: none;
+  transform: none;
+}
+
+button.tb-ref-link {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 12px;
+  border: none;
+  background: transparent;
+  color: var(--color-accent);
+  box-shadow: none;
+  transform: none;
+}
+
+button.tb-ref-link:hover:not(:disabled) {
+  text-decoration: underline;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+}
+
+
+/* Textbook chapter table: the chosen row and the PDF page beside it. */
+.toc-row--picked > td { background: var(--bg-select-selected); }
+.page-image-number { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.page-image-number input { width: 84px; }
+.chapter-preview { position: sticky; top: 0; z-index: 2; align-self: start; background: var(--bg-surface); }
+.chapter-preview-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 3.4em; margin-bottom: 8px; }
+.chapter-preview-note button { flex-shrink: 0; }
+.chapter-table-scroll { min-width: 0; }
+.modal-dialog--wide { width: min(1100px, 94vw); max-width: 94vw; }
+@media (max-width: 1600px) {
+  /* Stacked: preview stays above an independent scrollable table without covering rows. */
+  .map-split.map-split--contents { display: flex; flex-direction: column; align-items: stretch; }
+  .map-split.map-split--contents .chapter-preview { position: static; order: -1; align-self: stretch; }
+  .map-split.map-split--contents .chapter-table-scroll { max-height: 48vh; overflow: auto; }
+  .map-split.map-split--contents .chapter-table-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--bg-surface); }
+  .map-split.map-split--contents .page-image-scroll { height: 46vh; max-height: 85vh; min-height: 200px; }
+}
+
+
+/* Two page numbers in one cell of the chapter table. */
+.toc-range { display: flex; align-items: center; gap: 4px; }
+.toc-range input { width: 62px; min-width: 0; padding-left: 6px; padding-right: 2px; }
+.toc-range input[readonly] { color: var(--text-muted); cursor: default; }
+.toc-range-note { display: block; font-size: 11px; }

@@ -27,6 +27,7 @@ import { SvgMapPlayer } from "./plugins/SvgMapPlayer";
 import { TextRecallPlayer } from "./plugins/TextRecallPlayer";
 import { VisualGridMatchPlayer } from "./plugins/VisualGridMatchPlayer";
 import { VisualGridRecallPlayer } from "./plugins/VisualGridRecallPlayer";
+import "./quiz.css";
 import "./quizPlayer.css";
 import {
   resolveDeckTitle,

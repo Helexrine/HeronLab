@@ -165,7 +165,7 @@ img.pp-thumb {
   height: 92px;
   object-fit: cover;
   object-position: top left;
-  background: #fff;
+  background: var(--color-paper-surface);
 }
 
 img.pp-page {
@@ -173,7 +173,7 @@ img.pp-page {
   width: 100%;
   max-width: 860px;
   margin: 8px auto 0;
-  background: #fff;
+  background: var(--color-paper-surface);
 }
 
 .pp-switch {

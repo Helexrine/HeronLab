@@ -23,6 +23,7 @@ import {
   QuizTags,
 } from "./QuizHomePanels";
 import { pauseReviewWithUndo } from "./quizUndo";
+import "./quiz.css";
 import "./quizHub.css";
 import { QuizImportDialog } from "./QuizImportDialog";
 import { ModuleSettingsButton } from "../../components/framework/ModuleSettingsButton";
