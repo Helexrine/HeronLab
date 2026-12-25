@@ -37,6 +37,7 @@ from pydantic import BaseModel
 
 from backend.core.db import get_db
 
+from .. import sources
 from ..ingestion import ingest_payload
 from ..schema import (
     MAX_INLINE_ASSET_BYTES,
@@ -3193,6 +3194,7 @@ def _merge_warnings(parser_warnings: list[str], validation_warnings: list[Any]) 
 
 @jetpunk_router.post("/fetch-url")
 def api_jetpunk_fetch_url(body: JetPunkFetchUrlRequest) -> dict[str, Any]:
+    sources.require_enabled_http(get_db(), sources.JETPUNK)
     importer = JetPunkImporter()
     try:
         html_text = importer.fetch_url(body.url)
@@ -3231,6 +3233,7 @@ def api_jetpunk_fetch_url(body: JetPunkFetchUrlRequest) -> dict[str, Any]:
 
 @jetpunk_router.post("/import-local")
 def api_jetpunk_import_local(body: JetPunkImportLocalRequest) -> dict[str, Any]:
+    sources.require_enabled_http(get_db(), sources.JETPUNK)
     importer = JetPunkImporter()
     try:
         file_path_raw = (body.file_path or "").strip()

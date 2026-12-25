@@ -25,6 +25,7 @@ from backend.core.jobs import JobRecord, job_manager
 from backend.core.llm_client import LLMClient
 
 from ..cards import resolve_card_by_alias
+from .. import sources
 from ..ingestion import ingest_payload
 from ..schema import (
     MAX_INLINE_ASSET_BYTES,
@@ -1085,6 +1086,7 @@ async def api_import_wordbook_local(body: WordbookImportLocalRequest) -> dict[st
     the draft id; a cancelled or failed job leaves no draft behind.
     """
     db = get_db()
+    sources.require_enabled_http(db, sources.WORDBOOK)
     importer = WordbookOcrImporter()
     try:
         source = importer.resolve_source(str(body.file_path or "").strip())

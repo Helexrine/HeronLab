@@ -24,7 +24,7 @@ import {
 } from "./QuizHomePanels";
 import { pauseReviewWithUndo } from "./quizUndo";
 import "./quizHub.css";
-import { QuizImportModal, type QuizImportModalTab } from "./QuizImportModal";
+import { QuizImportDialog } from "./QuizImportDialog";
 import { QuizPlayerView, type QuizPlayerMode } from "./QuizPlayerView";
 import { useQuizLibrary } from "./useQuizLibrary";
 import { useRememberedScroll } from "../../components/framework/place";
@@ -101,7 +101,8 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   const [settingsDeckId, setSettingsDeckId] = useState("");
   const [creating, setCreating] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [importTab, setImportTab] = useState<QuizImportModalTab | null>(null);
+  /** Source shown first in the import window; null while it is closed. */
+  const [importFrom, setImportFrom] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
@@ -492,7 +493,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
           <button
             type="button"
             className="primary"
-            onClick={() => setImportTab(pendingDraftCount > 0 ? "drafts" : "json")}
+            onClick={() => setImportFrom("")}
           >
             {t("quiz.import.openBtn")}
             {pendingDraftCount > 0 && ` (${pendingDraftCount})`}
@@ -515,7 +516,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
               onCancelled={() => void reloadJobs()}
               failedAction={{
                 label: t("quiz.import.openBtn"),
-                onClick: () => setImportTab("wordbook"),
+                onClick: () => setImportFrom("wordbook"),
               }}
             />
           )
@@ -538,19 +539,19 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         onSaved={() => void reload()}
       />
 
-      <QuizImportModal
-        open={importTab !== null}
-        initialTab={importTab ?? "json"}
-        onClose={() => setImportTab(null)}
-        onCommitted={(deckId) => {
-          setImportTab(null);
-          selectDeck(deckId);
-          notifyQuizMutated();
-        }}
-        onDraftsChanged={() => void reload()}
-        jobs={jobs}
-        onReloadJobs={reloadJobs}
-      />
+      {importFrom !== null && (
+        <QuizImportDialog
+          preferred={importFrom}
+          jobs={jobs}
+          onReloadJobs={reloadJobs}
+          onChanged={() => notifyQuizMutated()}
+          onOpen={(deckId) => {
+            setImportFrom(null);
+            selectDeck(deckId);
+          }}
+          onClose={() => setImportFrom(null)}
+        />
+      )}
 
       <ConfirmModal
         open={archiveOpen}

@@ -33,6 +33,23 @@ const FrameContext = createContext<Frame>({ footer: null, pending: 0, showPendin
 
 const STEPS = ["import.stepPick", "import.stepCheck", "import.stepDone"] as const;
 
+/** Buttons for the bottom bar of the window, from a panel or from what waits under "pending". */
+export const ImportFooter: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { footer } = useContext(FrameContext);
+  return footer && createPortal(children, footer);
+};
+
+const PendingButton: React.FC = () => {
+  const { t } = useI18n();
+  const { pending, showPending } = useContext(FrameContext);
+  if (pending === 0) return null;
+  return (
+    <button type="button" onClick={showPending}>
+      {t("import.pending", { count: pending })}
+    </button>
+  );
+};
+
 /** What a panel shows at one step; ``footer`` goes to the bottom bar of the window. */
 export const ImportStep: React.FC<{
   step: 1 | 2 | 3;
@@ -40,7 +57,6 @@ export const ImportStep: React.FC<{
   children: React.ReactNode;
 }> = ({ step, footer, children }) => {
   const { t } = useI18n();
-  const frame = useContext(FrameContext);
   return (
     <>
       <div className="import-steps">
@@ -51,14 +67,10 @@ export const ImportStep: React.FC<{
             </li>
           ))}
         </ol>
-        {frame.pending > 0 && (
-          <button type="button" onClick={frame.showPending}>
-            {t("import.pending", { count: frame.pending })}
-          </button>
-        )}
+        <PendingButton />
       </div>
       {children}
-      {frame.footer && footer && createPortal(footer, frame.footer)}
+      {footer && <ImportFooter>{footer}</ImportFooter>}
     </>
   );
 };
@@ -153,20 +165,25 @@ export const ImportDialog: React.FC<{
             />
           </>
         )}
-        {view === "pending" && (
-          <>
-            <h3>{t("import.pending", { count: pending?.count ?? 0 })}</h3>
-            {pending?.count ? pending.content : <p className="muted">{t("import.nothingPending")}</p>}
-          </>
-        )}
-        {view === "import" && !loading && !current && <p className="muted">{t("import.allOff")}</p>}
-        {view === "import" && current && (
-          <FrameContext.Provider
-            value={{ footer, pending: pending?.count ?? 0, showPending: () => setView("pending") }}
-          >
+        <FrameContext.Provider
+          value={{ footer, pending: pending?.count ?? 0, showPending: () => setView("pending") }}
+        >
+          {view === "pending" && (
+            <>
+              <h3>{t("import.pending", { count: pending?.count ?? 0 })}</h3>
+              {pending?.count ? pending.content : <p className="muted">{t("import.nothingPending")}</p>}
+            </>
+          )}
+          {view === "import" && !loading && !current && (
+            <>
+              <p className="muted">{t("import.allOff")}</p>
+              <PendingButton />
+            </>
+          )}
+          {view === "import" && current && (
             <React.Fragment key={current.id}>{current.panel?.()}</React.Fragment>
-          </FrameContext.Provider>
-        )}
+          )}
+        </FrameContext.Provider>
       </section>
     </ModalDialog>
   );

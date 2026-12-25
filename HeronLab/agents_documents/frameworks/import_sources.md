@@ -10,7 +10,8 @@
 | 拒绝已停用的来源 | 每个接收新内容的入口（接口、MCP）先调 `require_enabled(db, 模块, 来源)`，它抛 `SourceDisabledError` |
 | 打开导入窗口 | `ImportDialog`：传模块 id、来源列表、待处理的内容 |
 | 画一个来源的界面 | 来源的 `panel` 返回 `ImportStep`：`step` 写第几步，`footer` 里的按钮会放到窗口底栏，第一个靠左 |
-| 在模块设置里放同一张开关表 | `useImportSources(模块)` + `ImportSourcesTable` |
+| 在「待处理」里也用窗口底栏 | 把按钮包进 `ImportFooter` |
+| 在模块设置里放同一张开关表 | `ImportSourcesSettings` |
 
 后端在 `backend/core/import_sources.py`（接口 `/api/import-sources/<模块>`），前端在 `frontend/src/components/framework/import/`。
 
@@ -20,9 +21,11 @@
 2. 停用等于窗口里不显示、不再接收新内容。已导入的不动；已经在跑的任务做完。
 3. 停用的来源存在 `global_settings` 的 `import_sources.<模块>`，只记停用的，所以新加的来源默认启用。
 4. 没有 `panel` 的来源（内容由外部送来）只出现在开关表里。
-5. 有问题的内容也入库并带标记，不拦在窗口里；「待处理」只是从库里筛出它们。
+5. 有问题的内容放进「待处理」，不丢掉。题库是入库并带标记，记忆测验是留成草案；没问题的直接入库。
 6. 长任务在第 2 步显示进度，关掉窗口不影响；再打开时接着显示。
 
 ## 例子
 
 题库：`backend/modules/past_papers/manifest.py`、`mcp_service.py`；`frontend/src/modules/past_papers/BankImportDialog.tsx`、`WebsiteImport.tsx`、`PastPapersSettingsPanel.tsx`。
+
+记忆测验（先成草案再入库）：`backend/modules/quiz/sources.py`；`frontend/src/modules/quiz/QuizImportDialog.tsx`。

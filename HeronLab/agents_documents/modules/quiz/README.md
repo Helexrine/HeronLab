@@ -19,7 +19,8 @@
 | 数据库读写与归档恢复 | `repository.py`、`storage.py` |
 | Agent 编辑卡组、备份与恢复 | `mcp_service.py`、`deck_editor.py`、`deck_backup.py` |
 | 首页与数据 | `QuizToolPage.tsx`、`useQuizLibrary.ts`、`QuizHomePanels.tsx` |
-| 作答页、导入弹窗、小卡抽屉 | `QuizPlayerView.tsx`、`QuizImportModal.tsx`、`SideCardDrawer.tsx` |
+| 作答页、小卡抽屉 | `QuizPlayerView.tsx`、`SideCardDrawer.tsx` |
+| 导入窗口（共用框架）、草案编辑、来源名称 | `QuizImportDialog.tsx`、`QuizDraftEditor.tsx`、`quizSources.ts`；每个来源的表单在 `importers/` |
 | 测试 | `tests/test_quiz_*.py`、`frontend/ui-tests/quiz-*.test.mjs` |
 
 表结构见 `DATA_SCHEMA.md`。
@@ -47,6 +48,8 @@
 - 界面上的类型（文字、图片、地图）由 `question_type` 和 `has_visual` 推出，不是数据库字段。
 - 首页布局的 `BOARD_ID` 是 `quiz-home`；改名会丢掉用户保存的布局。
 - 单词书导入是可取消的后台任务，完成后从 `result.draft_id` 取得待校对草案。
+- 导入的来源及启用检查在 `sources.py`。每次导入先存草案：没有警告也不缺图就直接入库；有问题、重名或来自单词书识别的，先给用户看。
+- 经 MCP 推来的草案，入库时审计仍记原来的 MCP 通道，来源统计靠它区分。
 
 ## Pending
 

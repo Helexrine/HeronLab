@@ -1364,6 +1364,7 @@ export interface QuizImporterDraftResult {
   ocr_used?: boolean;
   parser?: string;
   has_svg?: boolean;
+  missing_pictures?: number;
   warnings?: Array<string | QuizValidationIssue | { path?: string; message?: string }>;
   summary?: Record<string, unknown>;
 }
@@ -1650,19 +1651,28 @@ const runUrl = (id: string) => `${MAPPING_API}/runs/${encodeURIComponent(id)}`;
 
 import { hostBridge } from "./api/hostBridge";
 
+/** A request the backend refused; ``code`` is set where the reason has one. */
+export class RequestError extends Error {
+  constructor(message: string, readonly code = "") {
+    super(message);
+  }
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const base = await hostBridge.getBackendUrl();
   const targetUrl = url.startsWith("http://") || url.startsWith("https://") ? url : `${base}${url}`;
   const res = await fetch(targetUrl, init);
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
+    let code = "";
     try {
       const err = await res.json();
-      msg = err.detail || JSON.stringify(err);
+      msg = err.detail?.message || err.detail || JSON.stringify(err);
+      code = err.detail?.code || "";
     } catch {
       msg = await res.text();
     }
-    throw new Error(msg);
+    throw new RequestError(msg, code);
   }
   return res.json();
 }
@@ -2098,6 +2108,8 @@ export const api = {
     req<{ drafts: QuizDraftRecord[] }>(
       `/api/modules/quiz/drafts${status ? `?status=${encodeURIComponent(status)}` : ""}`
     ),
+  getQuizDraft: (draftId: string) =>
+    req<QuizDraftRecord>(`/api/modules/quiz/drafts/${encodeURIComponent(draftId)}`),
   updateQuizDraft: (
     draftId: string,
     body: { title?: string; payload?: Record<string, unknown> }

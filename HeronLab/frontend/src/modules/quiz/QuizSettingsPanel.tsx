@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, type QuizPlayModeId, type QuizToolSettings } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
+import { ImportSourcesSettings } from "../../components/framework/import/ImportSourcesSettings";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
 import {
@@ -10,6 +11,7 @@ import {
   saveAppSettings,
   type QuizShortcutSettings,
 } from "../../settings/appSettings";
+import { useQuizSources } from "./quizSources";
 
 const SHORTCUT_FIELDS: Array<{
   key: keyof QuizShortcutSettings;
@@ -23,6 +25,7 @@ const SHORTCUT_FIELDS: Array<{
 
 export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
   const { t } = useI18n();
+  const sources = useQuizSources();
   const [settings, setSettings] = useState<QuizToolSettings | null>(null);
   const [shortcuts, setShortcuts] = useState<QuizShortcutSettings>(
     () => loadAppSettings().quizShortcuts
@@ -303,6 +306,14 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
           })}
         </div>
       </div>
+
+      <hr className="panel-divider" style={{ margin: "6px 0" }} />
+
+      <ImportSourcesSettings
+        module="quiz"
+        sources={sources}
+        countText={(count) => t("quiz.home.deckCount", { count })}
+      />
     </div>
   );
 };

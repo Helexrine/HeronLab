@@ -15,6 +15,12 @@ after(() => app?.stop());
 afterEach(() => page?.context().close());
 
 const dialog = () => page.getByRole("dialog");
+/** Kept for a person to look at, when HERON_UI_SHOTS names a folder. */
+async function shot(label) {
+  if (process.env.HERON_UI_SHOTS) {
+    await page.screenshot({ path: `${process.env.HERON_UI_SHOTS}/${label}.png` });
+  }
+}
 const listDecks = () => app.get("/api/modules/quiz/decks");
 
 async function writeWordbook(name, content) {
@@ -23,13 +29,22 @@ async function writeWordbook(name, content) {
   return file;
 }
 
+async function openImport(source) {
+  await page.locator("main").getByRole("button", { name: /^导入( \(\d+\))?$/ }).first().click();
+  if (source) await dialog().getByRole("button", { name: source }).click();
+}
+
+const importButton = () => dialog().getByRole("button", { name: "导入", exact: true });
+
+const jsonDeck = (title, items) =>
+  JSON.stringify({ schema_version: 1, deck: { title, question_type: "text_recall" }, items });
+
 async function startWordbookImport(file, llmLabel) {
-  await page.getByRole("button", { name: "导入 / 草案" }).first().click();
-  await dialog().getByRole("tab", { name: /单词书/ }).click();
+  await openImport();
   await dialog().getByLabel(/单词书文件/).fill(file);
   await dialog().getByRole("button", { name: "LLM 模型" }).click();
   await page.getByRole("option", { name: llmLabel }).click();
-  await dialog().getByRole("button", { name: "抽取为草案" }).click();
+  await dialog().getByRole("button", { name: "开始识别" }).click();
 }
 
 test("a wordbook becomes a draft and then a deck", async () => {
@@ -40,11 +55,73 @@ test("a wordbook becomes a draft and then a deck", async () => {
   page = await app.openTab("quiz");
   await startWordbookImport(file, /离线/);
 
-  await dialog().getByRole("tab", { name: "待校对草案 (1)", selected: true }).waitFor();
+  await dialog().locator('[aria-current="step"]', { hasText: "检查" }).waitFor();
   assert.equal(await dialog().locator("tbody tr").count(), 2);
-  await dialog().getByRole("button", { name: "正式入库" }).click();
-  await dialog().waitFor({ state: "detached" });
+  await shot("quiz-import-check");
+  await importButton().click();
+  await dialog().getByText("已导入“core-words”").waitFor();
   assert.equal((await listDecks()).filter((d) => d.item_count === 2).length, 1);
+  await dialog().getByRole("button", { name: "查看卡组" }).click();
+  await dialog().waitFor({ state: "detached" });
+});
+
+test("a deck file goes straight in, and one that is there already is shown first", async () => {
+  const text = jsonDeck("Capitals", [{ prompt: "France", answer_canonical: "Paris" }]);
+  page = await app.openTab("quiz");
+  await openImport(/卡组文件/);
+  await dialog().getByRole("textbox", { name: "卡组文件" }).fill(text);
+  await shot("quiz-import-json");
+  await importButton().click();
+  await dialog().getByText("已导入“Capitals”").waitFor();
+
+  await dialog().getByRole("button", { name: "继续导入" }).click();
+  await dialog().getByRole("textbox", { name: "卡组文件" }).fill(text);
+  await importButton().click();
+  await dialog().getByText(/已有同名或同一来源的卡组/).waitFor();
+  await dialog().getByRole("button", { name: "已有同名卡组时" }).click();
+  await page.getByRole("option", { name: "另存一份" }).click();
+  await importButton().click();
+  await dialog().getByText("已导入“Capitals”").waitFor();
+  assert.equal((await listDecks()).filter((d) => d.title === "Capitals").length, 2);
+});
+
+test("drafts wait under pending, where they are edited, brought in or dropped", async () => {
+  for (const title of ["Draft one", "Draft two"]) {
+    await app.post("/api/modules/quiz/import/ingest", {
+      mode: "draft",
+      payload: JSON.parse(jsonDeck(title, [{ prompt: "2 + 2", answer_canonical: "5" }])),
+    });
+  }
+  page = await app.openTab("quiz");
+  await openImport();
+  await dialog().getByRole("button", { name: "待处理（2）" }).click();
+  await dialog().getByRole("button", { name: /Draft one/ }).click();
+  await dialog().locator("tbody input").nth(1).fill("4");
+  await dialog().getByRole("button", { name: "保存修改" }).click();
+  await dialog().getByText("修改已保存").waitFor();
+  await shot("quiz-import-pending");
+  await importButton().click();
+  await dialog().getByText("已导入“Draft one”").waitFor();
+  await dialog().getByRole("button", { name: "不要了" }).click();
+  await dialog().getByText("没有需要处理的内容。").waitFor();
+
+  const deck = (await listDecks()).find((d) => d.title === "Draft one");
+  const { items } = await app.get(`/api/modules/quiz/decks/${deck.id}/items`);
+  assert.equal(items[0].answer_canonical, "4");
+  assert.ok(!(await listDecks()).some((d) => d.title === "Draft two"));
+});
+
+test("a source that is switched off leaves the window", async () => {
+  page = await app.openTab("quiz");
+  await openImport();
+  await dialog().getByRole("button", { name: "管理来源" }).click();
+  await dialog().getByRole("switch", { name: /JetPunk/ }).click();
+  await shot("quiz-import-sources");
+  await dialog().getByRole("button", { name: /^JetPunk/ }).waitFor({ state: "detached" });
+  await dialog().getByRole("switch", { name: /JetPunk/ }).click();
+  await dialog().getByRole("button", { name: /^JetPunk/ }).click();
+  await dialog().getByLabel(/JetPunk URL/).waitFor();
+  await shot("quiz-import-jetpunk");
 });
 
 test("a running wordbook import shows progress on the page and can be stopped", async () => {
