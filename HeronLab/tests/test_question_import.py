@@ -18,7 +18,8 @@ from fastapi.testclient import TestClient
 
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
-from backend.modules.past_papers import importers, ingestion, mcp_service, store
+from backend.core import review
+from backend.modules.past_papers import importers, ingestion, mcp_service, removal, store
 from backend.modules.past_papers.payload import QuestionSetPayload
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -256,7 +257,7 @@ def test_a_source_switched_off_takes_nothing_new_and_keeps_what_it_brought(env) 
     client, db = env
     _call(client, "question_add_set", _set())
     sources = {s["id"]: s for s in client.get("/api/import-sources/past_papers").json()["sources"]}
-    assert set(sources) == {"9ma0", "ocr-h432", "ocr-h556", "pdf", "file", "mcp"}
+    assert set(sources) == {"9ma0", "ocr-h432", "ocr-h556", "pdf", "file", "manual", "mcp"}
     assert sources["mcp"]["count"] == 1 and sources["mcp"]["last_used"] and sources["9ma0"]["count"] == 0
 
     assert _switch(client, "mcp", False).status_code == 200
@@ -347,3 +348,106 @@ def test_ai_tools_start_the_backend_with_the_module_they_push_to(env) -> None:
     )
     assert json.loads(done.stdout)["result"]["structuredContent"]["questions"] == 2, done.stderr
     assert len(store.list_papers(HeronDB(db_path=home / "heron_data" / "heron.db"))) == 1
+
+
+# ---- deleting and restoring; typing questions in ----
+API = "/api/modules/past_papers"
+
+
+def _state(db: HeronDB, pid: str) -> dict:
+    """Every row of a set, without what changes by itself."""
+    rows = store.snapshot(db, pid)
+    rows["paper"].pop("updated_at")
+    for entry in rows["review"]["log"]:
+        entry.pop("id")
+    return rows
+
+
+def _worked_on(client: TestClient, db: HeronDB) -> tuple[str, dict]:
+    """A set with a question proofread, one in review, and one linked."""
+    pid = _call(client, "question_add_set", _set())["structuredContent"]["set_id"]
+    first = client.get(f"{API}/questions/{pid}-q1").json()
+    client.patch(f"{API}/questions/{pid}-q1", json={**first, "markdown": "Proofread ![](fig-flask.png)", "reviewed": True})
+    review.add(db, "past_papers", [f"{pid}-q2"])
+    review.rate(db, "past_papers", f"{pid}-q2", 3, review.ReviewOptions())
+    now = "2026-01-01T00:00:00+00:00"
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO knowledge_mappings (id, source_type, source_workspace_id, source_id, target_type, target_id,
+               match_level, created_at, updated_at) VALUES ('m', 'question_part', ?, ?, 'syllabus', 's1', 'exact', ?, ?)""",
+            (pid, f"{pid}-q1-1", now, now),
+        )
+    return pid, _state(db, pid)
+
+
+def test_a_deleted_set_comes_back_with_its_work_and_review_progress(env) -> None:
+    client, db = env
+    pid, before = _worked_on(client, db)
+    files = _files(db)
+    assert client.get(f"{API}/papers/{pid}/work").json() == {
+        "questions": 2, "worked_on": ["12.1"], "in_review": 1, "links": 1}
+
+    removed = client.delete(f"{API}/papers/{pid}").json()["removed"]
+    assert store.list_papers(db) == [] and store.list_collections(db) == []
+    assert client.get(f"{API}/questions", params={"q": "proofread"}).json()["questions"] == []
+    assert review.statuses(db, "past_papers", [f"{pid}-q2"]) == {}
+    [listed] = client.get(f"{API}/removed").json()["removed"]
+    assert (listed["id"], listed["title"], listed["question_count"]) == (removed, "Chapter 12", 2)
+
+    assert client.post(f"{API}/removed/{removed}/restore", json={}).json() == {"paper_id": pid}
+    assert _state(db, pid) == before and _files(db) == files
+    assert len(client.get(f"{API}/questions", params={"q": "proofread"}).json()["questions"]) == 1
+    assert client.post(f"{API}/removed/{removed}/restore", json={}).status_code == 409
+
+
+def test_a_deleted_question_comes_back(env) -> None:
+    client, db = env
+    pid, before = _worked_on(client, db)
+    removed = client.delete(f"{API}/questions/{pid}-q2").json()["removed"]
+    assert len(store.question_ids(db, pid)) == 1 and store.get_paper(db, pid)["total_marks"] == 0
+    assert client.post(f"{API}/removed/{removed}/restore", json={}).status_code == 200
+    assert _state(db, pid) == before
+
+
+def test_a_set_that_was_imported_again_is_not_overwritten_by_restoring(env) -> None:
+    client, db = env
+    pid, _ = _worked_on(client, db)
+    removed = client.delete(f"{API}/papers/{pid}").json()["removed"]
+    _call(client, "question_add_set", _set())
+    now = _state(db, pid)
+    assert client.post(f"{API}/removed/{removed}/restore", json={}).status_code == 409
+    assert _state(db, pid) == now and len(client.get(f"{API}/removed").json()["removed"]) == 1
+
+
+def test_what_was_deleted_long_ago_is_forgotten(env) -> None:
+    client, db = env
+    pid, _ = _worked_on(client, db)
+    trash = removal._root(db)
+    removed = client.delete(f"{API}/papers/{pid}").json()["removed"]
+    removal.purge(db)
+    assert (trash / removed).is_dir()
+    (trash / removed).rename(trash / "20200101000000-abcdef")
+    removal.purge(db)
+    assert list(trash.iterdir()) == []
+
+
+def test_questions_are_typed_in_one_after_the_other(env) -> None:
+    client, db = env
+    first = {"collection": "My problems", "set": "Week 1", "label": "1", "marks": 2, "markdown": "Why? ![](a.png)",
+             "answer": "Because.", "assets": [{"name": "a.png", "content_base64": PNG}]}
+    added = client.post(f"{API}/manual", json=first).json()
+    second = {"collection": "My problems", "set": "Week 1", "label": "2b", "marks": 3, "markdown": "How? ![](b.png)",
+              "assets": [{"name": "b.png", "content_base64": PNG}]}
+    other = client.post(f"{API}/manual", json=second).json()
+    assert other["paper_id"] == added["paper_id"]
+    [paper] = store.list_papers(db)
+    assert (paper["source_type"], paper["question_count"], paper["total_marks"]) == ("manual", 2, 5)
+    shown = client.get(f"{API}/questions/{other['question_id']}").json()
+    assert shown["label"] == "2b" and "![](fig-b.png)" in shown["markdown"] and shown["ms_markdown"] == ""
+
+    assert client.post(f"{API}/manual", json=second).status_code == 409  # that number is taken
+    missing = {**first, "label": "3", "assets": []}
+    assert client.post(f"{API}/manual", json=missing).status_code == 422
+    assert paper["question_count"] == len(store.question_ids(db, paper["id"]))
+    _switch(client, "manual", False)
+    assert client.post(f"{API}/manual", json={**second, "label": "9"}).status_code == 409

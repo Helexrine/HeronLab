@@ -18,8 +18,10 @@ import { BankImportDialog } from "./BankImportDialog";
 import { CheckDialog, type CheckTarget } from "./CheckDialog";
 import { QuestionList } from "./QuestionList";
 import { QuestionView } from "./QuestionView";
+import { RemoveDialog, type RemoveTarget } from "./RemoveDialog";
 import { paperShortName, seriesName, setName } from "./names";
 import { takeFormerSettings } from "./formerSettings";
+import { offerRestore, onBankChanged } from "./restore";
 import { usePref } from "./usePref";
 import "./pastPapers.css";
 
@@ -46,6 +48,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
   const [flagged, setFlagged] = useState(false);
   const [doubtful, setDoubtful] = useState(false);
   const [checkTarget, setCheckTarget] = useState<CheckTarget | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null);
   const [openId, setOpenId] = useState("");
   const open = (id: string) => {
     setOpenId(id);
@@ -82,6 +85,9 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
   useEffect(() => {
     void loadPapers();
   }, [loadPapers, reloadToken, revision]);
+
+  // Also when something is restored from elsewhere.
+  useEffect(() => onBankChanged(() => setRevision((n) => n + 1)), []);
 
   const collection = collections.find((c) => c.id === chosen) ?? collections[0];
   const collectionId = collection?.id ?? "";
@@ -173,6 +179,9 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
       if (job.kind !== "past_papers") return;
       const note = job.result?.note;
       if (typeof note === "string" && note) setMsg(`Error: ${note}`);
+      if (typeof job.result?.replaced === "string") {
+        offerRestore(job.result.replaced, t("papers.cutAgainDone"), true);
+      }
       setRevision((n) => n + 1);
     },
   });
@@ -239,8 +248,30 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
       fail(err);
     }
   };
-  const checkDialog = (
-    <CheckDialog target={checkTarget} onClose={() => setCheckTarget(null)} onStart={startCheck} />
+  const dialogs = (
+    <>
+      <CheckDialog target={checkTarget} onClose={() => setCheckTarget(null)} onStart={startCheck} />
+      {removeTarget && (
+        <RemoveDialog
+          target={removeTarget}
+          onClose={() => setRemoveTarget(null)}
+          onDeleted={() => open("")}
+          onStarted={() => void reloadJobs()}
+        />
+      )}
+      {adding && (
+        <BankImportDialog
+          collection={collectionId}
+          jobs={ownJobs}
+          papers={allPapers ?? []}
+          revision={revision}
+          onStarted={started}
+          onOpen={openSet}
+          onChanged={() => setRevision((n) => n + 1)}
+          onClose={() => setAdding(false)}
+        />
+      )}
+    </>
   );
 
   if (openId) {
@@ -256,6 +287,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
         cannotTranscribe={busy || !engine}
         busy={busy}
         onCheck={setCheckTarget}
+        onRemove={setRemoveTarget}
         banner={banner}
         pageMessage={msg}
         revision={revision}
@@ -263,7 +295,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
         onChanged={() => setRevision((n) => n + 1)}
         onTranscribe={transcribe}
       />
-      {checkDialog}
+      {dialogs}
       </>
     );
   }
@@ -370,24 +402,13 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
               onTranscribe={(paperId) => void transcribe(paperId)}
               busy={busy}
               onCheck={setCheckTarget}
+              onRemove={setRemoveTarget}
             />
           </>
         )}
       </div>
 
-      {adding && (
-        <BankImportDialog
-          collection={collectionId}
-          jobs={ownJobs}
-          papers={allPapers ?? []}
-          revision={revision}
-          onStarted={started}
-          onOpen={openSet}
-          onChanged={() => setRevision((n) => n + 1)}
-          onClose={() => setAdding(false)}
-        />
-      )}
-      {checkDialog}
+      {dialogs}
     </>
   );
 };

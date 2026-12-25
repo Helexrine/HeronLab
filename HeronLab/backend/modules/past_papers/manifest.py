@@ -20,9 +20,10 @@ def _routers() -> list["APIRouter"]:
 
 
 def _prepare_data(db: "HeronDB") -> None:
-    from . import importers, store
+    from . import importers, removal, store
 
     store.ensure_collections(db, importers.collections())
+    removal.purge(db)
 
 
 def _source_ids() -> list[str]:
@@ -54,7 +55,7 @@ MANIFEST = ModuleManifest(
     supports_agent_dock=False,
     supports_directory_sidebar=True,
     has_module_settings=True,
-    uses=("directory", "jobs", "ocr", "text_check", "import_sources"),
+    uses=("directory", "jobs", "ocr", "review", "text_check", "import_sources"),
     mcp=_mcp,
     import_sources=ImportSources(list_ids=_source_ids, usage=_source_usage),
     get_routers=_routers,

@@ -1160,3 +1160,55 @@ def test_the_original_pdf_opens_in_the_users_program(env, folder: Path, monkeypa
     pdf.write_bytes(b"%PDF")
     assert client.post(f"{url}/paper.pdf").status_code == 200 and opened == [pdf]
     assert client.post(f"{url}/q01.png").status_code == 404
+
+
+def test_cutting_again_keeps_the_work_on_questions_that_come_out_the_same(env, folder: Path, monkeypatch) -> None:
+    client, db, _downloads = env
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: None)
+    api, pid = "/api/modules/past_papers", "ocr-h432-2020-11-p01"
+    paper = _own_paper(folder / "paper.pdf", "Thursday 8 October 2020\nH432/01")
+    (folder / "ms.pdf").write_bytes(_ocr_mark_scheme())
+    body = {"paper_path": paper, "scheme_path": str(folder / "ms.pdf"), "collection": "ocr-h432",
+            "series": "2020-11", "paper_code": "01"}
+    _finish(client, client.post(f"{api}/paper-pdf", json=body).json()["job"]["id"])
+    for number in (1, 2):
+        store.set_transcript(db, f"{pid}-q{number}", "markdown", f"Transcript {number}")
+        question = client.get(f"{api}/questions/{pid}-q{number}").json()
+        client.patch(f"{api}/questions/{pid}-q{number}", json={**question, "markdown": f"Proofread {number}", "reviewed": True})
+    before = store.snapshot(db, pid)
+    assert client.get(f"{api}/papers").json()["papers"][0]["can_cut_again"] is True
+
+    # As if the splitter had been corrected: question 2 now looks different.
+    page = service.paper_dir(db, store.get_paper(db, pid)) / store.get_question(db, f"{pid}-q2")["image"]
+    page.write_bytes(page.read_bytes() + b"older")
+    job = _finish(client, client.post(f"{api}/papers/{pid}/cut-again").json()["job"]["id"])
+    assert job["status"] == "done", job["error"]
+    same, changed = (store.get_question(db, f"{pid}-q{n}") for n in (1, 2))
+    assert (same["markdown"], same["ocr_markdown"], same["reviewed"]) == ("Proofread 1", "Transcript 1", True)
+    assert (changed["markdown"], changed["reviewed"]) == ("", False)
+    assert store.get_paper(db, pid)["source_type"] == "pdf"
+
+    undone = client.post(f"{api}/removed/{job['result']['replaced']}/restore", json={"replace": True})
+    assert undone.status_code == 200
+    after = store.snapshot(db, pid)
+    assert after["groups"] == before["groups"] and after["parts"] == before["parts"]
+
+
+def test_cutting_again_without_a_result_changes_nothing(env, folder: Path, monkeypatch) -> None:
+    client, db, _downloads = env
+    monkeypatch.setattr(db, "get_default_ocr_profile", lambda: None)
+    api, pid = "/api/modules/past_papers", "9ma0-2023-06-p01"
+    _import_one(client)
+    before = store.snapshot(db, pid)
+    pdf = service.paper_dir(db, store.get_paper(db, pid)) / "paper.pdf"
+    pdf.write_bytes(_ocr_pdf([[(60, 100, "Nothing to cut.")]]))
+    job = _finish(client, client.post(f"{api}/papers/{pid}/cut-again").json()["job"]["id"])
+    assert job["status"] == "failed" and "没有改动" in job["error"]
+    assert store.snapshot(db, pid) == before and client.get(f"{api}/removed").json()["removed"] == []
+
+    # The same when storing fails after the old version was set aside.
+    pdf.write_bytes(_question_paper())
+    monkeypatch.setattr(store, "carry_over", lambda *_args: 1 / 0)
+    job = _finish(client, client.post(f"{api}/papers/{pid}/cut-again").json()["job"]["id"])
+    assert job["status"] == "failed"
+    assert store.snapshot(db, pid) == before and pdf.is_file()

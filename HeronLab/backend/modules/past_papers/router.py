@@ -18,11 +18,11 @@ from backend.core.mcp import http_router
 from backend.core.open_file import open_with_default_app
 from backend.core.text_models import TextClient, text_model_name
 
-from . import check, importers, ingestion, mcp_service, service, store
+from . import check, importers, ingestion, mcp_service, removal, service, store
 from .importers.base import Entry, QuestionImporter, SourceError
 from .importers.local_pdf import LocalPdfImporter
 from .importers.pdf_importer import PdfPairImporter
-from .payload import set_id
+from .payload import Asset, set_id
 
 router = APIRouter(prefix="/api/modules/past_papers", tags=["past_papers"])
 mcp_router = http_router(
@@ -272,18 +272,6 @@ class RecogniseRequest(BaseModel):
     discard: bool = False
 
 
-def _has_user_work(question: dict[str, Any]) -> bool:
-    """Whether transcribing again would throw away a decision or an edit of the user."""
-    for side in store.SIDES:
-        state = question["checks"].get(side)
-        if state and any(doubt["decision"] for doubt in state["doubts"]):
-            return True
-        text = state["base"] if state else question[side]
-        if text and text != question[f"ocr_{side}"]:
-            return True
-    return False
-
-
 @router.post("/papers/{paper_id}/recognise")
 async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str, Any]:
     db = get_db()
@@ -297,7 +285,7 @@ async def recognise_paper(paper_id: str, payload: RecogniseRequest) -> dict[str,
         raise HTTPException(status_code=409, detail="这套卷子正在处理中")
     if payload.question_id and not payload.discard:
         question = store.get_question(db, payload.question_id)
-        if question and _has_user_work(question):
+        if question and store.has_user_work(question):
             raise HTTPException(status_code=409, detail="这道题有核对或校对过的内容，重新转写会丢掉")
 
     async def _run(job: JobRecord) -> dict[str, Any]:
@@ -363,11 +351,134 @@ def list_papers() -> dict[str, Any]:
     db = get_db()
     default = _ocr_profile()
     papers = store.list_papers(db)
+    for paper in papers:
+        paper["can_cut_again"] = _can_cut_again(paper)
     return {
         "papers": papers,
         "engines": [{"id": p["id"], "name": p["name"]} for p in db.list_ocr_profiles()],
         "default_engine": (default or {}).get("id", ""),
     }
+
+
+# ---- deleting, cutting again, and taking either back ----
+def _can_cut_again(paper: dict[str, Any]) -> bool:
+    return bool(importers.find(paper["spec"])) and (service.paper_dir(get_db(), paper) / "paper.pdf").is_file()
+
+
+def _idle_paper_or_error(paper_id: str) -> dict[str, Any]:
+    paper = store.get_paper(get_db(), paper_id)
+    if not paper:
+        raise HTTPException(status_code=404, detail="没有这套卷子")
+    if _busy(paper_id) or _busy(paper["spec"]):
+        raise HTTPException(status_code=409, detail="这套卷子正在处理中，请等它完成")
+    return paper
+
+
+@router.get("/papers/{paper_id}/work")
+def list_work(paper_id: str, question_id: str = "") -> dict[str, Any]:
+    """What the user has put into a set or a question, to be shown before it is deleted."""
+    db = get_db()
+    try:
+        rows = store.snapshot(db, paper_id, question_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    questions = [q for group in rows["groups"] if (q := store.get_question(db, group["id"]))]
+    questions.sort(key=lambda q: q["number"])
+    return {
+        "questions": len(questions),
+        "worked_on": [q["label"] for q in questions if q["reviewed"] or store.has_user_work(q)],
+        "in_review": len(rows["review"]["schedule"]),
+        "links": len(rows["links"]),
+    }
+
+
+def _remove(paper_id: str, question_id: str = "") -> dict[str, str]:
+    _idle_paper_or_error(paper_id)
+    try:
+        return {"removed": removal.remove(get_db(), paper_id, question_id)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SourceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.delete("/papers/{paper_id}")
+def delete_paper(paper_id: str) -> dict[str, str]:
+    return _remove(paper_id)
+
+
+@router.delete("/questions/{question_id}")
+def delete_question(question_id: str) -> dict[str, str]:
+    return _remove(_question_or_404(question_id)["paper_id"], question_id)
+
+
+@router.get("/removed")
+def list_removed() -> dict[str, Any]:
+    return {"removed": removal.listing(get_db()), "keep_days": removal.KEEP_DAYS}
+
+
+class Restore(BaseModel):
+    # Undoing a re-cut takes out the version it made.
+    replace: bool = False
+
+
+@router.post("/removed/{removed_id}/restore")
+def restore_removed(removed_id: str, payload: Restore) -> dict[str, str]:
+    try:
+        return {"paper_id": removal.restore(get_db(), removed_id, payload.replace)}
+    except (removal.NotRestorable, SourceError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/papers/{paper_id}/cut-again")
+async def cut_again(paper_id: str) -> dict[str, Any]:
+    paper = _idle_paper_or_error(paper_id)
+    importer = importers.find(paper["spec"])
+    if not importer or not _can_cut_again(paper):
+        raise HTTPException(status_code=400, detail="这一套没有原始 PDF，不能重新切题")
+    profile = _auto_ocr_profile()
+
+    async def _run(job: JobRecord) -> dict[str, Any]:
+        report = job_manager.reporter(job)
+        work = asyncio.ensure_future(asyncio.to_thread(removal.cut_again, get_db(), importer, paper_id, report))
+        try:
+            replaced = await asyncio.shield(work)
+        except asyncio.CancelledError:
+            await asyncio.wait([work])  # a thread cannot be stopped
+            raise
+        note = ""
+        if profile:
+            try:
+                note = (await service.recognise(get_db(), paper_id, profile, report))["note"]
+            except Exception as exc:  # the questions are already usable as images
+                note = f"转写没有完成：{exc}"
+        return {"paper_ids": [paper_id], "replaced": replaced, "note": note}
+
+    return {"job": job_manager.submit(_JOB_KIND, paper_id, f"重新切题 {_title(paper)}", _run).to_dict()}
+
+
+# ---- questions typed in by hand ----
+class ManualQuestion(BaseModel):
+    collection: str = Field(min_length=1, max_length=120)
+    set: str = Field(min_length=1, max_length=120)
+    label: str = Field(min_length=1, max_length=20)
+    marks: int | None = Field(default=None, ge=0, le=200)
+    markdown: str = Field(min_length=1, max_length=50000)
+    answer: str = Field(default="", max_length=200000)
+    # Pictures the texts refer to.
+    assets: list[Asset] = Field(default_factory=list, max_length=20)
+
+
+@router.post("/manual")
+def add_manual_question(payload: ManualQuestion) -> dict[str, str]:
+    """Add one question to the set of that name, which is made if there is none."""
+    _require_enabled("manual")
+    try:
+        return ingestion.add_by_hand(get_db(), **payload.model_dump())
+    except ingestion.PayloadError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/papers/{paper_id}/dismiss-warnings")
@@ -414,7 +525,7 @@ def get_question(question_id: str) -> dict[str, Any]:
     folder = service.paper_dir(get_db(), question)
     question.pop("dir")
     question.pop("ms_text", None)
-    question["has_user_work"] = _has_user_work(question)
+    question["has_user_work"] = store.has_user_work(question)
     question["pdfs"] = [name for name in _PDFS if (folder / name).is_file()]
     question["text_check"] = {}
     for side, state in question.pop("checks").items():

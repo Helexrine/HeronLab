@@ -17,10 +17,11 @@
 | OCR：官网列表；切题与评分标准分条 | `importers/ocr.py`；`importers/ocr_split.py` |
 | MCP 推送；题目文件的格式说明 | `mcp_service.py`（安装版由 `heron-backend.exe mcp past_papers` 提供） |
 | 自己的试卷 PDF（认封面、复制、切题） | `importers/local_pdf.py`、`pdf_importer.py` 的 `read_cover` |
+| 删除、恢复、重新切题 | `removal.py`；页面在 `RemoveDialog.tsx`、`RemovedList.tsx`、`restore.ts` |
 | 下载→切题→转写的流程 | `service.py` |
 | AI 检查文字（提示词、程序把关、整卷任务） | `check.py`；存疑与决定用 `core/text_check.py` |
 | 表与全文索引 | `store.py`（建表在 `backend/core/db.py`） |
-| 页面；导入窗口与设置 | `frontend/src/modules/past_papers/`；`BankImportDialog.tsx`、`WebsiteImport.tsx`、`PdfImport.tsx`、`QuestionFileImport.tsx`、`PastPapersSettingsPanel.tsx`（框架见 `frameworks/import_sources.md`） |
+| 页面；导入窗口与设置 | `frontend/src/modules/past_papers/`；`BankImportDialog.tsx`、`WebsiteImport.tsx`、`PdfImport.tsx`、`QuestionFileImport.tsx`、`ManualEntry.tsx`、`PastPapersSettingsPanel.tsx`（框架见 `frameworks/import_sources.md`） |
 | 测试 | `tests/test_question_import.py`、`tests/test_past_papers.py`（PDF 在测试里现造，不联网）、`frontend/ui-tests/past-papers.test.mjs` |
 
 ## 数据流
@@ -33,15 +34,19 @@ MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内�
 
 批量下载是一个任务：先把勾选的逐套下载并切好，再逐套转写。一套失败不影响其它；官网拒绝或连不上就停，已完成的保留；中途停止会先做完手上这一套。
 
-试卷 PDF：按封面上的编号和日期预填科目、卷号、考季，之后与官网下载走同一流程；切不出题就不留文件。题目文件：一个 `QuestionSetPayload` 的 JSON，与 MCP 推送同一道检查。
+试卷 PDF：按封面上的编号和日期预填科目、卷号、考季，之后与官网下载走同一流程；切不出题就不留文件。题目文件：一个 `QuestionSetPayload` 的 JSON，与 MCP 推送同一道检查。手动录入：一次一题，同名的题目集和套题接着加，题号重复则拒绝。
 
-导入来源：官网的每门课是一个来源（id 即题目集），另有 `pdf`、`file`、`mcp`；停用后都拒绝新内容。「待处理」是有可疑题或整套告警的套数，整套告警点「知道了」即清除。
+删除：整套或单题的所有行（校对、存疑、复习排期与记录、关联）写进 `.trash/<时间>-<随机>/rows.json`，整套的文件夹移到旁边的 `files/`；恢复就是反过来。保留 30 天，启动时清理。
+重新切题：先在 `.trash/cut-*` 里切好，成功后把旧的一份移进 `.trash`，再入库；撤销就是用旧的换回新的。题目图逐字节相同的题保留文字、存疑和校对；复习排期和关联按题目 ID 保留。
+
+导入来源：官网的每门课是一个来源（id 即题目集），另有 `pdf`、`file`、`manual`、`mcp`；停用后都拒绝新内容。「待处理」是有可疑题或整套告警的套数，整套告警点「知道了」即清除。
 
 入库后：`question_collections` / `question_papers` / `question_groups` / `question_parts` + `question_search`（FTS5）。
 
 ```text
 <母目录>/workspaces/past_papers/
 ├── catalog-<题目集>.json          # 上次读到的列表，只在用户点更新时重读
+├── .trash/                        # 最近删除，30 天后清掉
 └── <题目集>/[<YYYY-MM>-]p<卷号>/   # paper.pdf、ms.pdf、qNN.png、msNN-k.png、fig-*、ocr/
 ```
 
@@ -55,7 +60,7 @@ MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内�
 6. **核对与校对不覆盖原文**：引擎返回的文字另存在 `ocr_markdown` / `ocr_ms_markdown`，只改 `markdown` / `ms_markdown`。整卷转写只补缺的；单题重新转写才覆盖，并清掉该题的存疑和决定（有过决定或手动修改时要确认）。
 7. **模型只在用户点击检查时调用**，且只返回存疑清单，不返回改写后的全文。改动数字、符号、变量或分值的建议，PDF 文字层里也有新内容才算有把握，新增上下标或分数时文字层还要把两部分分开写；碰到图片引用、HTML 标签的丢掉。评分标准没翻开时不显示它的存疑内容。
 8. **来源没有的内容留空**：没有年份、分值、答案都能入库，分值 0 表示未知，不编造。
-9. **已有的整套不覆盖**：重复下载或推送一律拒绝；MCP 只能新增，不能读、改、删。
+9. **已有的整套不覆盖**：重复下载或推送一律拒绝；MCP 只能新增，不能读、改、删。要换掉只能由用户删除或重新切题，两者动手前都列出会受影响的校对、复习和关联，并且能撤销。
 
 ## 文字核对
 

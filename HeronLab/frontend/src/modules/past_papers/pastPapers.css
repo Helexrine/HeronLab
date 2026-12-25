@@ -315,3 +315,8 @@ img.pp-page {
   font-family: var(--font-mono, monospace);
   font-size: 12.5px;
 }
+
+.pp-preview-box {
+  padding: 8px 12px;
+  border: 1.5px dashed var(--color-border);
+}

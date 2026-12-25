@@ -78,6 +78,26 @@ export interface PdfSubject {
   months: string[];
 }
 
+export interface StoredWork {
+  questions: number;
+  /** Numbers of the questions that were proofread, edited or decided on. */
+  worked_on: string[];
+  in_review: number;
+  links: number;
+}
+
+/** A deleted set, or question when it has a label. */
+export interface RemovedItem {
+  id: string;
+  deleted_at: string;
+  collection_title: string;
+  title: string;
+  series: string;
+  paper_code: string;
+  question_count: number;
+  question_label: string;
+}
+
 /** One in the sidebar. */
 export interface StoredCollection extends QuestionCollection {
   folder_id: string;
@@ -121,8 +141,10 @@ export interface QuestionPaper {
   title: string;
   series: string;
   paper_code: string;
-  /** A website, or "pdf", "file", "mcp" (handed in by an AI); empty in sets older than this field. */
+  /** A website, or "pdf", "file", "manual", "mcp" (handed in by an AI); empty in sets older than this field. */
   source_type: string;
+  /** Its PDF is kept and its layout is known. */
+  can_cut_again: boolean;
   created_at: string;
   total_marks: number;
   warnings: string[];
@@ -2803,6 +2825,29 @@ export const api = {
     series: string;
     paper_code: string;
   }) => req<{ job: JobRecord }>(`${PAPERS_API}/paper-pdf`, jsonBody("POST", body)),
+  /** What the user has put into a set, or into one of its questions. */
+  getStoredWork: (paperId: string, questionId = "") =>
+    req<StoredWork>(`${PAPERS_API}/papers/${paperId}/work?question_id=${encodeURIComponent(questionId)}`),
+  deletePaper: (paperId: string) =>
+    req<{ removed: string }>(`${PAPERS_API}/papers/${paperId}`, { method: "DELETE" }),
+  deleteQuestion: (questionId: string) =>
+    req<{ removed: string }>(`${PAPERS_API}/questions/${questionId}`, { method: "DELETE" }),
+  /** The job's result names under `replaced` the old version, which can be restored. */
+  cutPaperAgain: (paperId: string) =>
+    req<{ job: JobRecord }>(`${PAPERS_API}/papers/${paperId}/cut-again`, { method: "POST" }),
+  listRemoved: () => req<{ removed: RemovedItem[]; keep_days: number }>(`${PAPERS_API}/removed`),
+  /** With `replace`, the version that is there now is taken out first. */
+  restoreRemoved: (id: string, replace = false) =>
+    req<{ paper_id: string }>(`${PAPERS_API}/removed/${id}/restore`, jsonBody("POST", { replace })),
+  addManualQuestion: (body: {
+    collection: string;
+    set: string;
+    label: string;
+    marks: number | null;
+    markdown: string;
+    answer: string;
+    assets: { name: string; content_base64: string }[];
+  }) => req<{ paper_id: string; question_id: string }>(`${PAPERS_API}/manual`, jsonBody("POST", body)),
   getQuestionFileFormat: () => req<{ text: string }>(`${PAPERS_API}/question-file/format`),
   importQuestionFile: (body: { path: string } | { text: string }) =>
     req<{ set_id: string }>(`${PAPERS_API}/question-file`, jsonBody("POST", body)),

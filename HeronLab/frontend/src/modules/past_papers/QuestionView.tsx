@@ -8,6 +8,7 @@ import type { CheckTarget } from "./CheckDialog";
 import { doubtWords } from "../../components/framework/doubtWords";
 import { ZoomPane } from "../../components/framework/ZoomPane";
 import { PaperImage } from "./PaperImage";
+import type { RemoveTarget } from "./RemoveDialog";
 import { Transcript, type TranscriptMarks } from "./Transcript";
 import { setName } from "./names";
 import { usePref } from "./usePref";
@@ -79,6 +80,7 @@ export const QuestionView: React.FC<{
   /** A job is running. */
   busy: boolean;
   onCheck: (target: CheckTarget) => void;
+  onRemove: (target: RemoveTarget) => void;
 }> = ({
   questionId,
   previousId,
@@ -93,6 +95,7 @@ export const QuestionView: React.FC<{
   onTranscribe,
   busy,
   onCheck,
+  onRemove,
 }) => {
   const { t } = useI18n();
   const [question, setQuestion] = useState<QuestionDetail | null>(null);
@@ -327,6 +330,15 @@ export const QuestionView: React.FC<{
             label: t("papers.retranscribe"),
             disabled: cannotTranscribe || !question || !hasPages || draft !== null,
             onSelect: transcribe,
+          },
+          {
+            id: "delete",
+            label: t("papers.deleteQuestion"),
+            danger: true,
+            disabled: busy || !question || draft !== null,
+            onSelect: () =>
+              question &&
+              onRemove({ action: "deleteQuestion", paperId: question.paper_id, questionId: question.id, title }),
           },
         ]}
         banner={banner}
