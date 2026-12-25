@@ -15,9 +15,9 @@
 
 | 工具 / 分支 | 负责范围 | 状态 |
 | --- | --- | --- |
-| Antigravity · `chore/phase1-ci-board-k9-pdf` | 第一阶段 PR 1：修 2 条跨平台路径测试、GitHub Actions CI、白板与 M6 路线图、摘取 K9 搜索短文并关闭 #67、修复 PDF 预览适配整页与可调高度 | 开发中 |
-| Antigravity · `refactor/modularize-global-files` | 第一阶段 PR 2（叠在 PR 1 上）：模块化拆分 `i18n/index.ts`、`api.ts`、`backend/core/db.py`（零行为变更） | 待开始 |
-| Claude Code | 空闲（待第一阶段收口与本机验收后领第二阶段任务） | 待分配 |
+| Antigravity · `chore/phase1-ci-board-k9-pdf`（PR #70） | 第一阶段 PR 1：修 2 条跨平台路径测试、GitHub Actions CI、白板与 M6 路线图、摘取 K9 搜索短文并关闭 #67、修复 PDF 预览适配整页与可调高度 | 已提 PR，待审合并 |
+| Antigravity · `refactor/modularize-global-files`（PR 2，叠在 #70 上） | 第一阶段 PR 2：模块化拆分 `i18n/index.ts`、`api.ts`、`backend/core/db.py`（零行为变更） | 已提 PR，待审合并 |
+| Claude Code | 空闲（待第一阶段合并与本机验收后领第二阶段任务） | 待分配 |
 
 ## 3. 待本机打包验收清单（人话）
 

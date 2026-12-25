@@ -425,19 +425,23 @@ def test_backend_modules_do_not_name_each_other() -> None:
 
 
 def _api_owners() -> dict[str, str]:
-    """Which module serves each function of ``api.ts``."""
-    text = (SRC / "api.ts").read_text(encoding="utf-8")
-    bases = {}
-    for name, value in re.findall(r"^const (\w+) =[^`\"]*[`\"]([^`\"]*)", text, re.M):
-        bases[name] = re.sub(r"\$\{(\w+)\}", lambda m: bases.get(m[1], ""), value)
-    owners = {}
-    body = text[text.index("export const api = {"):]
-    parts = re.split(r"^  (\w+): (?=async |\(|req)", body, flags=re.M)
-    for name, code in zip(parts[1::2], parts[2::2]):
-        for base, value in bases.items():
-            code = re.sub(rf"\b{base}\b", value, code)
-        if match := re.search(r"/api/(?:modules/)?(%s)\b" % "|".join(MODULE_IDS), code):
-            owners[name] = match[1]
+    """Which module serves each function of ``api.ts`` (split under ``api/*.ts``)."""
+    owners: dict[str, str] = {}
+    for path in sorted((SRC / "api").glob("*.ts")):
+        text = path.read_text(encoding="utf-8")
+        match_body = re.search(r"^export const \w+Api = \{", text, re.M)
+        if not match_body:
+            continue
+        bases: dict[str, str] = {}
+        for name, value in re.findall(r"^const (\w+) =[^`\"]*[`\"]([^`\"]*)", text, re.M):
+            bases[name] = re.sub(r"\$\{(\w+)\}", lambda m: bases.get(m[1], ""), value)
+        body = text[match_body.start():]
+        parts = re.split(r"^  (\w+): (?=async |\(|req)", body, flags=re.M)
+        for name, code in zip(parts[1::2], parts[2::2]):
+            for base, value in bases.items():
+                code = re.sub(rf"\b{base}\b", value, code)
+            if match := re.search(r"/api/(?:modules/)?(%s)\b" % "|".join(MODULE_IDS), code):
+                owners[name] = match[1]
     return owners
 
 
