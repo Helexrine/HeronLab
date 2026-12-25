@@ -65,3 +65,8 @@
 - **新提醒一律进右上角「消息」**（`components/framework/MessageCenter.tsx`），不得再在顶部加横条。当场弹出的只有模型申请权限和撤销。
 - 模块的待办靠 manifest 的 `get_attention` 和前端注册的 `attention` 文字进「今天」；后台任务靠 `jobKinds` 前缀找回所属页面。
 - 等别的任务占着的资源时用 `backend/core/jobs.py` 的 `waiting(reason)`，任务显示为排队中，等待不计入用时。
+
+## 9. CSS 两层模块化约束
+
+- **全局层锁死视觉语言**：日/夜配色变量、边框粗细、直角、阴影、字体与公共基础控件样式统一留在 `styles.css` 与框架组件 CSS 中。
+- **模块层只管布局**：模块 CSS（如 `knowledge.css`、`review.css`）只定义本模块布局与间距，禁止写死颜色值与字体，一律引用 `var(--bg-surface)`、`var(--color-accent)`、`var(--border-width)` 等全局令牌。

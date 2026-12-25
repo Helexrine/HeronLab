@@ -10,7 +10,8 @@
 
 ## 冷启动引导（新对话必读）
 
-在搜索或修改任何代码之前，**必须先阅读总地图**：
+在搜索或修改任何代码之前，**必须先查看协作白板、远端 PR 状态并阅读总地图**：
+- [BOARD.md](BOARD.md)（开工前先执行 `git fetch && gh pr list --state open`，确认不与另一工具撞车）
 - [HeronLab/agents_documents/README.md](HeronLab/agents_documents/README.md)
 
 按总地图的路由表只读取与当前任务相关的文档与模块入口，**禁止无目的全仓扫描**。凡涉及数据库表、磁盘目录布局、工作区/考纲新建改名删除归档或新增业务模块的任务，动手前**必须先阅读** [HeronLab/agents_documents/DATA_SCHEMA.md](HeronLab/agents_documents/DATA_SCHEMA.md) 并确保通过 `tests/test_data_contract_invariants.py`。

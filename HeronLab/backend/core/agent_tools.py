@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -135,7 +136,10 @@ def resolve_safe_path(ws_root: Path, rel_path: str = ".") -> Path:
     raw = (rel_path or ".").strip()
     if not raw or raw == ".":
         return root_resolved
-    cand = Path(raw)
+    normalized = raw.replace("\\", "/")
+    if re.match(r"^[A-Za-z]:", normalized) or normalized.startswith("//"):
+        raise ValueError(f"Absolute paths are not allowed: '{rel_path}'. Use a path relative to workspace root.")
+    cand = Path(normalized)
     if cand.is_absolute():
         raise ValueError(f"Absolute paths are not allowed: '{rel_path}'. Use a path relative to workspace root.")
     target = (root_resolved / cand).resolve()

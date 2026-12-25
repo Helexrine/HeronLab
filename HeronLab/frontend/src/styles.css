@@ -6825,13 +6825,14 @@ button.tb-ref-link:hover:not(:disabled) {
 .chapter-preview-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 3.4em; margin-bottom: 8px; }
 .chapter-preview-note button { flex-shrink: 0; }
 .chapter-table-scroll { min-width: 0; }
+.modal-dialog--wide { width: min(1100px, 94vw); max-width: 94vw; }
 @media (max-width: 1600px) {
   /* Stacked: preview stays above an independent scrollable table without covering rows. */
   .map-split.map-split--contents { display: flex; flex-direction: column; align-items: stretch; }
   .map-split.map-split--contents .chapter-preview { position: static; order: -1; align-self: stretch; }
   .map-split.map-split--contents .chapter-table-scroll { max-height: 48vh; overflow: auto; }
   .map-split.map-split--contents .chapter-table-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--bg-surface); }
-  .map-split.map-split--contents .page-image-scroll { max-height: 36vh; }
+  .map-split.map-split--contents .page-image-scroll { height: 46vh; max-height: 85vh; min-height: 200px; }
 }
 
 /* Formulas in short texts keep the look of the text around them. */

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { ZoomPane } from "../../components/framework/ZoomPane";
+import { ModalDialog } from "../../components/ModalDialog";
 
 interface Props {
   workspaceId: string;
@@ -104,6 +105,7 @@ export const ContentsImage: React.FC<{
   const [page, setPage] = useState(pages[0]);
   const [typed, setTyped] = useState(String(pages[0]));
   const [image, setImage] = useState("");
+  const [popout, setPopout] = useState(false);
 
   useEffect(() => setPage(pages[0]), [workspaceId, pages[0]]);
   useEffect(() => setTyped(String(page)), [page]);
@@ -181,7 +183,44 @@ export const ContentsImage: React.FC<{
           ›
         </button>
       </div>
-      <ZoomPane>{image && <img src={image} alt={`PDF ${page}`} />}</ZoomPane>
+      <ZoomPane
+        defaultFit="page"
+        resizable
+        storageKey="heron.textbook.previewHeight"
+        extraActions={
+          <button type="button" className="zoom-fit-btn" onClick={() => setPopout(true)}>
+            {t("textbook.preview.popout")}
+          </button>
+        }
+      >
+        {image && <img src={image} alt={`PDF ${page}`} />}
+      </ZoomPane>
+      {popout && (
+        <ModalDialog
+          open
+          title={`${t("textbook.contents.pdfBefore")} ${page}${t("textbook.contents.pdfAfter")}`}
+          className="modal-dialog--wide"
+          onClose={() => setPopout(false)}
+        >
+          <div className="page-image-bar">
+            <button type="button" disabled={page <= 1} onClick={() => turnTo(page - 1)}>
+              ‹
+            </button>
+            <strong>
+              {t("textbook.contents.pdfBefore")} {page}
+              {pageCount
+                ? ` ${t("textbook.contents.pdfAfterOf").replace("{count}", String(pageCount))}`
+                : t("textbook.contents.pdfAfter")}
+            </strong>
+            <button type="button" disabled={page >= last} onClick={() => turnTo(page + 1)}>
+              ›
+            </button>
+          </div>
+          <ZoomPane defaultFit="page" className="zoom-pane--modal">
+            {image && <img src={image} alt={`PDF ${page} modal`} />}
+          </ZoomPane>
+        </ModalDialog>
+      )}
     </div>
   );
 };

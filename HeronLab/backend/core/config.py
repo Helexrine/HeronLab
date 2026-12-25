@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -55,6 +56,13 @@ def write_pointer_data_root(root: Path) -> None:
 
 def is_disk_root(path: Path) -> bool:
     """Return True if path is a filesystem root (e.g. C:\\, D:/, /, or \\\\server\\share\\)."""
+    raw = str(path).strip()
+    if (
+        raw == "/"
+        or re.fullmatch(r"[A-Za-z]:[/\\]*", raw)
+        or re.fullmatch(r"(?:\\\\|//)[^/\\]+[/\\]+[^/\\]+[/\\]*", raw)
+    ):
+        return True
     try:
         resolved = path.resolve(strict=False)
     except Exception:

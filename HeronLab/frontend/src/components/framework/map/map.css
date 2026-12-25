@@ -400,3 +400,19 @@
 .kg-node--root .kg-node-badge {
   color: inherit;
 }
+
+/* Search results from the texts of items. */
+.side-found-note {
+  padding: 6px 8px 2px;
+  font-size: 12px;
+}
+
+.side-row-meta:has(.side-found-text) {
+  white-space: normal;
+}
+
+.side-found-text mark {
+  background: none;
+  color: inherit;
+  font-weight: 700;
+}

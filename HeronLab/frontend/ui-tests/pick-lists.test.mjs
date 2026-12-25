@@ -65,7 +65,9 @@ test("parts, prerequisites and exam sections of a syllabus are picked by a box",
   const editor = await app.openTab("syllabus");
   await editor.getByText("Pick Maths", { exact: true }).first().click();
   await editor.getByRole("button", { name: "编辑 / 维护" }).click();
-  await editor.locator(".syl-prereq-trigger").first().click();
+  const trigger = editor.locator(".syl-prereq-trigger").first();
+  await trigger.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await trigger.click();
   const options = editor.locator(".syl-prereq-option");
   await options.nth(1).waitFor();
   await draw(

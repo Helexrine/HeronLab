@@ -2,22 +2,49 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import "../mapping.css";
 
-const MIN = 1;
+const MIN = 0.25;
 const MAX = 4;
 const STEP = 0.25;
+const MIN_HEIGHT = 200;
 const limit = (zoom: number) => Math.min(MAX, Math.max(MIN, Math.round(zoom * 100) / 100));
+const clampHeight = (px: number) =>
+  Math.round(Math.min(Math.max(MIN_HEIGHT, px), Math.max(MIN_HEIGHT, window.innerHeight * 0.85)));
+
+function readHeight(storageKey?: string): number | null {
+  if (!storageKey) return null;
+  try {
+    const raw = Number(window.localStorage.getItem(storageKey));
+    return Number.isFinite(raw) && raw >= MIN_HEIGHT ? clampHeight(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Page images that can be looked at closely: Ctrl and the wheel or the slider zoom, dragging with
  * the left button moves. `focusKey` changes when a marked place (`.page-image-box`) should be shown.
  */
-export const ZoomPane: React.FC<{ className?: string; focusKey?: unknown; children: React.ReactNode }> = ({
+export const ZoomPane: React.FC<{
+  className?: string;
+  focusKey?: unknown;
+  defaultFit?: "width" | "page";
+  resizable?: boolean;
+  storageKey?: string;
+  extraActions?: React.ReactNode;
+  children: React.ReactNode;
+}> = ({
   className = "",
   focusKey,
+  defaultFit = "width",
+  resizable = false,
+  storageKey,
+  extraActions,
   children,
 }) => {
   const { t } = useI18n();
-  const [zoom, setZoom] = useState(MIN);
+  const [zoom, setZoom] = useState(1);
+  const [fitMode, setFitMode] = useState<"page" | "width" | "manual">(defaultFit);
+  const [heightPx, setHeightPx] = useState<number | null>(() => (resizable ? readHeight(storageKey) : null));
   const scroller = useRef<HTMLDivElement | null>(null);
   /** The size on screen, and the one asked for, which runs ahead while the wheel turns. */
   const zoomNow = useRef(zoom);
@@ -25,13 +52,29 @@ export const ZoomPane: React.FC<{ className?: string; focusKey?: unknown; childr
   /** The point of the view that stays where it is while the size changes. */
   const anchor = useRef<{ x: number; y: number } | null>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const resizeDrag = useRef<{ startY: number; startH: number } | null>(null);
 
-  const zoomTo = (next: number, at?: { x: number; y: number }) => {
+  const applyFitPage = () => {
     const view = scroller.current;
-    if (!view || limit(next) === zoomWanted.current) return;
-    zoomWanted.current = limit(next);
+    const img = view?.querySelector("img");
+    if (!view || !img || !img.naturalWidth || !img.naturalHeight) return;
+    if (view.clientWidth <= 0 || view.clientHeight <= 0) return;
+    const availH = Math.max(40, view.clientHeight - 4);
+    const targetW = availH * (img.naturalWidth / img.naturalHeight);
+    const next = limit(targetW / view.clientWidth);
+    zoomWanted.current = next;
+    anchor.current = null;
+    setZoom(next);
+  };
+
+  const zoomTo = (next: number, at?: { x: number; y: number }, mode: "width" | "manual" = "manual") => {
+    const view = scroller.current;
+    const clamped = limit(next);
+    setFitMode(mode);
+    if (!view || clamped === zoomWanted.current) return;
+    zoomWanted.current = clamped;
     anchor.current = at ?? { x: view.clientWidth / 2, y: view.clientHeight / 2 };
-    setZoom(limit(next));
+    setZoom(clamped);
   };
 
   useLayoutEffect(() => {
@@ -44,6 +87,32 @@ export const ZoomPane: React.FC<{ className?: string; focusKey?: unknown; childr
     view.scrollTop = (view.scrollTop + y) * ratio - y;
     anchor.current = null;
   }, [zoom]);
+
+  useEffect(() => {
+    if (fitMode !== "page") return;
+    const view = scroller.current;
+    if (!view) return;
+    const fit = () => applyFitPage();
+    const img = view.querySelector("img");
+    if (img) {
+      if (img.complete) fit();
+      else img.addEventListener("load", fit, { once: true });
+    }
+    const ro = new ResizeObserver(fit);
+    ro.observe(view);
+    const mo = new MutationObserver(() => {
+      const nextImg = view.querySelector("img");
+      if (!nextImg) return;
+      if (nextImg.complete) fit();
+      else nextImg.addEventListener("load", fit, { once: true });
+    });
+    mo.observe(view, { childList: true, subtree: true });
+    return () => {
+      img?.removeEventListener("load", fit);
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [fitMode, children]);
 
   // React's own wheel listener cannot stop the browser from zooming the whole window.
   useEffect(() => {
@@ -84,6 +153,20 @@ export const ZoomPane: React.FC<{ className?: string; focusKey?: unknown; childr
     scroller.current?.classList.remove("is-dragging");
   };
 
+  const stopResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeDrag.current) return;
+    resizeDrag.current = null;
+    e.currentTarget.classList.remove("is-dragging");
+    const view = scroller.current;
+    if (view && storageKey) {
+      try {
+        window.localStorage.setItem(storageKey, String(Math.round(view.getBoundingClientRect().height)));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
+
   return (
     <div className={`zoom-pane ${className}`}>
       <div className="zoom-bar">
@@ -102,13 +185,28 @@ export const ZoomPane: React.FC<{ className?: string; focusKey?: unknown; childr
         <button type="button" aria-label={t("zoom.in")} disabled={zoom >= MAX} onClick={() => zoomTo(zoom + STEP)}>
           +
         </button>
-        <button type="button" className="zoom-value" title={t("zoom.reset")} onClick={() => zoomTo(MIN)}>
+        <button type="button" className="zoom-value" title={t("zoom.reset")} onClick={() => zoomTo(1, undefined, "width")}>
           {Math.round(zoom * 100)}%
         </button>
+        <button
+          type="button"
+          className="zoom-fit-btn"
+          onClick={() => {
+            if (fitMode === "page") zoomTo(1, undefined, "width");
+            else {
+              setFitMode("page");
+              applyFitPage();
+            }
+          }}
+        >
+          {fitMode === "page" ? t("zoom.fitWidth") : t("zoom.fitPage")}
+        </button>
+        {extraActions}
       </div>
       <div
         ref={scroller}
         className="page-image-scroll"
+        style={heightPx ? { height: `${heightPx}px`, maxHeight: "85vh" } : undefined}
         title={t("zoom.hint")}
         onDragStart={(e) => e.preventDefault()}
         onPointerDown={(e) => {
@@ -132,6 +230,30 @@ export const ZoomPane: React.FC<{ className?: string; focusKey?: unknown; childr
           {children}
         </div>
       </div>
+      {resizable && (
+        <div
+          className="zoom-resize-handle"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={t("zoom.resize")}
+          title={t("zoom.resize")}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            const view = scroller.current;
+            if (!view) return;
+            resizeDrag.current = { startY: e.clientY, startH: view.getBoundingClientRect().height };
+            e.currentTarget.setPointerCapture(e.pointerId);
+            e.currentTarget.classList.add("is-dragging");
+          }}
+          onPointerMove={(e) => {
+            if (!resizeDrag.current) return;
+            setHeightPx(clampHeight(resizeDrag.current.startH + (e.clientY - resizeDrag.current.startY)));
+          }}
+          onPointerUp={stopResize}
+          onPointerCancel={stopResize}
+          onLostPointerCapture={stopResize}
+        />
+      )}
     </div>
   );
 };

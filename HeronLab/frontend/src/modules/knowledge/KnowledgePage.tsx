@@ -586,6 +586,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           labels={labels}
           storageKey={MAP_STORAGE_KEY}
           similar={similar}
+          searchTexts={async (query) =>
+            (await api.searchKnowledgeTexts(query)).map(({ card_id, ...hit }) => ({ id: card_id, ...hit }))
+          }
           itemMenu={(id, branch, lowerId) => cardMenu(byId.get(id)!, { branch, lowerId })}
           branchMenu={(id, branchId) => branchMenu(byId.get(id)!, branchId)}
           onAdd={(id, branchId) => setDialog({ type: "add", card: byId.get(id)!, branchId })}
