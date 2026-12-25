@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formerPlace } from "../../components/framework/place";
-import { api, type KnowledgeCard, type KnowledgeGraph, type MappingRunSummary } from "../../api";
+import { api, type KnowledgeCard, type KnowledgeGraph, type MappingRunSummary, type SuggestedLink } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { MapFromButton } from "../../components/framework/materials/MapButtons";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
@@ -17,7 +17,8 @@ import { listedBy, toMapItem } from "./cardItems";
 import { similarCards } from "./cardNames";
 import { CardReader } from "./CardReader";
 import { ChangeMark } from "./ChangeMark";
-import { onCardRestored } from "./knowledgeUndo";
+import { onCardRestored, onLinksUndone } from "./knowledgeUndo";
+import { LinkSuggestions } from "./LinkSuggestions";
 import { ReviewMark } from "./ReviewMark";
 import { useCardText } from "./mapping/cardText";
 import { MappingRecords } from "./mapping/MappingRecords";
@@ -80,7 +81,8 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   const [startingMapping, setStartingMapping] = useState<StartMapping | "open" | null>(null);
   const mt = useCardText();
   const [runId, setRunId] = useState(() => kept.read("run", ""));
-  const [view, setView] = useState<"map" | "records">(() => kept.read("view", "map"));
+  const [view, setView] = useState<"map" | "records" | "links">(() => kept.read("view", "map"));
+  const [links, setLinks] = useState<SuggestedLink[]>([]);
   const [runs, setRuns] = useState<MappingRunSummary[]>([]);
   const [cards, setCards] = useState<KnowledgeCard[] | null>(null);
   /** Cards whose text is behind their material. */
@@ -132,8 +134,13 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     api.getMaterialChanges().then((changes) => setBehind(new Set(Object.keys(changes))), () => undefined);
   }, []);
 
+  const loadLinks = useCallback(() => {
+    api.getSuggestedLinks().then(setLinks, () => undefined);
+  }, []);
+
   const reload = useCallback(async () => {
     loadChanges();
+    loadLinks();
     try {
       const graph = await api.getKnowledgeGraph();
       setCards(graph.cards);
@@ -142,13 +149,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       setCards((prev) => prev || []);
       showError(err instanceof Error ? err.message : String(err));
     }
-  }, [showError, loadChanges]);
+  }, [showError, loadChanges, loadLinks]);
 
   useEffect(() => {
     void reload();
   }, [reload, reloadToken]);
 
   useEffect(() => onCardRestored(() => void reload()), [reload]);
+  useEffect(() => onLinksUndone(() => void reload()), [reload]);
 
   const loadRuns = useCallback(() => {
     api.listMappingRuns().then(setRuns, () => undefined);
@@ -167,7 +175,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     [kept]
   );
   const showView = useCallback(
-    (next: "map" | "records") => {
+    (next: "map" | "records" | "links") => {
       kept.write("view", next);
       setView(next);
     },
@@ -244,6 +252,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     goTo({ cardId, expanded: new Set() });
   };
 
+  /** Follows a card name in a text: to that card, with its text open. */
+  const openNamed = (cardId: string) => {
+    const card = byId.get(cardId);
+    if (!card) return;
+    enter(cardId);
+    if (card.has_body) void openReader(ROOT_KEY, cardId);
+  };
+
   const goBack = () => {
     const previous = [...history];
     let target = previous.pop();
@@ -291,6 +307,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     setMsg("");
     setCards(result.cards);
     setPositions(result.positions);
+    loadLinks();
     return result;
   };
 
@@ -494,6 +511,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         tools={reviewAvailable && byId.has(cardId) ? readerTools(byId.get(cardId)!) : undefined}
         onEnter={node.key === ROOT_KEY ? undefined : () => enter(cardId)}
         onClose={actions.onClose}
+        onOpenCard={openNamed}
         onHeightChange={actions.onHeight}
         onSaving={(done) => {
           savingRef.current.set(cardId, done);
@@ -507,6 +525,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
                 c.id === cardId ? { ...c, has_body: Boolean(body.trim()), is_sample: false } : c
               )
           );
+          loadLinks();
         }}
         onSaveFailed={(body, message) => {
           draftsRef.current.set(cardId, body);
@@ -571,6 +590,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           labels={labels}
           storageKey={MAP_STORAGE_KEY}
           similar={similar}
+          searchTexts={async (query) =>
+            (await api.searchKnowledgeTexts(query)).map(({ card_id, ...hit }) => ({ id: card_id, ...hit }))
+          }
           itemMenu={(id, branch, lowerId) => cardMenu(byId.get(id)!, { branch, lowerId })}
           branchMenu={(id, branchId) => branchMenu(byId.get(id)!, branchId)}
           onAdd={(id, branchId) => setDialog({ type: "add", card: byId.get(id)!, branchId })}
@@ -587,8 +609,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       )}
       <div className="kg-page">
         <PageHeader
-          title={view === "map" ? center?.title || t("knowledge.title") : mt("records")}
-          meta={view === "records" || center ? [t("knowledge.title")] : []}
+          title={
+            view === "map"
+              ? center?.title || t("knowledge.title")
+              : view === "records"
+                ? mt("records")
+                : `${t("knowledge.links")} ${links.length}`
+          }
+          meta={view !== "map" || center ? [t("knowledge.title")] : []}
           back={
             view === "map" && previousTitle
               ? { label: t("knowledge.backTo", { title: previousTitle }), onClick: goBack }
@@ -596,6 +624,11 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           }
           actions={
             <>
+              {view === "map" && links.length > 0 && (
+                <button type="button" onClick={() => showView("links")}>
+                  {t("knowledge.links")} {links.length}
+                </button>
+              )}
               <button type="button" onClick={() => showView(view === "map" ? "records" : "map")}>
                 {view === "map" ? `${mt("records")}${runs.length ? ` ${runs.length}` : ""}` : mt("mapView")}
               </button>
@@ -613,6 +646,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               showRun(id, step);
             }}
             onForgotten={loadRuns}
+          />
+        ) : view === "links" ? (
+          <LinkSuggestions
+            links={links}
+            cards={byId}
+            onConnect={async (pairs) => (await change(() => api.connectCards(pairs, t("knowledge.links.branch")), true)).added}
+            onDismiss={async (pairs) => setLinks(await api.dismissLinks(pairs))}
+            onError={showError}
           />
         ) : place && center ? (
           <div className="panel kg-map-panel">

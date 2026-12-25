@@ -1,4 +1,4 @@
-import { api } from "../../api";
+import { api, type AddedLink, type SuggestedLink } from "../../api";
 import { offerUndo } from "../../components/framework/undo";
 import type { Translate } from "../../i18n";
 
@@ -31,4 +31,36 @@ export async function deleteCardWithUndo(t: Translate, cardId: string) {
     },
   });
   return result;
+}
+
+const LINKS_EVENT = "heron:knowledge-links-changed";
+
+/** Lets the open page know that a connection or a suggestion was taken back. */
+export function onLinksUndone(listener: () => void): () => void {
+  window.addEventListener(LINKS_EVENT, listener);
+  return () => window.removeEventListener(LINKS_EVENT, listener);
+}
+
+export function offerDisconnect(t: Translate, added: AddedLink[]) {
+  offerUndo({
+    groupKey: "knowledge-connect",
+    count: added.length,
+    message: (count) => t("knowledge.links.connected", { count }),
+    undo: async () => {
+      await api.disconnectCards(added);
+      window.dispatchEvent(new CustomEvent(LINKS_EVENT));
+    },
+  });
+}
+
+export function offerSuggestAgain(t: Translate, pairs: SuggestedLink[]) {
+  offerUndo({
+    groupKey: "knowledge-dismiss-links",
+    count: pairs.length,
+    message: (count) => t("knowledge.links.dismissed", { count }),
+    undo: async () => {
+      await api.restoreLinks(pairs);
+      window.dispatchEvent(new CustomEvent(LINKS_EVENT));
+    },
+  });
 }

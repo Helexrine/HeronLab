@@ -21,6 +21,8 @@ interface CardReaderProps {
   /** Missing when the card is already the centre of the map. */
   onEnter?: () => void;
   onClose: () => void;
+  /** Goes to another card that the text names. */
+  onOpenCard: (cardId: string) => void;
   onHeightChange: (height: number) => void;
   /** Called when a save starts; the promise settles when it is done. */
   onSaving: (done: Promise<void>) => void;
@@ -42,6 +44,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
   tools,
   onEnter,
   onClose,
+  onOpenCard,
   onHeightChange,
   onSaving,
   onSaved,
@@ -57,6 +60,8 @@ export const CardReader: React.FC<CardReaderProps> = ({
   const [busy, setBusy] = useState(false);
   const [source, setSource] = useState<PageRef | null>(null);
   const [body, setBody] = useState(draft ?? savedBody);
+  /** The stored text with the names of other cards linked. */
+  const [linked, setLinked] = useState<{ body: string; linked: string } | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const savedRef = useRef(savedBody);
   const latestRef = useRef(draft ?? savedBody);
@@ -106,12 +111,18 @@ export const CardReader: React.FC<CardReaderProps> = ({
   }).current;
   useEffect(() => loadMaterial(), [loadMaterial]);
 
+  const loadLinks = useRef(() => {
+    void api.getLinkedCardBody(cardId).then(setLinked, () => undefined);
+  }).current;
+  useEffect(() => loadLinks(), [loadLinks]);
+
   const show = async (next: typeof view) => {
     if (next !== "edit") save();
     setView(next);
     // What the text cites may have been edited just now.
     await queueRef.current;
     loadMaterial();
+    loadLinks();
   };
 
   /** Changes the stored text only once what is typed here is stored. */
@@ -137,6 +148,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
       onSaved(text);
       onMaterialSettled();
       loadMaterial();
+      loadLinks();
     });
 
   return (
@@ -148,6 +160,12 @@ export const CardReader: React.FC<CardReaderProps> = ({
       onClickCapture={(e) => {
         const cited = citationAt(e);
         if (cited) setSource(cited);
+        const named = (e.target as HTMLElement).closest('a[href^="#card/"]');
+        if (named) {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenCard(named.getAttribute("href")!.slice("#card/".length));
+        }
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
@@ -223,7 +241,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
       ) : view === "versions" ? (
         <CardVersions versions={versions} busy={busy} onRestore={(id) => void restore(id)} />
       ) : body.trim() ? (
-        <MarkdownBody className="kg-reader-body" markdown={body} />
+        <MarkdownBody className="kg-reader-body" markdown={linked?.body === body ? linked.linked : body} />
       ) : (
         <div className="kg-reader-body muted">{t("knowledge.emptyCard")}</div>
       )}

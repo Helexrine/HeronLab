@@ -47,6 +47,29 @@ export interface KnowledgeGraph {
   positions: Record<string, Record<string, KnowledgePin>>;
 }
 
+/** Two cards whose texts name each other and that the map does not connect. */
+export interface SuggestedLink {
+  /** The card whose text names the other more often; the connection is filed there. */
+  from_id: string;
+  to_id: string;
+  count: number;
+  mutual: boolean;
+}
+
+export interface AddedLink {
+  branch_id: string;
+  card_id: string;
+  new_branch: boolean;
+}
+
+/** A card whose text has the words searched for, with the words around them. */
+export interface KnowledgeTextHit {
+  card_id: string;
+  before: string;
+  match: string;
+  after: string;
+}
+
 export interface KnowledgePlacement {
   owner_id: string;
   /** An existing card, or a title that names an existing or a new one. */
@@ -2952,6 +2975,22 @@ export const api = {
 
   // Virtual Folders (Framework Directory Sidebar)
   getKnowledgeGraph: () => req<KnowledgeGraph>("/api/knowledge/graph"),
+  getLinkedCardBody: (cardId: string) =>
+    req<{ body: string; linked: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/linked`),
+  searchKnowledgeTexts: (query: string) =>
+    req<KnowledgeTextHit[]>(`/api/knowledge/search?q=${encodeURIComponent(query)}`),
+  getSuggestedLinks: () => req<SuggestedLink[]>("/api/knowledge/links"),
+  connectCards: (pairs: SuggestedLink[], branchTitle: string) =>
+    req<KnowledgeGraph & { added: AddedLink[] }>(
+      "/api/knowledge/links/connect",
+      jsonBody("POST", { pairs, branch_title: branchTitle })
+    ),
+  disconnectCards: (added: AddedLink[]) =>
+    req<KnowledgeGraph>("/api/knowledge/links/disconnect", jsonBody("POST", { added })),
+  dismissLinks: (pairs: SuggestedLink[]) =>
+    req<SuggestedLink[]>("/api/knowledge/links/dismiss", jsonBody("POST", { pairs })),
+  restoreLinks: (pairs: SuggestedLink[]) =>
+    req<SuggestedLink[]>("/api/knowledge/links/restore", jsonBody("POST", { pairs })),
   getKnowledgeCard: (cardId: string) =>
     req<{ id: string; title: string; aliases: string[]; body: string }>(
       `/api/knowledge/cards/${encodeURIComponent(cardId)}`

@@ -10,7 +10,7 @@ interface SidebarRowProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "ti
   /** Shown at the end of the title line. */
   end?: React.ReactNode;
   /** The small second line. */
-  meta?: string;
+  meta?: React.ReactNode;
   selected?: boolean;
   /** Buttons that appear while the row is hovered or focused. */
   actions?: React.ReactNode;
@@ -50,7 +50,7 @@ export const SidebarRow: React.FC<SidebarRowProps> = ({
         {end}
       </span>
       {meta && (
-        <span className="side-row-meta" title={meta}>
+        <span className="side-row-meta" title={typeof meta === "string" ? meta : undefined}>
           {meta}
         </span>
       )}

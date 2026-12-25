@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.db import get_db
 
+from . import links as knowledge_links
 from . import store as knowledge_store
 from .runs import material_of
 from .sample import SAMPLE_CARDS
@@ -64,6 +65,32 @@ class ReviewChange(BaseModel):
     action: Literal["add", "pause"]
 
 
+class CardPair(BaseModel):
+    from_id: str
+    to_id: str
+
+
+class CardPairs(BaseModel):
+    pairs: list[CardPair]
+
+    def ids(self) -> list[tuple[str, str]]:
+        return [(p.from_id, p.to_id) for p in self.pairs]
+
+
+class Connect(CardPairs):
+    branch_title: str
+
+
+class Added(BaseModel):
+    branch_id: str
+    card_id: str
+    new_branch: bool
+
+
+class Disconnect(BaseModel):
+    added: list[Added]
+
+
 @contextmanager
 def _http_errors() -> Iterator[None]:
     try:
@@ -102,6 +129,50 @@ def get_card_body(card_id: str) -> dict[str, str]:
     if body is None:
         raise HTTPException(status_code=404, detail="Card not found")
     return {"body": body}
+
+
+@router.get("/cards/{card_id}/linked")
+def get_linked_body(card_id: str) -> dict[str, str]:
+    linked = knowledge_links.linked_body(get_db(), card_id)
+    if linked is None:
+        raise HTTPException(status_code=404, detail="Card not found")
+    return linked
+
+
+@router.get("/search")
+def search_texts(q: str) -> list[dict[str, Any]]:
+    return knowledge_links.search_texts(get_db(), q)
+
+
+@router.get("/links")
+def suggested_links() -> list[dict[str, Any]]:
+    return knowledge_links.suggestions(get_db())
+
+
+@router.post("/links/connect")
+def connect_cards(payload: Connect) -> dict[str, Any]:
+    with _http_errors():
+        added = knowledge_store.connect_cards(get_db(), payload.ids(), payload.branch_title)
+    return {"added": added, **get_graph()}
+
+
+@router.post("/links/disconnect")
+def disconnect_cards(payload: Disconnect) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.disconnect_cards(get_db(), [a.model_dump() for a in payload.added])
+    return get_graph()
+
+
+@router.post("/links/dismiss")
+def dismiss_links(payload: CardPairs) -> list[dict[str, Any]]:
+    knowledge_store.dismiss_links(get_db(), payload.ids())
+    return suggested_links()
+
+
+@router.post("/links/restore")
+def restore_links(payload: CardPairs) -> list[dict[str, Any]]:
+    knowledge_store.dismiss_links(get_db(), payload.ids(), dismiss=False)
+    return suggested_links()
 
 
 @router.put("/cards/{card_id}/body")

@@ -53,7 +53,7 @@
 
 | 分类 | 表名 | 主键 / 关键关联 | 职责 |
 | --- | --- | --- | --- |
-| 全局配置 | `global_settings` | `key` | 全局 KV 设置（如 Vault 路径；`speech` 为语音识别设置 JSON，空值表示沿用默认；`import_sources.<模块>` 为停用的导入来源 JSON 列表） |
+| 全局配置 | `global_settings` | `key` | 全局 KV 设置（如 Vault 路径；`speech` 为语音识别设置 JSON，空值表示沿用默认；`import_sources.<模块>` 为停用的导入来源 JSON 列表；`knowledge_dismissed_links` 为不再建议连接的卡片对 JSON） |
 | 全局配置 | `llm_profiles` / `ocr_profiles` | `id` | LLM 与 OCR 模型池；`llm_profiles.reasoning_effort` 为默认思考强度，空为模型默认 |
 | 全局配置 | `tool_settings` | `module_id` | 各模块专属 JSON 配置（`textbook`、`syllabus` 等） |
 | 教材工作区 | `workspaces` | `id`（`module_type`, `slug`, `workspace_path`, `syllabus_id`） | 业务工作区索引（目前承载 `textbook`） |

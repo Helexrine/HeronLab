@@ -22,6 +22,8 @@ from backend.core.module_registry import ReviewItem
 BRANCH_KINDS = frozenset({"child", "related"})
 # The id this module's cards go by in the shared review tables.
 REVIEW_ID = "knowledge"
+# Pairs of cards the user does not want suggested for a connection, a global setting.
+DISMISSED_LINKS_KEY = "knowledge_dismissed_links"
 
 
 class NameTakenError(ValueError):
@@ -613,6 +615,9 @@ def merge_cards(db: HeronDB, source_id: str, target_id: str) -> None:
         _mark_edited(conn, target_id)
         _delete_rows(conn, source_id)
     mapping_store.migrate_target(db, "kg_entry", source_id, target_id)
+    _save_dismissed(
+        db, {frozenset(target_id if c == source_id else c for c in pair) for pair in dismissed_links(db)}
+    )
 
 
 def _merge_versions(conn: sqlite3.Connection, source: sqlite3.Row, target: sqlite3.Row, merged: str) -> None:
@@ -640,6 +645,102 @@ def _merge_versions(conn: sqlite3.Connection, source: sqlite3.Row, target: sqlit
         sources["hand"] += kept.get("hand", [])
         marked.append(kept.get("marked") or body)
     _add_version(conn, target["id"], merged, "merged", {**sources, "marked": "\n\n".join(marked)})
+
+
+# ---- connections between cards ----
+def names_and_texts(db: HeronDB) -> tuple[list[tuple[str, str]], dict[str, str]]:
+    """Every (name, card id), and the texts of the cards that have one, both in the order of the cards."""
+    with db.connect() as conn:
+        names = [
+            (r["name"], r["card_id"])
+            for r in conn.execute("SELECT name, card_id FROM kg_card_names ORDER BY rowid")
+        ]
+    return names, list_bodies(db)
+
+
+def connected_pairs(db: HeronDB) -> set[frozenset[str]]:
+    """The pairs of cards of which one is listed in a branch of the other."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT b.card_id AS owner, i.card_id AS listed FROM kg_branch_items i"
+            " JOIN kg_branches b ON b.id = i.branch_id"
+        ).fetchall()
+    return {frozenset((r["owner"], r["listed"])) for r in rows}
+
+
+def dismissed_links(db: HeronDB) -> set[frozenset[str]]:
+    stored = db.get_global_settings().get(DISMISSED_LINKS_KEY)
+    return {frozenset(pair) for pair in json.loads(stored or "[]")}
+
+
+def _save_dismissed(db: HeronDB, pairs: set[frozenset[str]]) -> None:
+    db.set_global_setting(DISMISSED_LINKS_KEY, json.dumps(sorted(sorted(p) for p in pairs if len(p) == 2)))
+
+
+def dismiss_links(db: HeronDB, pairs: Iterable[tuple[str, str]], *, dismiss: bool = True) -> None:
+    chosen = {frozenset(p) for p in pairs}
+    before = dismissed_links(db)
+    _save_dismissed(db, before | chosen if dismiss else before - chosen)
+
+
+def connect_cards(db: HeronDB, pairs: Iterable[tuple[str, str]], branch_title: str) -> list[dict[str, Any]]:
+    """List the second card of each pair among the related cards of the first.
+
+    It goes into the first related branch of that card, or else into a new one called
+    ``branch_title``. Returns what was added, for ``disconnect_cards``.
+    """
+    title = _require_title(branch_title)
+    added: list[dict[str, Any]] = []
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for owner_id, card_id in pairs:
+            _get_row(conn, "kg_cards", owner_id)
+            _get_row(conn, "kg_cards", card_id)
+            if owner_id == card_id or conn.execute(
+                "SELECT 1 FROM kg_branch_items i JOIN kg_branches b ON b.id = i.branch_id"
+                " WHERE (b.card_id = ? AND i.card_id = ?) OR (b.card_id = ? AND i.card_id = ?)",
+                (owner_id, card_id, card_id, owner_id),
+            ).fetchone():
+                continue
+            branch = conn.execute(
+                "SELECT id FROM kg_branches WHERE card_id = ? AND kind = 'related' ORDER BY sort_order",
+                (owner_id,),
+            ).fetchone()
+            branch_id = branch["id"] if branch else _new_id("kgb")
+            if not branch:
+                taken = {
+                    r["title"]
+                    for r in conn.execute("SELECT title FROM kg_branches WHERE card_id = ?", (owner_id,))
+                }
+                name, n = title, 2
+                while name in taken:
+                    name, n = f"{title} {n}", n + 1
+                conn.execute(
+                    "INSERT INTO kg_branches (id, card_id, title, sort_order, kind) VALUES (?, ?, ?,"
+                    " (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM kg_branches WHERE card_id = ?), 'related')",
+                    (branch_id, owner_id, name, owner_id),
+                )
+            _append_item(conn, branch_id, card_id)
+            _mark_edited(conn, owner_id)
+            added.append({"branch_id": branch_id, "card_id": card_id, "new_branch": not branch})
+    return added
+
+
+def disconnect_cards(db: HeronDB, added: list[dict[str, Any]]) -> None:
+    """Take back what ``connect_cards`` added, as far as it is still there."""
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        found = [
+            a for a in added
+            if conn.execute("SELECT 1 FROM kg_branches WHERE id = ?", (a["branch_id"],)).fetchone()
+        ]
+        for entry in found:
+            _remove_item(conn, entry["branch_id"], entry["card_id"])
+        # A branch made for these goes too, unless something else is in it by now.
+        for branch_id in {a["branch_id"] for a in found if a["new_branch"]}:
+            if not conn.execute("SELECT 1 FROM kg_branch_items WHERE branch_id = ?", (branch_id,)).fetchone():
+                conn.execute("DELETE FROM kg_branches WHERE id = ?", (branch_id,))
+                _forget_positions(conn, branch_id)
 
 
 # Just-deleted cards, kept in memory so that the delete can be undone.

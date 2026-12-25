@@ -22,7 +22,7 @@ import {
   type PlaceRef,
 } from "./outlineData";
 import { searchItems } from "./search";
-import type { MapItem, MapLabels } from "./types";
+import type { MapItem, MapLabels, TextHit } from "./types";
 import { type ItemDrop, useItemDrag } from "./useItemDrag";
 import "./map.css";
 
@@ -50,6 +50,8 @@ interface ItemOutlineProps {
   onDrop?: (drop: ItemDrop) => void;
   /** Groups of items with nearly the same name; without it there is nothing to sort. */
   similar?: string[][];
+  /** Finds items by their text; a search then lists those after the ones found by name. */
+  searchTexts?: (query: string) => Promise<TextHit[]>;
   collapsed: boolean;
   width: number;
   onToggleCollapsed: () => void;
@@ -75,6 +77,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
   onCreate,
   onDrop,
   similar,
+  searchTexts,
   collapsed,
   width,
   onToggleCollapsed,
@@ -89,6 +92,25 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
   const [clicked, setClicked] = useState<{ itemId: string; ownerId?: string } | null>(null);
   const [choice, setChoice] = useState<{ drop: ItemDrop; x: number; y: number } | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  /** What the texts gave for one query; an answer to an earlier one is not shown. */
+  const [inTexts, setInTexts] = useState<{ query: string; hits: TextHit[] }>({ query: "", hits: [] });
+  const searchRef = useRef(searchTexts);
+  searchRef.current = searchTexts;
+
+  useEffect(() => {
+    if (!query.trim() || !searchRef.current) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      searchRef.current?.(query).then(
+        (hits) => current && setInTexts({ query, hits }),
+        () => current && setInTexts({ query, hits: [] })
+      );
+    }, 200);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [query, items]);
 
   const byId = useMemo(() => new Map(items.map((c) => [c.id, c])), [items]);
   const upper = useMemo(() => listedBy(items, "child"), [items]);
@@ -193,7 +215,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
       lowerId,
       isPlace = false,
     }: {
-      meta?: string;
+      meta?: React.ReactNode;
       place?: PlaceRef;
       lowerId?: string;
       /** Whether the row stands for one of the places in the whole map. */
@@ -397,13 +419,39 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
     );
   };
 
+  const renderFound = () => {
+    const found = searchItems(items, query).filter(isShown);
+    const rows = found.map((item) => row(item, `found/${item.id}`, { meta: isIn(item) }));
+    if (!searchTexts) return rows.length > 0 ? rows : null;
+    // Until the answer for what is typed now has come, only the names are known.
+    if (inTexts.query !== query) return rows;
+    const named = new Set(found.map((item) => item.id));
+    const hits = inTexts.hits.flatMap((hit) => {
+      const item = byId.get(hit.id);
+      return item && !named.has(item.id) && isShown(item) ? [{ item, hit }] : [];
+    });
+    if (hits.length === 0) return rows.length > 0 ? rows : null;
+    return (
+      <>
+        {rows.length > 0 ? rows : <div className="side-found-note muted">{t("map.noNameMatch")}</div>}
+        <div className="side-found-note muted">{t("map.inTexts", { count: hits.length })}</div>
+        {hits.map(({ item, hit }) =>
+          row(item, `text/${item.id}`, {
+            meta: (
+              <span className="side-found-text">
+                {hit.before}
+                <mark>{hit.match}</mark>
+                {hit.after}
+              </span>
+            ),
+          })
+        )}
+      </>
+    );
+  };
+
   const renderList = () => {
-    if (query.trim()) {
-      const found = searchItems(items, query).filter(isShown);
-      return found.length > 0
-        ? found.map((item) => row(item, `found/${item.id}`, { meta: isIn(item) }))
-        : null;
-    }
+    if (query.trim()) return renderFound();
     if (!showsAll) return renderCurrent();
     if (similar && scope === "toSort") return renderToSort();
     return (

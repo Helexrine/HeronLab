@@ -16,6 +16,7 @@
 | 一次映射的卡片清单、草稿与出处检查 | `runs.py`（归属与重复的规则在 `backend/core/mapping_review.py`，见 `frameworks/mapping_review.md`）；接口在 `mapping_router.py`（`/api/knowledge/mapping/*`） |
 | 卡片的全部材料、短文里有没有、材料变化、书名缩写 | `material.py` |
 | 出处链接、段落切分与新旧对比 | `citations.py` |
+| 短文里的卡片名、建议的连接、搜短文 | `mentions.py`（认名字，三处共用）、`links.py`；界面 `LinkSuggestions.tsx`、大纲的 `searchTexts` |
 | 往已有短文里补内容：段落编辑与检查 | `updates.py`；界面 `mapping/UpdateDraft.tsx` |
 | 短文留底与换回 | `store.write_text`、`restore_version`；界面 `CardVersions.tsx`、`CardMaterialView.tsx` |
 | 提示词、模型调用、映射设置（含自动确认的开关 `auto_confirm`） | `ai.py`；界面 `mapping/MappingSettings.tsx`，映射页弹窗与模块设置 `KnowledgeSettingsPanel.tsx` 共用 |
@@ -50,6 +51,8 @@
 - 一张卡片的短文同一时间只在一处打开，避免两处编辑互相覆盖。
 - 条目重新提取后编号会变，短文里的旧编号显示为“材料已失效”，重新映射并更新短文后消失。
 - 只有写了短文的卡片能加入复习。
+- 认卡片名靠字面：单个汉字的名字（如“氮”）会在没建卡的词（如“氮化物”）里被认出，连接要人确认后才写入。
+- 「不连」的卡片对存在全局设置 `knowledge_dismissed_links`，不在 `kg_*` 表里。
 - 删除卡片的撤销数据只存在后端内存里，重启后无法撤销。
 - 其他页面经 `MapToButtons` 打开映射窗口，图谱用 `startMapping` 接收所选的书和小节。
 

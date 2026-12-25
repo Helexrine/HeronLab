@@ -36,3 +36,11 @@ export interface MapLabels {
   /** Needed with `onDrop`: keeping a dragged item at its old place as well. */
   alsoHere?: string;
 }
+
+/** An item with the searched words in its text, and the words around them. */
+export interface TextHit {
+  id: string;
+  before: string;
+  match: string;
+  after: string;
+}

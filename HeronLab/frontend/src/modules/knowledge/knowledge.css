@@ -160,3 +160,31 @@
 .kg-material td:not(:nth-child(2)) {
   white-space: nowrap;
 }
+
+/* Suggested connections (LinkSuggestions) */
+.kg-suggest-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.kg-suggest-bar > div {
+  display: flex;
+  gap: 8px;
+}
+
+.kg-suggest td:first-child {
+  width: 1%;
+}
+
+.kg-suggest input[type="checkbox"] {
+  margin: 0;
+}
+
+.kg-reader-body a[href^="#card/"] {
+  text-decoration: underline;
+  cursor: pointer;
+}
