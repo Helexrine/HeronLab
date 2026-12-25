@@ -15,11 +15,12 @@
 | 各考试局共用：排版与切图；官网请求限制；“试卷 + 评分标准”两份 PDF 的导入 | `importers/layout.py`；`importers/web.py`；`importers/pdf_importer.py` |
 | 9MA0：官网列表；切题与评分标准分页 | `importers/edexcel.py`；`importers/edexcel_split.py` |
 | OCR：官网列表；切题与评分标准分条 | `importers/ocr.py`；`importers/ocr_split.py` |
-| MCP 推送 | `mcp_service.py`；`scripts/heron_questions_mcp_stdio.py` |
+| MCP 推送；题目文件的格式说明 | `mcp_service.py`（安装版由 `heron-backend.exe mcp past_papers` 提供） |
+| 自己的试卷 PDF（认封面、复制、切题） | `importers/local_pdf.py`、`pdf_importer.py` 的 `read_cover` |
 | 下载→切题→转写的流程 | `service.py` |
 | AI 检查文字（提示词、程序把关、整卷任务） | `check.py`；存疑与决定用 `core/text_check.py` |
 | 表与全文索引 | `store.py`（建表在 `backend/core/db.py`） |
-| 页面；导入窗口与设置 | `frontend/src/modules/past_papers/`；`BankImportDialog.tsx`、`WebsiteImport.tsx`、`PastPapersSettingsPanel.tsx`（框架见 `frameworks/import_sources.md`） |
+| 页面；导入窗口与设置 | `frontend/src/modules/past_papers/`；`BankImportDialog.tsx`、`WebsiteImport.tsx`、`PdfImport.tsx`、`QuestionFileImport.tsx`、`PastPapersSettingsPanel.tsx`（框架见 `frameworks/import_sources.md`） |
 | 测试 | `tests/test_question_import.py`、`tests/test_past_papers.py`（PDF 在测试里现造，不联网）、`frontend/ui-tests/past-papers.test.mjs` |
 
 ## 数据流
@@ -32,7 +33,9 @@ MCP：`question_validate` 只检查，`question_add_set` 入库；图片随内�
 
 批量下载是一个任务：先把勾选的逐套下载并切好，再逐套转写。一套失败不影响其它；官网拒绝或连不上就停，已完成的保留；中途停止会先做完手上这一套。
 
-导入来源：官网的每门课是一个来源（id 即题目集），MCP 是 `mcp`；停用后拒绝下载和推送。「待处理」是有可疑题或整套告警的套数，整套告警点「知道了」即清除。
+试卷 PDF：按封面上的编号和日期预填科目、卷号、考季，之后与官网下载走同一流程；切不出题就不留文件。题目文件：一个 `QuestionSetPayload` 的 JSON，与 MCP 推送同一道检查。
+
+导入来源：官网的每门课是一个来源（id 即题目集），另有 `pdf`、`file`、`mcp`；停用后都拒绝新内容。「待处理」是有可疑题或整套告警的套数，整套告警点「知道了」即清除。
 
 入库后：`question_collections` / `question_papers` / `question_groups` / `question_parts` + `question_search`（FTS5）。
 

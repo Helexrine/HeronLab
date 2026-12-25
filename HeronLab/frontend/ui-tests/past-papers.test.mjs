@@ -275,3 +275,73 @@ test("a source switched off leaves the window, and the module settings show the 
   await off.click();
   await page.waitForFunction(() => !document.querySelector("tr.is-off"));
 });
+
+const importFrom = async (source) => {
+  await page.locator('[data-rail-tab-id="past_papers"]').click();
+  await button("导入").first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator(".import-nav").getByRole("button", { name: source }).click();
+  return dialog;
+};
+
+test("a question file is refused with its problems, then stored", async () => {
+  const dialog = await importFrom(/题目文件/);
+  const set = {
+    collection: { id: "made-up", title: "自编练习", kind: "exercise" },
+    set: { title: "第 1 章" },
+    questions: [{ label: "1", markdown: "写出 $E=mc^2$ 里 $c$ 的含义。", answer: { markdown: "光速" } }],
+  };
+  await dialog.getByLabel("或者直接粘贴内容").fill(JSON.stringify({ ...set, set: {} }));
+  await button("导入", dialog).click();
+  await dialog.getByText(/set\.title/).waitFor();
+  await shot("15-file");
+  await dialog.getByLabel("或者直接粘贴内容").fill(JSON.stringify(set));
+  await button("导入", dialog).click();
+  await dialog.getByText("自编练习 · 第 1 章").waitFor();
+  await page.keyboard.press("Escape");
+});
+
+test("the window shows how to connect an AI, and what one sent", async () => {
+  const dialog = await importFrom(/外部 AI 推送/);
+  const config = JSON.parse(await dialog.locator("pre").innerText());
+  assert.deepEqual(config.mcpServers["heron-questions"].args.slice(-2), ["mcp", "past_papers"]);
+  await dialog.getByText("第 12 章 电极电势").waitFor();
+  await shot("16-mcp");
+  await page.keyboard.press("Escape");
+});
+
+test("an own PDF is recognised by its cover, cut, and can be opened again", async () => {
+  const pdf = path.join(app.dataRoot, "my-paper.pdf");
+  execFileSync(findPython(), ["-c", `
+import sys, pymupdf
+doc = pymupdf.open()
+cover = doc.new_page()
+for y, line in ((100, "Thursday 8 October 2020"), (130, "H556/02 Made up physics"), (160, "The total mark for this paper is 3.")):
+    cover.insert_text((60, y), line, fontsize=11)
+page = doc.new_page()
+for x, y, text, font in ((43, 100, "1", "hebo"), (61, 100, "How many made up gears are there?", "helv"), (530, 130, "[1]", "helv"),
+                         (43, 170, "2", "hebo"), (61, 170, "Describe one gear.", "helv"), (530, 200, "[2]", "helv")):
+    page.insert_text((x, y), text, fontsize=11, fontname=font)
+doc.save(sys.argv[1])
+`, pdf]);
+  const dialog = await importFrom(/试卷 PDF/);
+  await dialog.getByLabel("试卷 PDF", { exact: true }).fill(pdf);
+  await dialog.getByText("已按封面填好").waitFor();
+  assert.equal(await dialog.getByLabel("年份").inputValue(), "2020");
+  await shot("17-pdf");
+  await button("导入", dialog).click();
+  await dialog.getByText("已导入 1 套").waitFor();
+  await button("查看", dialog).click();
+  await page.getByText("How many made up gears").first().click();
+
+  let opened = "";
+  await page.route("**/open/paper.pdf", (route) => {
+    opened = route.request().url();
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.getByRole("button", { name: "更多操作" }).click();
+  await shot("18-open-pdf");
+  await page.getByRole("menuitem", { name: "打开试卷 PDF" }).click();
+  await page.waitForTimeout(200);
+  assert.match(opened, /ocr-h556-2020-11-p02/);
+});

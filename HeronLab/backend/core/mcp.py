@@ -10,10 +10,10 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Callable, TextIO
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from backend.core.config import get_bootstrap_data_root
+from backend.core.config import HERON_ROOT, get_bootstrap_data_root
 from backend.core.db import HeronDB
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -39,6 +39,15 @@ class McpServer:
     name: str
     version: str
     tools: Callable[[], list[dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class McpModule:
+    """What a module declares (``ModuleManifest.mcp``) so that AI tools can start it with ``mcp <module id>``."""
+
+    name: str  # in the settings of the AI tool
+    server: McpServer
+    handle: Callable[[HeronDB, Any], dict[str, Any] | None]
 
 
 def _result(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
@@ -202,3 +211,44 @@ def run_stdio_server(name: str, handle: Callable[[HeronDB, Any], dict[str, Any] 
         return run_stdio_loop(name, lambda message: handle(db, message))
     except KeyboardInterrupt:
         return 0
+
+
+def _declared(module: str) -> McpModule:
+    from .module_registry import get_module
+
+    manifest = get_module(module)
+    if manifest is None or manifest.mcp is None:
+        raise LookupError(module)
+    return manifest.mcp()
+
+
+def run_module(module: str) -> int:
+    """``heron-backend mcp <module id>``: what an AI tool starts."""
+    try:
+        declared = _declared(module)
+    except LookupError:
+        print(f"no MCP server for {module!r}", file=sys.stderr, flush=True)
+        return 2
+    return run_stdio_server(declared.server.name, declared.handle)
+
+
+def client_config(module: str) -> dict[str, Any]:
+    """The entry for the settings of an AI tool. It names the pointer to the data, so moving the data is fine."""
+    declared = _declared(module)
+    frozen = getattr(sys, "frozen", False)
+    script = [] if frozen else [str(HERON_ROOT / "backend" / "sidecar_entry.py")]
+    entry: dict[str, Any] = {"command": sys.executable, "args": [*script, "mcp", module]}
+    if pointer := os.environ.get("HERON_POINTER_DIR", "").strip():
+        entry["env"] = {"HERON_POINTER_DIR": pointer}
+    return {"mcpServers": {declared.name: entry}}
+
+
+config_router = APIRouter(prefix="/api/mcp-config", tags=["mcp"])
+
+
+@config_router.get("/{module}")
+def api_client_config(module: str) -> dict[str, Any]:
+    try:
+        return client_config(module)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="这个模块不接收外部 AI 的内容") from exc

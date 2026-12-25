@@ -847,7 +847,7 @@ def execute_quiz_mcp_tool(
     return data if isinstance(data, dict) else {"result": data}
 
 
-_SERVER = McpServer(MCP_SERVER_NAME, MCP_SERVER_VERSION, get_quiz_mcp_tools)
+SERVER = McpServer(MCP_SERVER_NAME, MCP_SERVER_VERSION, get_quiz_mcp_tools)
 
 
 def handle_mcp_jsonrpc(
@@ -871,7 +871,7 @@ def handle_mcp_jsonrpc(
         except QuizError as exc:
             raise McpToolError(exc.code, str(exc), exc.details) from exc
 
-    return handle_jsonrpc(_SERVER, request_obj, call)
+    return handle_jsonrpc(SERVER, request_obj, call)
 
 
 # ---------------------------------------------------------------------------

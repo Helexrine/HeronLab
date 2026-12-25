@@ -2,9 +2,9 @@ import React, { useEffect, useState } from "react";
 import { api, type JobRecord, type PaperCatalog, type QuestionPaper } from "../../api";
 import { ImportStep } from "../../components/framework/import/ImportDialog";
 import { picked, useDragPick } from "../../components/framework/useDragPick";
-import { InlineJobProgress, isActiveJob } from "../../components/TaskProgressCenter";
+import { isActiveJob } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
-import { SetRow } from "./SetRow";
+import { ImportJob } from "./ImportResult";
 import { seriesName } from "./names";
 
 type Offer = PaperCatalog["papers"][number];
@@ -83,50 +83,15 @@ export const WebsiteImport: React.FC<{
     }
   };
 
-  const closeButton = (
-    <button type="button" className="primary" onClick={onClose}>
-      {t("common.close")}
-    </button>
-  );
-
-  if (job && isActiveJob(job)) {
-    return (
-      <ImportStep step={2} footer={closeButton}>
-        <InlineJobProgress jobs={[job]} kinds={[job.kind]} />
-        <p className="muted">{t("papers.importRunning")}</p>
-      </ImportStep>
-    );
-  }
-
   if (job) {
-    const ids = Array.isArray(job.result?.paper_ids) ? job.result.paper_ids : [];
-    const note = typeof job.result?.note === "string" ? job.result.note : "";
-    const added = papers.filter((paper) => ids.includes(paper.id));
     return (
-      <ImportStep
-        step={3}
-        footer={
-          <>
-            <button type="button" onClick={() => setFollowed(null)}>
-              {t("import.more")}
-            </button>
-            {closeButton}
-          </>
-        }
-      >
-        {job.status !== "done" && <InlineJobProgress jobs={[job]} kinds={[job.kind]} />}
-        {note && <div className="status-inline status-inline--error">{note}</div>}
-        {added.length > 0 && (
-          <>
-            <p>{t("papers.importAdded", { count: added.length })}</p>
-            <ul className="pp-sets">
-              {added.map((paper) => (
-                <SetRow key={paper.id} paper={paper} onOpen={onOpen} />
-              ))}
-            </ul>
-          </>
-        )}
-      </ImportStep>
+      <ImportJob
+        job={job}
+        papers={papers}
+        onOpen={onOpen}
+        onAgain={() => setFollowed(null)}
+        onClose={onClose}
+      />
     );
   }
 

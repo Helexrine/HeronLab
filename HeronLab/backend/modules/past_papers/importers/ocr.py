@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
-from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from ..payload import Collection
@@ -108,6 +107,9 @@ class OcrImporter(PdfPairImporter):
     client = shared_client
     split_paper = staticmethod(split.split_question_paper)
     split_scheme = staticmethod(split.split_mark_scheme)
+    units = {collection: unit for collection, (unit, _, _) in SUBJECTS.items()}
+    names = {collection: papers for collection, (_, _, papers) in SUBJECTS.items()}
+    autumn = "11"
     collections = (
         Collection(id="ocr-h432", title="OCR H432", subject="化学 A", board="OCR", kind="past_paper"),
         Collection(id="ocr-h556", title="OCR H556", subject="物理 A", board="OCR", kind="past_paper"),
@@ -119,6 +121,3 @@ class OcrImporter(PdfPairImporter):
         if not papers:
             raise SourceError(f"官网页面里没有认得出的 {unit} 试卷")
         return papers
-
-    def paper_name(self, paper: dict[str, Any]) -> str:
-        return SUBJECTS[paper["spec"]][2].get(paper["paper_code"], paper["paper_code"])

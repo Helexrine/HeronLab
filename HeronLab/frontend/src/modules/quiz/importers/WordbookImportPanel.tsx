@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, type JobRecord, type LLMProfile, type OCRProfile } from "../../../api";
-import { hostBridge } from "../../../api/hostBridge";
 import { CustomSelect } from "../../../components/CustomSelect";
-import { FilePickerInput } from "../../../components/FilePickerInput";
+import { LocalPathField } from "../../../components/LocalPathField";
 import { hasJobBanner } from "../../../components/framework/JobBanner";
 import { InlineJobProgress, isActiveJob } from "../../../components/TaskProgressCenter";
 import { ImportStep } from "../../../components/framework/import/ImportDialog";
@@ -29,9 +28,6 @@ export const WordbookImportPanel: React.FC<WordbookImportPanelProps> = ({
   onDraft,
 }) => {
   const { t } = useI18n();
-  const isDesktop = hostBridge.isDesktop();
-
-  const [localFile, setLocalFile] = useState<File | null>(null);
   const [filePath, setFilePath] = useState("");
   const [title, setTitle] = useState("");
   const [tagsRaw, setTagsRaw] = useState("");
@@ -173,28 +169,14 @@ export const WordbookImportPanel: React.FC<WordbookImportPanelProps> = ({
           </div>
         )}
 
-        <div className="field">
-          <span className="field-label">{t("quiz.wordbook.fileLabel")}</span>
-          {isDesktop ? (
-            <FilePickerInput
-              file={localFile}
-              accept=".pdf,.md,.txt"
-              disabled={submitting}
-              path={filePath}
-              onChange={setLocalFile}
-              onPathChange={(nextPath) => changePath(nextPath || "")}
-            />
-          ) : (
-            <input
-              type="text"
-              value={filePath}
-              disabled={submitting}
-              aria-label={t("quiz.wordbook.fileLabel")}
-              placeholder={t("quiz.wordbook.pathPlaceholder")}
-              onChange={(e) => changePath(e.target.value)}
-            />
-          )}
-        </div>
+        <LocalPathField
+          label={t("quiz.wordbook.fileLabel")}
+          accept=".pdf,.md,.txt"
+          path={filePath}
+          disabled={submitting}
+          placeholder={t("quiz.wordbook.pathPlaceholder")}
+          onChange={changePath}
+        />
 
         <div className="quiz-settings-grid">
           <label className="field">

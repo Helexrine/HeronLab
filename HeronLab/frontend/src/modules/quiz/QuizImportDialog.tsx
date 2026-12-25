@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, type JobRecord, type QuizDraftRecord } from "../../api";
 import { ImportDialog, ImportStep } from "../../components/framework/import/ImportDialog";
+import { McpImport } from "../../components/framework/import/McpImport";
 import { useI18n } from "../../i18n";
 import { JetPunkImportPanel } from "./importers/JetPunkImportPanel";
 import { JsonImportPanel } from "./importers/JsonImportPanel";
@@ -205,6 +206,14 @@ export const QuizImportDialog: React.FC<{
       title={t("quiz.import.title")}
       module="quiz"
       sources={sources.map((source) => {
+        if (source.id === "mcp") {
+          return {
+            ...source,
+            panel: () => (
+              <McpImport module="quiz" intro={t("quiz.import.mcpIntro")} onReturn={() => void changed()} />
+            ),
+          };
+        }
         const form = forms[source.id];
         return form
           ? {

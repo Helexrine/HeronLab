@@ -171,6 +171,9 @@ class EdexcelImporter(PdfPairImporter):
     client = shared_client
     split_paper = staticmethod(split.split_question_paper)
     split_scheme = staticmethod(split.split_mark_scheme)
+    units = {SPEC: SPEC.upper()}
+    names = {SPEC: PAPER_NAMES}
+    autumn = "10"
     collections = (
         Collection(id=SPEC, title=f"Edexcel {SPEC.upper()}", subject="数学", board="Edexcel", kind="past_paper"),
     )
@@ -180,6 +183,3 @@ class EdexcelImporter(PdfPairImporter):
         if not papers:
             raise SourceError(f"官网返回的列表里没有认得出的 {collection_id.upper()} 试卷")
         return papers
-
-    def paper_name(self, paper: dict[str, Any]) -> str:
-        return PAPER_NAMES.get(paper["paper_code"], paper["paper_code"])

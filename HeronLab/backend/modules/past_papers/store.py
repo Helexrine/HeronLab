@@ -160,14 +160,14 @@ def open_doubts(checks: dict[str, Any], side: str = "") -> int:
     )
 
 
-def usage_by_source(db: HeronDB, pushed: str) -> dict[str, SourceUsage]:
-    """Stored sets per source: those of type ``pushed`` together, downloaded ones by collection."""
+def usage_by_source(db: HeronDB, own: tuple[str, ...]) -> dict[str, SourceUsage]:
+    """Stored sets per source: the types in ``own`` are sources themselves, downloads count for their collection."""
     with db.connect() as conn:
         rows = conn.execute(
-            """SELECT CASE WHEN source_type = ? THEN source_type ELSE spec END AS source,
+            f"""SELECT CASE WHEN source_type IN ({",".join("?" * len(own))}) THEN source_type ELSE spec END AS source,
                       COUNT(*) AS count, MAX(created_at) AS last_used
                FROM question_papers GROUP BY source""",
-            (pushed,),
+            own,
         ).fetchall()
     return {row["source"]: SourceUsage(row["count"], row["last_used"]) for row in rows}
 

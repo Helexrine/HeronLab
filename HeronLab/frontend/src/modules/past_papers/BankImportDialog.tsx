@@ -1,7 +1,10 @@
 import React, { useState } from "react";
 import { api, type JobRecord, type QuestionPaper } from "../../api";
 import { ImportDialog } from "../../components/framework/import/ImportDialog";
+import { McpImport } from "../../components/framework/import/McpImport";
 import { useI18n } from "../../i18n";
+import { PdfImport } from "./PdfImport";
+import { QuestionFileImport } from "./QuestionFileImport";
 import { SetRow } from "./SetRow";
 import { WebsiteImport } from "./WebsiteImport";
 import { useBankSources } from "./bankSources";
@@ -33,7 +36,31 @@ export const BankImportDialog: React.FC<{
     }
   };
 
-  const panel = (id: string) => () => (
+  const pushed = papers
+    .filter((paper) => paper.source_type === "mcp")
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 10);
+
+  const own: Record<string, () => React.ReactNode> = {
+    pdf: () => (
+      <PdfImport jobs={jobs} papers={papers} onStarted={onStarted} onOpen={onOpen} onClose={onClose} />
+    ),
+    file: () => (
+      <QuestionFileImport papers={papers} onChanged={onChanged} onOpen={onOpen} onClose={onClose} />
+    ),
+    mcp: () => (
+      <McpImport module="past_papers" intro={t("papers.mcpIntro")} onReturn={onChanged}>
+        <h3>{t("import.received")}</h3>
+        {pushed.length === 0 && <p className="muted">{t("import.receivedNone")}</p>}
+        <ul className="pp-sets">
+          {pushed.map((paper) => (
+            <SetRow key={paper.id} paper={paper} onOpen={onOpen} />
+          ))}
+        </ul>
+      </McpImport>
+    ),
+  };
+  const website = (id: string) => () => (
     <WebsiteImport
       collection={id}
       jobs={jobs}
@@ -49,7 +76,7 @@ export const BankImportDialog: React.FC<{
     <ImportDialog
       title={t("papers.importTitle")}
       module="past_papers"
-      sources={sources && sources.map((s) => (s.id === "mcp" ? s : { ...s, panel: panel(s.id) }))}
+      sources={sources && sources.map((s) => ({ ...s, panel: own[s.id] ?? website(s.id) }))}
       preferred={collection}
       countText={(count) => t("papers.sets", { count })}
       error={error || dismissError}

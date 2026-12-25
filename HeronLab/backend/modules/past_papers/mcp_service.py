@@ -1,6 +1,7 @@
 """MCP tools that let an outside AI hand in questions. They only add: nothing can be read, changed or deleted."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from backend.core import import_sources
@@ -34,6 +35,17 @@ def tools() -> list[dict[str, Any]]:
             "inputSchema": schema,
         },
     ]
+
+
+def file_instructions() -> str:
+    """The same format as a file, for an AI that cannot reach the tools."""
+    schema = json.dumps(QuestionSetPayload.model_json_schema(), ensure_ascii=False)
+    return (
+        "Write the questions I give you as one JSON file that matches the JSON schema below. Copy the questions "
+        "as printed, with formulas as $LaTeX$; leave out marks, years or answers the source does not have. "
+        "Leave out the questions' pictures unless you can embed them as base64 assets. "
+        "Answer with the JSON only.\n\n" + schema
+    )
 
 
 def call_tool(db: HeronDB, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
