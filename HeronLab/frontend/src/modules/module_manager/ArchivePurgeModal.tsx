@@ -192,6 +192,7 @@ export const ArchivePurgeModal: React.FC<ArchivePurgeModalProps> = ({
             >
               <input
                 type="checkbox"
+                data-tick="single"
                 checked={deleteSessions}
                 disabled={loading || submitting || sessions.length === 0}
                 onChange={(e) => setDeleteSessions(e.target.checked)}

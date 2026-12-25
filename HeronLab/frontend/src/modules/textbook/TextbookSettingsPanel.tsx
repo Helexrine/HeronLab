@@ -290,6 +290,7 @@ export const TextbookSettingsForm: React.FC<TextbookSettingsFormProps> = ({ onUp
             <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <input
                 type="checkbox"
+                data-tick="single"
                 checked={editingPreset.require_glossary}
                 onChange={(e) =>
                   setEditingPreset({
@@ -303,6 +304,7 @@ export const TextbookSettingsForm: React.FC<TextbookSettingsFormProps> = ({ onUp
             <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <input
                 type="checkbox"
+                data-tick="single"
                 checked={editingPreset.require_derivation}
                 onChange={(e) =>
                   setEditingPreset({
@@ -316,6 +318,7 @@ export const TextbookSettingsForm: React.FC<TextbookSettingsFormProps> = ({ onUp
             <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <input
                 type="checkbox"
+                data-tick="single"
                 checked={editingPreset.require_formula_examples}
                 onChange={(e) =>
                   setEditingPreset({

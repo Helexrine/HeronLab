@@ -103,7 +103,7 @@ export const SyllabusMappingStart: React.FC<Props> = ({
         </div>
         <div className="map-spread">
           <label className="map-row">
-            <input type="checkbox" checked={remap} onChange={(e) => setRemap(e.target.checked)} />
+            <input type="checkbox" data-tick="single" checked={remap} onChange={(e) => setRemap(e.target.checked)} />
             {rt("remap")}
           </label>
           {summary && summary.stale > 0 && (

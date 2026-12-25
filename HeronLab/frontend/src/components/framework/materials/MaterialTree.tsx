@@ -120,6 +120,7 @@ export const MaterialTree: React.FC<Props> = ({ sources, books, openAt, picked, 
           )}
           <input
             type="checkbox"
+            data-tick="row"
             aria-label={`${book.container.title} ${unit.label}`}
             disabled={!ids.length}
             checked={ids.length > 0 && on === ids.length}

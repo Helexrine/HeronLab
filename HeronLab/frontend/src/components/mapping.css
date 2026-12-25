@@ -47,6 +47,7 @@ tr.is-selected .md-inline { background: none; }
 .map-tree-hint { padding: 4px 8px; font-size: 12px; }
 .map-side-group { padding: 8px 2px 4px; font-size: 12px; font-weight: 700; }
 .map-targets { max-height: 46vh; overflow: auto; margin-top: 8px; }
+.map-targets .map-row { padding: 4px 6px; }
 .map-options { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .map-side-divider { height: 1px; background: var(--color-row-divider); margin: 8px 0; }
 .map-attn-topbar { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--color-row-divider); }

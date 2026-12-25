@@ -70,7 +70,7 @@ export const SessionRow: React.FC<SessionRowProps> = ({
       title={title}
       selected={selected && !picking}
       lead={
-        picking && <input type="checkbox" checked={picked} aria-label={title} onChange={onPick} />
+        picking && <input type="checkbox" data-tick="row:SessionList" checked={picked} aria-label={title} onChange={onPick} />
       }
       mark={
         running && (
