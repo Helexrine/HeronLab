@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import re
 import uuid
-from typing import Any
+from typing import Any, Iterable
 
 from backend.core import mapping_review, mapping_store, text_check
 from backend.core.db import HeronDB
-from backend.core.mapping_review import resolve_items
 
+from . import citations, updates
 from . import store as knowledge_store
+from .material import TARGET_TYPE, WRITTEN, Material, key_of, repeats_of, source_entry
 
 NEW_BRANCH = "下级"
 _CJK = re.compile(r"[\u3400-\u9fff]")
@@ -22,7 +23,35 @@ _STORE = mapping_review.RunStore("kg_runs", "kgr")
 
 get_run = _STORE.get
 update_run = _STORE.update
-delete_run = _STORE.delete
+
+
+def material_of(db: HeronDB) -> Material:
+    """What is confirmed for the cards now, over all passes."""
+    return Material(db, lambda: _STORE.list(db))
+
+
+def resolve_items(db: HeronDB, run: dict[str, Any], material: Material | None = None) -> dict[int, dict[str, Any]]:
+    """The items of a run and those beside them, by number, with names no other book on the cards has."""
+    return (material or material_of(db)).name(mapping_review.resolve_items(db, run))
+
+
+def delete_run(db: HeronDB, run_id: str) -> None:
+    """Forget a pass. What it confirmed stays, and so does what only it still knew about that."""
+    try:
+        run = get_run(db, run_id)
+    except mapping_review.RunNotFoundError:
+        return
+    material = material_of(db)
+    units = {mapping_review.item_key(ref): ref["key"] for ref in run["items"]}
+    for row in mapping_store.list_by_target(db, target_type=TARGET_TYPE):
+        unit = units.get(f"{row['source_workspace_id']}/{row['source_id']}")
+        if unit and not row["evidence"].get("unit"):
+            mapping_store.update_status(db, row["id"], row["status"], evidence_patch={"unit": unit})
+    for card in run["cards"]:
+        if card["card_id"] and run["drafts"].get(card["cid"], {}).get("written") in WRITTEN:
+            material.keep_sources(card["card_id"])
+    knowledge_store.keep_repeats(db, repeats_of(run))
+    _STORE.delete(db, run_id)
 
 
 def list_runs(db: HeronDB) -> list[dict[str, Any]]:
@@ -41,7 +70,9 @@ def list_runs(db: HeronDB) -> list[dict[str, Any]]:
             "assigned": run["assigned"],
             "waiting": sum(not h["approved"] for h in homes),
             "drafts": len(drafts),
-            "written": sum(d.get("written") in ("replace", "append") for d in drafts),
+            "written": sum(d.get("written") in WRITTEN for d in drafts),
+            # Set for a pass that only brings the text of one card up to date.
+            "update_of": run["cards"][0]["title"] if run.get("update_of") else "",
             "steps": run.get("steps", {}),
         })
     return result
@@ -340,65 +371,187 @@ def change_duplicates(db: HeronDB, run_id: str, ids: list[str], action: str) -> 
     return update_run(db, run_id, lambda run: mapping_review.change_duplicates(run, ids, action))
 
 
-# ---- drafts ----
-_MARK = re.compile(r"\[#\s*(\d+(?:\s*[,\-–—]\s*#?\s*\d+)*)\s*\]")
-_RANGE = re.compile(r"(\d+)(?:\s*[\-–—]\s*#?\s*(\d+))?")
-_STATE = re.compile(r"(?<![A-Za-z])([A-Z][a-z]?)(\s?\((?:VIII|VII|VI|V|IV|IX|X|III|II|I)\))")
+# ---- what the cards already had ----
+def refresh_beside(db: HeronDB, run_id: str, cids: Iterable[str]) -> dict[str, Any]:
+    """Number what other passes confirmed for these cards, and what their texts still cite of it.
 
+    Such items go to ``run["others"]``, with numbers that follow those of the run and never change;
+    ``run["beside"]`` lists them by card.
+    """
+    material = material_of(db)
 
-def card_material(db: HeronDB, run: dict[str, Any], cid: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The approved items of a card, and the approved duplicate groups among them."""
-    items = resolve_items(db, run)
-    mine = [
-        items[int(n)]
-        for n, home in sorted(run["assignments"].items(), key=lambda p: int(p[0]))
-        if home["approved"] and cid in home["cids"] and int(n) in items
-    ]
-    numbers = {i["n"] for i in mine}
-    groups = [
-        {**d, "ns": [n for n in d["ns"] if n in numbers]}
-        for d in run["duplicates"]
-        if d["status"] == "approved"
-    ]
-    return mine, [g for g in groups if len(g["ns"]) > 1]
+    def change(run: dict[str, Any]) -> None:
+        others = run.setdefault("others", [])
+        numbers = {mapping_review.item_key(ref): ref["n"] for ref in [*run["items"], *others]}
+        others_by_n = {ref["n"]: ref for ref in others}
 
+        def number(ref: dict[str, Any]) -> int:
+            key = mapping_review.item_key(ref)
+            if key not in numbers:
+                numbers[key] = max(numbers.values(), default=0) + 1
+                others.append({"n": numbers[key], **ref})
+            elif numbers[key] in others_by_n and "gone" not in ref:
+                others_by_n[numbers[key]].pop("gone", None)
+            return numbers[key]
 
-def _numbers(group: str) -> list[int]:
-    """The item numbers of one citation, "3, 7" or "184–188"."""
-    numbers: list[int] = []
-    for first, last in _RANGE.findall(group):
-        start, end = int(first), int(last or first)
-        numbers += range(start, end + 1) if start <= end < start + 200 else (start, end)
-    return numbers
-
-
-def _cited(markdown: str) -> list[int]:
-    return [n for group in _MARK.findall(markdown) for n in _numbers(group)]
-
-
-def render_citations(markdown: str, items: dict[int, dict[str, Any]]) -> str:
-    """``[#3,7]`` becomes links to the pages of items 3 and 7, written by the program."""
-
-    def links(match: re.Match[str]) -> str:
-        places: dict[tuple[str, int], str] = {}
-        for n in _numbers(match.group(1)):
-            item = items.get(n)
-            if item:
-                # Material without pages is only named.
-                places.setdefault(
-                    (item["workspace_id"], item["page"]),
-                    f"[{item['short']} p. {item['page']}](#src/{item['workspace_id']}/{item['page']})"
-                    if item["page"]
-                    else f"[{item['short']}]",
+        for cid in cids:
+            card = _included(run).get(cid)
+            if card is None:
+                continue
+            refs = material.refs(card["card_id"])
+            known = material.text(card["card_id"]).known
+            for item in material.card(card["card_id"])["items"]:
+                if item["state"] != "gone" or not item["text"]:
+                    continue
+                source = known[key_of(item)]
+                refs.append(
+                    {
+                        "module": source.get("module", ""), "kind": source.get("kind", ""),
+                        "workspace_id": item["workspace_id"], "key": source.get("unit", ""),
+                        "item_id": item["id"], "book": item["book"],
+                        "gone": {"kind": item["kind"], "text": item["text"], "page": item["page"]},
+                    }
                 )
-        return " ".join(places.values()) or match.group(0)
+            own = {
+                n for n, home in run["assignments"].items() if cid in home["cids"] and not home.get("dropped")
+            }
+            found = [number(ref) for ref in refs]
+            run.setdefault("beside", {})[cid] = [n for n in found if str(n) not in own]
 
-    return _MARK.sub(links, markdown)
+    return update_run(db, run_id, change)
+
+
+def _own_numbers(run: dict[str, Any], cid: str, *, approved: bool) -> list[int]:
+    return sorted(
+        int(n) for n, home in run["assignments"].items()
+        if cid in home["cids"] and not home.get("dropped") and (home["approved"] or not approved)
+    )
+
+
+def _same_words(text: str) -> str:
+    return knowledge_store.normalize_name(text).rstrip(".。 ")
+
+
+def to_compare(run: dict[str, Any], items: dict[int, dict[str, Any]], cids: Iterable[str]) -> list[dict[str, Any]]:
+    """For each card with both, its items of this pass and those it had, as far as not compared yet."""
+    result = []
+    for cid in cids:
+        old = [n for n in run.get("beside", {}).get(cid, []) if n in items]
+        done = run.get("compared", {}).get(cid, [])
+        rest: dict[int, set[int]] = {}
+        for n in _own_numbers(run, cid, approved=False):
+            if n in run.get("in_text", []):
+                continue
+            left = set(old) - {o for batch in done if n in batch["new"] for o in batch["old"]}
+            if n in items and left:
+                rest[n] = left
+        if rest:
+            result.append({"cid": cid, "new": list(rest), "old": sorted(set().union(*rest.values()))})
+    return result
+
+
+def identical(pairs: list[dict[str, Any]], items: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The repeats that need no model: the same words."""
+    groups = []
+    for pair in pairs:
+        by_words: dict[str, list[int]] = {}
+        for n in pair["old"]:
+            by_words.setdefault(_same_words(items[n]["text"]), []).append(n)
+        groups += [
+            {"items": [n, *found], "type": "same", "confident": True, "note": "原文相同"}
+            for n in pair["new"]
+            if (found := by_words.get(_same_words(items[n]["text"])))
+        ]
+    return groups
+
+
+def store_repeats(
+    db: HeronDB, run_id: str, pairs: list[dict[str, Any]], groups: list[Any], *, auto_confirm: bool
+) -> None:
+    """Keep the repeats found between the pass and what its cards had, for review with the others."""
+    material = material_of(db)
+
+    def change(run: dict[str, Any]) -> None:
+        items = resolve_items(db, run, material)
+        names = {c["cid"]: "\n".join([c["title"], *c["aliases"]]) for c in run["cards"]}
+        decided = [(r["type"], r["status"], set(r["items"])) for r in material.repeats]
+        found = run.setdefault("duplicates", [])
+        seen = [set(d["ns"]) for d in found]
+        for raw in groups:
+            if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+                continue
+            named = {n for n in raw["items"] if isinstance(n, int)}
+            for pair in pairs:
+                new, old = named & set(pair["new"]), named & set(pair["old"])
+                ns = new | old
+                if not new or not old or any(ns <= s for s in seen):
+                    continue
+                keys = {key_of(items[n]) for n in ns}
+                kind = "differs" if raw.get("type") == "differs" else "same"
+                if any(keys <= k and (status == "rejected" or t == kind) for t, status, k in decided):
+                    continue
+                # What one of them says beyond the others would be lost if they counted as the same.
+                # The formula of the card's own subject is no more than its name.
+                before = "\n".join([names[pair["cid"]], *(items[n]["text"] for n in old)])
+                more = kind == "same" and any(text_check.unstated(items[n]["text"], before) for n in new)
+                seen.append(ns)
+                found.append(
+                    {
+                        "id": f"x{1 + sum(d['id'].startswith('x') for d in found)}", "ns": sorted(ns), "type": kind,
+                        "confident": raw.get("confident") is True and not more, "cross": True,
+                        "note": str(raw.get("note") or "").strip(), "status": "",
+                    }
+                )
+        for pair in pairs:
+            run.setdefault("compared", {}).setdefault(pair["cid"], []).append({"new": pair["new"], "old": pair["old"]})
+        if auto_confirm:
+            mapping_review.confirm_repeats_by_rule(db, run)
+
+    update_run(db, run_id, change)
+
+
+# ---- drafts ----
+_STATE = re.compile(r"(?<![A-Za-z])([A-Z][a-z]?)(\s?\((?:VIII|VII|VI|V|IV|IX|X|III|II|I)\))")
+render_citations = citations.render
+_cited = citations.cited_numbers
+
+
+def _groups(
+    run: dict[str, Any], material: Material, items: dict[int, dict[str, Any]], among: Iterable[int]
+) -> list[dict[str, Any]]:
+    """The repeats among some items: what is confirmed to be the same, in this pass or another, and
+    different values unless they were turned down."""
+    numbers = {key_of(items[n]): n for n in among if n in items}
+    found: dict[tuple[str, tuple[int, ...]], None] = {}
+    for key in numbers:
+        found["same", tuple(sorted(numbers[k] for k in material.same_as(key) if k in numbers))] = None
+    for repeat in material.repeats:
+        if repeat["type"] == "differs" and repeat["status"] == "approved":
+            found["differs", tuple(sorted(numbers[k] for k in repeat["items"] if k in numbers))] = None
+    for d in run.get("duplicates") or []:
+        if d["type"] == "differs" and d.get("cross") and not d["status"]:
+            found["differs", tuple(n for n in d["ns"] if n in numbers.values())] = None
+    return [{"type": kind, "ns": list(ns)} for kind, ns in found if len(ns) > 1]
+
+
+def card_material(
+    db: HeronDB, run: dict[str, Any], cid: str, material: Material | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The approved items of a card with what other passes gave it, and the repeats among them."""
+    material = material or material_of(db)
+    items = resolve_items(db, run, material)
+    numbers = [*_own_numbers(run, cid, approved=True), *run.get("beside", {}).get(cid, [])]
+    mine = [items[n] for n in numbers if n in items and not items[n].get("gone")]
+    return mine, _groups(run, material, items, [i["n"] for i in mine])
+
+
+def has_material(run: dict[str, Any], cid: str) -> bool:
+    return bool(_own_numbers(run, cid, approved=True))
 
 
 def unsupported(markdown: str, items: list[dict[str, Any]]) -> list[str]:
     """Numbers and formulas in a draft that none of its items contains."""
-    body = _MARK.sub(" ", markdown)
+    body = citations.LINK.sub(" ", citations.MARK.sub(" ", markdown))
     body = re.sub(r"(?m)^\s*(?:#{1,6}\s*)?\d+[.)]\s", " ", body)  # list and heading numbers
     source = "\n".join(i["text"] for i in items)
     body = _without_new_states(body, source)
@@ -431,41 +584,136 @@ def material_outside(db: HeronDB, card_id: str, items: list[dict[str, Any]]) -> 
     return len({r["source_id"] for r in rows} - {i["id"] for i in items})
 
 
+def plan_update(db: HeronDB, run: dict[str, Any], cid: str) -> dict[str, Any]:
+    """What the text of a card lacks, with the sources the program can add already in its blocks."""
+    material = material_of(db)
+    card_id = _included(run)[cid]["card_id"]
+    text = material.text(card_id)
+    items = resolve_items(db, run, material)
+    numbers = {key_of(i): n for n, i in items.items()}
+    known = {key_of(i): i for i in material.card(card_id)["items"]}
+    states = {key: i["state"] for key, i in known.items()}
+
+    def came_later(key: str) -> bool:
+        return states.get(key) == "new" or (states.get(key) == "written" and key not in text.known)
+
+    own = _own_numbers(run, cid, approved=True)
+    beside = [n for n in run.get("beside", {}).get(cid, []) if n in items]
+    # What this pass approved goes in even if it was left out before.
+    wanted = [n for n in own if n in items]
+    wanted += [n for n in beside if n not in own and came_later(key_of(items[n]))]
+    wanted = [n for n in wanted if not known.get(key_of(items[n]), {}).get("cited")]
+    blocks = updates.split(text)
+    to_add, merged = [], []
+    for n in wanted:
+        same = material.same_as(key_of(items[n])) & text.cited
+        (merged if same and updates.add_source(blocks, same, items[n]) else to_add).append(n)
+    changed = [
+        {"n": numbers[k], "was": text.known[k]["text"]}
+        for k, state in states.items() if state == "changed" and k in numbers
+    ]
+    return {
+        "base": text.body, "blocks": blocks, "items": items, "numbers": numbers, "to_add": to_add, "merged": merged,
+        "changed": changed, "groups": _groups(run, material, items, {*own, *beside}),
+    }
+
+
+def _view_update(
+    run: dict[str, Any], cid: str, draft: dict[str, Any], card_id: str, body: str, material: Material,
+    items: dict[int, dict[str, Any]],
+) -> dict[str, Any]:
+    """What an update would do to the text, and what the program checked."""
+    rendered = citations.render(draft["md"], items)
+    segments = citations.compare(draft["base"], rendered)
+    cited = citations.cited_keys(rendered)
+    numbers = {key_of(i): n for n, i in items.items()}
+    in_text = {numbers[k] for key in cited for k in material.same_as(key) if k in numbers}
+    new = [n for n in [*draft["to_add"], *draft["merged"]] if n in items]
+    touched = [s for s in segments if s["kind"] in ("added", "changed")]
+    known = "\n".join([*(i["text"] for i in items.values()), *(s["before"] for s in touched)])
+    unsupported_now = unsupported("\n\n".join(s["markdown"] for s in touched), [{"text": known}])
+    groups = _groups(run, material, items, {*new, *(numbers[k] for k in cited if k in numbers)})
+    settled = {k for s in touched for k in citations.cited_keys(s["markdown"])}
+    books: dict[str, dict[str, Any]] = {}
+    on_card = {*_own_numbers(run, cid, approved=True), *run.get("beside", {}).get(cid, [])}
+    for n in sorted(on_card):
+        item = items.get(n)
+        if item and not item.get("gone"):
+            count = books.setdefault(item["workspace_id"], {"book": item["book"], "total": 0, "new": 0, "same": 0})
+            count["total"] += 1
+            count["new"] += n in new
+            count["same"] += n in draft["merged"]
+    return {
+        "segments": segments,
+        "kept": {"total": len(citations.links(draft["base"])), "lost": citations.lost(draft["base"], rendered)},
+        "added": {"total": len(new), "used": sum(n in in_text for n in new)},
+        "unused": [items[n] for n in new if n not in in_text],
+        "unsupported": unsupported_now,
+        "differs": updates.differing(groups, in_text, set(new)),
+        "changed_left": [
+            {**items[c["n"]], "was": c["was"]} for c in draft["changed"]
+            if c["n"] in items and key_of(items[c["n"]]) in cited - settled
+        ],
+        "books": sorted(books.values(), key=lambda b: b["new"] > 0),  # what was there first
+        "outdated": not draft.get("written") and body != draft["base"],
+    }
+
+
 def draft_view(
-    db: HeronDB, run: dict[str, Any], cid: str, card_id: str = "", body: str = ""
+    db: HeronDB, run: dict[str, Any], cid: str, card_id: str = "", body: str = "",
+    material: Material | None = None,
 ) -> dict[str, Any] | None:
     draft = run["drafts"].get(cid)
     if not draft:
         return None
-    mine, groups = card_material(db, run, cid)
+    material = material or material_of(db)
+    shown = {k: v for k, v in draft.items() if k not in ("base", "hand", "ai", "to_add", "merged", "changed")}
+    if "base" in draft:
+        items = resolve_items(db, run, material)
+        return {
+            **shown, "read": bool(draft.get("read", False)), "update": True, "outside": 0,
+            "rendered": citations.render(draft["md"], items), "before": draft["base"],
+            **_view_update(run, cid, draft, card_id, body, material, items),
+        }
+    mine, groups = card_material(db, run, cid, material)
     cited = set(_cited(draft["md"]))
     for group in groups:
         if group["type"] == "same" and cited & set(group["ns"]):
             cited |= set(group["ns"])
-    by_number = {i["n"]: i for i in mine}
     return {
-        **draft,
+        **shown,
         "read": bool(draft.get("read", False)),
-        "rendered": render_citations(draft["md"], by_number),
+        "update": False,
+        "rendered": citations.render(draft["md"], {i["n"]: i for i in mine}),
         "unused": [i for i in mine if i["n"] not in cited],
         "unsupported": unsupported(draft["md"], mine),
+        "differs": updates.differing(groups, cited, {i["n"] for i in mine}),
         # What replacing the card's text could lose.
         "outside": material_outside(db, card_id, mine) if card_id and body.strip() else 0,
     }
 
 
-def save_draft(db: HeronDB, run_id: str, cid: str, markdown: str, model: str | None = None) -> dict[str, Any]:
+def save_draft(
+    db: HeronDB, run_id: str, cid: str, markdown: str, model: str | None = None,
+    update: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Keep a draft a model wrote, or without ``model`` the user's changes to one. ``update`` is what
+    a draft knows that changes an existing text: ``base``, ``hand``, ``to_add``, ``merged``, ``changed``."""
+
     def change(run: dict[str, Any]) -> None:
         if cid not in _included(run):
             raise knowledge_store.NotFoundError("Card not found")
         old = run["drafts"].get(cid) or {}
-        run["drafts"][cid] = {
-            "md": markdown,
-            "model": old.get("model", "") if model is None else model,
-            "written": "",
-            "read": bool(old.get("read", False)) if model is None else False,
-            "edited": model is None,  # by the user, until a model writes it again
-        }
+        if model is None:
+            run["drafts"][cid] = {
+                "model": "", "read": False, **old, "md": markdown, "written": "",
+                "edited": True,  # by the user, until a model writes it again
+                "ai": old.get("ai", old.get("md", "")),
+            }
+        else:
+            run["drafts"][cid] = {
+                "md": markdown, "model": model, "written": "", "read": False, "edited": False, **(update or {}),
+            }
 
     return update_run(db, run_id, change)
 
@@ -482,6 +730,43 @@ def mark_draft_read(db: HeronDB, run_id: str, cid: str, read: bool = True) -> di
     return update_run(db, run_id, change)
 
 
+def _put_on_card(
+    db: HeronDB, run: dict[str, Any], cid: str, card_id: str, draft: dict[str, Any], mode: str
+) -> None:
+    """Write a draft to its card, with what it was written from. The text it replaces is kept."""
+    material = material_of(db)
+    text = material.text(card_id)
+    items = resolve_items(db, run, material)
+    rendered = citations.render(draft["md"], items)
+    body = f"{text.marked.rstrip()}\n\n---\n\n{rendered}" if mode == "append" and text.body.strip() else rendered
+    cited = citations.cited_keys(body)
+    updating = "base" in draft
+    entries = dict(text.known) if updating or mode == "append" else {}
+    left = (
+        {key_of(i) for i in _view_update(run, cid, draft, card_id, text.body, material, items)["changed_left"]}
+        if updating else set()
+    )
+    for n in dict.fromkeys([*_own_numbers(run, cid, approved=True), *run.get("beside", {}).get(cid, [])]):
+        item = items.get(n)
+        # An item that reads differently now but was not taken over still counts as changed.
+        if item and not item.get("gone") and key_of(item) not in left:
+            entries[key_of(item)] = source_entry(item, key_of(item) in cited)
+
+    def blocks(markdown: str) -> list[str]:
+        return [b for b in map(citations.plain, citations.split_blocks(citations.render(markdown, items))[0]) if b.strip()]
+
+    hand = [b for block in draft.get("hand", []) for b in blocks(block)]
+    if draft.get("edited"):
+        by_model = set(blocks(draft.get("ai", "")))
+        hand += [b for b in blocks(draft["md"]) if b not in by_model]
+    if mode == "append":
+        hand += text.hand
+    knowledge_store.write_text(
+        db, card_id, body, {"items": list(entries.values()), "hand": list(dict.fromkeys(hand))},
+        before=text.sources, expected=draft["base"] if updating else text.body,
+    )
+
+
 def write_draft(db: HeronDB, run_id: str, cid: str, mode: str) -> dict[str, Any]:
     """Put a draft on its card: ``replace`` the text, ``append`` to it, or ``keep`` it."""
 
@@ -492,24 +777,19 @@ def write_draft(db: HeronDB, run_id: str, cid: str, mode: str) -> dict[str, Any]
             raise knowledge_store.NotFoundError("There is no draft for this card")
         if draft.get("written"):
             raise ValueError("This draft has already been decided.")
-        current = knowledge_store.get_card_body(db, card["card_id"])
-        if current is None:
+        if knowledge_store.get_card_body(db, card["card_id"]) is None:
             raise knowledge_store.NotFoundError("Card not found")
-        if mode in ("replace", "append"):
-            mine, _ = card_material(db, run, cid)
-            text = render_citations(draft["md"], {i["n"]: i for i in mine})
-            if mode == "append" and current.strip():
-                text = f"{current.rstrip()}\n\n---\n\n{text}"
-            knowledge_store.save_card_body(db, card["card_id"], text)
-        elif mode != "keep":
+        if mode not in (*WRITTEN, "keep") or (mode == "append" and "base" in draft):
             raise ValueError(f"Unknown mode: {mode}")
+        if mode != "keep":
+            _put_on_card(db, run, cid, card["card_id"], draft, mode)
         draft["written"] = mode
 
     return update_run(db, run_id, change)
 
 
 def write_drafts_many(db: HeronDB, run_id: str, cids: list[str]) -> tuple[int, list[str]]:
-    """Write selected drafts into empty cards, skipping cards that already have text."""
+    """Write selected drafts. Left out are those that would replace a text they do not know."""
     written_count = 0
     skipped_existing: list[str] = []
 
@@ -524,12 +804,10 @@ def write_drafts_many(db: HeronDB, run_id: str, cids: list[str]) -> tuple[int, l
             current = knowledge_store.get_card_body(db, card["card_id"])
             if current is None:
                 continue
-            if current.strip():
+            if current != draft["base"] if "base" in draft else current.strip():
                 skipped_existing.append(cid)
                 continue
-            mine, _ = card_material(db, run, cid)
-            text = render_citations(draft["md"], {i["n"]: i for i in mine})
-            knowledge_store.save_card_body(db, card["card_id"], text)
+            _put_on_card(db, run, cid, card["card_id"], draft, "replace")
             draft["written"] = "replace"
             written_count += 1
 
@@ -537,21 +815,67 @@ def write_drafts_many(db: HeronDB, run_id: str, cids: list[str]) -> tuple[int, l
     return written_count, skipped_existing
 
 
+# ---- bringing a text up to date ----
+def create_update(db: HeronDB, card_id: str) -> dict[str, Any]:
+    """A pass that starts at its last step: one card with what its text lacks, all confirmed before."""
+    card = knowledge_store.get_card(db, card_id)
+    if card is None:
+        raise knowledge_store.NotFoundError("Card not found")
+    material = material_of(db)
+    keys = {
+        key_of(i): i["state"] for i in material.card(card_id)["items"]
+        if i["state"] in ("new", "changed", "unused") and not i["blocked"]
+    }
+    refs = [ref for ref in material.refs(card_id) if mapping_review.item_key(ref) in keys]
+    if not refs:
+        raise ValueError("这张卡片没有可以补进短文的材料。")
+    units = {
+        (r["module"], r["kind"], r["workspace_id"], r["key"]): {k: r[k] for k in ("module", "kind", "workspace_id", "key")}
+        for r in refs
+    }
+    state = mapping_review.choose_units(db, list(units.values()))
+    items = [ref for ref in state["items"] if mapping_review.item_key(ref) in keys]
+    items = [{**ref, "n": n} for n, ref in enumerate(items, start=1)]
+    home = {"cids": ["k1"], "confident": True, "approved": True, "reason": "", "dropped": False}
+    return _STORE.create(
+        db,
+        {
+            "sections": state["sections"], "items": items, "chat": [], "confirmed": True, "assigned": True,
+            "cards": [
+                {
+                    "cid": "k1", "title": card["title"], "aliases": card["aliases"], "parent": "",
+                    "existing_id": card_id, "existing_title": card["title"], "as_new": False, "covers": "",
+                    "ns": [], "include": True, "card_id": card_id,
+                }
+            ],
+            "assignments": {str(ref["n"]): dict(home) for ref in items},
+            "duplicates": [], "drafts": {}, "update_of": card_id,
+            # These were compared with the rest of the text before they went into it.
+            "in_text": [ref["n"] for ref in items if keys[mapping_review.item_key(ref)] == "changed"],
+        },
+    )
+
+
 def view(db: HeronDB, run_id: str) -> dict[str, Any]:
     """Everything the page shows, with items and card texts as they are now."""
     run = get_run(db, run_id)
-    items = resolve_items(db, run)
+    material = material_of(db)
+    items = resolve_items(db, run, material)
+    own = {ref["n"] for ref in run["items"]}
     cards = []
     for card in run["cards"]:
         body = knowledge_store.get_card_body(db, card["card_id"]) if card["card_id"] else None
         if body is None and card["existing_id"]:
             body = knowledge_store.get_card_body(db, card["existing_id"])
-        draft = draft_view(db, run, card["cid"], card["card_id"], body or "")
+        draft = draft_view(db, run, card["cid"], card["card_id"], body or "", material)
         cards.append({**card, "body": body or "", "draft": draft})
     return {
         **{k: run[k] for k in ("id", "sections", "chat", "confirmed", "assignments", "duplicates", "assigned")},
-        "items": [items[n] for n in sorted(items)],
-        "missing": len(run["items"]) - len(items),
+        "update_of": run.get("update_of", ""),
+        "items": [items[n] for n in sorted(items) if n in own],
+        # What the cards had before, for the repeats that name it.
+        "others": [items[n] for n in sorted(items) if n not in own],
+        "missing": len(own - set(items)),
         "by_rule": mapping_review.count_by_rule(db, run, TARGETS, run["assignments"], items),
         "cards": cards,
     }

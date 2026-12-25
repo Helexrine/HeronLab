@@ -61,6 +61,17 @@ const ANSWERS = [
     },
   ],
   [
+    "Do not rewrite it",
+    {
+      edits: [
+        {
+          after: 1,
+          markdown: "**Rate.** $NH_3$ inverts about $10^{9}$ times a second [#2]. It boils at 238.5 K [#2].",
+        },
+      ],
+    },
+  ],
+  [
     "Write the text of one knowledge card",
     {
       markdown:
@@ -191,13 +202,16 @@ test("sections become items, then cards, approvals and card text", async () => {
   await page.getByRole("dialog", { name: "请确认" }).getByText(/找不到出处/).waitFor();
   await shot("8-confirm-unsupported");
   await button("确认").click();
-  await page.getByText("已写入 1 张，跳过 1 张已有短文的卡片（Ammonia）。").waitFor();
-  await page.getByRole("tab", { name: "已写入 1" }).waitFor();
+  // The draft for Ammonia was written for the text it has, so it goes in as well.
+  await page.getByText("已写入 2 张到图谱。").waitFor();
+  await page.getByRole("tab", { name: "已写入 2" }).waitFor();
 
-  // Open Ammonia in reader mode via "读", verify ArrowLeft/ArrowRight, existing text compare, jump, and citation modal.
+  // Open Ammonia in reader mode via "读", verify ArrowLeft/ArrowRight, the added text, jump, and citation modal.
   const ammoniaRow = page.locator(".map-draft-table tbody tr", { hasText: "Ammonia" });
   await button("读", ammoniaRow).click();
   await page.getByText("2 / 2").waitFor();
+  await page.getByText("… 1 段没有改动").waitFor();
+  await page.getByRole("tab", { name: "看全文" }).click();
   await page.getByText("旧短文").waitFor();
   await page.keyboard.press("ArrowLeft");
   await page.getByText("1 / 2").waitFor();
@@ -207,8 +221,6 @@ test("sections become items, then cards, approvals and card text", async () => {
   await page.getByRole("link", { name: "H p. 514" }).first().click();
   await page.getByText("没有可显示的原书 PDF。").waitFor();
   await page.keyboard.press("Escape");
-  await button("接在原短文后面").click();
-  await button("确认").click(); // 238.5 has no source
   await page.getByText("已写入图谱 ✓").first().waitFor();
 
   await page.getByRole("button", { name: /映射设置/ }).click();

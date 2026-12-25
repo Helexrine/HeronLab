@@ -1,9 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../../api";
+import { api, type CardMaterial, type CardVersion } from "../../api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { citationAt, PageImageModal, type PageRef } from "../../components/PageImage";
 import { useI18n } from "../../i18n";
+import { CardMaterialView, changesOf } from "./CardMaterialView";
+import { CardVersions } from "./CardVersions";
+import { ChangeMark } from "./ChangeMark";
 
 const AUTOSAVE_MS = 800;
 
@@ -23,6 +26,11 @@ interface CardReaderProps {
   onSaving: (done: Promise<void>) => void;
   onSaved: (body: string) => void;
   onSaveFailed: (body: string, message: string) => void;
+  /** Opens the draft that brings the text up to date. */
+  onUpdateStarted: (runId: string) => void;
+  /** The text caught up with its material, or fell behind it. */
+  onMaterialSettled: () => void;
+  onError: (message: string) => void;
 }
 
 /** A card opened inside the map: reads its Markdown body, or edits it with autosave. */
@@ -38,9 +46,15 @@ export const CardReader: React.FC<CardReaderProps> = ({
   onSaving,
   onSaved,
   onSaveFailed,
+  onUpdateStarted,
+  onMaterialSettled,
+  onError,
 }) => {
   const { t } = useI18n();
-  const [editing, setEditing] = useState(false);
+  const [view, setView] = useState<"read" | "edit" | "material" | "versions">("read");
+  const [material, setMaterial] = useState<CardMaterial | null>(null);
+  const [versions, setVersions] = useState<CardVersion[]>([]);
+  const [busy, setBusy] = useState(false);
   const [source, setSource] = useState<PageRef | null>(null);
   const [body, setBody] = useState(draft ?? savedBody);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -86,10 +100,44 @@ export const CardReader: React.FC<CardReaderProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  const setMode = (next: boolean) => {
-    if (!next) save();
-    setEditing(next);
+  const loadMaterial = useRef(() => {
+    void api.getCardMaterial(cardId).then(setMaterial, () => undefined);
+    void api.listCardVersions(cardId).then(setVersions, () => undefined);
+  }).current;
+  useEffect(() => loadMaterial(), [loadMaterial]);
+
+  const show = async (next: typeof view) => {
+    if (next !== "edit") save();
+    setView(next);
+    // What the text cites may have been edited just now.
+    await queueRef.current;
+    loadMaterial();
   };
+
+  /** Changes the stored text only once what is typed here is stored. */
+  const act = async (action: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      save();
+      await queueRef.current;
+      if (latestRef.current === savedRef.current) await action();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restore = (id: string) =>
+    act(async () => {
+      const { body: text } = await api.restoreCardVersion(cardId, id);
+      savedRef.current = latestRef.current = text;
+      setBody(text);
+      setView("read");
+      onSaved(text);
+      onMaterialSettled();
+      loadMaterial();
+    });
 
   return (
     <div
@@ -110,18 +158,24 @@ export const CardReader: React.FC<CardReaderProps> = ({
           {title}
         </strong>
         <div className="md-mode-group" role="tablist">
-          {([false, true] as const).map((mode) => (
-            <button
-              key={String(mode)}
-              type="button"
-              role="tab"
-              aria-selected={editing === mode}
-              className={`md-mode-btn ${editing === mode ? "active" : ""}`}
-              onClick={() => setMode(mode)}
-            >
-              {t(mode ? "knowledge.edit" : "knowledge.read")}
-            </button>
-          ))}
+          {(["read", "edit", "material", "versions"] as const).map((mode) => {
+            const count = mode === "material" ? material?.items.length : mode === "versions" ? versions.length : null;
+            if (count !== null && !count) return null;
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="tab"
+                aria-selected={view === mode}
+                className={`md-mode-btn ${view === mode ? "active" : ""}`}
+                onClick={() => void show(mode)}
+              >
+                {t(`knowledge.${mode}`)}
+                {count ? ` ${count}` : ""}
+                {mode === "material" && material && changesOf(material.counts) > 0 && <ChangeMark />}
+              </button>
+            );
+          })}
         </div>
         {tools}
         {onEnter && (
@@ -140,7 +194,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
           ×
         </button>
       </div>
-      {editing ? (
+      {view === "edit" ? (
         <textarea
           className="kg-reader-editor"
           aria-label={t("knowledge.bodyLabel", { title })}
@@ -153,6 +207,21 @@ export const CardReader: React.FC<CardReaderProps> = ({
           }}
           onBlur={save}
         />
+      ) : view === "material" && material ? (
+        <CardMaterialView
+          material={material}
+          busy={busy}
+          onOpenPage={setSource}
+          onUpdate={() => void act(async () => onUpdateStarted((await api.updateCardText(cardId)).run_id))}
+          onSettle={() =>
+            void act(async () => {
+              setMaterial(await api.settleCardMaterial(cardId));
+              onMaterialSettled();
+            })
+          }
+        />
+      ) : view === "versions" ? (
+        <CardVersions versions={versions} busy={busy} onRestore={(id) => void restore(id)} />
       ) : body.trim() ? (
         <MarkdownBody className="kg-reader-body" markdown={body} />
       ) : (

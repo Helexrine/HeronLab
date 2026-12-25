@@ -20,6 +20,7 @@ from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.module_registry import ModuleManifest, register_module
 from backend.main import create_app
 from backend.modules.knowledge import ai as kg_ai
+from backend.modules.knowledge import citations
 from backend.modules.knowledge import runs as kg_runs
 from backend.modules.knowledge import store as knowledge_store
 
@@ -74,18 +75,24 @@ def test_former_runs_go_on_with_the_same_result(former: HeronDB) -> None:
     titles = {c["id"]: c["title"] for c in graph["cards"]}
     with former.connect() as conn:
         table = [dict(r) for r in conn.execute("SELECT * FROM knowledge_mappings")]
+    for row in table:  # newer than the fixture
+        evidence = json.loads(row["evidence_json"])
+        evidence.pop("unit", None)
+        row["evidence_json"] = json.dumps(evidence, ensure_ascii=False)
     written = [
         {**{k: v for k, v in r.items() if k not in ("id", "created_at", "updated_at")},
          "target_id": titles[r["target_id"]]}
         for r in table
     ]
     assert sorted(written, key=lambda r: (r["source_id"], r["target_id"])) == FORMER["expected"]["mappings"]
-    assert {t: knowledge_store.get_card_body(former, i) for i, t in titles.items()} == FORMER["expected"]["bodies"]
+    bodies = {t: citations.plain(knowledge_store.get_card_body(former, i) or "") for i, t in titles.items()}
+    assert bodies == FORMER["expected"]["bodies"]
     for run_id, state in FORMER["expected"]["states"].items():
         run = kg_runs.get_run(former, run_id)
         for draft in run["drafts"].values():
             draft.pop("read", None)  # newer than the fixture
             draft.pop("edited", None)
+            draft.pop("ai", None)
         assert {k: run[k] for k in state} == state
 
 
@@ -282,6 +289,9 @@ def test_a_draft_says_what_replacing_the_text_would_lose(db: HeronDB, tmp_path: 
     draft = lambda: kg_runs.view(db, second)["cards"][0]["draft"]  # noqa: E731
     assert draft()["outside"] == 0  # nothing to lose while the card has no text
     knowledge_store.save_card_body(db, card, "Old text")
+    assert draft()["outside"] == 0  # what the other pass had confirmed is part of the draft's material
+    assert [i["book"] for i in draft()["unused"]] == ["Housecroft"]
+    kg_runs.change_homes(db, first, "approve", [2], [])
     assert draft()["outside"] == 1
 
 
@@ -302,9 +312,9 @@ def test_runs_that_share_an_item_do_not_undo_each_other(db: HeronDB, tmp_path: P
     card = next(r["target_id"] for r in rows(db, statuses=["confirmed"]))
     state = lambda: rows(db, target_id=card)[0]  # noqa: E731
     kg_runs.change_homes(db, third, "approve", [1], [])
-    assert state()["evidence"] == {"run_id": third, "run_ids": [first, third]}
+    assert state()["evidence"] == {"unit": key, "run_id": third, "run_ids": [first, third]}
     kg_runs.change_homes(db, first, "drop", [1], [])
-    assert state()["status"] == "confirmed" and state()["evidence"] == {"run_id": third}
+    assert state()["status"] == "confirmed" and state()["evidence"] == {"unit": key, "run_id": third}
     kg_runs.change_homes(db, third, "remove", [1], [], "k1")
     assert state()["status"] == "rejected"
 

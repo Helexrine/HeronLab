@@ -1578,7 +1578,48 @@ export interface RunCardView extends RunCard {
     unsupported: string[];
     /** Items on the card that the draft was not written from; 0 while the card has no text. */
     outside: number;
-  };
+    /** Different values for one quantity: how many are shown side by side, and which are not. */
+    differs: { shown: number; missing: number[][] };
+    /** The draft adds to the text the card has, instead of being a text of its own. */
+    update: boolean;
+  } & Partial<DraftUpdate>;
+}
+
+/** What a draft that adds to a text would do to it, and what the program checked. */
+export interface DraftUpdate {
+  /** The text it was written for. */
+  before: string;
+  segments: { kind: "same" | "cited" | "added" | "changed" | "removed"; markdown: string; before: string }[];
+  /** The sources of the text so far, and the labels of those that would be gone. */
+  kept: { total: number; lost: string[] };
+  added: { total: number; used: number };
+  /** Items that read differently now, in statements the draft left as they were. */
+  changed_left: (RunItem & { was: string })[];
+  books: { book: string; total: number; new: number; same: number }[];
+  /** The text was changed since, so the draft cannot be written. */
+  outdated: boolean;
+}
+
+export type CardItemState = "written" | "changed" | "new" | "unused" | "gone";
+
+export interface CardMaterial {
+  items: {
+    id: string;
+    workspace_id: string;
+    book: string;
+    short: string;
+    kind: string;
+    page: number;
+    text: string;
+    state: CardItemState;
+  }[];
+  counts: Record<CardItemState, number>;
+}
+
+export interface CardVersion {
+  id: string;
+  body: string;
+  created_at: string;
 }
 
 export interface ItemHome {
@@ -1608,6 +1649,8 @@ export interface Duplicate {
   status: "" | "approved" | "rejected";
   /** Approved without the user. */
   auto?: boolean;
+  /** With items the card had before this pass. */
+  cross?: boolean;
 }
 
 export type DuplicateAction = "approve" | "reject" | "same" | "differs" | "reopen";
@@ -1623,6 +1666,10 @@ export interface MappingRun {
   assignments: Record<string, ItemHome>;
   duplicates: Duplicate[];
   items: RunItem[];
+  /** Items the cards had before, which repeats refer to. */
+  others: RunItem[];
+  /** Set for a pass that only brings the text of one card up to date. */
+  update_of: string;
   missing: number;
   /** How much of what waits is certain enough to be confirmed by the rule. */
   by_rule: number;
@@ -1641,13 +1688,17 @@ export interface MappingRunSummary {
   waiting: number;
   drafts: number;
   written: number;
+  /** The card, if the pass only brings its text up to date. */
+  update_of: string;
   /** The model and time of the last call of each step; empty for passes from before this was kept. */
   steps: Partial<Record<"card" | "assign" | "draft", { model: string; seconds: number }>>;
 }
 
 export interface MappingSettings {
-  settings: Record<string, string | boolean>;
+  settings: Record<string, string | boolean> & { book_names?: Record<string, string> };
   defaults: Record<"card" | "assign" | "draft", string>;
+  /** The books on the cards; `short` is what citations call them. */
+  books: { id: string; title: string; short: string }[];
 }
 
 const TEXTBOOK_WS = "/api/modules/textbook/workspaces";
@@ -2238,7 +2289,7 @@ export const api = {
 
   // Mapping material onto knowledge cards
   getMappingSettings: () => req<MappingSettings>(`${MAPPING_API}/settings`),
-  saveMappingSettings: (patch: Record<string, string | boolean>) =>
+  saveMappingSettings: (patch: Record<string, string | boolean | Record<string, string>>) =>
     req<MappingSettings>(`${MAPPING_API}/settings`, jsonBody("PUT", patch)),
   listMappingRuns: () => req<MappingRunSummary[]>(`${MAPPING_API}/runs`),
   createMappingRun: (sections: MaterialUnitRef[]) =>
@@ -2951,6 +3002,22 @@ export const api = {
     req<{ changed: boolean }>("/api/modules/review/pause", jsonBody("POST", body)),
   resumeReview: (body: { module_id: string; item_id: string }) =>
     req<{ changed: boolean }>("/api/modules/review/resume", jsonBody("POST", body)),
+  /** Cards whose text is behind their material. */
+  getMaterialChanges: () =>
+    req<Record<string, Pick<CardMaterial["counts"], "changed" | "new" | "gone">>>("/api/knowledge/material-changes"),
+  getCardMaterial: (cardId: string) =>
+    req<CardMaterial>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/material`),
+  settleCardMaterial: (cardId: string) =>
+    req<CardMaterial>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/material/settle`, { method: "POST" }),
+  updateCardText: (cardId: string) =>
+    req<{ run_id: string }>(`${MAPPING_API}/cards/${encodeURIComponent(cardId)}/update`, { method: "POST" }),
+  listCardVersions: (cardId: string) =>
+    req<CardVersion[]>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/versions`),
+  restoreCardVersion: (cardId: string, versionId: string) =>
+    req<{ body: string }>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/versions/${encodeURIComponent(versionId)}/restore`,
+      { method: "POST" }
+    ),
   getKnowledgeCardBody: (cardId: string) =>
     req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`),
   saveKnowledgeCardBody: (cardId: string, body: string) =>

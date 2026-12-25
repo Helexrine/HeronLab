@@ -15,6 +15,9 @@ from backend.core.jobs import JobError
 from backend.core.text_models import text_model_name
 
 from . import runs as kg_runs
+from . import store as knowledge_store
+from . import updates
+from .material import book_names
 
 MODULE_ID = "knowledge"
 STEPS = ("card", "assign", "draft")
@@ -68,6 +71,41 @@ item numbers given. Do not write page numbers or book names as citations; the pr
 Write formulas in LaTeX between $ signs. Do not repeat the card title as a heading.""",
 }
 
+# Steps the user does not set up: the step whose model they take, and their prompt.
+_WITHIN = {
+    "compare": ("assign", """For each card you get items from the card's older material (OLD) and items that are about to join
+it (NEW), mostly from another book. Find the NEW items that repeat OLD ones.
+- "same": every fact in the NEW item is also in the OLD items it is matched with, also when units, notation or
+  wording differ. If the NEW item says anything more, it is not the same.
+- "differs": both give the same quantity for the same thing, but the values disagree beyond rounding.
+- Most items repeat nothing; leave those out."""),
+    "update": ("draft", """You add new material to a knowledge card that already has a text. Do not rewrite it.
+- The text is given in numbered blocks. Your answer is a list of edits; blocks you do not mention stay as they are.
+- Put new statements into new blocks at the place where they belong by theme, or replace a block if the new
+  statement belongs inside it, such as a new row of a table.
+- A replaced block keeps everything it said and every citation it had, literally. Blocks marked as locked were
+  written by the user: never replace them.
+- Do not repeat what the text already says.
+- Where a new item gives another value than the text, state both side by side with their sources and do not choose.
+- Where an item in the text was corrected, correct the statement, unless its block is locked.
+- Use every new item. Use only what the items say; do not add facts, numbers or formulas of your own.
+- Write in the language and style of the text, with short paragraphs, lists and tables."""),
+}
+_FORMATS |= {
+    "compare": """
+Answer with JSON only:
+{"repeats": [{"items": [3, 17], "type": "same|differs", "confident": true, "note": "..."}]}
+Every entry names at least one NEW and one OLD item of the same card. `confident` is true only if there is no
+doubt. If nothing repeats, the list is empty. Write `note` in Chinese.""",
+    "update": """
+Answer with JSON only:
+{"edits": [{"after": 3, "markdown": "..."}, {"replace": 5, "markdown": "..."}]}
+`after` puts a new block below block B3, and 0 puts it at the top; `replace` exchanges block B5. Do not write the
+block numbers into the text. After every sentence, list entry or table cell, cite the items it comes from as [#3]
+or [#3,17]. Do not write page numbers or book names as citations; the program adds them. Links that are already in
+a block stay as they are. Write formulas in LaTeX between $ signs.""",
+}
+
 
 class ChatClient(Protocol):
     async def chat_json(self, profile_id: str, system_prompt: str, user_prompt: str, **kwargs: Any) -> Any: ...
@@ -84,12 +122,16 @@ def get_settings(db: HeronDB) -> dict[str, Any]:
             settings[key] = raw.strip().lower() in ("on", "true", "1")
         else:
             settings[key] = bool(raw)
+    settings["book_names"] = book_names(db)
     return settings
 
 
 def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, Any]:
     current = get_settings(db)
     for key, value in patch.items():
+        if key == "book_names" and isinstance(value, dict):
+            current[key] = _checked_names(value)
+            continue
         if key not in current:
             continue
         if key in _BOOL_DEFAULTS:
@@ -104,6 +146,20 @@ def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, Any]:
             # The built-in text is not stored, so that later improvements to it still arrive.
             current[key] = "" if field == "prompt" and value == DEFAULT_PROMPTS[step] else value
     return db.save_tool_settings(MODULE_ID, current)
+
+
+def _checked_names(names: dict[str, Any]) -> dict[str, str]:
+    """Short names of books for citations; two books cannot share one."""
+    kept = {str(book): " ".join(str(name or "").split()) for book, name in names.items()}
+    kept = {book: name for book, name in kept.items() if name}
+    seen: set[str] = set()
+    for name in kept.values():
+        if any(c in name for c in "[]()#"):
+            raise ValueError("书名缩写里不能有括号和 #。")
+        if name.casefold() in seen:
+            raise ValueError(f"有两本书的缩写都是“{name}”，请改成不同的。")
+        seen.add(name.casefold())
+    return kept
 
 
 def model_for(db: HeronDB, step: str) -> tuple[str, str]:
@@ -121,8 +177,10 @@ async def _ask(
     check: Callable[[Any], str],
 ) -> tuple[dict[str, Any], str, float]:
     """One call plus at most one repair."""
-    model_id, name = model_for(db, step)
-    system = f"{get_settings(db)[f'{step}_prompt'] or DEFAULT_PROMPTS[step]}\n{_FORMATS[step]}"
+    chosen, own_prompt = _WITHIN.get(step, (step, ""))
+    model_id, name = model_for(db, chosen)
+    prompt = own_prompt or get_settings(db)[f"{step}_prompt"] or DEFAULT_PROMPTS[step]
+    system = f"{prompt}\n{_FORMATS[step]}"
     request = user_prompt
     started = time.monotonic()
     for attempt in range(2):
@@ -216,25 +274,57 @@ async def assign_items(db: HeronDB, client: ChatClient, run_id: str) -> str:
     auto_confirm = get_settings(db)["auto_confirm"] != "off"
     result = kg_runs.outcome(kg_runs.store_proposal(db, run_id, answer, auto_confirm=auto_confirm))
     kg_runs.update_run(db, run_id, lambda state: kg_runs.note_step(state, "assign", model, seconds))
-    return result
+    try:
+        await compare_with_cards(db, client, run_id, [c["cid"] for c in cards])
+    except Exception as exc:
+        # The homes are done; the comparison is made up for before a text is written.
+        return f"{result}；和卡片原有条目的查重没有完成，写短文时会再做（{exc}）"
+    return kg_runs.outcome(kg_runs.get_run(db, run_id))
+
+
+async def compare_with_cards(db: HeronDB, client: ChatClient, run_id: str, cids: list[str]) -> None:
+    """Find what the items of this pass repeat of the items these cards already had."""
+    run = kg_runs.refresh_beside(db, run_id, cids)
+    items = kg_runs.resolve_items(db, run)
+    pairs = kg_runs.to_compare(run, items, cids)
+    if not pairs:
+        return
+    groups = kg_runs.identical(pairs, items)
+    settled = {n for g in groups for n in g["items"]}
+    titles = {c["cid"]: c["title"] for c in run["cards"]}
+    parts = []
+    for pair in pairs:
+        if new := [items[n] for n in pair["new"] if n not in settled]:
+            old = _item_lines([items[n] for n in pair["old"]])
+            parts.append(f"=== CARD: {titles[pair['cid']]} ===\nNEW:\n{_item_lines(new)}\n\nOLD:\n{old}")
+    if parts:
+        answer, _, _ = await _ask(
+            db, client, "compare", "\n\n".join(parts), "Repeats of older items",
+            lambda a: "" if isinstance(a.get("repeats"), list) else "`repeats` is missing.",
+        )
+        groups += answer["repeats"]
+    auto_confirm = get_settings(db)["auto_confirm"] != "off"
+    kg_runs.store_repeats(db, run_id, pairs, groups, auto_confirm=auto_confirm)
 
 
 async def write_card(db: HeronDB, client: ChatClient, run_id: str, cid: str, feedback: str = "") -> None:
     run = kg_runs.get_run(db, run_id)
     card = next((c for c in run["cards"] if c["cid"] == cid and c["card_id"]), None)
+    if card is None or not kg_runs.has_material(run, cid):
+        raise ValueError("这张卡片还没有批准过的条目。")
+    await compare_with_cards(db, client, run_id, [cid])
+    run = kg_runs.get_run(db, run_id)
+    if (knowledge_store.get_card_body(db, card["card_id"]) or "").strip():
+        await _update_card(db, client, run, card, feedback)
+        return
     mine, groups = kg_runs.card_material(db, run, cid)
-    if card is None or not mine:
+    if not mine:
         raise ValueError("这张卡片还没有批准过的条目。")
     parts = [f"Card title: {card['title']}"]
     if feedback.strip():
         parts.append(f"=== REQUESTS FROM THE USER ===\n{feedback.strip()}")
     if groups:
-        lines = [
-            f"- {'Same, state once' if g['type'] == 'same' else 'Differ, show side by side'}: "
-            + ", ".join(map(str, g["ns"]))
-            for g in groups
-        ]
-        parts.append("=== REPEATED ITEMS ===\n" + "\n".join(lines))
+        parts.append(f"=== REPEATED ITEMS ===\n{_group_lines(groups)}")
     parts.append(f"=== ITEMS ===\n{_item_lines(mine)}")
     answer, model, seconds = await _ask(
         db, client, "draft", "\n\n".join(parts), f"Draft: {card['title']}"[:80],
@@ -242,6 +332,56 @@ async def write_card(db: HeronDB, client: ChatClient, run_id: str, cid: str, fee
     )
     kg_runs.save_draft(db, run_id, cid, answer["markdown"].strip(), model)
     kg_runs.update_run(db, run_id, lambda state: kg_runs.note_step(state, "draft", model, seconds))
+
+
+def _group_lines(groups: list[dict[str, Any]]) -> str:
+    return "\n".join(
+        f"- {'Same, state once' if g['type'] == 'same' else 'Differ, show side by side'}: "
+        + ", ".join(map(str, g["ns"]))
+        for g in groups
+    )
+
+
+async def _update_card(
+    db: HeronDB, client: ChatClient, run: dict[str, Any], card: dict[str, Any], feedback: str
+) -> None:
+    """A draft that adds to the text the card has. Without anything to say, no model is asked."""
+    plan = kg_runs.plan_update(db, run, card["cid"])
+    items, numbers = plan["items"], plan["numbers"]
+    blocks = kept = plan["blocks"]
+    hand = [b.markdown for b in blocks if b.locked]
+    model, seconds = "", 0.0
+    # A source that was only added needs no words, but another value has to be stated.
+    differing = [g for g in plan["groups"] if g["type"] == "differs" and set(g["ns"]) & {*plan["to_add"], *plan["merged"]}]
+    if plan["to_add"] or plan["changed"] or differing or feedback.strip():
+        parts = [f"Card title: {card['title']}"]
+        if feedback.strip():
+            parts.append(f"=== REQUESTS FROM THE USER ===\n{feedback.strip()}")
+        if style := get_settings(db)["draft_prompt"]:
+            parts.append(f"=== HOW THE USER WANTS CARD TEXTS, AS FAR AS IT FITS AN EDIT ===\n{style}")
+        parts.append(f"=== CARD TEXT ===\n{updates.listing(blocks, numbers)}")
+        if plan["to_add"]:
+            parts.append(f"=== NEW ITEMS ===\n{_item_lines([items[n] for n in plan['to_add']])}")
+        if plan["changed"]:
+            lines = [f"[{c['n']}] was: {c['was']}\n     now: {items[c['n']]['text']}" for c in plan["changed"]]
+            parts.append("=== CORRECTED ITEMS ===\n" + "\n".join(lines))
+        new = set(plan["to_add"])
+        groups = [g for g in plan["groups"] if set(g["ns"]) & new or g in differing]
+        if groups:
+            parts.append(f"=== REPEATED ITEMS ===\n{_group_lines(groups)}")
+        cited = {numbers[k] for k in updates.cited_keys(kept) if k in numbers}
+        beside = (cited if feedback.strip() else {n for g in groups for n in g["ns"]}) - new
+        if beside:
+            parts.append(f"=== ITEMS ALREADY IN THE TEXT ===\n{_item_lines([items[n] for n in sorted(beside)])}")
+        answer, model, seconds = await _ask(
+            db, client, "update", "\n\n".join(parts), f"Update: {card['title']}"[:80],
+            lambda a: updates.check(a, blocks, numbers, required=bool(plan["to_add"])),
+        )
+        kept = updates.apply(answer["edits"], blocks)
+    update = {"base": plan["base"], "hand": hand, **{k: plan[k] for k in ("to_add", "merged", "changed")}}
+    kg_runs.save_draft(db, run["id"], card["cid"], updates.join(kept), model, update)
+    if model:
+        kg_runs.update_run(db, run["id"], lambda state: kg_runs.note_step(state, "draft", model, seconds))
 
 
 async def write_cards_batch(
@@ -266,7 +406,7 @@ async def write_cards_batch(
     else:
         targets = [
             c for c in included
-            if kg_runs.card_material(db, run, c["cid"])[0]
+            if kg_runs.has_material(run, c["cid"])
             and (not only_missing or not run["drafts"].get(c["cid"]))
         ]
     total = len(targets)

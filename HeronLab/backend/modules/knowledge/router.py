@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from backend.core.db import get_db
 
 from . import store as knowledge_store
+from .runs import material_of
 from .sample import SAMPLE_CARDS
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
@@ -110,6 +111,48 @@ def save_card_body(card_id: str, payload: CardBody) -> dict[str, str]:
     return {"body": payload.body}
 
 
+@router.get("/material-changes")
+def get_material_changes() -> dict[str, dict[str, int]]:
+    """The cards whose text is behind their material."""
+    db = get_db()
+    material_of(db).keep_all_sources()
+    return material_of(db).changes()
+
+
+@router.get("/cards/{card_id}/material")
+def get_material(card_id: str) -> dict[str, Any]:
+    """Every item confirmed for a card, and what its text has made of it."""
+    db = get_db()
+    if knowledge_store.get_card_body(db, card_id) is None:
+        raise HTTPException(status_code=404, detail="Card not found")
+    state = material_of(db).card(card_id)
+    shown = ("id", "workspace_id", "book", "short", "kind", "page", "text", "state")
+    return {**state, "items": [{k: i[k] for k in shown} for i in state["items"]]}
+
+
+@router.post("/cards/{card_id}/material/settle")
+def settle_material(card_id: str) -> dict[str, Any]:
+    """The text needs no update for what has changed up to now."""
+    with _http_errors():
+        material_of(get_db()).settle(card_id)
+    return get_material(card_id)
+
+
+@router.get("/cards/{card_id}/versions")
+def list_versions(card_id: str) -> list[dict[str, Any]]:
+    with _http_errors():
+        versions = knowledge_store.list_versions(get_db(), card_id)
+    return [{k: v[k] for k in ("id", "body", "kind", "created_at")} for v in versions]
+
+
+@router.post("/cards/{card_id}/versions/{version_id}/restore")
+def restore_version(card_id: str, version_id: str) -> dict[str, str]:
+    db = get_db()
+    with _http_errors():
+        before = material_of(db).text(card_id).sources
+        return {"body": knowledge_store.restore_version(db, card_id, version_id, before=before)}
+
+
 # Every change answers with the new graph, so that the page never shows a stale one.
 
 
@@ -143,8 +186,12 @@ def restore_card(payload: RestoreCard) -> dict[str, Any]:
 
 @router.post("/cards/{card_id}/merge")
 def merge_card(card_id: str, payload: MergeTarget) -> dict[str, Any]:
+    db = get_db()
+    material = material_of(db)
+    for card in (card_id, payload.into):
+        material.keep_sources(card, always=True)
     with _http_errors():
-        knowledge_store.merge_cards(get_db(), card_id, payload.into)
+        knowledge_store.merge_cards(db, card_id, payload.into)
     return get_graph()
 
 
