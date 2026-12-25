@@ -10,7 +10,7 @@
   - 提供 Windows 原生系统能力：`list_system_fonts`、`pick_folder`（PowerShell STA 文件夹选择框）、`pick_file`（PowerShell STA 原生文件选择框；应用常以管理员权限运行，WebView2 的 HTML 文件框不可用，桌面端文件选择统一走 `pick_file` + 后端 `import-local`）。
   - 读取与 `heronlab.exe` 同级的 `data_root_pointer.json` 定位母数据目录（详见 `decisions/ADR-001`）。
 - **后端（Python 3.11+ / FastAPI / SQLite）**：入口 `backend/main.py`（`create_app`）、侧车入口 `backend/sidecar_entry.py`。
-- **前端（React + TypeScript + Vite）**：入口 `frontend/src/main.tsx` → `frontend/src/App.tsx`，通过 `frontend/src/api/hostBridge.ts` 与 `frontend/src/api.ts`（统一汇总 `frontend/src/api/*.ts`）访问后端。
+- **前端（React + TypeScript + Vite）**：入口 `frontend/src/main.tsx` → `frontend/src/App.tsx`，通过 `frontend/src/api/hostBridge.ts` 与 `frontend/src/api.ts`（统一汇总 `frontend/src/api/*.ts`）访问后端；样式采用两层模块化（`main.tsx` 优先加载 `styles.css` 汇总的 `styles/*.css` 全局层，各业务模块样式留在 `modules/<name>/*.css` 并由 `tests/test_css_contract.py` 约束零硬编码颜色与字体）。
 
 ## 2. 后端框架层（`backend/core/` + `backend/routers/`）
 

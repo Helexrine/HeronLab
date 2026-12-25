@@ -1,0 +1,140 @@
+/* ============================================================================
+   HeronLab Desktop Craft Design System
+   Blue & Yellow Geometric Contrast (Night: Midnight Cobalt / Day: Cloisonne Blue)
+   4-Layer Surface Hierarchy · 4-Role Bilingual Typography · 0px Brutalist Geometry
+   ============================================================================ */
+
+:root,
+[data-theme="night"] {
+  --bg-canvas: #0a1d47;
+  --bg-topbar: #061331;
+  --bg-surface: #132b63;
+  --bg-surface-alt: #1b3778;
+  --bg-select-selected: #071538;
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-on-canvas: #f8fafc;
+  --text-on-canvas-muted: #93c5fd;
+  --text-on-accent: #0a1128;
+  --color-accent: #ffc300;
+  --color-accent-hover: #ffd60a;
+  --color-secondary: #ff595e;
+  --color-border: #020617;
+  --color-select-border: #ffc300;
+  --color-shadow: #020617;
+  --color-shadow-accent: #ffc300;
+  --color-success: #34d399;
+  --color-success-bg: #064e3b;
+  --color-warning: #fbbf24;
+  --color-warning-bg: #451a03;
+  --color-danger: #9f1239;
+  --color-danger-bg: #450819;
+  --color-danger-text: #f43f5e;
+  --color-grid-line: rgba(255, 195, 0, 0.08);
+  --color-row-divider: rgba(2, 6, 23, 0.72);
+
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --border-width: 2.5px;
+  --border-width-strong: 3px;
+  --shadow-sm: 4px 4px 0px var(--color-shadow);
+  --shadow-md: 7px 7px 0px var(--color-shadow);
+  --shadow-hover: 8px 8px 0px var(--color-shadow);
+  --hover-shift: -2px;
+  --press-shift: 2px;
+
+  --font-heading: "Cambria", "Microsoft YaHei", Georgia, serif;
+  --font-ui: "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-main: var(--font-ui);
+  --font-badge: "Cascadia Mono", "Microsoft YaHei", monospace;
+  --font-mono: "Cascadia Mono", "Microsoft YaHei", monospace;
+  --heading-weight: 700;
+
+  --chat-reasoning-text: #94a3b8;
+  --chat-output-text: #7cc4ff;
+
+  --color-paper-bg: #f8fafc;
+  --color-paper-surface: #ffffff;
+  --color-paper-ink: #0f172a;
+  --color-ok-border: #22c55e;
+  --color-ok-bg: #dcfce7;
+  --color-ok-soft-bg: #f0fdf4;
+  --color-ok-text: #15803d;
+  --color-ok-divider: rgba(34, 197, 94, 0.25);
+  --color-miss-border: #ef4444;
+  --color-miss-bg: #fee2e2;
+  --color-miss-text: #ef4444;
+  --color-miss-ring: rgba(239, 68, 68, 0.25);
+  --color-warn-border: #f59e0b;
+  --color-warn-bg: #fffbeb;
+  --color-warn-text: #b45309;
+  --color-warn-divider: rgba(245, 158, 11, 0.25);
+  --color-quiz-solved-border: #34d399;
+  --color-quiz-solved-bg: #0b2d22;
+  --color-quiz-solved-text: #6ee7b7;
+  --color-quiz-solved-divider: rgba(52, 211, 153, 0.35);
+  --color-quiz-missed-border: #f43f5e;
+  --color-quiz-missed-bg: #3b121c;
+  --color-quiz-missed-text: #fda4af;
+  --color-quiz-missed-divider: rgba(244, 63, 94, 0.38);
+}
+
+:root[data-theme="day"] {
+  --bg-canvas: #1446a0;
+  --bg-topbar: #0d337a;
+  --bg-surface: #fffdf7;
+  --bg-surface-alt: #f1f5ff;
+  --bg-select-selected: #d9e6ff;
+  --text-primary: #0b2252;
+  --text-secondary: #365080;
+  --text-muted: #5a6f99;
+  --text-on-canvas: #fffdf7;
+  --text-on-canvas-muted: #cbe0ff;
+  --text-on-accent: #0b2252;
+  --color-accent: #ffb703;
+  --color-accent-hover: #ffc933;
+  --color-secondary: #fb8500;
+  --color-border: #0b2866;
+  --color-select-border: #1446a0;
+  --color-shadow: #0b2866;
+  --color-shadow-accent: #ffb703;
+  --color-success: #0e8a4e;
+  --color-success-bg: #e3f7ec;
+  --color-warning: #b45309;
+  --color-warning-bg: #fef3c7;
+  --color-danger: #9f1239;
+  --color-danger-bg: #ffe4e6;
+  --color-danger-text: #9f1239;
+  --color-grid-line: rgba(255, 255, 255, 0.09);
+  --color-row-divider: rgba(11, 40, 102, 0.22);
+
+  --chat-reasoning-text: #64748b;
+  --chat-output-text: #1446a0;
+
+  --color-paper-bg: #fffdf7;
+  --color-paper-surface: #ffffff;
+  --color-paper-ink: #0b2252;
+  --color-ok-border: #22c55e;
+  --color-ok-bg: #dcfce7;
+  --color-ok-soft-bg: #f0fdf4;
+  --color-ok-text: #15803d;
+  --color-ok-divider: rgba(34, 197, 94, 0.25);
+  --color-miss-border: #ef4444;
+  --color-miss-bg: #fee2e2;
+  --color-miss-text: #ef4444;
+  --color-miss-ring: rgba(239, 68, 68, 0.25);
+  --color-warn-border: #f59e0b;
+  --color-warn-bg: #fffbeb;
+  --color-warn-text: #b45309;
+  --color-warn-divider: rgba(245, 158, 11, 0.25);
+  --color-quiz-solved-border: #22c55e;
+  --color-quiz-solved-bg: #f0fdf4;
+  --color-quiz-solved-text: #15803d;
+  --color-quiz-solved-divider: rgba(34, 197, 94, 0.25);
+  --color-quiz-missed-border: #ef4444;
+  --color-quiz-missed-bg: #fef2f2;
+  --color-quiz-missed-text: #b91c1c;
+  --color-quiz-missed-divider: rgba(239, 68, 68, 0.32);
+}
+

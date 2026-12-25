@@ -1,0 +1,360 @@
+/* ============================================================================
+   In-App Markdown + KaTeX Reader
+   ============================================================================ */
+.md-reader {
+  border: 2px solid var(--color-border);
+  background: var(--bg-surface-alt);
+}
+
+.md-reader-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: var(--bg-surface);
+  border-bottom: 2px solid var(--color-border);
+}
+
+.md-reader-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.md-collapse-caret-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.12s ease;
+}
+
+.md-collapse-caret-btn:hover {
+  color: #f4d03f;
+  background: transparent;
+  transform: none;
+  box-shadow: none;
+}
+
+.md-reader-title {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: 13.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-mode-group {
+  display: inline-flex;
+  align-items: stretch;
+  border: 2px solid var(--color-border);
+  background: var(--bg-surface);
+}
+
+.md-menu-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.md-mode-btn {
+  padding: 2px 10px;
+  font-size: 12px;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.md-mode-btn:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.md-mode-btn.active {
+  background: var(--color-accent);
+  color: var(--text-on-accent);
+}
+
+.md-mode-group .md-menu-trigger {
+  padding: 2px 7px;
+  border-right: 1.5px solid var(--color-border);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.md-mode-group .md-menu-trigger:hover {
+  background: var(--bg-surface-alt);
+  color: var(--color-accent);
+}
+
+.md-action-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 200px;
+  max-width: 300px;
+  background: var(--bg-surface);
+  border: 2px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+}
+
+.md-action-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 12px;
+  text-align: left;
+  text-decoration: none;
+  color: var(--text-primary);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--color-row-divider);
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.md-action-menu-item:last-child {
+  border-bottom: none;
+}
+
+.md-action-menu-item:hover {
+  background: var(--bg-surface-alt);
+  color: var(--color-accent);
+  transform: none;
+  box-shadow: none;
+}
+
+.md-action-menu-path {
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  word-break: break-all;
+  border-bottom: 1px solid var(--color-row-divider);
+  background: var(--bg-surface-alt);
+}
+
+.md-action-menu-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.md-obsidian-link {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-select-border);
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
+.md-reader-body {
+  border: none;
+  margin: 0;
+  overflow: auto;
+}
+
+.md-reader-empty {
+  padding: 12px;
+  border: 2px solid var(--color-border);
+  background: var(--bg-surface-alt);
+}
+
+.md-prose {
+  padding: 14px 18px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.md-prose h1,
+.md-prose h2,
+.md-prose h3,
+.md-prose h4 {
+  font-family: var(--font-heading);
+  margin: 14px 0 6px;
+  line-height: 1.3;
+}
+
+.md-prose h1 { font-size: 1.35em; border-bottom: 2px solid var(--color-border); padding-bottom: 4px; }
+.md-prose h2 { font-size: 1.18em; border-bottom: 1.5px solid var(--color-border); padding-bottom: 3px; }
+.md-prose h3 { font-size: 1.05em; }
+
+.md-prose p { margin: 6px 0 10px; }
+.md-prose ul, .md-prose ol { margin: 6px 0 10px; padding-left: 22px; }
+.md-prose li { margin: 3px 0; }
+
+.md-prose blockquote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 4px solid var(--color-accent);
+  background: var(--bg-surface-alt);
+  color: var(--text-secondary);
+}
+
+.md-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 1px 4px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--color-border);
+}
+
+.md-prose pre {
+  padding: 10px 12px;
+  overflow: auto;
+  background: var(--bg-surface-alt);
+  border: 2px solid var(--color-border);
+}
+
+.md-prose pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.md-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 13px;
+}
+
+.md-prose th,
+.md-prose td {
+  border: 1.5px solid var(--color-border);
+  padding: 6px 8px;
+  text-align: left;
+}
+
+.md-prose th {
+  background: var(--bg-surface-alt);
+}
+
+.md-math-block {
+  margin: 10px 0;
+  overflow-x: auto;
+  text-align: center;
+}
+
+
+/* Global OpenChemLib chemical structure viewer (MarkdownReader, Chat, Quiz) */
+.heron-chem-block {
+  margin: 10px 0;
+  padding: 12px 14px;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.heron-chem-block--multi {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.heron-chem-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  background: #ffffff;
+  min-width: 150px;
+}
+
+.heron-chem-svg,
+.heron-chem-svg-host {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.heron-chem-svg svg,
+.heron-chem-svg-host svg {
+  width: 100%;
+  height: auto;
+  max-width: 420px;
+  max-height: 260px;
+  display: block;
+}
+
+.heron-chem-viewer {
+  width: 100%;
+  max-width: 440px;
+  min-height: 120px;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.heron-chem-viewer--compact {
+  max-width: 100%;
+  min-height: 96px;
+  padding: 6px 8px;
+  border: none;
+  background: #ffffff;
+}
+
+.heron-chem-viewer--compact .heron-chem-svg-host svg {
+  max-width: 100%;
+  max-height: 150px;
+}
+
+.heron-chem-caption {
+  font-size: 12px;
+  color: #475569;
+  text-align: center;
+  line-height: 1.35;
+}
+
+.heron-chem-error {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--color-danger, #dc2626);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+

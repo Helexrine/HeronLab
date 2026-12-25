@@ -28,6 +28,7 @@ import type { HeronModuleProps } from "../../moduleRegistry";
 import { ItemReview } from "./ItemReview";
 import { SectionItemsPanel } from "./SectionItemsPanel";
 import { TextbookBrowseView } from "./TextbookBrowseView";
+import "./textbook.css";
 import { TextbookHeaderBar } from "./TextbookHeaderBar";
 import { TextbookSettingsModal } from "./TextbookSettingsPanel";
 
