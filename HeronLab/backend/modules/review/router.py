@@ -24,6 +24,8 @@ class Rating(Item):
     rating: int
     # The number of earlier ratings the page showed; guards against a double submit.
     reps: int
+    # Shared by the ratings of one press, so that one undo takes them all back.
+    batch: str = ""
 
 
 class Undo(BaseModel):
@@ -78,7 +80,7 @@ def rate(body: Rating) -> dict[str, bool]:
     with _http_errors():
         review.rate(
             db, body.module_id, body.item_id, body.rating,
-            service.options(service.get_settings(db)), reps=body.reps,
+            service.options(service.get_settings(db)), reps=body.reps, batch=body.batch,
         )
     return {"rated": True}
 
@@ -90,11 +92,14 @@ def undo(body: Undo) -> dict[str, Any]:
     undone = review.undo_last(
         db, modules, service.options(service.get_settings(db)), group_id=body.group
     )
-    if undone is None:
+    if not undone:
         raise HTTPException(status_code=404, detail="Nothing to undo today")
     # The title, for the page to name an item that is not among the ones it shows.
-    item = review.describe(db, review.sources(modules), [undone]).get(undone)
-    return {"module_id": undone[0], "item_id": undone[1], "title": item.title if item else ""}
+    item = review.describe(db, review.sources(modules), undone[:1]).get(undone[0])
+    return {
+        "items": [{"module_id": m, "item_id": i} for m, i in undone],
+        "title": item.title if item else "",
+    }
 
 
 @router.post("/pause")

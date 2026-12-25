@@ -6,6 +6,7 @@ import type {
   SyllabusSection,
 } from "../../api";
 import { CustomSelect } from "../../components/CustomSelect";
+import { picked, useDragPick } from "../../components/framework/useDragPick";
 import { useI18n } from "../../i18n";
 import { CollapseHeading, roleLabelKey } from "./SyllabusShared";
 
@@ -127,6 +128,16 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
     onChangeToc(tocDraft.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
   };
 
+  const prereqPick = useDragPick((ids, on) => {
+    const idx = partsDraft.findIndex((p) => p.id === prereqPickerId);
+    if (idx < 0) return;
+    const before = new Set(partsDraft[idx].requires_part_ids || []);
+    updatePart(idx, { requires_part_ids: [...picked(before, ids, on)] });
+  });
+  const tocPick = useDragPick((ids, on) =>
+    onChangeToc(tocDraft.map((row, i) => (ids.includes(String(i)) ? { ...row, is_exam_content: on } : row)))
+  );
+
   const partCodeById = new Map(partsDraft.map((p) => [p.id, p.part_code || p.id]));
   const rules = metaDraft.route_rules || {};
 
@@ -153,6 +164,7 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
               <label className="syl-inline-check" title={t("syllabus.part.useLlm")}>
                 <input
                   type="checkbox"
+                  data-tick="single"
                   checked={useLlmAnalyze}
                   onChange={(e) => onChangeUseLlm(e.target.checked)}
                 />
@@ -281,6 +293,7 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
             <label className="syl-inline-check syl-meta-checkbox">
               <input
                 type="checkbox"
+                data-tick="single"
                 checked={rules.allow_extra_optional !== false}
                 onChange={(e) =>
                   onChangeMeta({
@@ -362,11 +375,12 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
                               {reqLabels.length > 0 ? reqLabels.join(", ") : t("syllabus.part.noPrereq")}
                             </button>
                             {pickerOpen && otherParts.length > 0 && (
-                              <div className="syl-prereq-list">
+                              <div className="syl-prereq-list" ref={prereqPick}>
                                 {otherParts.map((op) => (
-                                  <label key={op.id} className="syl-prereq-option">
+                                  <label key={op.id} className="syl-prereq-option" data-pick-id={op.id}>
                                     <input
                                       type="checkbox"
+                                      data-tick="row"
                                       checked={(part.requires_part_ids || []).includes(op.id)}
                                       onChange={() => togglePrereq(idx, op.id)}
                                     />
@@ -504,7 +518,7 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
       )}
 
       {!collapsed && isLegacyView && (
-        <div className="syl-table-scroll">
+        <div className="syl-table-scroll" ref={tocPick}>
           <table>
             <thead>
               <tr>
@@ -525,10 +539,11 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
                 </tr>
               ) : (
                 tocDraft.map((sec, idx) => (
-                  <tr key={idx}>
+                  <tr key={idx} data-pick-id={idx}>
                     <td style={{ textAlign: "center" }}>
                       <input
                         type="checkbox"
+                        data-tick="row"
                         checked={!!sec.is_exam_content}
                         onChange={(e) => updateToc(idx, { is_exam_content: e.target.checked })}
                       />

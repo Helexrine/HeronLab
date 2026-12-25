@@ -2939,11 +2939,11 @@ export const api = {
           ? `&module=${encodeURIComponent(only.module)}&group=${encodeURIComponent(only.group)}`
           : "")
     ),
-  rateReview: (body: { module_id: string; item_id: string; rating: 1 | 2 | 3; reps: number }) =>
+  rateReview: (body: { module_id: string; item_id: string; rating: 1 | 2 | 3; reps: number; batch?: string }) =>
     req<{ rated: boolean }>("/api/modules/review/rate", jsonBody("POST", body)),
   /** With ``only``, the last rating within that group. */
   undoReview: (modules: string[], only?: { module: string; group: string }) =>
-    req<{ module_id: string; item_id: string; title: string }>(
+    req<{ items: { module_id: string; item_id: string }[]; title: string }>(
       "/api/modules/review/undo",
       jsonBody("POST", { modules, ...only })
     ),
