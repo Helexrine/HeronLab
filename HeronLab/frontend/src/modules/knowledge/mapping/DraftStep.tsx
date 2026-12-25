@@ -271,8 +271,11 @@ export const DraftStep: React.FC<Props> = ({
       const res = await act(() => api.decideRunDraft(run.id, card.cid, mode));
       if (res) goNext();
     };
-    if (mode === "keep") void go();
-    else publish([card], () => void go());
+    if (mode === "keep") return void go();
+    const outside = card.draft?.outside ?? 0;
+    if (mode === "replace" && outside > 0) {
+      setAsking({ message: mt("confirmReplaceOutside", { count: outside }), go: () => publish([card], () => void go()) });
+    } else publish([card], () => void go());
   };
 
   const jumpToUnsupported = () => {
@@ -554,12 +557,16 @@ export const DraftStep: React.FC<Props> = ({
                         <button type="button" onClick={() => decideAndAdvance("keep")}>
                           {mt("keepCurrent")}
                         </button>
-                        <button type="button" onClick={() => decideAndAdvance("append")}>
+                        <button
+                          type="button"
+                          className={draft.outside > 0 ? "primary" : ""}
+                          onClick={() => decideAndAdvance("append")}
+                        >
                           {mt("appendText")}
                         </button>
                         <button
                           type="button"
-                          className="primary"
+                          className={draft.outside > 0 ? "" : "primary"}
                           onClick={() => decideAndAdvance("replace")}
                         >
                           {mt("replaceText")}
@@ -727,8 +734,8 @@ export const DraftStep: React.FC<Props> = ({
         message={asking?.message ?? ""}
         detail={asking?.detail}
         onConfirm={() => {
-          asking?.go();
           setAsking(null);
+          asking?.go();
         }}
         onCancel={() => setAsking(null)}
       />

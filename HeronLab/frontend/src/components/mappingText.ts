@@ -54,7 +54,6 @@ export const MAPPING_TEXT = {
   findSection: ["按标题或编号查找，如 ammonia、15.5", "Find by title or number, e.g. ammonia, 15.5"],
   unread: ["未识别", "Not recognized"],
   ungrouped: ["未分组", "Ungrouped"],
-  openRun: ["继续", "Open"],
   forget: ["删除记录", "Forget"],
   settings: ["映射设置", "Mapping settings"],
   nItems: ["{count} 条", "{count}"],

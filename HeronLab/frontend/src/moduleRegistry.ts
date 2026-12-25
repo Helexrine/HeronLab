@@ -10,6 +10,7 @@ import type { ModelsSubTab } from "./components/SettingsModal";
 import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
 import { KnowledgePage } from "./modules/knowledge/KnowledgePage";
+import { KnowledgeSettingsPanel } from "./modules/knowledge/KnowledgeSettingsPanel";
 import { PastPapersPage } from "./modules/past_papers/PastPapersPage";
 import { PastPapersSettingsPanel } from "./modules/past_papers/PastPapersSettingsPanel";
 import { QuizSettingsPanel } from "./modules/quiz/QuizSettingsPanel";
@@ -225,8 +226,9 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: false,
     togglable: true,
     workspaceContainerClass: "container--knowledge",
-    remembers: ["item"],
+    remembers: ["item", "view", "run", "step", "card"],
     component: KnowledgePage,
+    settingsComponent: KnowledgeSettingsPanel,
     reviewFace: KnowledgeReviewFace,
   },
   {

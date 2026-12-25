@@ -203,7 +203,7 @@ def test_book_to_card_text_needs_approval_at_every_step(db: HeronDB, tmp_path: P
     assert "Same, state once: 2, 5" in model.requests[-1]
     draft = kg_runs.view(db, run["id"])["cards"][1]["draft"]
     assert "[G p. 514](#src/" in draft["rendered"] and "[H p. 514](#src/" in draft["rendered"]
-    assert draft["unsupported"] == ["238.5"]
+    assert draft["unsupported"] == ["238.5 K"]
     assert [i["n"] for i in draft["unused"]] == [3]
     assert knowledge_store.get_card_body(db, ammonia) == "旧短文"
 

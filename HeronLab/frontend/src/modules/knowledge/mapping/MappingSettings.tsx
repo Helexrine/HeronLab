@@ -22,7 +22,8 @@ interface Step {
 
 interface Props {
   isTabVisible?: IsTabVisible;
-  onClose: () => void;
+  /** Without it the settings stand in the page, as in the module manager, not in a dialog. */
+  onClose?: () => void;
 }
 
 /** The model and prompt of preparing material and of each step after it. */
@@ -37,6 +38,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const [reviewUnsureDuplicates, setReviewUnsureDuplicates] = useState(false);
   const [promptWriteAllAfterReview, setPromptWriteAllAfterReview] = useState(true);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
   const models = useNoteModels(profiles);
 
   useEffect(() => {
@@ -74,8 +76,10 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   }, [sources]);
 
   const step = steps?.find((s) => s.id === active) ?? steps?.[0];
-  const set = (patch: Partial<Step>) =>
+  const set = (patch: Partial<Step>) => {
+    setSaved(false);
     setSteps((all) => all && all.map((s) => (s.id === step?.id ? { ...s, ...patch } : s)));
+  };
 
   const save = async () => {
     if (!steps) return;
@@ -90,7 +94,9 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
         else Object.assign(patch, { [`${id}_profile_id`]: model, [`${id}_prompt`]: prompt });
       }
       await api.saveMappingSettings(patch);
-      onClose();
+      setError("");
+      if (onClose) onClose();
+      else setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -98,22 +104,8 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
 
   const modelName = (id: string) => models.find((m) => m.value === id)?.label ?? mt("firstModel");
 
-  return (
-    <ModalDialog
-      open
-      title={mt("settings")}
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" onClick={onClose}>
-            ×
-          </button>
-          <button type="button" className="primary" disabled={!steps} onClick={() => void save()}>
-            ✓
-          </button>
-        </>
-      }
-    >
+  const content = (
+    <div onChange={() => setSaved(false)}>
       {error && <div className="status-inline status-inline--error">{error}</div>}
       {steps && step && (
         <div className="map-settings">
@@ -193,6 +185,39 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
           </div>
         </div>
       )}
+    </div>
+  );
+  const confirm = (label: string) => (
+    <button type="button" className="primary" disabled={!steps} onClick={() => void save()}>
+      {label}
+    </button>
+  );
+
+  if (!onClose)
+    return (
+      <div className="panel">
+        {content}
+        <div className="map-row" style={{ justifyContent: "flex-end" }}>
+          {saved && <span className="muted">{mt("saved")}</span>}
+          {confirm(mt("save"))}
+        </div>
+      </div>
+    );
+  return (
+    <ModalDialog
+      open
+      title={mt("settings")}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose}>
+            ×
+          </button>
+          {confirm("✓")}
+        </>
+      }
+    >
+      {content}
     </ModalDialog>
   );
 };
