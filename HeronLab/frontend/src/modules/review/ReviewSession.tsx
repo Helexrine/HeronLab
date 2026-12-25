@@ -212,6 +212,7 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
   const rateRows = (rows: { row: Row; rating: Rating }[]) =>
     run(async () => {
       const rated = new Set<string>();
+      const together = rows.length > 1 ? crypto.randomUUID() : undefined;
       try {
         for (const { row, rating } of rows) {
           const { item } = row;
@@ -220,6 +221,7 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
             item_id: item.item_id,
             rating,
             reps: item.reps,
+            batch: together,
           });
           if (asList) patchRow(keyOf(item), { rated: rating });
           rated.add(keyOf(item));
@@ -275,7 +277,7 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
 
   const undo = () =>
     run(async () => {
-      let undone: { module_id: string; item_id: string; title: string };
+      let undone: Awaited<ReturnType<typeof api.undoReview>>;
       try {
         undone = await api.undoReview(
           sources.map((s) => s.id),
@@ -285,29 +287,43 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
         setError(t("review.session.nothingToUndo"));
         return;
       }
-      const key = keyOf(undone);
-      const round = (rounds.current[key] ?? 0) + 1;
-      rounds.current[key] = round;
+      const keys = undone.items.map(keyOf);
+      for (const key of keys) rounds.current[key] = (rounds.current[key] ?? 0) + 1;
       notifyReviewChanged();
       const next = await reload();
-      const item = next?.items.find((i) => keyOf(i) === key);
+      const back = keys.flatMap((key) => next?.items.find((i) => keyOf(i) === key) ?? []);
+      const listed = view === "list" ? back.filter((i) => i.listable) : [];
       // A paused item is not in the queue, and a list has no room for what it cannot
       // show while it still has rows: name it, so that the undo is not invisible.
       const hidden =
-        !item || (view === "list" && !item.listable && next!.items.some((i) => i.listable));
-      if (hidden) setError(t("review.session.undone", { title: undone.title }));
-      if (!item) return;
-      if (view === "list" && item.listable) {
-        setBatch((rows) =>
-          rows.some((r) => keyOf(r.item) === key)
-            ? rows.map((r) => (keyOf(r.item) === key ? rowFor(item, round) : r))
-            : [rowFor(item, round), ...rows]
+        back.length < keys.length ||
+        (view === "list" && listed.length < back.length && next!.items.some((i) => i.listable));
+      if (hidden) {
+        setError(
+          keys.length > 1
+            ? t("review.session.undoneMany", { count: keys.length })
+            : t("review.session.undone", { title: undone.title })
         );
-        setActiveKey(key);
-        focusRow(key);
+      }
+      const fresh = new Map(
+        (listed.length ? listed : back.slice(0, 1)).map((item) => [
+          keyOf(item),
+          rowFor(item, rounds.current[keyOf(item)]),
+        ])
+      );
+      if (fresh.size === 0) return;
+      // The one rated first comes first again.
+      const first = [...fresh.keys()].pop()!;
+      if (listed.length) {
+        setBatch((rows) => [
+          ...[...fresh.values()].reverse().filter((f) => !rows.some((r) => keyOf(r.item) === keyOf(f.item))),
+          ...rows.map((r) => fresh.get(keyOf(r.item)) ?? r),
+        ]);
+        setActiveKey(first);
+        focusRow(first);
       } else {
         setBatch([]);
-        setCard(rowFor(item, round));
+        setCard(fresh.get(first)!);
       }
     });
 

@@ -169,7 +169,9 @@ def test_book_to_card_text_needs_approval_at_every_step(db: HeronDB, tmp_path: P
             {"item": 5, "cards": ["k2", "k1"], "confident": True},
         ], "unassigned": [{"item": 4, "reason": "重复"}],
            "duplicates": [{"items": [2, 5], "type": "same", "confident": True}]},
-        {"markdown": "**Rate.** $NH_3$ inverts at $10^{9}$ s$^{-1}$ [#2,5]. It boils at 238.5 K [#2]."},
+        {"edits": [
+            {"after": 1, "markdown": "**Rate.** $NH_3$ inverts at $10^{9}$ s$^{-1}$ [#2,5]. It boils at 238.5 K [#2]."},
+        ]},
     )
     asyncio.run(kg_ai.propose_cards(db, model, run["id"]))
     cards = kg_runs.get_run(db, run["id"])["cards"]
@@ -203,11 +205,13 @@ def test_book_to_card_text_needs_approval_at_every_step(db: HeronDB, tmp_path: P
     assert "Same, state once: 2, 5" in model.requests[-1]
     draft = kg_runs.view(db, run["id"])["cards"][1]["draft"]
     assert "[G p. 514](#src/" in draft["rendered"] and "[H p. 514](#src/" in draft["rendered"]
-    assert draft["unsupported"] == ["238.5"]
+    assert draft["unsupported"] == ["238.5 K"]
     assert [i["n"] for i in draft["unused"]] == [3]
     assert knowledge_store.get_card_body(db, ammonia) == "旧短文"
 
-    kg_runs.write_draft(db, run["id"], "k2", "append")
+    with pytest.raises(ValueError):
+        kg_runs.write_draft(db, run["id"], "k2", "append")  # it holds the old text already
+    kg_runs.write_draft(db, run["id"], "k2", "replace")
     body = knowledge_store.get_card_body(db, ammonia) or ""
     assert body.startswith("旧短文") and "[#" not in body and "p. 514" in body
     with pytest.raises(ValueError):
@@ -283,7 +287,7 @@ def test_draft_batch_read_apply_many_and_setting(db: HeronDB, tmp_path: Path, mo
             self.calls += 1
             if self.calls == 1:
                 raise RuntimeError("boom")
-            return {"markdown": "Rate is $10^{9}$ s$^{-1}$ [#2]."}
+            return {"edits": [{"after": 1, "markdown": "Rate is $10^{9}$ s$^{-1}$ [#2]."}]}
 
     logs: list[str] = []
     summary = asyncio.run(
@@ -319,6 +323,9 @@ def test_draft_batch_read_apply_many_and_setting(db: HeronDB, tmp_path: Path, mo
         asyncio.run(kg_ai.write_cards_batch(db, Model(), run["id"], cids=["k1", "k2"], cancel_event=cancel_event))
     assert kg_runs.view(db, run["id"])["cards"][0]["draft"] is not None
 
+    # A text that was changed after its update was drafted is left alone.
+    knowledge_store.save_card_body(db, ammonia, "旧短文，改过")
+
     # HTTP routes: verify /drafts/apply-many and /drafts/{cid}/read and /drafts/write-batch routing.
     monkeypatch.setattr(mapping_router, "get_db", lambda: db)
     app = FastAPI()
@@ -332,7 +339,8 @@ def test_draft_batch_read_apply_many_and_setting(db: HeronDB, tmp_path: Path, mo
     assert body["skipped_existing"] == ["k2"]
     assert body["cards"][0]["draft"]["written"] == "replace"
     assert body["cards"][1]["draft"]["written"] == ""
-    assert knowledge_store.get_card_body(db, ammonia) == "旧短文"
+    assert knowledge_store.get_card_body(db, ammonia) == "旧短文，改过"
+    assert body["cards"][1]["draft"]["outdated"]
     assert "H p. 513" in (knowledge_store.get_card_body(db, body["cards"][0]["card_id"]) or "")
 
     res_read = client.post(f"/api/knowledge/mapping/runs/{run['id']}/drafts/k1/read")

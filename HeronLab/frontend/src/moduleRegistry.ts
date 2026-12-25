@@ -10,6 +10,7 @@ import type { ModelsSubTab } from "./components/SettingsModal";
 import type { TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
 import { KnowledgePage } from "./modules/knowledge/KnowledgePage";
+import { KnowledgeSettingsPanel } from "./modules/knowledge/KnowledgeSettingsPanel";
 import { PastPapersPage } from "./modules/past_papers/PastPapersPage";
 import { PastPapersSettingsPanel } from "./modules/past_papers/PastPapersSettingsPanel";
 import { QuizSettingsPanel } from "./modules/quiz/QuizSettingsPanel";
@@ -76,6 +77,8 @@ export interface HeronModuleProps {
   onActiveSessionChange?: (sessionId: string | null) => void;
   /** Some module that is switched on hosts review, so items can be added to it. */
   reviewAvailable?: boolean;
+  /** Goes to this module's archived items; given only to modules with ``hasArchive``. */
+  onOpenArchive?: () => void;
 }
 
 /** How one of a module's items is shown while reviewing (``frameworks/review.md``). */
@@ -123,6 +126,8 @@ export interface HeronTabModule {
   workspaceContainerClass?: string;
   component: React.FC<HeronModuleProps>;
   settingsComponent?: React.FC<HeronModuleSettingsProps>;
+  /** Its items can be archived; its home page leads to the archived ones. */
+  hasArchive?: boolean;
   /** For modules whose items can be reviewed. */
   reviewFace?: React.FC<ReviewFaceProps>;
   /** This module is a place where review happens. */
@@ -141,6 +146,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     remembers: ["item", "mode", "browseTab", "resultTab", "mapCenter", "scroll"],
+    hasArchive: true,
     component: SyllabusToolPage,
     settingsComponent: SyllabusSettingsPanel,
   },
@@ -154,6 +160,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     remembers: ["item", "mode", "chapter", "scroll"],
+    hasArchive: true,
     component: TextbookToolPage,
     settingsComponent: TextbookSettingsPanel,
   },
@@ -167,6 +174,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     remembers: ["item", "tab", "scroll"],
+    hasArchive: true,
     component: VideoNotesPage,
     settingsComponent: VideoNotesSettingsPanel,
   },
@@ -180,6 +188,7 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: true,
     togglable: true,
     remembers: ["item", "view", "scroll"],
+    hasArchive: true,
     component: QuizToolPage,
     settingsComponent: QuizSettingsPanel,
     reviewFace: QuizReviewFace,
@@ -225,8 +234,9 @@ export const HERON_TABS: HeronTabModule[] = [
     usesAgentDock: false,
     togglable: true,
     workspaceContainerClass: "container--knowledge",
-    remembers: ["item"],
+    remembers: ["item", "view", "run", "step", "card"],
     component: KnowledgePage,
+    settingsComponent: KnowledgeSettingsPanel,
     reviewFace: KnowledgeReviewFace,
   },
   {

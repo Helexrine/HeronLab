@@ -323,6 +323,15 @@ const AppContent: React.FC<{
     setActiveTab(tabId);
   }, []);
 
+  // The module manager restores its place when it opens, so writing it first leads there.
+  const handleOpenArchive = useCallback((moduleId: string) => {
+    const manager = HERON_TABS.find((tab) => tab.id === "modules")!;
+    const place = modulePlace(manager.id, manager.remembers);
+    place.write("item", moduleId);
+    place.write("tab", "archived");
+    setActiveTab(manager.id);
+  }, []);
+
   const handleStartMapping = useCallback((tabId: string, start: StartMapping) => {
     setPendingMapping({ tabId, start });
     setActiveTab(tabId);
@@ -363,6 +372,7 @@ const AppContent: React.FC<{
   }, []);
 
   const ActiveComponent = current.component;
+  const openArchive = current.hasArchive ? () => handleOpenArchive(current.id) : undefined;
   const isLeftNav = settings.navLayout === "left";
   const toggleNavLayout = () =>
     onUpdateSettings({ navLayout: isLeftNav ? "top" : "left" });
@@ -449,6 +459,7 @@ const AppContent: React.FC<{
               })
             }
             onWidthChange={(w) => onUpdateSettings({ sidebarWidth: w })}
+            onOpenArchive={openArchive}
           />
         )}
 
@@ -471,6 +482,7 @@ const AppContent: React.FC<{
             }
             onConsumeInitialWorkspace={handleConsumeInitialWorkspace}
             onStartMapping={handleStartMapping}
+            onOpenArchive={openArchive}
             startMapping={pendingMapping?.tabId === current.id ? pendingMapping.start : null}
             onConsumeStartMapping={handleConsumeStartMapping}
             activeRuns={activeRuns}

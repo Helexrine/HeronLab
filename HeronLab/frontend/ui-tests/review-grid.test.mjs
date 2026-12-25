@@ -71,6 +71,13 @@ test("image questions are reviewed in a grid, one check to a cell", async () => 
   await page.getByRole("button", { name: "按建议记分：记得 1 · 忘了 1" }).click();
   await page.locator(".rv-tile.is-rated").nth(1).waitFor();
 
+  // One press of undo takes both ratings back, and both can be scored again.
+  await page.getByRole("button", { name: "撤销上一步" }).click();
+  await page.locator(".rv-tile.is-rated").first().waitFor({ state: "detached" });
+  assert.equal(await page.locator(".rv-tile").count(), 3);
+  const due = await app.get("/api/modules/review/items?modules=quiz");
+  assert.deepEqual(due.items.map((i) => i.reps), [0, 0, 0, 0]);
+
   await page.locator(".quiz-review-tile-image").first().click();
   await page.locator(".quiz-review-zoom svg").waitFor();
   await page.keyboard.press("Escape");

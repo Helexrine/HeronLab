@@ -7,6 +7,7 @@ a ``related`` branch lists cards without a level. All access to the ``kg_*`` tab
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import unicodedata
 import uuid
@@ -227,6 +228,13 @@ def get_card_body(db: HeronDB, card_id: str) -> str | None:
     return str(row["body_md"]) if row else None
 
 
+def list_bodies(db: HeronDB) -> dict[str, str]:
+    """The texts of all cards that have one."""
+    with db.connect() as conn:
+        rows = conn.execute("SELECT id, body_md FROM kg_cards WHERE TRIM(body_md) <> ''").fetchall()
+    return {row["id"]: row["body_md"] for row in rows}
+
+
 def save_card_body(db: HeronDB, card_id: str, body: str) -> bool:
     """Store an edited body. An edited sample card becomes the user's own."""
     with db.connect() as conn:
@@ -238,6 +246,113 @@ def save_card_body(db: HeronDB, card_id: str, body: str) -> bool:
         if cur.rowcount:
             return True
         return conn.execute("SELECT 1 FROM kg_cards WHERE id = ?", (card_id,)).fetchone() is not None
+
+
+# ---- the texts a card has had ----
+# ``sources`` of a text: ``items``, a list of the items it was written from (see ``material``),
+# ``hand``, the blocks the user wrote or changed, and ``marked``, the same text with items named in
+# its links, where the text itself lacks them.
+def _version(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"], "body": row["body_md"], "kind": row["kind"], "created_at": row["created_at"],
+        "sources": json.loads(row["sources_json"]),
+    }
+
+
+def _latest(conn: sqlite3.Connection, card_id: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM kg_card_versions WHERE card_id = ? ORDER BY rowid DESC LIMIT 1", (card_id,)
+    ).fetchone()
+    return _version(row) if row else None
+
+
+def _add_version(conn: sqlite3.Connection, card_id: str, body: str, kind: str, sources: dict[str, Any]) -> None:
+    conn.execute(
+        "INSERT INTO kg_card_versions (id, card_id, body_md, kind, sources_json, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (_new_id("kgv"), card_id, body, kind, json.dumps(sources, ensure_ascii=False), utc_now()),
+    )
+
+
+def latest_versions(db: HeronDB) -> dict[str, dict[str, Any]]:
+    """The last kept text of every card that has one."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM kg_card_versions WHERE rowid IN"
+            " (SELECT MAX(rowid) FROM kg_card_versions GROUP BY card_id)"
+        ).fetchall()
+    return {row["card_id"]: _version(row) for row in rows}
+
+
+def list_versions(db: HeronDB, card_id: str) -> list[dict[str, Any]]:
+    """The earlier texts of a card, the newest first; the text it has now is not among them."""
+    with db.connect() as conn:
+        body = _get_row(conn, "kg_cards", card_id)["body_md"]
+        rows = conn.execute(
+            "SELECT * FROM kg_card_versions WHERE card_id = ? ORDER BY rowid DESC", (card_id,)
+        ).fetchall()
+    versions, seen = [], {body}
+    for version in map(_version, rows):
+        if version["body"] not in seen and version["body"].strip():
+            versions.append(version)
+        seen.add(version["body"])
+    return versions
+
+
+def write_text(
+    db: HeronDB, card_id: str, body: str, sources: dict[str, Any], *, before: dict[str, Any],
+    expected: str | None = None, kind: str = "written",
+) -> None:
+    """Give a card a new text and keep the one it had.
+
+    ``before`` are the sources of the text it has now. With ``expected``, nothing is written
+    if the card has another text than that by now.
+    """
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = str(_get_row(conn, "kg_cards", card_id)["body_md"])
+        if expected is not None and current != expected:
+            raise ValueError("这张卡片的短文在草稿写好之后改过，请重写草稿。")
+        latest = _latest(conn, card_id)
+        if current.strip() and current != body and (latest is None or latest["body"] != current):
+            _add_version(conn, card_id, current, "edited", before)
+        elif latest and latest["body"] == body == current:
+            # The same text again: only what it is known to be written from is new.
+            conn.execute(
+                "UPDATE kg_card_versions SET sources_json = ? WHERE id = ?",
+                (json.dumps(sources, ensure_ascii=False), latest["id"]),
+            )
+            return
+        _add_version(conn, card_id, body, kind, sources)
+        if current != body:
+            conn.execute("UPDATE kg_cards SET body_md = ? WHERE id = ?", (body, card_id))
+            _mark_edited(conn, card_id)
+
+
+def restore_version(db: HeronDB, card_id: str, version_id: str, *, before: dict[str, Any]) -> str:
+    """Put an earlier text back, exactly as it was. The text it replaces is kept as well."""
+    version = next((v for v in list_versions(db, card_id) if v["id"] == version_id), None)
+    if version is None:
+        raise NotFoundError("This version does not exist (any more)")
+    write_text(db, card_id, version["body"], version["sources"], before=before, kind="restored")
+    return version["body"]
+
+
+# ---- repeated items of forgotten passes ----
+def keep_repeats(db: HeronDB, repeats: list[dict[str, Any]]) -> None:
+    with db.connect() as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO kg_repeats (id, type, status, items_json, created_at) VALUES (?, ?, ?, ?, ?)",
+            [(r["id"], r["type"], r["status"], json.dumps(r["items"]), utc_now()) for r in repeats],
+        )
+
+
+def kept_repeats(db: HeronDB) -> list[dict[str, Any]]:
+    with db.connect() as conn:
+        rows = conn.execute("SELECT * FROM kg_repeats ORDER BY rowid").fetchall()
+    return [
+        {"id": r["id"], "type": r["type"], "status": r["status"], "items": json.loads(r["items_json"])} for r in rows
+    ]
 
 
 def get_card(db: HeronDB, card_id: str) -> dict[str, Any] | None:
@@ -489,16 +604,42 @@ def merge_cards(db: HeronDB, source_id: str, target_id: str) -> None:
             if _is_above(conn, item["card_id"], target_id):
                 raise ValueError("These cards are on different levels of one line")
         bodies = [str(row["body_md"]).strip() for row in (target, source)]
-        if bodies[1] and bodies[1] != bodies[0]:
-            conn.execute(
-                "UPDATE kg_cards SET body_md = ? WHERE id = ?",
-                ("\n\n---\n\n".join(b for b in bodies if b), target_id),
-            )
+        merged = "\n\n---\n\n".join(b for b in bodies if b) if bodies[1] and bodies[1] != bodies[0] else ""
+        _merge_versions(conn, source, target, merged)
+        if merged:
+            conn.execute("UPDATE kg_cards SET body_md = ? WHERE id = ?", (merged, target_id))
         conn.execute("UPDATE kg_card_names SET card_id = ? WHERE card_id = ?", (target_id, source_id))
         review.transfer(db, REVIEW_ID, source_id, target_id, conn=conn)
         _mark_edited(conn, target_id)
         _delete_rows(conn, source_id)
     mapping_store.migrate_target(db, "kg_entry", source_id, target_id)
+
+
+def _merge_versions(conn: sqlite3.Connection, source: sqlite3.Row, target: sqlite3.Row, merged: str) -> None:
+    """Both cards' texts become earlier texts of ``target``; the merged one knows the items of both.
+
+    What a text was written from is known if it was kept before (``Material.keep_sources``).
+    """
+    latest = {card["id"]: _latest(conn, card["id"]) for card in (source, target)}
+    conn.execute("UPDATE kg_card_versions SET card_id = ? WHERE card_id = ?", (target["id"], source["id"]))
+    if not merged:
+        # The text stays as it is. It has to be the last one again.
+        last = latest[target["id"]] or (latest[source["id"]] if source["body_md"] == target["body_md"] else None)
+        if last and latest[source["id"]]:
+            _add_version(conn, target["id"], target["body_md"], "merged", last["sources"])
+        return
+    sources: dict[str, list[Any]] = {"items": [], "hand": []}
+    marked = []
+    for card in (target, source):
+        body, last = str(card["body_md"]), latest[card["id"]]
+        if body.strip() and (last is None or last["body"] != body):
+            _add_version(conn, target["id"], body, "edited", last["sources"] if last else {})
+        kept = last["sources"] if last else {}
+        known = {item["key"] for item in sources["items"]}
+        sources["items"] += [item for item in kept.get("items", []) if item["key"] not in known]
+        sources["hand"] += kept.get("hand", [])
+        marked.append(kept.get("marked") or body)
+    _add_version(conn, target["id"], merged, "merged", {**sources, "marked": "\n\n".join(marked)})
 
 
 # Just-deleted cards, kept in memory so that the delete can be undone.
@@ -515,6 +656,7 @@ _CARD_ROWS = (
         "card_id = :id OR branch_id IN (SELECT id FROM kg_branches WHERE card_id = :id)",
     ),
     ("kg_positions", "center_id = :id OR INSTR(node_key, :id) > 0"),
+    ("kg_card_versions", "card_id = :id ORDER BY rowid"),
 )
 
 
@@ -571,7 +713,7 @@ def restore_card(db: HeronDB, undo_token: str) -> str:
         for name in rows["kg_card_names"]:
             if _find_id(conn, name["name"]) is not None:
                 raise RestoreBlockedError(f"name_taken:{name['name']}")
-        for table in ("kg_cards", "kg_card_names", "kg_branches"):
+        for table in ("kg_cards", "kg_card_names", "kg_branches", "kg_card_versions"):
             for row in rows[table]:
                 _insert_row(conn, table, row)
         children = []
@@ -614,6 +756,7 @@ def _delete_rows(conn: sqlite3.Connection, card_id: str) -> None:
     )
     conn.execute("DELETE FROM kg_branches WHERE card_id = ?", (card_id,))
     conn.execute("DELETE FROM kg_card_names WHERE card_id = ?", (card_id,))
+    conn.execute("DELETE FROM kg_card_versions WHERE card_id = ?", (card_id,))
     conn.execute("DELETE FROM kg_cards WHERE id = ?", (card_id,))
     _forget_positions(conn, card_id)
 

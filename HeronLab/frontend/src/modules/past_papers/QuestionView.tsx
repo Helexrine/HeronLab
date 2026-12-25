@@ -459,6 +459,7 @@ export const QuestionView: React.FC<{
                 <label className="pp-check">
                   <input
                     type="checkbox"
+                    data-tick="single"
                     checked={draft.reviewed}
                     onChange={(e) => setDraft({ ...draft, reviewed: e.target.checked })}
                   />
