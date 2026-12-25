@@ -93,7 +93,7 @@ test("a card and a question go through one round, with undo", async () => {
   }
   await page.getByRole("heading", { name: "这一轮复习完了" }).waitFor();
 
-  await page.getByRole("button", { name: "撤销上一张" }).click();
+  await page.getByRole("button", { name: "撤销上一步" }).click();
   await until(async () => (await overview()).total === 1, "one item is due again");
   await page.locator(".rv-card-face h2").waitFor();
 });
@@ -113,7 +113,7 @@ test("undo stays within the group being reviewed, and names what it cannot show"
   await page.locator(".rv-card-face h2").waitFor();
 
   // The only rating today is outside this group, so there is nothing to take back here.
-  await page.getByRole("button", { name: "撤销上一张" }).click();
+  await page.getByRole("button", { name: "撤销上一步" }).click();
   await page.getByText("今天还没有可以撤销的评分").waitFor();
   assert.equal((await overview()).total, 2);
 
@@ -122,7 +122,7 @@ test("undo stays within the group being reviewed, and names what it cannot show"
   await page.getByRole("button", { name: "回到复习首页" }).click();
   await page.getByRole("button", { name: "开始复习（2）" }).click();
   await page.locator(".rv-card-face h2").waitFor();
-  await page.getByRole("button", { name: "撤销上一张" }).click();
+  await page.getByRole("button", { name: "撤销上一步" }).click();
   await page.getByText("已撤销：alpha").waitFor();
 });
 
