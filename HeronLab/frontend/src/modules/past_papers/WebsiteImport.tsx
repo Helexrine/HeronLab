@@ -161,6 +161,7 @@ export const WebsiteImport: React.FC<{
           <label className="pp-check pp-all">
             <input
               type="checkbox"
+              data-tick="single"
               checked={allTicked}
               ref={(box) => {
                 if (box) box.indeterminate = selected.length > 0 && !allTicked;
@@ -177,6 +178,7 @@ export const WebsiteImport: React.FC<{
             <label className="pp-check">
               <input
                 type="checkbox"
+                data-tick="row"
                 disabled={p.paper_id !== ""}
                 checked={p.paper_id === "" && ticked.has(keyOf(p))}
                 onChange={(e) => setTicked(picked(ticked, [keyOf(p)], e.target.checked))}

@@ -649,6 +649,7 @@ export const DraftStep: React.FC<Props> = ({
                   <th className="is-pick" data-pick-column>
                     <input
                       type="checkbox"
+                      data-tick="single"
                       aria-label={mt("colPick")}
                       checked={allVisibleSelected}
                       onChange={toggleAllVisible}
@@ -676,6 +677,7 @@ export const DraftStep: React.FC<Props> = ({
                         <td className="is-pick" data-pick-column>
                           <input
                             type="checkbox"
+                            data-tick="row"
                             aria-label={c.title}
                             checked={checked}
                             onChange={() => toggleRow(c.cid)}

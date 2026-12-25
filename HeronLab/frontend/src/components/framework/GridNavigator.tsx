@@ -6,6 +6,7 @@ import { ConfirmModal } from "../ConfirmModal";
 import { ModalDialog } from "../ModalDialog";
 import { RenameModal } from "../RenameModal";
 import "./gridNavigator.css";
+import { picked, useDragPick } from "./useDragPick";
 import { NewFolderIcon, PencilIcon } from "./icons";
 import type { NavigationItem, NavigationRegistration } from "./types";
 import { useFolderBoard, type DropPosition } from "./useFolderBoard";
@@ -174,6 +175,16 @@ export function GridNavigator<T extends NavigationItem>({
   const clearOnBackground = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) clearSelection();
   };
+
+  // A box drawn over cards and rows ticks them; their ids say which of the two they are.
+  const dragPick = useDragPick((ids, on) => {
+    const of = (kind: string) =>
+      ids.filter((id) => id.startsWith(`${kind}:`)).map((id) => id.slice(kind.length + 1));
+    onSelectionChange({
+      itemIds: picked(checkedItemIds, of("item"), on),
+      folderIds: picked(checkedFolderIds, of("folder"), on),
+    });
+  });
 
   // Drag and drop ---------------------------------------------------------
 
@@ -365,6 +376,7 @@ export function GridNavigator<T extends NavigationItem>({
   const renderCheckbox = (kind: "folder" | "item", id: string, name: string) => (
     <input
       type="checkbox"
+      data-tick="row"
       className="grid-nav-checkbox"
       checked={(kind === "folder" ? checkedFolderIds : checkedItemIds).has(id)}
       aria-label={name}
@@ -392,6 +404,7 @@ export function GridNavigator<T extends NavigationItem>({
     <div
       key={item.id}
       data-grid-item={item.id}
+      data-pick-id={`item:${item.id}`}
       tabIndex={0}
       className={cx(
         "panel grid-nav-card",
@@ -429,6 +442,7 @@ export function GridNavigator<T extends NavigationItem>({
       key={item.id}
       data-grid-item={item.id}
       data-grid-item-folder={folderId}
+      data-pick-id={`item:${item.id}`}
       tabIndex={0}
       className={cx(
         "grid-nav-row",
@@ -476,6 +490,7 @@ export function GridNavigator<T extends NavigationItem>({
           {renderDragHandle("folder", folder.id)}
           <div
             className="grid-nav-folder-bar"
+            data-pick-id={`folder:${folder.id}`}
             onClick={() => selectOnlyFolder(folder.id)}
             onDoubleClick={toggleOpen}
           >
@@ -520,6 +535,7 @@ export function GridNavigator<T extends NavigationItem>({
       <div
         key={folder.id}
         {...shell}
+        data-pick-id={`folder:${folder.id}`}
         tabIndex={0}
         onClick={() => selectOnlyFolder(folder.id)}
         onDoubleClick={toggleOpen}
@@ -683,6 +699,7 @@ export function GridNavigator<T extends NavigationItem>({
       {error && <div className="status-inline status-inline--error">{error}</div>}
 
       <div
+        ref={dragPick}
         data-grid-top-level="1"
         className={cx("grid-nav-scroll", target?.kind === "top-level" && "is-drop-into")}
         onClick={clearOnBackground}
