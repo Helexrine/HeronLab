@@ -83,5 +83,18 @@ jobs:
           workspaces: HeronLab/src-tauri
       - name: Check Tauri Rust shell
         working-directory: HeronLab/src-tauri
-        run: cargo check
+        shell: pwsh
+        run: |
+          cargo check --locked
+          if ($LASTEXITCODE -ne 0) {
+            throw "cargo check --locked failed with exit code $LASTEXITCODE"
+          }
+          $dirty = git status --porcelain
+          if ($LASTEXITCODE -ne 0) {
+            throw "git status failed with exit code $LASTEXITCODE"
+          }
+          if ($dirty) {
+            Write-Host $dirty
+            throw "Tauri build left unexpected git changes."
+          }
 

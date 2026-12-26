@@ -10,3 +10,5 @@
 - 导图框架 `ItemMap`/`mapLayout`/`types` 新增通用 `eyebrow` 提示并在布局、拖动换算及临时卡高度中统一计入 `BADGED_HEIGHT = 58`；跨工作区引用卡片标题上方显示所属工作区名灰色小字，四边连接点跨区拖拽直接建立虚线关联（同区保持二选一浮层）（2026-12-26）。
 - `ItemOutline` 新增可选 `footer` 插槽并在 `centerId` 不在当前条目列表时自动切回全部条目树、修复空列表显示空白的问题（2026-12-26）。
 - 模块恢复接口 `module_manager.py` 在 `HTTPException` 时同样回滚已移动的归档/被替换项，避免恢复冲突丢失数据（2026-12-26）。
+### Fixed
+- 修复 Tauri 打包改写主目录文件的问题：补齐 `src-tauri/Cargo.lock` 缺失的 `tauri-plugin-notification` 依赖条目、取消追踪并忽略自动生成的 `src-tauri/gen/schemas/`，并在 Windows CI 中启用 `cargo check --locked` 与干净工作区检查。
