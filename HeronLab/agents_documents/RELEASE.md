@@ -85,6 +85,7 @@ gh release create vx.y.z "HeronLab\src-tauri\target\release\bundle\nsis\HeronLab
 ```
 
 - 标签沿用 `vX.Y.Z`；Release 说明直接使用 `changelog/releases/X.Y.Z.md`。
+- 推送 `v*` 标签后，`.github/workflows/release-windows.yml` 会在 `windows-latest` 上自动构建 PyInstaller sidecar、前端与 Tauri NSIS 安装包，并创建或更新对应的 GitHub Release（含预发布标记）。
 - 若本机没有 `gh`，在 GitHub 网页按同一版本号创建 Release 并手动上传安装包；不要省略安装包。
 - 远端：`https://github.com/Helexrine/HeronLab.git`。
 
