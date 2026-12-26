@@ -1,0 +1,134 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and attach Windows installer for (e.g. v0.8.0-rc2)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Resolve release tag and version
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          if (-not $tag) {
+            throw "Failed to resolve release tag."
+          }
+          $version = $tag.TrimStart("v")
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Release tag: $tag | version: $version"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: HeronLab/frontend/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: HeronLab/src-tauri
+
+      - name: Install Python dependencies and PyInstaller
+        working-directory: HeronLab
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pyinstaller
+
+      - name: Build Windows PyInstaller sidecar
+        working-directory: HeronLab
+        shell: pwsh
+        run: |
+          python scripts/build_sidecar.py
+
+      - name: Smoke-test Windows sidecar binary
+        working-directory: HeronLab
+        shell: pwsh
+        run: |
+          $sidecar = ".\src-tauri\binaries\heron-backend-x86_64-pc-windows-msvc.exe"
+          if (-not (Test-Path $sidecar)) {
+            throw "Sidecar binary missing: $sidecar"
+          }
+          & $sidecar --help
+          if ($LASTEXITCODE -ne 0) {
+            throw "Sidecar smoke test failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Install frontend dependencies and build
+        working-directory: HeronLab/frontend
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Tauri NSIS installer
+        working-directory: HeronLab
+        shell: pwsh
+        run: |
+          & ".\frontend\node_modules\.bin\tauri.cmd" build
+
+      - name: Publish GitHub Release with NSIS installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $version = $env:RELEASE_VERSION
+          $nsisDir = "HeronLab\src-tauri\target\release\bundle\nsis"
+          $expected = Join-Path $nsisDir "HeronLab_${version}_x64-setup.exe"
+
+          if (Test-Path $expected) {
+            $installer = $expected
+          } else {
+            $matches = @(Get-ChildItem -Path $nsisDir -Filter "*.exe" -ErrorAction SilentlyContinue)
+            if ($matches.Count -eq 0) {
+              Write-Host "Contents of ${nsisDir}:"
+              if (Test-Path $nsisDir) { Get-ChildItem -Path $nsisDir } else { Write-Host "(directory does not exist)" }
+              throw "No NSIS installer found in $nsisDir"
+            }
+            $installer = $matches[0].FullName
+          }
+          Write-Host "Using installer: $installer"
+
+          $notesFile = "HeronLab\agents_documents\changelog\releases\${version}.md"
+          $releaseArgs = @()
+          if (Test-Path $notesFile) {
+            $releaseArgs += @("--notes-file", $notesFile)
+          } else {
+            $releaseArgs += @("--generate-notes")
+          }
+          if ($version -match "-") {
+            $releaseArgs += "--prerelease"
+          }
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists; uploading asset..."
+            gh release upload $tag $installer --clobber
+          } else {
+            Write-Host "Creating release $tag..."
+            gh release create $tag $installer --title "HeronLab $tag" @releaseArgs
+          }
