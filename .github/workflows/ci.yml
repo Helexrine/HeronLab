@@ -58,7 +58,13 @@ jobs:
             echo "No Chromium/Chrome binary found on runner"
             exit 1
           fi
-          HERON_UI_BROWSER="$CHROME" npm run test:ui
+          HERON_UI_BROWSER="$CHROME" npm run test:ui 2>&1 | tee /tmp/ui-test.log || {
+            echo "### UI Tests Failed" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            grep -B 2 -A 8 "not ok" /tmp/ui-test.log >> $GITHUB_STEP_SUMMARY || tail -n 60 /tmp/ui-test.log >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            exit 1
+          }
 
   tauri-windows:
     runs-on: windows-latest
