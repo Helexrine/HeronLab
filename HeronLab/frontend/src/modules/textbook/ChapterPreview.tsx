@@ -18,7 +18,7 @@ export const ChapterPreview: React.FC<{
   contentsPages: number[];
   onShowContents: () => void;
   /** The user turned to another page. */
-  onTurnPage: () => void;
+  onTurnPage?: () => void;
 }> = ({ workspaceId, chapter, turn, offset, pageCount, contentsPages, onShowContents, onTurnPage }) => {
   const { t } = useI18n();
   if (!chapter) {

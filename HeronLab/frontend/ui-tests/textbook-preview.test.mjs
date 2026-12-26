@@ -89,18 +89,42 @@ test("a chosen chapter shows its page by the offset, and a typed number goes the
     `preview overlaps table: preview bottom=${previewRect.y + previewRect.height}, table top=${tableRect.y}`
   );
 
-  // Scrolling the table updates the preview to a later visible chapter page.
+  // Clicking a chapter jumps immediately; scrolling the table must not change the preview page.
+  await page.getByRole("checkbox", { name: "5 Part 5" }).click();
+  await page.getByRole("img", { name: "PDF 47", exact: true }).waitFor();
+  assert.equal(await number.inputValue(), "47");
+
   await scrollBox.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });
-  await page.waitForTimeout(600);
-  const scrolledPage = Number(await number.inputValue());
-  assert.ok(scrolledPage > 6, `expected preview page to advance on scroll, got ${scrolledPage}`);
+  await page.waitForTimeout(400);
+  assert.equal(await number.inputValue(), "47");
 
-  // Clicking a chapter jumps immediately and does not bounce back after settling.
+  // Sticky table header stays pinned with intact top/bottom borders after scrolling.
+  const headerState = await page.evaluate(() => {
+    const box = document.querySelector(".chapter-table-scroll");
+    const th = box.querySelector("thead th");
+    const style = getComputedStyle(th);
+    return {
+      top: th.getBoundingClientRect().top,
+      boxTop: box.getBoundingClientRect().top,
+      borderTopWidth: style.borderTopWidth,
+      borderBottomWidth: style.borderBottomWidth,
+    };
+  });
+  assert.equal(headerState.borderTopWidth, "2px");
+  assert.equal(headerState.borderBottomWidth, "2px");
+  assert.ok(
+    headerState.top >= headerState.boxTop - 1,
+    `expected sticky header inside scroll box: th.top=${headerState.top}, box.top=${headerState.boxTop}`
+  );
+
+  // Clicking another chapter row switches the PDF, and returning to chapter 5 switches back.
+  await page.getByRole("checkbox", { name: "7 Part 7" }).click();
+  await page.getByRole("img", { name: "PDF 67", exact: true }).waitFor();
+  assert.equal(await number.inputValue(), "67");
   await page.getByRole("checkbox", { name: "5 Part 5" }).click();
   await page.getByRole("img", { name: "PDF 47", exact: true }).waitFor();
-  await page.waitForTimeout(700);
   assert.equal(await number.inputValue(), "47");
 
   // Fit-page fits the whole portrait PDF page inside the preview pane instead of clipping to a thin strip.

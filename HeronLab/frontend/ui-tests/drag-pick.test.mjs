@@ -39,6 +39,13 @@ test("a box ticks the rows it crosses, Ctrl unticks them and Esc calls it off", 
     await page.mouse.down();
     await page.mouse.move(x + 260, y2, { steps: 8 });
     if (shot && SHOTS) await page.screenshot({ path: path.join(SHOTS, shot) });
+    if (!cancel && !ctrl) {
+      const boxAnim = await page.evaluate(() => {
+        const el = document.querySelector(".drag-pick-box");
+        return el ? getComputedStyle(el).animationName : "";
+      });
+      assert.equal(boxAnim, "drag-pick-march");
+    }
     if (cancel) await page.keyboard.press("Escape");
     await page.mouse.up();
     if (ctrl) await page.keyboard.up("Control");
@@ -63,6 +70,7 @@ test("a box ticks the rows it crosses, Ctrl unticks them and Esc calls it off", 
         bottom: [sf.borderBottomWidth, sf.borderBottomColor],
         left: [sf.borderLeftWidth, sf.borderLeftColor],
         right: [sl.borderRightWidth, sl.borderRightColor],
+        bg: sf.backgroundColor,
       };
     }, idx);
 
@@ -74,6 +82,8 @@ test("a box ticks the rows it crosses, Ctrl unticks them and Esc calls it off", 
   const topBorder = await borderOf(1);
   const midBorder = await borderOf(2);
   const botBorder = await borderOf(3);
+  assert.notEqual(topBorder.bg, "rgba(0, 0, 0, 0)");
+  assert.match(topBorder.bg, /^(rgba?\(255,\s*183,\s*3\b|color\(srgb 1 0\.717\d* 0\.011\d* \/ 0\.12\)$)/);
   assert.deepEqual(topBorder.top, ["2px", dayYellow]);
   assert.deepEqual(topBorder.left, ["2px", dayYellow]);
   assert.deepEqual(topBorder.right, ["2px", dayYellow]);
