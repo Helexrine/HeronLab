@@ -351,3 +351,62 @@ def test_a_branch_goes_into_review_with_everything_below_it(env) -> None:
     related = client.post(f"/api/knowledge/branches/{branch['适用规律']['id']}/review").json()
     assert set(related["added"]) <= set(branch["适用规律"]["card_ids"])
     assert client.post("/api/knowledge/branches/none/review").status_code == 404
+
+
+def test_empty_branch_create_update_kind_and_reorder(env) -> None:
+    client, db = env
+    top = store.create_card(db, "Top")
+    mid = store.create_card(db, "Mid")
+    low = store.create_card(db, "Low")
+    store.place_card(db, top, card_id=mid, branch_title="children")
+    store.place_card(db, mid, card_id=low, branch_title="children")
+
+    # Create empty child and related branches
+    res_child = client.post(f"/api/knowledge/cards/{low}/branches", json={"title": "Placeholder"})
+    assert res_child.status_code == 200
+    b_child = res_child.json()["branch_id"]
+    res_rel = client.post(f"/api/knowledge/cards/{low}/branches", json={"title": "Refs", "kind": "related"})
+    assert res_rel.status_code == 200
+    b_rel = res_rel.json()["branch_id"]
+
+    # Reject duplicate, blank, and missing card
+    assert client.post(f"/api/knowledge/cards/{low}/branches", json={"title": "Placeholder"}).status_code == 409
+    assert client.post(f"/api/knowledge/cards/{low}/branches", json={"title": "  "}).status_code == 400
+    assert client.post("/api/knowledge/cards/missing/branches", json={"title": "X"}).status_code == 404
+
+    branches = _cards(db)["Low"]["branches"]
+    assert [(b["id"], b["title"], b["kind"], b["card_ids"]) for b in branches] == [
+        (b_child, "Placeholder", "child", []),
+        (b_rel, "Refs", "related", []),
+    ]
+
+    # Empty patch rejected; rename and kind switching work when acyclic
+    assert client.patch(f"/api/knowledge/branches/{b_child}", json={}).status_code == 400
+    assert client.patch(f"/api/knowledge/branches/{b_child}", json={"title": "Notes"}).status_code == 200
+    assert client.patch(f"/api/knowledge/branches/{b_child}", json={"kind": "related"}).status_code == 200
+    assert client.patch(f"/api/knowledge/branches/{b_child}", json={"kind": "child"}).status_code == 200
+
+    # Adding direct parent or transitive grandparent to a related branch blocks switch to child
+    client.post("/api/knowledge/placements", json={"owner_id": low, "card_id": mid, "branch_id": b_rel})
+    assert client.patch(f"/api/knowledge/branches/{b_rel}", json={"kind": "child"}).status_code == 400
+    client.delete(f"/api/knowledge/branches/{b_rel}/cards/{mid}")
+    client.post("/api/knowledge/placements", json={"owner_id": low, "card_id": top, "branch_id": b_rel})
+    assert client.patch(f"/api/knowledge/branches/{b_rel}", json={"kind": "child"}).status_code == 400
+
+    # Reorder branches
+    assert client.put(
+        f"/api/knowledge/cards/{low}/branches/order", json={"branch_ids": [b_rel, b_child]}
+    ).status_code == 200
+    assert [b["id"] for b in _cards(db)["Low"]["branches"]] == [b_rel, b_child]
+
+    # Reject mismatched / duplicate IDs and missing card
+    assert client.put(
+        f"/api/knowledge/cards/{low}/branches/order", json={"branch_ids": [b_rel, b_rel]}
+    ).status_code == 400
+    assert client.put(
+        f"/api/knowledge/cards/{low}/branches/order", json={"branch_ids": [b_rel]}
+    ).status_code == 400
+    assert client.put(
+        "/api/knowledge/cards/missing/branches/order", json={"branch_ids": []}
+    ).status_code == 404
+

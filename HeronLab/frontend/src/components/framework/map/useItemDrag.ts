@@ -22,8 +22,21 @@ interface Drag {
   targetKey?: string;
 }
 
+export const MAP_DRAG_EVENT = "heron-map-drag";
+
+export type MapDragDetail =
+  | { phase: "move"; itemId: string; branchKey?: string; blockedBranchKey?: string; overBlank: boolean }
+  | { phase: "end" }
+  | { phase: "drop-branch"; itemId: string; ownerId: string; branchId: string; branchKey: string }
+  | { phase: "drop-blank"; itemId: string; clientX: number; clientY: number };
+
+function sendMapDrag(el: HTMLElement | null, detail: MapDragDetail) {
+  el?.dispatchEvent(new CustomEvent<MapDragDetail>(MAP_DRAG_EVENT, { detail }));
+}
+
 /**
- * Drags items onto elements marked with `data-key` and `data-owner` (and `data-branch` for a branch).
+ * Drags items onto elements marked with `data-key` and `data-owner` (and `data-branch` for a branch),
+ * or onto canvas branch boxes / blank canvas areas marked with `data-map-canvas`.
  * `onDrop` gets the place the item came from in `fromBranchId`, if it has one.
  */
 export function useItemDrag(
@@ -34,7 +47,8 @@ export function useItemDrag(
   const [drag, setDrag] = useState<Drag | null>(null);
   const draggedRef = useRef(false);
 
-  const canTake = (ownerId: string, item: MapItem) => !isAbove(byId, item.id, ownerId);
+  const canTake = (ownerId: string, item: MapItem, branchKind?: "child" | "related") =>
+    branchKind === "related" ? ownerId !== item.id : !isAbove(byId, item.id, ownerId);
 
   /** The branch an item goes to when it is dropped on another item, if that is clear. */
   const branchFor = (owner: MapItem | undefined, from?: PlaceRef) => {
@@ -48,36 +62,116 @@ export function useItemDrag(
     if (e.button !== 0) return;
     const { pointerId, clientX, clientY } = e;
     let drop: ItemDrop | null = null;
+    let lastCanvasEl: HTMLElement | null = null;
+    let canvasBranchDrop: { canvasEl: HTMLElement; ownerId: string; branchId: string; branchKey: string } | null = null;
+    let canvasBlankDrop: { canvasEl: HTMLElement; x: number; y: number } | null = null;
+
+    const clearCanvas = (nextCanvas: HTMLElement | null) => {
+      if (lastCanvasEl && lastCanvasEl !== nextCanvas) {
+        sendMapDrag(lastCanvasEl, { phase: "end" });
+      }
+      lastCanvasEl = nextCanvas;
+    };
+
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       const { clientX: x, clientY: y } = ev;
       if (!draggedRef.current && Math.hypot(x - clientX, y - clientY) < DRAG_THRESHOLD) return;
       draggedRef.current = true;
-      const over = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-key][data-owner]");
-      const { key, owner: ownerId, branch } = over?.dataset ?? {};
+      const hit = document.elementFromPoint(x, y);
+      const over = hit?.closest<HTMLElement>("[data-key][data-owner]");
       drop = null;
-      if (key && ownerId && canTake(ownerId, item)) {
-        const branchId = branch || branchFor(byId.get(ownerId), from)?.id;
-        if (!from || branchId !== from.id) {
-          drop = { itemId: item.id, fromBranchId: from?.id, ownerId, branchId };
+      canvasBranchDrop = null;
+      canvasBlankDrop = null;
+
+      if (over) {
+        clearCanvas(null);
+        const { key, owner: ownerId, branch, branchKind } = over.dataset;
+        const kind = branchKind === "related" ? "related" : branchKind === "child" ? "child" : undefined;
+        if (key && ownerId && canTake(ownerId, item, kind)) {
+          const branchId = branch || branchFor(byId.get(ownerId), from)?.id;
+          if (!from || branchId !== from.id) {
+            drop = { itemId: item.id, fromBranchId: from?.id, ownerId, branchId };
+          }
         }
+        setDrag({ item, x, y, targetKey: drop ? key : undefined });
+        const list = listRef.current?.getBoundingClientRect();
+        if (list && y < list.top + 24) listRef.current?.scrollBy(0, -12);
+        if (list && y > list.bottom - 24) listRef.current?.scrollBy(0, 12);
+        return;
       }
-      setDrag({ item, x, y, targetKey: drop ? key : undefined });
-      const list = listRef.current?.getBoundingClientRect();
-      if (list && y < list.top + 24) listRef.current?.scrollBy(0, -12);
-      if (list && y > list.bottom - 24) listRef.current?.scrollBy(0, 12);
+
+      const branchEl = hit?.closest<HTMLElement>("[data-canvas-branch][data-canvas-owner]");
+      if (branchEl) {
+        const canvasEl = branchEl.closest<HTMLElement>("[data-map-canvas]");
+        clearCanvas(canvasEl);
+        const branchId = branchEl.dataset.canvasBranch || "";
+        const ownerId = branchEl.dataset.canvasOwner || "";
+        const branchKind = branchEl.dataset.canvasBranchKind === "related" ? "related" : "child";
+        const branchKey = branchEl.dataset.canvasKey || "";
+        const alreadyIn =
+          byId.get(ownerId)?.branches.find((b) => b.id === branchId)?.itemIds.includes(item.id) ?? false;
+        const valid = Boolean(branchId && ownerId && !alreadyIn && canTake(ownerId, item, branchKind));
+        if (valid && canvasEl) {
+          canvasBranchDrop = { canvasEl, ownerId, branchId, branchKey };
+        }
+        sendMapDrag(canvasEl, {
+          phase: "move",
+          itemId: item.id,
+          branchKey: valid ? branchKey : undefined,
+          blockedBranchKey: !valid ? branchKey : undefined,
+          overBlank: false,
+        });
+        setDrag({ item, x, y, targetKey: undefined });
+        return;
+      }
+
+      const canvasEl = hit?.closest<HTMLElement>("[data-map-canvas]");
+      if (canvasEl) {
+        clearCanvas(canvasEl);
+        const overBlank = !hit?.closest(".kg-node, .kg-zoom, .kg-trash");
+        if (overBlank) canvasBlankDrop = { canvasEl, x, y };
+        sendMapDrag(canvasEl, { phase: "move", itemId: item.id, overBlank });
+        setDrag({ item, x, y, targetKey: undefined });
+        return;
+      }
+
+      clearCanvas(null);
+      setDrag({ item, x, y, targetKey: undefined });
     };
     const finish = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", finish);
       window.removeEventListener("keydown", onKey);
+      sendMapDrag(lastCanvasEl, { phase: "end" });
+      lastCanvasEl = null;
       setDrag(null);
     };
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
+      const outlineDrop = drop;
+      const branchDrop = canvasBranchDrop;
+      const blankDrop = canvasBlankDrop;
       finish();
-      if (drop) onDrop(drop, { x: ev.clientX, y: ev.clientY });
+      if (outlineDrop) {
+        onDrop(outlineDrop, { x: ev.clientX, y: ev.clientY });
+      } else if (branchDrop) {
+        sendMapDrag(branchDrop.canvasEl, {
+          phase: "drop-branch",
+          itemId: item.id,
+          ownerId: branchDrop.ownerId,
+          branchId: branchDrop.branchId,
+          branchKey: branchDrop.branchKey,
+        });
+      } else if (blankDrop) {
+        sendMapDrag(blankDrop.canvasEl, {
+          phase: "drop-blank",
+          itemId: item.id,
+          clientX: ev.clientX,
+          clientY: ev.clientY,
+        });
+      }
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") finish();

@@ -16,7 +16,8 @@
 | 工具 / 分支 | 负责范围 | 状态 |
 | --- | --- | --- |
 | Claude Code · `fix/textbook-b2-and-drag-pick` | 教材 B2 表格与 PDF 解耦、修复表头描边及拖选框动态虚线（PR #76） | 待合并 |
-| Antigravity · `feat/kg-v2-reading-and-split` | M6 PR 2a 知识图谱 2.0 单区阅读、页图侧挂、缩放复原、短文插图、映射第 4 步补齐与短文拆分 | 提 PR 中 |
+| Antigravity · `feat/kg-v2-reading-and-split` | M6 PR 2a 知识图谱 2.0 单区阅读、页图侧挂、缩放复原、短文插图、映射第 4 步补齐与短文拆分 | PR #77 已开，CI 全绿待合并 |
+| Antigravity · `feat/kg-v2-branches-and-canvas` | M6 PR 2b 手动空分支、改名/切换关系/调序、拖入画布临时游离卡与 Canvas 四边连接点（基于 #77） | 提 PR 中 |
 
 ## 3. 待本机打包验收清单（人话）
 

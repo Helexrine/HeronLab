@@ -325,6 +325,21 @@ export const knowledgeApi = {
       "/api/knowledge/placements",
       jsonBody("POST", placement)
     ),
+  createKnowledgeBranch: (cardId: string, title: string, kind: "child" | "related" = "child") =>
+    req<KnowledgeGraph & { branch_id: string }>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/branches`,
+      jsonBody("POST", { title, kind })
+    ),
+  updateKnowledgeBranch: (branchId: string, patch: { title?: string; kind?: "child" | "related" }) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/branches/${encodeURIComponent(branchId)}`,
+      jsonBody("PATCH", patch)
+    ),
+  reorderKnowledgeBranches: (cardId: string, branchIds: string[]) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/branches/order`,
+      jsonBody("PUT", { branch_ids: branchIds })
+    ),
   renameKnowledgeBranch: (branchId: string, title: string) =>
     req<KnowledgeGraph>(
       `/api/knowledge/branches/${encodeURIComponent(branchId)}`,

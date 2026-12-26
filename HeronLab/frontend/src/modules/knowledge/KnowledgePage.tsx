@@ -8,15 +8,16 @@ import type { StartMapping } from "../../components/framework/types";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
-import { ItemMap } from "../../components/framework/map/ItemMap";
+import { ItemMap, type CanvasBranchDrop, type ItemConnectEvent } from "../../components/framework/map/ItemMap";
 import { ItemOutline } from "../../components/framework/map/ItemOutline";
 import { type MapNode, type Pin, ROOT_KEY } from "../../components/framework/map/mapLayout";
 import type { MapLabels } from "../../components/framework/map/types";
 import type { ItemDrop } from "../../components/framework/map/useItemDrag";
-import { listedBy, toMapItem } from "./cardItems";
+import { isAbove, listedBy, toMapItem } from "./cardItems";
 import { similarCards } from "./cardNames";
 import { CardReader } from "./CardReader";
 import { ChangeMark } from "./ChangeMark";
+import { ConnectPopover } from "./ConnectPopover";
 import { onCardRestored } from "./knowledgeUndo";
 import { ReviewMark } from "./ReviewMark";
 import { useCardText } from "./mapping/cardText";
@@ -32,7 +33,7 @@ const MAP_STORAGE_KEY = "heron.knowledge";
 const NO_PINS = {};
 
 /** Where a node is, as far as its menu and the bin need to know. */
-type NodePlace = Partial<Pick<MapNode, "branch" | "key" | "lowerId">>;
+type NodePlace = { branch?: { id: string; ownerId: string }; key?: string; lowerId?: string };
 
 /** A card whose text is open at one place of the map. */
 interface OpenCard {
@@ -92,6 +93,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   const [openCards, setOpenCards] = useState<OpenCard[]>([]);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [dialog, setDialog] = useState<CardDialog | null>(null);
+  const [connectEvent, setConnectEvent] = useState<ItemConnectEvent | null>(null);
   const [msg, setMsg] = useState("");
   const openRequestRef = useRef(0);
   const savingRef = useRef(new Map<string, Promise<void>>());
@@ -123,6 +125,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       scope: t("knowledge.filter.scope"),
       addItem: t("knowledge.addCard"),
       newItem: t("knowledge.newCard"),
+      newBranch: t("knowledge.createBranch"),
       alsoHere: t("knowledge.alsoHere"),
     }),
     [t]
@@ -366,6 +369,132 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     }
   };
 
+  /** Drops an item from outline or temp card directly onto a canvas branch box. */
+  const dropToCanvasBranch = async ({ itemId, ownerId, branchId, branchKey }: CanvasBranchDrop) => {
+    try {
+      await change(() =>
+        api.placeKnowledgeCard({
+          owner_id: ownerId,
+          card_id: itemId,
+          branch_id: branchId,
+        })
+      );
+      setPlace((p) => p && { ...p, expanded: new Set([...p.expanded, branchKey]) });
+    } catch (err) {
+      showError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const switchBranchKind = async (
+    card: KnowledgeCard,
+    branch: KnowledgeCard["branches"][number]
+  ) => {
+    const nextKind = branch.kind === "child" ? "related" : "child";
+    if (nextKind === "child" && branch.card_ids.some((id) => isAbove(byId, id, card.id))) {
+      showError(t("knowledge.switchChildCycle"));
+      return;
+    }
+    try {
+      await change(() => api.updateKnowledgeBranch(branch.id, { kind: nextKind }));
+    } catch (err) {
+      showError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const moveBranch = async (card: KnowledgeCard, branchId: string, delta: -1 | 1) => {
+    const ids = card.branches.map((b) => b.id);
+    const idx = ids.indexOf(branchId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= ids.length) return;
+    [ids[idx], ids[nextIdx]] = [ids[nextIdx], ids[idx]];
+    try {
+      await change(() => api.reorderKnowledgeBranches(card.id, ids));
+    } catch (err) {
+      showError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const linkRelated = async (source: KnowledgeCard, target: KnowledgeCard, sourceKey: string) => {
+    const defaultTitle = t("knowledge.defaultRelatedBranch");
+    const exactRelated = source.branches.find(
+      (b) => b.title === defaultTitle && b.kind === "related"
+    );
+    const titleTakenByChild = source.branches.some(
+      (b) => b.title === defaultTitle && b.kind !== "related"
+    );
+    const fallbackRelated = titleTakenByChild
+      ? source.branches.find((b) => b.kind === "related")
+      : undefined;
+    let branchTitle = defaultTitle;
+    if (titleTakenByChild && !fallbackRelated) {
+      let n = 2;
+      while (source.branches.some((b) => b.title === `${defaultTitle} ${n}`)) n += 1;
+      branchTitle = `${defaultTitle} ${n}`;
+    }
+    const existing = exactRelated ?? fallbackRelated;
+    const graph = await change(() =>
+      api.placeKnowledgeCard({
+        owner_id: source.id,
+        card_id: target.id,
+        ...(existing ? { branch_id: existing.id } : { branch_title: branchTitle, kind: "related" }),
+      })
+    );
+    if (!sourceKey.startsWith("temp/")) {
+      const updatedSource = graph.cards.find((c) => c.id === source.id);
+      const usedBranch =
+        updatedSource?.branches.find((b) => b.id === existing?.id) ??
+        updatedSource?.branches.find((b) => b.title === branchTitle);
+      if (usedBranch) {
+        setPlace(
+          (p) => p && { ...p, expanded: new Set([...p.expanded, sourceKey, `${sourceKey}/${usedBranch.id}`]) }
+        );
+      }
+    }
+  };
+
+  const linkNewChildBranch = async (
+    source: KnowledgeCard,
+    target: KnowledgeCard,
+    sourceKey: string,
+    branchTitle: string
+  ) => {
+    const graph = await change(() =>
+      api.placeKnowledgeCard({
+        owner_id: source.id,
+        card_id: target.id,
+        branch_title: branchTitle,
+        kind: "child",
+      })
+    );
+    if (!sourceKey.startsWith("temp/")) {
+      const updatedSource = graph.cards.find((c) => c.id === source.id);
+      const created = updatedSource?.branches.find((b) => b.title === branchTitle);
+      if (created) {
+        setPlace(
+          (p) => p && { ...p, expanded: new Set([...p.expanded, sourceKey, `${sourceKey}/${created.id}`]) }
+        );
+      }
+    }
+  };
+
+  const handleConnect = async (event: ItemConnectEvent) => {
+    const source = byId.get(event.sourceId);
+    const target = byId.get(event.targetId);
+    if (!source || !target) return;
+    if (event.crossGroup) {
+      try {
+        await linkRelated(source, target, event.sourceKey);
+        if (event.targetKey.startsWith("temp/") && !event.sourceKey.startsWith("temp/")) {
+          event.dismissTemp(event.targetKey);
+        }
+      } catch (err) {
+        showError(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+    setConnectEvent(event);
+  };
+
   const setReview = async (card: KnowledgeCard, action: "add" | "pause") => {
     try {
       // A text still being typed decides whether the card can be added.
@@ -432,6 +561,11 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         label: t("knowledge.addCard"),
         onSelect: () => setDialog({ type: "add", card, onAdded: nodeKey ? showAdded(nodeKey) : undefined }),
       },
+      {
+        id: "new-branch",
+        label: t("knowledge.newBranch"),
+        onSelect: () => setDialog({ type: "newBranch", card, onAdded: nodeKey ? showAdded(nodeKey) : undefined }),
+      },
       ...(reviewAvailable ? [reviewItem(card)] : []),
       { id: "names", label: t("knowledge.names"), onSelect: () => setDialog({ type: "names", card }) },
       ...(branch
@@ -473,6 +607,8 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   };
 
   const branchMenu = (card: KnowledgeCard, branchId: string, ownerKey?: string): PageHeaderMenuItem[] => {
+    const idx = card.branches.findIndex((b) => b.id === branchId);
+    const branch = idx >= 0 ? card.branches[idx] : undefined;
     return [
       {
         id: "add",
@@ -486,6 +622,33 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         label: t("knowledge.renameBranch"),
         onSelect: () => setDialog({ type: "renameBranch", card, branchId }),
       },
+      ...(branch
+        ? [
+            {
+              id: "switch-kind",
+              label: t(
+                branch.kind === "child" ? "knowledge.switchToRelated" : "knowledge.switchToChild"
+              ),
+              onSelect: () => void switchBranchKind(card, branch),
+            },
+          ]
+        : []),
+      ...(card.branches.length > 1
+        ? [
+            {
+              id: "move-up",
+              label: t("knowledge.branchMoveUp"),
+              disabled: idx <= 0,
+              onSelect: () => void moveBranch(card, branchId, -1),
+            },
+            {
+              id: "move-down",
+              label: t("knowledge.branchMoveDown"),
+              disabled: idx >= card.branches.length - 1,
+              onSelect: () => void moveBranch(card, branchId, 1),
+            },
+          ]
+        : []),
       {
         id: "delete",
         label: t("knowledge.deleteBranch"),
@@ -595,6 +758,10 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           onEnter={enter}
           onDrop={(dropped) => void drop(dropped)}
           onCreate={() => setDialog({ type: "create" })}
+          onCreateBranch={(id) => {
+            const card = byId.get(id);
+            if (card) setDialog({ type: "newBranch", card });
+          }}
           collapsed={settings.directorySidebarCollapsed}
           width={settings.sidebarWidth}
           onToggleCollapsed={() =>
@@ -652,6 +819,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               onOpen={(key, cardId) => void openReader(key, cardId)}
               onClose={(key) => setOpenCards((open) => open.filter((c) => c.key !== key))}
               onCloseAll={closeAll}
+              onDropToBranch={(d) => void dropToCanvasBranch(d)}
+              onConnect={(ev) => void handleConnect(ev)}
+              isCrossGroup={() => false}
             />
           </div>
         ) : (
@@ -691,6 +861,46 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
             }}
           />
         )}
+        {connectEvent && (() => {
+          const source = byId.get(connectEvent.sourceId);
+          const target = byId.get(connectEvent.targetId);
+          if (!source || !target) return null;
+          const childBlockedReason = isAbove(byId, target.id, source.id)
+            ? t("knowledge.alreadyAbove", { upper: target.title, lower: source.title })
+            : "";
+          return (
+            <ConnectPopover
+              source={source}
+              target={target}
+              at={connectEvent.at}
+              childBlockedReason={childBlockedReason}
+              onClose={() => setConnectEvent(null)}
+              onLinkRelated={async () => {
+                await linkRelated(source, target, connectEvent.sourceKey);
+                if (
+                  connectEvent.targetKey.startsWith("temp/") &&
+                  !connectEvent.sourceKey.startsWith("temp/")
+                ) {
+                  connectEvent.dismissTemp(connectEvent.targetKey);
+                }
+              }}
+              onCreateChildBranch={async (branchTitle) => {
+                await linkNewChildBranch(source, target, connectEvent.sourceKey, branchTitle);
+                if (
+                  connectEvent.targetKey.startsWith("temp/") &&
+                  !connectEvent.sourceKey.startsWith("temp/")
+                ) {
+                  connectEvent.dismissTemp(connectEvent.targetKey);
+                } else if (
+                  connectEvent.sourceKey.startsWith("temp/") &&
+                  target.id === place?.cardId
+                ) {
+                  connectEvent.dismissTemp(connectEvent.sourceKey);
+                }
+              }}
+            />
+          );
+        })()}
         <ConfirmModal
           open={confirmRemove}
           danger

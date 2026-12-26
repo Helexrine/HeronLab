@@ -53,8 +53,18 @@ class NewCard(BaseModel):
     title: str
 
 
-class BranchTitle(BaseModel):
+class NewBranch(BaseModel):
     title: str
+    kind: Literal["child", "related"] = "child"
+
+
+class BranchUpdate(BaseModel):
+    title: str | None = None
+    kind: Literal["child", "related"] | None = None
+
+
+class BranchOrder(BaseModel):
+    branch_ids: list[str]
 
 
 class NodePosition(BaseModel):
@@ -237,10 +247,28 @@ def place_card(payload: Placement) -> dict[str, Any]:
     return {"card_id": card_id, **get_graph()}
 
 
-@router.patch("/branches/{branch_id}")
-def rename_branch(branch_id: str, payload: BranchTitle) -> dict[str, Any]:
+@router.post("/cards/{card_id}/branches")
+def create_branch(card_id: str, payload: NewBranch) -> dict[str, Any]:
     with _http_errors():
-        knowledge_store.rename_branch(get_db(), branch_id, payload.title)
+        branch_id = knowledge_store.create_branch(
+            get_db(), card_id, payload.title, payload.kind
+        )
+    return {"branch_id": branch_id, **get_graph()}
+
+
+@router.patch("/branches/{branch_id}")
+def update_branch(branch_id: str, payload: BranchUpdate) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.update_branch(
+            get_db(), branch_id, title=payload.title, kind=payload.kind
+        )
+    return get_graph()
+
+
+@router.put("/cards/{card_id}/branches/order")
+def reorder_branches(card_id: str, payload: BranchOrder) -> dict[str, Any]:
+    with _http_errors():
+        knowledge_store.reorder_branches(get_db(), card_id, payload.branch_ids)
     return get_graph()
 
 

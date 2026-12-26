@@ -535,17 +535,84 @@ def remove_from_branch(db: HeronDB, branch_id: str, card_id: str) -> None:
         _remove_item(conn, branch_id, card_id)
 
 
-def rename_branch(db: HeronDB, branch_id: str, title: str) -> None:
+def create_branch(db: HeronDB, card_id: str, title: str, kind: str = "child") -> str:
+    if kind not in BRANCH_KINDS:
+        raise ValueError(f"Unknown branch kind: {kind}")
     title = _require_title(title)
     with db.connect() as conn:
-        branch = _get_row(conn, "kg_branches", branch_id)
+        _get_row(conn, "kg_cards", card_id)
         if conn.execute(
-            "SELECT 1 FROM kg_branches WHERE card_id = ? AND title = ? AND id <> ?",
-            (branch["card_id"], title, branch_id),
+            "SELECT 1 FROM kg_branches WHERE card_id = ? AND title = ?",
+            (card_id, title),
         ).fetchone():
             raise NameTakenError(f"This card already has a branch named '{title}'")
-        conn.execute("UPDATE kg_branches SET title = ? WHERE id = ?", (title, branch_id))
-        _mark_edited(conn, branch["card_id"])
+        branch_id = _new_id("kgb")
+        conn.execute(
+            "INSERT INTO kg_branches (id, card_id, title, sort_order, kind) VALUES (?, ?, ?,"
+            " (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM kg_branches WHERE card_id = ?), ?)",
+            (branch_id, card_id, title, card_id, kind),
+        )
+        _mark_edited(conn, card_id)
+    return branch_id
+
+
+def update_branch(
+    db: HeronDB, branch_id: str, *, title: str | None = None, kind: str | None = None
+) -> None:
+    if title is None and kind is None:
+        raise ValueError("Nothing to update")
+    if kind is not None and kind not in BRANCH_KINDS:
+        raise ValueError(f"Unknown branch kind: {kind}")
+    if title is not None:
+        title = _require_title(title)
+    with db.connect() as conn:
+        branch = _get_row(conn, "kg_branches", branch_id)
+        owner_id = str(branch["card_id"])
+        if title is not None:
+            if conn.execute(
+                "SELECT 1 FROM kg_branches WHERE card_id = ? AND title = ? AND id <> ?",
+                (owner_id, title, branch_id),
+            ).fetchone():
+                raise NameTakenError(f"This card already has a branch named '{title}'")
+        if kind == "child" and branch["kind"] != "child":
+            for row in conn.execute(
+                "SELECT card_id FROM kg_branch_items WHERE branch_id = ?", (branch_id,)
+            ).fetchall():
+                item_id = str(row["card_id"])
+                if item_id == owner_id or _is_above(conn, item_id, owner_id):
+                    raise ValueError("That card is already above this one")
+        conn.execute(
+            "UPDATE kg_branches SET title = ?, kind = ? WHERE id = ?",
+            (
+                title if title is not None else branch["title"],
+                kind if kind is not None else branch["kind"],
+                branch_id,
+            ),
+        )
+        _mark_edited(conn, owner_id)
+
+
+def rename_branch(db: HeronDB, branch_id: str, title: str) -> None:
+    update_branch(db, branch_id, title=title)
+
+
+def reorder_branches(db: HeronDB, card_id: str, branch_ids: list[str]) -> None:
+    with db.connect() as conn:
+        _get_row(conn, "kg_cards", card_id)
+        existing = [
+            str(r["id"])
+            for r in conn.execute(
+                "SELECT id FROM kg_branches WHERE card_id = ?", (card_id,)
+            ).fetchall()
+        ]
+        if len(branch_ids) != len(set(branch_ids)) or set(branch_ids) != set(existing):
+            raise ValueError("Branch ids must match the card's branches")
+        for order, bid in enumerate(branch_ids):
+            conn.execute(
+                "UPDATE kg_branches SET sort_order = ? WHERE id = ? AND card_id = ?",
+                (order, bid, card_id),
+            )
+        _mark_edited(conn, card_id)
 
 
 def delete_branch(db: HeronDB, branch_id: str) -> None:
