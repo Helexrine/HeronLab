@@ -16,6 +16,7 @@ HeronLab/frontend/dist/
 # Rust / Tauri
 HeronLab/src-tauri/target/
 HeronLab/src-tauri/binaries/*.exe
+HeronLab/src-tauri/gen/schemas/
 
 # Local Data & Test Artifacts
 heron_data/
