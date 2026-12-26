@@ -77,6 +77,8 @@
 
 ## 6. 4 批拆单与契约门禁
 
+> 前三批代码级执行计划（含 PR 2a / 2b 拆分）：见 [M6-batch-plan.md](M6-batch-plan.md)。
+
 | 批次 | 范围 | 必过契约与验证 |
 | --- | --- | --- |
 | Batch 1 | 教材 B2 表格/PDF 独立滚动与表头描边 + 全站拖选框动态虚线与淡黄底色 | `test_css_contract.py`、`test_checkbox_contract.py`、相关 UI 测试 |
