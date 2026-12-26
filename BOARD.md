@@ -15,8 +15,8 @@
 
 | 工具 / 分支 | 负责范围 | 状态 |
 | --- | --- | --- |
-| Antigravity · `docs/m6-design-spec` | M6 知识图谱 2.0、教材小修与框架级 AI 工具管理大设计落盘（纯文档，待用户最后确认后启动第一批开发） | 已提文档 PR，待确认 |
-| Claude Code | 空闲（待设计确认后按批次协作） | 待分配 |
+| Claude Code · `fix/textbook-b2-and-drag-pick` | 教材 B2 表格与 PDF 解耦、修复表头描边及拖选框动态虚线（PR #76） | 待合并 |
+| Antigravity · `feat/kg-v2-reading-and-split` | M6 PR 2a 知识图谱 2.0 单区阅读、页图侧挂、缩放复原、短文插图、映射第 4 步补齐与短文拆分 | 提 PR 中 |
 
 ## 3. 待本机打包验收清单（人话）
 

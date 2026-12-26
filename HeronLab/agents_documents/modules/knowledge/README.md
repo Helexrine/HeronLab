@@ -22,8 +22,11 @@
 | 页面：当前卡片、展开状态、返回历史、导图与映射记录切换（记录页 `mapping/MappingRecords.tsx`） | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
 | 导图和大纲（画布、布局、分组、拖动、节点菜单） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目在 `cardItems.ts` |
 | 增删改的弹窗、短文阅读与编辑 | `CardDialogs.tsx`、`CardReader.tsx` |
-| 「从材料映射」的各步界面 | `mapping/`；选材料和审核是共用部件，在 `frontend/src/components/framework/{materials,mapping}/` |
-| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`test_card_material.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs`、`card-material.test.mjs` |
+| 原书页图侧挂卡片、卡片尺寸拖拽缩放与复原 | `PageImageCard.tsx`、`ResizeCorner.tsx`、`CardReader.tsx`；尺寸通过 `onHeight(height, width)` 传给 `ItemMap.tsx` |
+| 短文插图上传、页图高清裁剪与持久化 | `router.py`（`/api/knowledge/cards/{card_id}/assets`，文件存 `<HERON_DATA_ROOT>/assets/knowledge/<card_id>/`） |
+| 短文拆分（双入口 × `headings`/`ai` 双模式） | `split.py`、`SplitCardDialog.tsx`；接口在 `router.py`（`/api/knowledge/cards/{card_id}/split/{preview,apply}`） |
+| 「从材料映射」的各步界面（第 4 步支持行内卡片改名与没用上条目页码打开） | `mapping/`（`DraftStep.tsx`）；选材料和审核是共用部件，在 `frontend/src/components/framework/{materials,mapping}/` |
+| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`test_card_material.py`、`tests/test_knowledge_split_and_assets.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs`、`card-material.test.mjs` |
 
 表结构见 `DATA_SCHEMA.md`。
 

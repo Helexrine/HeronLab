@@ -1,17 +1,27 @@
 """Knowledge graph API: cards, their branches and Markdown bodies."""
 from __future__ import annotations
 
+import base64
+import json
+import os
+import time
+import uuid
+from pathlib import Path
 from contextlib import contextmanager
 from typing import Any, Iterator, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from backend.core import material_items
 from backend.core.db import get_db
 
 from . import branch_review
+from . import split as kg_split
 from . import store as knowledge_store
 from . import text_search
+from .material import book_names
 from .runs import material_of
 from .sample import SAMPLE_CARDS
 
@@ -271,3 +281,169 @@ def add_sample() -> dict[str, int]:
 @router.delete("/sample")
 def remove_sample() -> dict[str, int]:
     return {"deleted": knowledge_store.delete_cards_by_origin(get_db(), "sample")}
+
+
+# ---- card assets (upload & crop) ----
+@router.get("/cards/{card_id}/assets/{filename}")
+def get_card_asset(card_id: str, filename: str) -> FileResponse:
+    safe_name = Path(filename).name
+    file_path = get_db().get_data_root() / "assets" / "knowledge" / card_id / safe_name
+    if not file_path.is_file():
+        raise HTTPException(404, "Asset not found")
+    media_type = "image/png"
+    if safe_name.lower().endswith((".jpg", ".jpeg")):
+        media_type = "image/jpeg"
+    elif safe_name.lower().endswith(".svg"):
+        media_type = "image/svg+xml"
+    elif safe_name.lower().endswith(".webp"):
+        media_type = "image/webp"
+    return FileResponse(file_path, media_type=media_type)
+
+
+@router.post("/cards/{card_id}/assets")
+async def upload_or_crop_asset(card_id: str, request: Request) -> dict[str, Any]:
+    db = get_db()
+    card = knowledge_store.get_card(db, card_id)
+    if card is None:
+        raise HTTPException(404, "Card not found")
+
+    assets_dir = db.get_data_root() / "assets" / "knowledge" / card_id
+    content_type = request.headers.get("content-type", "")
+
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file")
+        if not upload or not hasattr(upload, "filename"):
+            raise HTTPException(400, "No file provided in form-data")
+        ext = Path(upload.filename).suffix.lower() or ".png"
+        if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
+            ext = ".png"
+        safe_name = f"{int(time.time()*1000)}_{uuid.uuid4().hex[:6]}{ext}"
+        os.makedirs(assets_dir, exist_ok=True)
+        content = await upload.read()
+        (assets_dir / safe_name).write_bytes(content)
+        return {
+            "filename": safe_name,
+            "url": f"/api/knowledge/cards/{card_id}/assets/{safe_name}",
+        }
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(400, "Invalid JSON body")
+
+    if payload.get("image") or payload.get("image_data"):
+        raw = str(payload.get("image") or payload.get("image_data"))
+        if "," in raw:
+            raw = raw.split(",", 1)[1]
+        img_bytes = base64.b64decode(raw)
+        caption = str(payload.get("caption") or "").strip()
+        safe_name = f"{int(time.time()*1000)}_{uuid.uuid4().hex[:6]}.png"
+        os.makedirs(assets_dir, exist_ok=True)
+        (assets_dir / safe_name).write_bytes(img_bytes)
+        url = f"/api/knowledge/cards/{card_id}/assets/{safe_name}"
+        markdown = f"![{caption}]({url})" if caption else f"![]({url})"
+        return {
+            "filename": safe_name,
+            "url": url,
+            "asset_url": url,
+            "markdown": markdown,
+        }
+
+    crop_obj = payload.get("crop") if isinstance(payload.get("crop"), dict) else payload
+    if crop_obj.get("workspace_id") and crop_obj.get("page") is not None:
+        ws_id = str(crop_obj["workspace_id"]).strip()
+        printed_page = int(crop_obj["page"])
+        rect = crop_obj.get("rect") or crop_obj.get("box") or [0, 0, 1, 1]
+        x0, y0, x1, y1 = float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3])
+        x0 = max(0.0, min(1.0, x0))
+        y0 = max(0.0, min(1.0, y0))
+        x1 = max(0.0, min(1.0, x1))
+        y1 = max(0.0, min(1.0, y1))
+        if x1 <= x0 or y1 <= y0:
+            x0, y0, x1, y1 = 0.0, 0.0, 1.0, 1.0
+
+        with db.connect() as conn:
+            row = conn.execute("SELECT * FROM workspaces WHERE id = ?", (ws_id,)).fetchone()
+            workspace = dict(row) if row else None
+        if not workspace:
+            raise HTTPException(404, f"Workspace '{ws_id}' not found")
+        ws_dir = Path(workspace["workspace_path"])
+        state_file = ws_dir / "state.json"
+        if not state_file.is_file():
+            raise HTTPException(404, f"State file not found for workspace '{ws_id}'")
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        source_file = Path(str((state.get("book") or {}).get("source_file") or ""))
+        if not source_file.is_file():
+            raise HTTPException(404, "Source PDF file not found")
+
+        page_offset = int(state.get("page_offset") or 0)
+        pdf_page = material_items.pdf_page_of(ws_dir, printed_page, page_offset)
+
+        png_bytes = _crop_workspace_page(source_file, pdf_page, x0, y0, x1, y1)
+
+        safe_name = f"crop-p{printed_page}-{int(time.time()*1000)%1000000}_{uuid.uuid4().hex[:4]}.png"
+        os.makedirs(assets_dir, exist_ok=True)
+        (assets_dir / safe_name).write_bytes(png_bytes)
+
+        names = book_names(db)
+        short = names.get(ws_id) or str((state.get("book") or {}).get("short_name") or (state.get("book") or {}).get("title") or ws_id)
+        citation = f"[{short} p.{printed_page}](#src/{ws_id}/{printed_page})"
+        caption = str(payload.get("caption") or crop_obj.get("caption") or "").strip()
+        url = f"/api/knowledge/cards/{card_id}/assets/{safe_name}"
+        markdown = f"![{caption}]({url})\n\n{citation}" if caption else f"![]({url})\n\n{citation}"
+
+        return {
+            "filename": safe_name,
+            "url": url,
+            "asset_url": url,
+            "book_short": short,
+            "citation": citation,
+            "markdown": markdown,
+        }
+
+    raise HTTPException(400, "Unrecognized asset payload: expected file upload, image base64, or workspace crop")
+
+
+def _crop_workspace_page(source_file: Path, pdf_page: int, x0: float, y0: float, x1: float, y1: float) -> bytes:
+    import pymupdf
+
+    with pymupdf.open(str(source_file)) as doc:
+        if not (1 <= pdf_page <= len(doc)):
+            raise HTTPException(400, f"Page out of PDF range")
+        page_obj = doc[pdf_page - 1]
+        clip = pymupdf.Rect(
+            x0 * page_obj.rect.width,
+            y0 * page_obj.rect.height,
+            x1 * page_obj.rect.width,
+            y1 * page_obj.rect.height,
+        )
+        pix = page_obj.get_pixmap(dpi=200, clip=clip)
+        return pix.tobytes("png")
+
+
+# ---- card split ----
+class SplitPreviewRequest(BaseModel):
+    mode: Literal["headings", "ai"] = "headings"
+    run_id: str | None = None
+
+
+class SplitApplyRequest(BaseModel):
+    parent_summary: str = ""
+    parent_items: list[int] = []
+    children: list[dict[str, Any]]
+    branch_title: str = "下级"
+    run_id: str | None = None
+
+
+@router.post("/cards/{card_id}/split/preview")
+async def preview_card_split(card_id: str, payload: SplitPreviewRequest) -> dict[str, Any]:
+    with _http_errors():
+        return await kg_split.split_preview(get_db(), card_id, payload.mode, payload.run_id)
+
+
+@router.post("/cards/{card_id}/split/apply")
+def apply_card_split(card_id: str, payload: SplitApplyRequest) -> dict[str, Any]:
+    with _http_errors():
+        return kg_split.split_apply(get_db(), card_id, payload.model_dump(), payload.run_id)
+

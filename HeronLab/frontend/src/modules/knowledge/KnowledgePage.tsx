@@ -495,7 +495,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     ];
   };
 
-  const renderCard = (node: MapNode, actions: { onHeight: (height: number) => void; onClose: () => void }) => {
+  const renderCard = (node: MapNode, actions: { onHeight: (height: number, width?: number) => void; onClose: () => void }) => {
     const open = openCards.find((c) => c.key === node.key);
     if (!open) return null;
     const { key, cardId } = open;

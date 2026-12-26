@@ -30,7 +30,8 @@
 │   │   └── ARCHIVED/
 │   └── external/                # 预留（未开发）
 ├── assets/
-│   └── quiz/                    # Memory Quiz 模块级共享素材（独立于 workspaces/quiz/）
+│   ├── quiz/                    # Memory Quiz 模块级共享素材（独立于 workspaces/quiz/）
+│   └── knowledge/               # 知识图谱短文插图与原书页图高清裁剪（按 <card_id>/ 分目录持久化存储）
 ├── presets/
 │   └── textbook/                # 模块级预设文件
 └── folders/

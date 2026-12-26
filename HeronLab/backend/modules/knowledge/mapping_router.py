@@ -60,6 +60,10 @@ class DuplicateChange(BaseModel):
     action: Literal["approve", "reject", "same", "differs", "reopen"]
 
 
+class RenameCard(BaseModel):
+    title: str = Field(..., min_length=1)
+
+
 class DraftRequest(BaseModel):
     feedback: str = ""
 
@@ -318,3 +322,11 @@ def write_draft(run_id: str, cid: str, payload: DraftWrite) -> dict[str, Any]:
     with _http_errors():
         kg_runs.write_draft(get_db(), run_id, cid, payload.mode)
     return _view(run_id)
+
+
+@router.post("/runs/{run_id}/cards/{cid}/rename")
+def rename_run_card(run_id: str, cid: str, payload: RenameCard) -> dict[str, Any]:
+    with _http_errors():
+        kg_runs.rename_card_in_run(get_db(), run_id, cid, payload.title)
+    return _view(run_id)
+

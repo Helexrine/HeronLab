@@ -4,6 +4,8 @@ import { ConfirmModal } from "../../../components/ConfirmModal";
 import { MarkdownBody } from "../../../components/MarkdownReader";
 import { citationAt, PageImageModal, type PageRef } from "../../../components/PageImage";
 import { picked, useDragPick } from "../../../components/framework/useDragPick";
+import { useI18n } from "../../../i18n";
+import { SplitCardDialog } from "../SplitCardDialog";
 import { useCardText } from "./cardText";
 import {
   asUpdate,
@@ -92,6 +94,7 @@ export const DraftStep: React.FC<Props> = ({
   onMarkRead,
 }) => {
   const mt = useCardText();
+  const { t } = useI18n();
   const [tab, setTab] = useState<UpdateTab>("changes");
   const [editing, setEditing] = useState<string | null>(null);
   const [rewriting, setRewriting] = useState(false);
@@ -100,6 +103,10 @@ export const DraftStep: React.FC<Props> = ({
   const [listFilter, setListFilter] = useState<DraftListFilter>("all");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [notice, setNotice] = useState("");
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleInput, setTitleInput] = useState("");
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [splitOpen, setSplitOpen] = useState(false);
   /** A step that loses or publishes something doubtful, waiting for the user's yes. */
   const [asking, setAsking] = useState<{ message: string; detail?: string; go: () => void } | null>(null);
   const draftRef = useRef<HTMLDivElement | null>(null);
@@ -121,7 +128,23 @@ export const DraftStep: React.FC<Props> = ({
     setRewriting(false);
     setFeedback("");
     setTab("changes");
+    setEditingTitle(false);
+    setTitleError(null);
   }, [cid]);
+
+  const handleSaveTitle = async () => {
+    const next = titleInput.trim();
+    if (!next || !card || next === card.title) {
+      setEditingTitle(false);
+      return;
+    }
+    try {
+      await act(() => api.renameRunCard(run.id, card.cid, next));
+      setEditingTitle(false);
+    } catch (err) {
+      setTitleError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   useLayoutEffect(() => {
     if (viewMode === "reader" && editing === null && draftRef.current && draft) {
@@ -446,7 +469,56 @@ export const DraftStep: React.FC<Props> = ({
               <button type="button" disabled={safeIndex + 1 >= cards.length} onClick={goNext}>
                 {mt("nextCard") + " >"}
               </button>
-              <h3>{card.title}</h3>
+              {editingTitle ? (
+                <div className="map-card-title-inline">
+                  <input
+                    type="text"
+                    className="map-card-title-input"
+                    value={titleInput}
+                    autoFocus
+                    onChange={(e) => {
+                      setTitleInput(e.target.value);
+                      setTitleError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleSaveTitle();
+                      if (e.key === "Escape") setEditingTitle(false);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="primary btn-compact"
+                    disabled={!titleInput.trim() || titleInput.trim() === card.title}
+                    onClick={() => void handleSaveTitle()}
+                  >
+                    ✓
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-compact"
+                    onClick={() => setEditingTitle(false)}
+                  >
+                    ✕
+                  </button>
+                  {titleError && <span className="status-inline status-inline--error">{titleError}</span>}
+                </div>
+              ) : (
+                <div className="map-card-title-inline">
+                  <h3>{card.title}</h3>
+                  <button
+                    type="button"
+                    className="btn-link"
+                    title={t("knowledge.rename")}
+                    onClick={() => {
+                      setTitleInput(card.title);
+                      setTitleError(null);
+                      setEditingTitle(true);
+                    }}
+                  >
+                    ✎
+                  </button>
+                </div>
+              )}
             </div>
             {draft && (
               <div className="map-row">
@@ -467,6 +539,15 @@ export const DraftStep: React.FC<Props> = ({
                 <button type="button" disabled={busy} onClick={() => setRewriting((v) => !v)}>
                   {mt("rewrite")}
                 </button>
+                {(card.card_id || card.existing_id) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setSplitOpen(true)}
+                  >
+                    {t("knowledge.split")}
+                  </button>
+                )}
                 {editing === null ? (
                   <button
                     type="button"
@@ -611,9 +692,25 @@ export const DraftStep: React.FC<Props> = ({
                     <div key={value}>{mt("unsupportedHint", { value })}</div>
                   ))}
                   {draft.unused.length > 0 && (
-                    <div className="muted">
-                      {mt("unused")}
-                      {draft.unused.map((i) => `#${i.n} ${i.text} (${i.short} ${i.page})`).join("；")}
+                    <div className="map-unused-section">
+                      <div className="muted" style={{ marginBottom: 6 }}>{mt("unused")}</div>
+                      <ul className="map-unused-list">
+                        {draft.unused.map((i) => (
+                          <li key={i.n} className="map-unused-item">
+                            <span className="badge map-unused-badge">#{i.n}</span>
+                            <div className="map-unused-text">
+                              <MarkdownBody markdown={i.text} />
+                            </div>
+                            <button
+                              type="button"
+                              className="btn-link map-unused-page"
+                              onClick={() => setSource({ workspaceId: i.workspace_id, page: i.page, find: i.text.slice(0, 40) })}
+                            >
+                              {i.short} p.{i.page}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
                 </div>
@@ -802,6 +899,18 @@ export const DraftStep: React.FC<Props> = ({
       )}
 
       <PageImageModal source={source} onClose={() => setSource(null)} />
+      {splitOpen && card && (card.card_id || card.existing_id) && (
+        <SplitCardDialog
+          cardId={card.card_id || card.existing_id}
+          cardTitle={card.title}
+          runId={run.id}
+          open={splitOpen}
+          onClose={() => setSplitOpen(false)}
+          onApplied={() => {
+            void act(() => api.getMappingRun(run.id));
+          }}
+        />
+      )}
       <ConfirmModal
         open={Boolean(asking)}
         title={mt("confirmTitle")}
