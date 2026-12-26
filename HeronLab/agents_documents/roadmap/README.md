@@ -22,7 +22,7 @@
 | **M3** | 已完成，[归档](../ARCHIVED/M3-memory-quiz.md) | 完全独立的 `Memory Quiz` 模块（网格入口、双模式、SQLite 私有小卡、地图/词书试点、受控领域 MCP） | M1（模块规范） | 1 个 JetPunk 地图 Quiz 样例 + 1 份单词书扫描样张 |
 | **M4** | [M4-mindmap-html-and-knowledge-graph.md](M4-mindmap-html-and-knowledge-graph.md) | 共用知识卡片与可缩放导图 → 用两本教材整合「氮」 → 考纲浏览复用导图 | M1、M2 | Greenwood 与 Housecroft 的相应章节 |
 | **M5** | [M5-question-bank.md](M5-question-bank.md) | 独立综合题库 `past_papers`（大题/小问两级模型 + FTS5 增量检索 + 双侧确认映射） | M1、M2（双侧映射需 M4） | 1~2 份典型综合试卷及 Mark Scheme |
-| **M6** | [M6-knowledge-graph-v2-and-notifications.md](M6-knowledge-graph-v2-and-notifications.md) | 知识图谱 2.0（工作区 + 文件树解耦 + 跨工作区拖拽虚线 + 人工编辑 + AI 侧栏）、消息通知与架构清理约定 | 第一阶段收口与本机验收 | 无（按验收反馈分批启动） |
+| **M6** | [M6-knowledge-graph-v2-and-notifications.md](M6-knowledge-graph-v2-and-notifications.md) | 通知与基础清理已合入 `master`；余下 4 批：教材 B2/拖选框、图谱 2.0 单区体验（侧挂页图/缩放/插图/拆分/Canvas 连线）、工作区与双模式侧栏、框架级 AI 工具（含 MCP）与图谱 AI 侧栏 | 设计已对齐，待最终确认后按批次开工 | 无 |
 
 ## 3. 新对话启动某里程碑的标准流程（滚动波 `pending`）
 
