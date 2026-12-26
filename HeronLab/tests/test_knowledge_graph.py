@@ -32,7 +32,10 @@ def _branch(card: dict, title: str) -> list[str]:
 
 def test_sample_loads_once_and_shares_one_card(env) -> None:
     client, db = env
-    assert client.get("/api/knowledge/graph").json() == {"cards": [], "positions": {}}
+    initial_graph = client.get("/api/knowledge/graph").json()
+    assert initial_graph["cards"] == []
+    assert initial_graph["positions"] == {}
+    assert "workspaces" in initial_graph
     assert client.post("/api/knowledge/sample").json() == {"created": len(SAMPLE_CARDS)}
     assert client.post("/api/knowledge/sample").json() == {"created": 0}
 

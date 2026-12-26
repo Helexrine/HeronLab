@@ -564,6 +564,18 @@ def api_restore_archive(
         # Kept until the rows are back so a failed restore leaves the archive intact.
         remove_archive_sidecars(target_dir)
     except HTTPException:
+        if archive_moved or displaced or created_id:
+            _rollback_restore(
+                db,
+                handler,
+                archive_dir,
+                target_dir,
+                archive_moved,
+                meta_bytes,
+                file_snapshots,
+                created_id,
+                displaced,
+            )
         raise
     except Exception as exc:
         _rollback_restore(

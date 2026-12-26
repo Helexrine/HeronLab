@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formerPlace } from "../../components/framework/place";
-import { api, type KnowledgeCard, type KnowledgeGraph, type MappingRunSummary } from "../../api";
+import { api, type KnowledgeCard, type KnowledgeGraph, type KnowledgeWorkspace, type MappingRunSummary } from "../../api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { MapFromButton } from "../../components/framework/materials/MapButtons";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
@@ -9,7 +9,7 @@ import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
 import { ItemMap, type CanvasBranchDrop, type ItemConnectEvent } from "../../components/framework/map/ItemMap";
-import { ItemOutline } from "../../components/framework/map/ItemOutline";
+import { KnowledgeSidebar } from "./KnowledgeSidebar";
 import { type MapNode, type Pin, ROOT_KEY } from "../../components/framework/map/mapLayout";
 import type { MapLabels } from "../../components/framework/map/types";
 import type { ItemDrop } from "../../components/framework/map/useItemDrag";
@@ -76,6 +76,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   onConsumeStartMapping,
   initialWorkspaceId,
   onConsumeInitialWorkspace,
+  onOpenArchive,
   reviewAvailable = false,
 }) => {
   const { t } = useI18n();
@@ -98,18 +99,32 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   const openRequestRef = useRef(0);
   const savingRef = useRef(new Map<string, Promise<void>>());
   const draftsRef = useRef(new Map<string, string>());
+  const [workspaces, setWorkspaces] = useState<KnowledgeWorkspace[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() =>
+    initialWorkspaceId && !initialWorkspaceId.startsWith("item:") ? initialWorkspaceId : ""
+  );
+
+  const workspaceTitleById = useMemo(
+    () => new Map(workspaces.map((w) => [w.id, w.title])),
+    [workspaces]
+  );
 
   const byId = useMemo(() => new Map((cards || []).map((c) => [c.id, c])), [cards]);
+  const center = place ? byId.get(place.cardId) : undefined;
+  const canvasWorkspaceId = center?.workspace_id || activeWorkspaceId;
   const ordered = useMemo(() => entrancesFirst(cards || []), [cards]);
   const items = useMemo(
     () =>
       new Map(
         (cards || []).map((c) => [
           c.id,
-          { ...toMapItem(c), mark: marksOf(c, behind.has(c.id)) },
+          {
+            ...toMapItem(c, canvasWorkspaceId, workspaceTitleById),
+            mark: marksOf(c, behind.has(c.id)),
+          },
         ])
       ),
-    [cards, behind]
+    [cards, behind, canvasWorkspaceId, workspaceTitleById]
   );
   const orderedItems = useMemo(() => ordered.map((c) => items.get(c.id)!), [ordered, items]);
   const similar = useMemo(() => similarCards(ordered).map((g) => g.map((c) => c.id)), [ordered]);
@@ -142,6 +157,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       const graph = await api.getKnowledgeGraph();
       setCards(graph.cards);
       setPositions(graph.positions);
+      if (graph.workspaces) {
+        setWorkspaces(graph.workspaces);
+        setActiveWorkspaceId((prev) => {
+          if (prev && graph.workspaces?.some((w) => w.id === prev)) return prev;
+          const def = graph.workspaces?.find((w) => w.is_default);
+          return def ? def.id : graph.workspaces?.[0]?.id || "";
+        });
+      }
     } catch (err) {
       setCards((prev) => prev || []);
       showError(err instanceof Error ? err.message : String(err));
@@ -232,6 +255,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     onConsumeInitialWorkspace?.();
   }, [initialWorkspaceId, cards, place, byId, goTo, showRun, showView, onConsumeInitialWorkspace]);
 
+  useEffect(() => {
+    if (!initialWorkspaceId || initialWorkspaceId.startsWith("item:") || workspaces.length === 0) return;
+    if (workspaces.some((w) => w.id === initialWorkspaceId)) {
+      setActiveWorkspaceId(initialWorkspaceId);
+      onConsumeInitialWorkspace?.();
+    }
+  }, [initialWorkspaceId, workspaces, onConsumeInitialWorkspace]);
+
   // Keep a valid centre card after loading, and after cards were removed.
   useEffect(() => {
     if (!cards || (place && byId.has(place.cardId))) return;
@@ -295,6 +326,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     setMsg("");
     setCards(result.cards);
     setPositions(result.positions);
+    if (result.workspaces) {
+      setWorkspaces(result.workspaces);
+    }
     return result;
   };
 
@@ -702,7 +736,6 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
 
   if (!cards) return <div className="panel muted">{t("common.loading")}</div>;
 
-  const center = place ? byId.get(place.cardId) : undefined;
   const previous = history[history.length - 1];
   const previousTitle = previous && byId.get(previous.cardId)?.title;
   const menuItems: PageHeaderMenuItem[] = [
@@ -741,27 +774,36 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
 
   return (
     <>
-      {view === "map" && place && center && (
-        <ItemOutline
-          items={orderedItems}
-          centerId={center.id}
+      {view === "map" && (
+        <KnowledgeSidebar
+          workspaces={workspaces}
+          activeWorkspaceId={activeWorkspaceId}
+          onSelectWorkspace={setActiveWorkspaceId}
+          cards={cards || []}
+          centerId={center?.id}
           previousId={previous?.cardId}
-          labels={labels}
           storageKey={MAP_STORAGE_KEY}
-          similar={similar}
-          searchTexts={async (query) =>
-            (await api.searchKnowledgeTexts(query)).map(({ card_id, ...hit }) => ({ id: card_id, ...hit }))
-          }
+          onOpenArchive={onOpenArchive}
+          labels={labels}
+          onEnter={enter}
+          onCreate={() => setDialog({ type: "create", workspaceId: activeWorkspaceId })}
+          onCreateCard={(wsId) => setDialog({ type: "create", workspaceId: wsId || activeWorkspaceId })}
+          onRefreshWorkspaces={reload}
+          onMoveCardToWorkspace={async (cardId, wsId) => {
+            await change(() => api.moveKnowledgeCard(cardId, wsId));
+          }}
           itemMenu={(id, branch, lowerId) => cardMenu(byId.get(id)!, { branch, lowerId })}
           branchMenu={(id, branchId) => branchMenu(byId.get(id)!, branchId)}
           onAdd={(id, branchId) => setDialog({ type: "add", card: byId.get(id)!, branchId })}
-          onEnter={enter}
-          onDrop={(dropped) => void drop(dropped)}
-          onCreate={() => setDialog({ type: "create" })}
           onCreateBranch={(id) => {
             const card = byId.get(id);
             if (card) setDialog({ type: "newBranch", card });
           }}
+          onDrop={(dropped) => void drop(dropped)}
+          similar={similar}
+          searchTexts={async (query) =>
+            (await api.searchKnowledgeTexts(query)).map(({ card_id, ...hit }) => ({ id: card_id, ...hit }))
+          }
           collapsed={settings.directorySidebarCollapsed}
           width={settings.sidebarWidth}
           onToggleCollapsed={() =>
@@ -821,7 +863,11 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               onCloseAll={closeAll}
               onDropToBranch={(d) => void dropToCanvasBranch(d)}
               onConnect={(ev) => void handleConnect(ev)}
-              isCrossGroup={() => false}
+              isCrossGroup={(sourceId, targetId) => {
+                const s = byId.get(sourceId);
+                const t = byId.get(targetId);
+                return Boolean(s?.workspace_id && t?.workspace_id && s.workspace_id !== t.workspace_id);
+              }}
             />
           </div>
         ) : (

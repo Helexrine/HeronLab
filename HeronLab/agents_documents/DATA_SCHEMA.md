@@ -24,6 +24,12 @@
 │   │       └── <archive>/
 │   │           ├── .heron_archive.json
 │   │           └── .heron_archive_state.json # 题目、作答记录与复习排期的数据库行
+│   ├── knowledge/
+│   │   ├── <slug>/              # 知识图谱工作区（首次写操作落盘 workspace.json 归属标记）
+│   │   └── ARCHIVED/            # 已归档知识图谱：<原目录名>_<YYYYMMDD-HHMMSS>[-n]/
+│   │       └── <archive>/
+│   │           ├── .heron_archive.json
+│   │           └── .heron_archive_state.json # 卡片、分支、版本、归属与复习排期的数据库行
 │   ├── past_papers/             # 题库：catalog-<题目集>.json 与 <题目集>/[<YYYY-MM>-]p<卷号>/（PDF、题目图；不归档、不建工作区）；.trash/ 是最近删除，留 30 天
 │   ├── video_notes/
 │   │   ├── <视频 key>/          # raw/、parsed/transcript.json、output/<模板>/vNNNN.{json,md}
@@ -48,9 +54,9 @@
 
 > **归档侧车文件 `.heron_archive.json` 标准字段**：`module_type`、`original_id`、`title`、`slug`、`subject`、`archived_at`（以及模块附加字段如 `source_file`、`status`、`point_count`）。旧归档无此文件时由 `archive.py::read_archive_metadata` 降级推断。
 
-> **归档数据文件 `.heron_archive_state.json`**：仅由 `ModuleRestoreHandler.persist_state_in_archive=True` 的模块写入（目前为 `quiz`），格式 `{"schema_version": 1, "state": {<表名>: [<行>...]}}`。恢复成功后删除；文件缺失（旧归档）时只恢复卡组本身，文件损坏时拒绝恢复（422）且不改动归档。
+> **归档数据文件 `.heron_archive_state.json`**：仅由 `ModuleRestoreHandler.persist_state_in_archive=True` 的模块写入（目前为 `quiz` 与 `knowledge`），格式 `{"schema_version": 1, "state": {<表名>: [<行>...]}}`。恢复成功后删除；文件缺失（旧归档）时只恢复工作区/卡组本身，文件损坏时拒绝恢复（422）且不改动归档。
 
-## 2. SQLite 核心表清单（`heron.db`，40 张表）
+## 2. SQLite 核心表清单（`heron.db`，42 张表）
 
 | 分类 | 表名 | 主键 / 关键关联 | 职责 |
 | --- | --- | --- | --- |
@@ -65,6 +71,7 @@
 | 考纲三层模型 | `syllabus_library_points` | `point_id`（`syllabus_id`, `part_id`, `UNIQUE(part_id, code)`） | 全局不可变考纲考点权威表（单 Part 内隔离编号命名空间） |
 | 考纲三层模型 | `syllabus_routes` | `id`（`syllabus_id`, `name`, `part_ids_json`, `is_active`） | 用户个人选修路线配置与激活态（动态驱动覆盖率与物化） |
 | 跨模块映射 | `knowledge_mappings` | `id`（`UNIQUE(source_type, source_id, target_type, target_id)`，索引 `idx_km_target` / `idx_km_source` / `idx_km_status`） | 全局唯一权威映射层（`textbook_toc`/`textbook_kp`/`question_part` 等 → `syllabus_point`/`kg_entry`，也接受已注册模块声明的来源和目标类型）；审核批准的行在 `evidence.run_id` 记下审核编号，多次审核批准同一行时另有 `run_ids`；程序自动确认的有 `evidence.confirmed_by: "auto"`（没有就是用户确认），用户撤回过的有 `no_auto`；知识卡片的行在 `unit` 记下条目所在小节。所有读写收口在 `backend/core/mapping_store.py`（`ADR-007`） |
+| 知识图谱 | `kg_workspaces` / `kg_workspace_cards` | `kg_workspaces(id, slug UNIQUE)` / `kg_workspace_cards(card_id PK, workspace_id)` | 知识图谱工作区元数据及卡片归属；老库无损兼容（首次写操作落盘默认工作区与 `workspace.json`），卡片名在 `kg_card_names` 保持全库唯一 |
 | 知识图谱 | `kg_cards` / `kg_card_names` | `kg_cards(id)` / `kg_card_names(name_norm, card_id)` | 独立知识卡片及 Markdown 短文；标题与别名归一后全局唯一，用于查重（`ADR-011`，读写收口在 `backend/modules/knowledge/store.py`） |
 | 知识图谱 | `kg_branches` / `kg_branch_items` | `kg_branches(card_id, title)` / `kg_branch_items(branch_id, card_id)` | 卡片的分支及其有序卡片清单，同一卡片可被多个分支引用；`kind` 为 `child`（下级卡片）或 `related`（关联，不分上下级） |
 | 知识图谱 | `kg_positions` | `(center_id, node_key)` | 以某张卡片为中心的导图里，用户拖动过的格子相对其上一格的偏移与方向 |

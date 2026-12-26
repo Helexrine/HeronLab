@@ -75,7 +75,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
         "modules",
     ]
     assert [m.id for m in list_workspace_modules()] == [
-        "textbook", "video_notes", "syllabus", "quiz"
+        "textbook", "video_notes", "syllabus", "quiz", "knowledge"
     ]
     tb = get_module("textbook")
     assert tb is not None
@@ -89,7 +89,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
     assert syl.api_prefix == "/api/modules/syllabus"
     kg = get_module("knowledge")
     assert kg is not None and kg.role == "target" and kg.togglable
-    assert kg.api_prefix == "/api/knowledge" and not kg.supports_workspaces
+    assert kg.api_prefix == "/api/knowledge" and kg.supports_workspaces
     for fid in ("sessions", "modules"):
         m = get_module(fid)
         assert m is not None

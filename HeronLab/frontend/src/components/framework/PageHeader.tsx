@@ -45,7 +45,7 @@ const RenameIcon: React.FC = () => (
 );
 
 /** The "⋯" button with its menu; also for rows and groups inside a page. */
-export const MoreMenu: React.FC<{ items: PageHeaderMenuItem[] }> = ({ items }) => {
+export const MoreMenu: React.FC<{ items: PageHeaderMenuItem[]; label?: string }> = ({ items, label }) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -73,8 +73,8 @@ export const MoreMenu: React.FC<{ items: PageHeaderMenuItem[] }> = ({ items }) =
         className="more-menu-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={t("common.moreActions")}
-        title={t("common.moreActions")}
+        aria-label={label ?? t("common.moreActions")}
+        title={label ?? t("common.moreActions")}
         onClick={() => setOpen((v) => !v)}
       >
         ⋯

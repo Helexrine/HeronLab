@@ -16,7 +16,7 @@
 | Memory Quiz | 可用 | 0 | — | `modules/quiz/README.md` |
 | 复习 | 测验题与知识卡片在一处复习，单张或列表 | 0 | 整个模块 | `modules/review/README.md` |
 | 视频笔记 | 转写、整理与核对页面已完成；尚无 Obsidian 发布与 Agent 工具 | 3 | — | `modules/video_notes/README.md` |
-| 知识图谱 | 导图、大纲（含短文搜索）、页图侧挂与缩放复原、插图/化学式、短文双模式拆分、空分支、拖入画布临时卡与四边连接点已完成，工作区化见 M6 Batch 3 | 见 M4、M6 | Batch 2 单区体验与从材料映射 | `modules/knowledge/README.md`、`roadmap/M4-*`、`roadmap/M6-*` |
+| 知识图谱 | 导图、大纲（含短文搜索）、页图侧挂与缩放复原、插图/化学式、短文双模式拆分、空分支、临时卡、四边连接点、工作区化（默认区迁移、归档恢复）与双模式侧栏已完成 | 见 M4、M6 | Batch 2 单区体验、Batch 3 工作区与双模式侧栏 | `modules/knowledge/README.md`、`roadmap/M4-*`、`roadmap/M6-*` |
 | 题库（`past_papers`） | 统一导入接口、9MA0 与 OCR 化学 A、物理 A 官网下载与切题、侧边栏、批量下载、MCP 推送、共用导入窗口与来源开关、手动录入、删除与重新切题（可撤销）、搜索与校对已实现，待用户验收 | 2 | 是 | `modules/past_papers/README.md` |
 
 「现状」只写一句话；做过什么见 `changelog/UNRELEASED.md`，还没合并的工作见 GitHub 上打开的 PR。

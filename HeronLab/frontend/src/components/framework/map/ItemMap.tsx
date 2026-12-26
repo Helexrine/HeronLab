@@ -281,7 +281,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
         x: f.x,
         y: f.y,
         width: reader ? (reader.width ?? READER_WIDTH) : NODE_WIDTH,
-        height: reader?.height ?? (item.badge ? BADGED_HEIGHT : NODE_HEIGHT),
+        height: reader?.height ?? (item.badge || item.eyebrow ? BADGED_HEIGHT : NODE_HEIGHT),
       });
     }
     return out;
@@ -861,6 +861,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
         >
           {!node.item && caret}
           <span className="kg-node-text">
+            {node.item?.eyebrow && <small className="kg-node-eyebrow">{node.item.eyebrow}</small>}
             <span className="kg-node-title">{node.title}</span>
             {(badge || elsewhere.length > 0) && (
               <small>
@@ -959,6 +960,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
           }}
         >
           <span className="kg-node-text">
+            {item.eyebrow && <small className="kg-node-eyebrow">{item.eyebrow}</small>}
             <span className="kg-node-title">{node.title}</span>
           </span>
           {item.mark}

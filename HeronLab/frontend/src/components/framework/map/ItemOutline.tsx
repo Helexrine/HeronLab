@@ -57,6 +57,7 @@ interface ItemOutlineProps {
   width: number;
   onToggleCollapsed: () => void;
   onWidthChange: (width: number) => void;
+  footer?: React.ReactNode;
 }
 
 /**
@@ -84,6 +85,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
   width,
   onToggleCollapsed,
   onWidthChange,
+  footer,
 }) => {
   const { t } = useI18n();
   const { view, setView, isOpen, setOpen, resetClosed } = useListPrefs(`${storageKey}.outline.v2`, VIEWS);
@@ -155,7 +157,8 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
     () => topic && new Set([topic.item.id, ...belowOf(topic.item, byId)]),
     [topic, byId]
   );
-  const showsAll = view === "all";
+  const hasCenter = byId.has(centerId);
+  const showsAll = view === "all" || !hasCenter;
   const isShown = (item: MapItem) => !showsAll || !inTopic || inTopic.has(item.id);
 
   const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title).join(" › ");
@@ -471,10 +474,13 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
     if (query.trim()) return renderFound();
     if (!showsAll) return renderCurrent();
     if (similar && scope === "toSort") return renderToSort();
+    const shownTopics = topics.filter((g) => !topic || g === topic);
+    const showsLoose = !topic && loose.length > 0;
+    if (shownTopics.length === 0 && !showsLoose) return null;
     return (
       <>
-        {topics.filter((g) => !topic || g === topic).map((g) => renderGroup(g, "section"))}
-        {!topic && loose.length > 0 && looseGroup}
+        {shownTopics.map((g) => renderGroup(g, "section"))}
+        {showsLoose && looseGroup}
       </>
     );
   };
@@ -559,19 +565,22 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
               )}
             </div>
           )}
-          <SidebarViewSwitch
-            label={t("map.view")}
-            value={view}
-            options={[
-              { value: "current", label: labels.current },
-              { value: "all", label: t("map.viewAll") },
-            ]}
-            onChange={setView}
-          />
+          {hasCenter && (
+            <SidebarViewSwitch
+              label={t("map.view")}
+              value={view}
+              options={[
+                { value: "current", label: labels.current },
+                { value: "all", label: t("map.viewAll") },
+              ]}
+              onChange={setView}
+            />
+          )}
         </div>
         <div ref={listRef} className={`side-list kg-outline ${drag ? "is-filing" : ""}`}>
           {renderList() ?? <div className="dir-empty muted">{labels.noMatch}</div>}
         </div>
+        {footer}
       </SidebarFrame>
       {drag &&
         createPortal(

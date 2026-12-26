@@ -14,6 +14,8 @@ export interface MapItem {
   badge?: { text: string; tone: "good" | "warn" | "bad" | "plain" };
   /** A small icon of the module's own, shown on the node and on the row. */
   mark?: ReactNode;
+  /** A line of grey text above the title, indicating context or group. */
+  eyebrow?: string;
 }
 
 /** The module's own words for its items. */
