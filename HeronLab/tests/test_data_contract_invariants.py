@@ -63,9 +63,9 @@ def _non_archive_dirs(root: Path) -> list[Path]:
 def test_workspace_modules_declare_valid_contract_callables() -> None:
     db = _fresh_db("inv_contract_callables")
     modules = list_workspace_modules()
-    assert len(modules) >= 3
+    assert len(modules) >= 4
     module_ids = {m.id for m in modules}
-    assert {"textbook", "syllabus", "quiz"} <= module_ids
+    assert {"textbook", "syllabus", "quiz", "knowledge"} <= module_ids
 
     for manifest in modules:
         assert manifest.supports_workspaces is True
@@ -115,8 +115,23 @@ def test_read_only_probes_never_create_directories() -> None:
         "video_notes", "phantom-video", "Phantom Video", "", video_dir, video_dir / "output"
     )
 
-    seeded_ids = {"textbook": ws["id"], "video_notes": video["id"], "syllabus": syl["id"],
-                  "quiz": deck["id"]}
+    kg_dir = data_root / "workspaces" / "knowledge" / "phantom-kg"
+    with db.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO kg_workspaces (id, slug, title, subject, folder_id, sort_order, is_default, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            ("kg-ws-phantom", "phantom-kg", "Phantom KG", "AL-Chemistry", "", 0, 0, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+        )
+
+    seeded_ids = {
+        "textbook": ws["id"],
+        "video_notes": video["id"],
+        "syllabus": syl["id"],
+        "quiz": deck["id"],
+        "knowledge": "kg-ws-phantom",
+    }
     for manifest in list_workspace_modules():
         item_id = seeded_ids[manifest.id]
         resolved = resolve_module_workspace_dir(db, manifest.id, item_id, create=False)
@@ -124,9 +139,11 @@ def test_read_only_probes_never_create_directories() -> None:
 
     assert not ws_dir.exists() and not video_dir.exists()
     assert not quiz_dir.exists()
+    assert not kg_dir.exists()
     assert not (data_root / "workspaces" / "syllabus" / "Phantom Syllabus").exists()
     assert _non_archive_dirs(data_root / "workspaces" / "syllabus") == []
     assert _non_archive_dirs(data_root / "workspaces" / "quiz") == []
+    assert _non_archive_dirs(data_root / "workspaces" / "knowledge") == []
 
     async def _run() -> None:
         app = create_app()
@@ -157,15 +174,20 @@ def test_read_only_probes_never_create_directories() -> None:
             assert r_video.status_code == 200
             assert r_video.json()["transcript"] is None
 
+            r_kg = await c.get("/api/knowledge/graph")
+            assert r_kg.status_code == 200
+
             r_tree = await c.get("/api/agent/tree?include_archived=false")
             assert r_tree.status_code == 200
 
     asyncio.run(_run())
     assert not ws_dir.exists() and not video_dir.exists()
     assert not quiz_dir.exists()
+    assert not kg_dir.exists()
     assert not (data_root / "workspaces" / "syllabus" / "Phantom Syllabus").exists()
     assert _non_archive_dirs(data_root / "workspaces" / "syllabus") == []
     assert _non_archive_dirs(data_root / "workspaces" / "quiz") == []
+    assert _non_archive_dirs(data_root / "workspaces" / "knowledge") == []
 
 
 def test_syllabus_dir_writes_ownership_stub_and_prefers_exact_owner() -> None:
@@ -449,11 +471,118 @@ def test_delete_quiz_deck_archives_and_restores() -> None:
     asyncio.run(_run())
 
 
+def test_delete_knowledge_workspace_archives_and_restores() -> None:
+    db = _fresh_db("inv_kg_archive_restore")
+    data_root = db.get_data_root()
+    kg_root = data_root / "workspaces" / "knowledge"
+    archive_root = kg_root / "ARCHIVED"
+
+    async def _run() -> None:
+        app = create_app()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
+            r_create = await c.post(
+                "/api/knowledge/workspaces",
+                json={"title": "Organic Chem", "subject": "AL-Chemistry"},
+            )
+            assert r_create.status_code == 200
+            ws = r_create.json()
+            ws_dir = kg_root / ws["slug"]
+            assert (ws_dir / "workspace.json").is_file()
+
+            # Create a card in this workspace
+            r_card = await c.post(
+                "/api/knowledge/cards",
+                json={"title": "Benzene", "workspace_id": ws["id"]},
+            )
+            assert r_card.status_code == 200
+            card_id = r_card.json()["card_id"]
+
+            # Delete / archive workspace
+            r_del = await c.delete(f"/api/knowledge/workspaces/{ws['id']}")
+            assert r_del.status_code == 200
+            del_body = r_del.json()
+            assert del_body["deleted"] is True
+            assert del_body["archived_to"]
+
+            archived = Path(del_body["archived_to"])
+            assert archived.is_dir()
+            assert archived.parent == archive_root
+            assert not ws_dir.exists()
+            assert [d.name for d in _non_archive_dirs(kg_root)] == ["default"]
+
+            meta_file = archived / ARCHIVE_META_FILENAME
+            assert meta_file.is_file()
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            assert meta["module_type"] == "knowledge"
+            assert meta["original_id"] == ws["id"]
+            assert meta["title"] == "Organic Chem"
+            assert meta["slug"] == ws["slug"]
+
+            state_file = archived / ".heron_archive_state.json"
+            assert state_file.is_file()
+            state_data = json.loads(state_file.read_text(encoding="utf-8"))
+            assert any(card["id"] == card_id for card in state_data["state"].get("cards", []))
+
+            # Items listing shows it
+            r_items = await c.get("/api/modules-manager/modules/knowledge/items")
+            assert r_items.status_code == 200
+            items_body = r_items.json()
+            entry = next(a for a in items_body["archived"] if a["archive_name"] == archived.name)
+            assert entry["has_meta_file"] is True
+            assert entry["original_id"] == ws["id"]
+
+            # Conflict check: create a card with the same name "Benzene" in default workspace
+            r_conflict_card = await c.post(
+                "/api/knowledge/cards",
+                json={"title": "Benzene"},
+            )
+            assert r_conflict_card.status_code == 200
+            conflict_id = r_conflict_card.json()["card_id"]
+
+            # Restore attempt must fail with 409
+            r_restore_fail = await c.post(
+                f"/api/modules-manager/modules/knowledge/archives/{archived.name}/restore",
+                json={"strategy": "direct"},
+            )
+            assert r_restore_fail.status_code == 409
+            # Archive directory MUST be preserved intact
+            assert archived.is_dir()
+            assert (archived / ARCHIVE_META_FILENAME).is_file()
+            assert (archived / ".heron_archive_state.json").is_file()
+
+            # Remove the conflicting card
+            r_del_card = await c.delete(f"/api/knowledge/cards/{conflict_id}")
+            assert r_del_card.status_code == 200
+
+            # Now restore should succeed
+            r_restore = await c.post(
+                f"/api/modules-manager/modules/knowledge/archives/{archived.name}/restore",
+                json={"strategy": "direct"},
+            )
+            assert r_restore.status_code == 200
+            restored = r_restore.json()
+            assert restored["ok"] is True
+            assert restored["preserved_original_id"] is True
+            assert restored["restored_item"]["id"] == ws["id"]
+            assert not archived.exists()
+            assert ws_dir.is_dir()
+            assert not (ws_dir / ARCHIVE_META_FILENAME).exists()
+            assert (ws_dir / "workspace.json").is_file()
+
+            # Verify card was restored
+            r_graph = await c.get("/api/knowledge/graph")
+            assert r_graph.status_code == 200
+            assert any(c["id"] == card_id and c["title"] == "Benzene" for c in r_graph.json()["cards"])
+
+    asyncio.run(_run())
+
+
 def test_all_workspace_modules_use_unified_workspaces_layout() -> None:
     db = _fresh_db("inv_unified_layout")
     data_root = db.get_data_root()
     modules = list_workspace_modules()
-    assert {"textbook", "syllabus", "quiz"} <= {m.id for m in modules}
+    assert {"textbook", "syllabus", "quiz", "knowledge"} <= {m.id for m in modules}
 
     assert not (data_root / "syllabi").exists()
     assert (data_root / "assets" / "quiz").is_dir()
@@ -473,15 +602,29 @@ def test_all_workspace_modules_use_unified_workspaces_layout() -> None:
     video = db.create_workspace(
         "video_notes", "phantom-video", "Phantom Video", "", video_dir, video_dir / "output"
     )
+    with db.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO kg_workspaces (id, slug, title, subject, folder_id, sort_order, is_default, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            ("kg-ws-layout", "layout-kg", "Layout KG", "Math", "", 0, 0, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+        )
 
-    seeded_ids = {"textbook": ws["id"], "video_notes": video["id"], "syllabus": syl["id"],
-                  "quiz": deck["id"]}
+    seeded_ids = {
+        "textbook": ws["id"],
+        "video_notes": video["id"],
+        "syllabus": syl["id"],
+        "quiz": deck["id"],
+        "knowledge": "kg-ws-layout",
+    }
     for manifest in modules:
         item_id = seeded_ids[manifest.id]
         created_dir = resolve_module_workspace_dir(db, manifest.id, item_id, create=True)
         assert created_dir is not None
         assert created_dir.parent == data_root / "workspaces" / manifest.id
     assert (data_root / "workspaces" / "quiz" / "layout-deck" / "deck.json").is_file()
+    assert (data_root / "workspaces" / "knowledge" / "layout-kg" / "workspace.json").is_file()
 
 
 def test_migrate_legacy_syllabi_dir_is_safe_and_idempotent() -> None:

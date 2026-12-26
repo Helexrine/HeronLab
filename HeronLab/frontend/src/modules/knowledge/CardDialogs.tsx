@@ -24,7 +24,7 @@ export async function removeLink({ lower, branches: [first, ...rest] }: CardLink
 }
 
 export type CardDialog =
-  | { type: "create" }
+  | { type: "create"; workspaceId?: string }
   | { type: "add"; card: KnowledgeCard; branchId?: string; onAdded?: (branchId: string) => void }
   | { type: "names"; card: KnowledgeCard }
   /** `toTitle` fills in the card to move under; without `fromBranchId` it is only added there. */
@@ -82,7 +82,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
           onConfirm={async (name) => {
             const taken = findByName(all, name);
             if (taken) throw new Error(t("knowledge.nameTaken", { title: taken.title }));
-            const { card_id } = await onChange(() => api.createKnowledgeCard(name));
+            const { card_id } = await onChange(() => api.createKnowledgeCard(name, dialog.workspaceId));
             onClose();
             onCreated(card_id);
           }}

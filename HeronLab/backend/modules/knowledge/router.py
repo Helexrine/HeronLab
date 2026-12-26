@@ -21,11 +21,36 @@ from . import branch_review
 from . import split as kg_split
 from . import store as knowledge_store
 from . import text_search
+from . import workspaces as kg_workspaces
 from .material import book_names
 from .runs import material_of
 from .sample import SAMPLE_CARDS
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
+
+
+class WorkspaceCreate(BaseModel):
+    title: str
+    slug: str | None = None
+    subject: str = ""
+    folder_id: str = ""
+
+
+class WorkspaceUpdate(BaseModel):
+    title: str | None = None
+    slug: str | None = None
+    subject: str | None = None
+    folder_id: str | None = None
+    sort_order: int | None = None
+    is_default: bool | None = None
+
+
+class CardMove(BaseModel):
+    target_workspace_id: str
+
+
+class CardsBulkMove(BaseModel):
+    card_ids: list[str]
 
 
 class CardBody(BaseModel):
@@ -47,10 +72,12 @@ class Placement(BaseModel):
     branch_title: str = ""
     kind: Literal["child", "related"] = "child"
     from_branch_id: str = ""
+    workspace_id: str | None = None
 
 
 class NewCard(BaseModel):
     title: str
+    workspace_id: str | None = None
 
 
 class NewBranch(BaseModel):
@@ -201,10 +228,72 @@ def restore_version(card_id: str, version_id: str) -> dict[str, str]:
 # Every change answers with the new graph, so that the page never shows a stale one.
 
 
+@router.get("/workspaces")
+def list_workspaces() -> list[dict[str, Any]]:
+    return kg_workspaces.list_workspaces(get_db())
+
+
+@router.post("/workspaces")
+def create_workspace(payload: WorkspaceCreate) -> dict[str, Any]:
+    with _http_errors():
+        return kg_workspaces.create_workspace(
+            get_db(),
+            title=payload.title,
+            slug=payload.slug,
+            subject=payload.subject,
+            folder_id=payload.folder_id,
+        )
+
+
+@router.get("/workspaces/{workspace_id}")
+def get_workspace(workspace_id: str) -> dict[str, Any]:
+    ws = kg_workspaces.get_workspace(get_db(), workspace_id)
+    if not ws:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    return ws
+
+
+@router.patch("/workspaces/{workspace_id}")
+def update_workspace(workspace_id: str, payload: WorkspaceUpdate) -> dict[str, Any]:
+    with _http_errors():
+        return kg_workspaces.update_workspace(
+            get_db(),
+            workspace_id,
+            title=payload.title,
+            slug=payload.slug,
+            subject=payload.subject,
+            folder_id=payload.folder_id,
+            sort_order=payload.sort_order,
+            is_default=payload.is_default,
+        )
+
+
+@router.delete("/workspaces/{workspace_id}")
+def delete_workspace(workspace_id: str) -> dict[str, Any]:
+    with _http_errors():
+        return kg_workspaces.archive_workspace(get_db(), workspace_id)
+
+
+@router.post("/cards/{card_id}/move")
+def move_card(card_id: str, payload: CardMove) -> dict[str, Any]:
+    with _http_errors():
+        kg_workspaces.move_card(get_db(), card_id, payload.target_workspace_id)
+    return get_graph()
+
+
+@router.post("/workspaces/{workspace_id}/cards/move")
+def move_cards_to_workspace(workspace_id: str, payload: CardsBulkMove) -> dict[str, Any]:
+    with _http_errors():
+        kg_workspaces.move_cards_bulk(get_db(), payload.card_ids, workspace_id)
+    return get_graph()
+
+
 @router.post("/cards")
 def create_card(payload: NewCard) -> dict[str, Any]:
     with _http_errors():
-        card_id = knowledge_store.create_card(get_db(), payload.title)
+        card_id = knowledge_store.create_card(
+            get_db(), payload.title, workspace_id=payload.workspace_id
+        )
     return {"card_id": card_id, **get_graph()}
 
 

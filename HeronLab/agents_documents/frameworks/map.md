@@ -8,7 +8,7 @@
 
 ## 要提供什么
 
-- 条目 `MapItem[]`（`types.ts`）：`id`、`title`、`branches`、`hasBody`，可选 `aliases`、`badge`，以及 `mark`（模块自己的小图标，节点和大纲行都显示）。用 `useMemo` 生成，否则每次渲染都重新排版。
+- 条目 `MapItem[]`（`types.ts`）：`id`、`title`、`branches`、`hasBody`，可选 `aliases`、`eyebrow`（标题上方一行灰色小字，用于跨组提示）、`badge`，以及 `mark`（模块自己的小图标，节点和大纲行都显示）。用 `useMemo` 生成，否则每次渲染都重新排版。
 - 界面词 `MapLabels`；`storageKey`，本机记住的内容用它做前缀，定了不要改。
 - 当前中心条目、展开了哪些节点（节点键 `root/<分支>/<id>`）、返回历史都由模块保管。
 - `ItemMap` 和 `ItemOutline`。大纲放在页面里，布局照图谱页。
@@ -27,6 +27,7 @@
 | `onDropToBranch` | 不能从大纲拖到画布分支框或空白处生成临时游离卡 |
 | `onConnect` / `isCrossGroup` | 卡片节点没有四边连接点，不触发跨组判断 |
 | `similar` | 大纲没有“待整理”筛选 |
+| `footer`（`ItemOutline`） | 侧栏底部不渲染额外入口（如「已归档」链接） |
 | `renderOpen` | 点击条目直接进入 |
 
 ## 例子
@@ -40,5 +41,5 @@
 - 根节点即使 `hasBody` 为假也会调用 `onOpen`；没有内容可开的条目，模块忽略即可。
 - 换了一整套内容（换一本、换一个目录）时，给 `ItemMap` 和 `ItemOutline` 换 `key`。
 - 展开状态由模块决定，想默认展开就在进入条目时填好节点键。
-- 带 `badge` 的节点高 58，拖动位置的换算仍按 44。同时要拖动和色条时，先改 `mapLayout.ts` 里的这处换算。
+- 带 `badge` 或 `eyebrow` 的节点高 58（`BADGED_HEIGHT`），`mapLayout.ts` 已在布局与拖动换算（`baseHeight`）中统一计入；`ItemOutline` 在 `centerId` 不在当前条目列表时会自动展示全部条目并隐藏视图切换。
 - 类名保留 `kg-` 前缀，界面测试依赖它。

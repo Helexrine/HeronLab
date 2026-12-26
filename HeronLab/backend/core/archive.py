@@ -247,6 +247,23 @@ def read_archive_metadata(archive_dir: Path, module_type: str) -> dict[str, Any]
                 slug = _strip_timestamp_suffix(archive_name)
             elif not title:
                 title = slug
+        elif resolved_module_type == "knowledge":
+            data = _read_json_dict(archive_path / "workspace.json") or {}
+            original_id = str(data.get("workspace_id") or data.get("id") or "")
+            title = str(data.get("title") or "")
+            slug = str(data.get("slug") or "")
+            subject = str(data.get("subject") or "")
+            for key in ("folder_id", "sort_order", "is_default"):
+                if key in data:
+                    extra[key] = data[key]
+            if not slug and not title:
+                stripped = _strip_timestamp_suffix(archive_name)
+                slug = stripped
+                title = stripped
+            elif not slug:
+                slug = _strip_timestamp_suffix(archive_name)
+            elif not title:
+                title = slug
         else:
             data = _read_json_dict(archive_path / "state.json") or {}
             original_id = str(data.get("workspace_id") or data.get("id") or "")

@@ -13,6 +13,20 @@ export interface KnowledgeCard {
   review: "active" | "paused" | null;
   /** `child` lists cards one level below this one, `related` cards without a level. */
   branches: { id: string; title: string; kind: "child" | "related"; card_ids: string[] }[];
+  workspace_id?: string;
+}
+
+export interface KnowledgeWorkspace {
+  id: string;
+  slug: string;
+  title: string;
+  subject: string;
+  folder_id: string;
+  sort_order: number;
+  is_default: number | boolean;
+  created_at: string;
+  updated_at: string;
+  card_count?: number;
 }
 
 /** Offset of a dragged node from the node it hangs on, and on which side of it. */
@@ -23,6 +37,8 @@ export interface KnowledgeGraph {
   cards: KnowledgeCard[];
   /** Dragged nodes: centre card, then path of the node, then its offset. */
   positions: Record<string, Record<string, KnowledgePin>>;
+  workspaces?: KnowledgeWorkspace[];
+  active_workspace_id?: string;
 }
 
 export interface KnowledgePlacement {
@@ -36,6 +52,7 @@ export interface KnowledgePlacement {
   kind?: "child" | "related";
   /** Moves the card out of this branch. */
   from_branch_id?: string;
+  workspace_id?: string;
 }
 
 export interface KnowledgeTextHit {
@@ -302,8 +319,51 @@ export const knowledgeApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ body }),
     }),
-  createKnowledgeCard: (title: string) =>
-    req<KnowledgeGraph & { card_id: string }>("/api/knowledge/cards", jsonBody("POST", { title })),
+  createKnowledgeCard: (title: string, workspace_id?: string) =>
+    req<KnowledgeGraph & { card_id: string }>(
+      "/api/knowledge/cards",
+      jsonBody("POST", { title, workspace_id })
+    ),
+  listKnowledgeWorkspaces: () => req<KnowledgeWorkspace[]>("/api/knowledge/workspaces"),
+  getKnowledgeWorkspace: (workspaceId: string) =>
+    req<KnowledgeWorkspace>(`/api/knowledge/workspaces/${encodeURIComponent(workspaceId)}`),
+  createKnowledgeWorkspace: (payload: { title: string; slug?: string; subject?: string; folder_id?: string }) =>
+    req<KnowledgeWorkspace>("/api/knowledge/workspaces", jsonBody("POST", payload)),
+  updateKnowledgeWorkspace: (
+    workspaceId: string,
+    payload: {
+      title?: string;
+      slug?: string;
+      subject?: string;
+      folder_id?: string;
+      sort_order?: number;
+      is_default?: boolean;
+    }
+  ) =>
+    req<KnowledgeWorkspace>(
+      `/api/knowledge/workspaces/${encodeURIComponent(workspaceId)}`,
+      jsonBody("PATCH", payload)
+    ),
+  deleteKnowledgeWorkspace: (workspaceId: string) =>
+    req<{ deleted: boolean; workspace_id: string; archived_to: string }>(
+      `/api/knowledge/workspaces/${encodeURIComponent(workspaceId)}`,
+      { method: "DELETE" }
+    ),
+  setDefaultKnowledgeWorkspace: (workspaceId: string) =>
+    req<KnowledgeWorkspace>(
+      `/api/knowledge/workspaces/${encodeURIComponent(workspaceId)}`,
+      jsonBody("PATCH", { is_default: true })
+    ),
+  moveKnowledgeCard: (cardId: string, targetWorkspaceId: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/move`,
+      jsonBody("POST", { target_workspace_id: targetWorkspaceId })
+    ),
+  moveKnowledgeCardsBulk: (cardIds: string[], targetWorkspaceId: string) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/workspaces/${encodeURIComponent(targetWorkspaceId)}/cards/move`,
+      jsonBody("POST", { card_ids: cardIds })
+    ),
   renameKnowledgeCard: (cardId: string, title: string, aliases: string[]) =>
     req<KnowledgeGraph>(
       `/api/knowledge/cards/${encodeURIComponent(cardId)}`,
