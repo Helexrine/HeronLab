@@ -86,6 +86,7 @@ _2026-12-25_
 - 题库左侧新增目录栏，每门课或每本练习册一项，可建文件夹和拖动排序；添加试卷时可勾选多套一次下载，一套失败不影响其它。
 
 ### Changed
+- 全站拖选框（`dragPick.css`）改为四边动态虚线动画（marching ants），并在合并后的连续黄色选中框内恢复淡黄色半透明底色。
 - 样式两层模块化：全局 `styles.css`（6,856 行）拆为 `styles/` 下 8 个主题/框架文件（`tokens` / `base` / `controls` / `modals` / `navigation` / `markdown` / `framework` / `harnessChat`），教材/考纲/测验/会话样式迁回各自 `modules/<name>/*.css`，清理全部模块 CSS 硬编码颜色，并新增 `tests/test_css_contract.py` 守护（视觉与行为不变）。
 - 拆分 `HarnessChatView.tsx`（1,487 行）为薄编排层 + `components/framework/chat/` 下 4 个子模块（`chatFormatters.ts` / `useHarnessChatStream.ts` / `ChatMessageList.tsx` / `ChatComposer.tsx`），对外签名与行为完全不变。
 - 模块化拆分 3 个高频冲突大文件：`frontend/src/i18n/index.ts` → `i18n/locales/*.ts`、`frontend/src/api.ts` → `api/*.ts`、`backend/core/db.py` → `db_parts/*.py`（对外导出与行为完全不变，并新增 `tests/test_i18n_keys.py` 守护中英文键一致）。
@@ -101,6 +102,7 @@ _2026-12-25_
 - 知识图谱改为普通模块，可在模块管理里关闭；关闭后教材页的「映射到知识图谱」按钮一起隐藏，卡片与映射保留。
 
 ### Fixed
+- 教材步骤 B2 章节表与 PDF 预览解耦：移除滚表格自动翻页，改为各自独立滚轮、仅点击章节行切换 PDF；修复表格下滚时粘性表头（`thead th`）描边丢失的问题。
 - 在题目页点题库侧边栏的「+」没有反应，现在会打开导入窗口。
 - 提取条目与原文只是空格、上下标或电荷写法不同时不再列为待核对；已提取过的小节打开时按新规则重新比对。负号对不上现在会列出来。
 - 批量“保留原样”不再覆盖已经采用或处理过的条目。

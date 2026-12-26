@@ -1,18 +1,41 @@
+@keyframes drag-pick-march {
+  from {
+    background-position: 0 0, 100% 100%, 0 100%, 100% 0;
+  }
+  to {
+    background-position: 16px 0, calc(100% - 16px) 100%, 0 calc(100% - 16px), 100% 16px;
+  }
+}
+
 .drag-pick-box {
   position: fixed;
   z-index: 4000;
   pointer-events: none;
-  border: 2px dashed var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  border: none;
+  background-color: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  background-image:
+    repeating-linear-gradient(90deg, var(--color-accent) 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(90deg, var(--color-accent) 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(0deg, var(--color-accent) 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(0deg, var(--color-accent) 0 8px, transparent 8px 16px);
+  background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
+  background-size: 16px 2px, 16px 2px, 2px 16px, 2px 16px;
+  background-position: 0 0, 100% 100%, 0 100%, 100% 0;
+  animation: drag-pick-march 0.45s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .drag-pick-box {
+    animation: none;
+  }
 }
 body.is-drag-picking,
 body.is-drag-picking * { user-select: none; }
-[data-drag-picking="add"],
-tr[data-drag-picking="add"] > td { background: color-mix(in srgb, var(--color-accent) 30%, transparent); }
-[data-drag-picking="remove"],
-tr[data-drag-picking="remove"] > td { background: color-mix(in srgb, var(--color-danger-text) 14%, transparent); }
 
-/* Contiguous checked rows merge into a single 2px yellow border block. */
+/* Contiguous checked rows merge into a single 2px yellow border block with a subtle yellow fill. */
+tbody > tr[data-picked] > td,
+[data-picked]:not(tr) {
+  background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
 tbody > tr[data-picked="single"] > td,
 tbody > tr[data-picked="top"] > td {
   border-top: 2px solid var(--color-accent);
@@ -56,3 +79,9 @@ table:has(> tbody > tr:first-child[data-picked="top"]) > thead > tr > th {
 [data-picked="bottom"]:not(tr)::after {
   border-bottom: 2px solid var(--color-accent);
 }
+
+/* Live drag-pick preview tints override the settled picked fill. */
+[data-drag-picking="add"],
+tbody > tr[data-drag-picking="add"] > td { background-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+[data-drag-picking="remove"],
+tbody > tr[data-drag-picking="remove"] > td { background-color: color-mix(in srgb, var(--color-danger-text) 14%, transparent); }
