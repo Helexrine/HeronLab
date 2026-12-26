@@ -98,6 +98,7 @@ def ensure_data_root_layout(root: Path) -> None:
         "workspaces/textbook",
         "workspaces/syllabus",
         "workspaces/quiz",
+        "workspaces/knowledge",
         "workspaces/past_papers",
         "workspaces/video_notes",
         "workspaces/external",

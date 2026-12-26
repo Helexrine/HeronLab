@@ -2,13 +2,14 @@
 
 > 把多本教材的内容整合成可共用的知识卡片，用可缩放的导图浏览，并可从材料条目映射、写成短文。设计原因见 `decisions/ADR-011`、`ADR-012`、`ADR-014`、`ADR-016`，后续计划见 `roadmap/M4-*`。
 
-**现状**：导图、大纲、卡片管理与从材料映射已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
+**现状**：导图、大纲、卡片管理、工作区与双模式侧栏、从材料映射已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
 
 ## 从哪里看代码
 
 | 要改什么 | 从这里开始 |
 | --- | --- |
-| 模块声明 | `backend/modules/knowledge/manifest.py` |
+| 模块声明 | `backend/modules/knowledge/manifest.py`（`supports_workspaces=True`、归档恢复与 `.heron_archive_state.json`） |
+| 工作区 CRUD、默认区迁移、移卡、归档恢复（409 重名保全归档） | `backend/modules/knowledge/workspaces.py`；目录 `<HERON_DATA_ROOT>/workspaces/knowledge/<slug>/` |
 | 卡片、分支（含建空分支、改名、`child` ↔ `related` 切换防环、调序）、名称查重、短文、格子位置 | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
 | 示例卡片 | `sample.py` |
 | 加入复习、复习时怎么显示 | `store.py`；分支菜单「整支加入复习」在 `branch_review.py` 与 `useBranchReview.ts`（下级分支连同更下层一起，相关分支只算列出的卡片）；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
@@ -20,13 +21,14 @@
 | 短文留底与换回 | `store.write_text`、`restore_version`；界面 `CardVersions.tsx`、`CardMaterialView.tsx` |
 | 提示词、模型调用、映射设置（含自动确认的开关 `auto_confirm`） | `ai.py`；界面 `mapping/MappingSettings.tsx`，映射页弹窗与模块设置 `KnowledgeSettingsPanel.tsx` 共用 |
 | 页面：当前卡片、展开状态、返回历史、导图与映射记录切换（记录页 `mapping/MappingRecords.tsx`） | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
-| 导图和大纲（画布、布局、分组、拖动、拖入分支、临时游离卡、四边连接点） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目在 `cardItems.ts` |
+| 双模式左侧栏（工作区切入式 / 单树嵌套式，展开/切换不跳右侧画布） | `KnowledgeSidebar.tsx`（复用 `SidebarFrame`/`SidebarGroup`/`SidebarRow` 与 `ItemOutline`） |
+| 导图和大纲（画布、布局、分组、拖动、拖入分支、临时游离卡、四边连接点、跨区灰色小字） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目与跨区 `eyebrow` 在 `cardItems.ts` |
 | 增删改与新建分支弹窗、同区连线二选一浮层、短文阅读与编辑 | `CardDialogs.tsx`、`ConnectPopover.tsx`、`CardReader.tsx` |
 | 原书页图侧挂卡片、卡片尺寸拖拽缩放与复原 | `PageImageCard.tsx`、`ResizeCorner.tsx`、`CardReader.tsx`；尺寸通过 `onHeight(height, width)` 传给 `ItemMap.tsx` |
 | 短文插图上传、页图高清裁剪与持久化 | `router.py`（`/api/knowledge/cards/{card_id}/assets`，文件存 `<HERON_DATA_ROOT>/assets/knowledge/<card_id>/`） |
 | 短文拆分（双入口 × `headings`/`ai` 双模式） | `split.py`、`SplitCardDialog.tsx`；接口在 `router.py`（`/api/knowledge/cards/{card_id}/split/{preview,apply}`） |
 | 「从材料映射」的各步界面（第 4 步支持行内卡片改名与没用上条目页码打开） | `mapping/`（`DraftStep.tsx`）；选材料和审核是共用部件，在 `frontend/src/components/framework/{materials,mapping}/` |
-| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`test_card_material.py`、`tests/test_knowledge_split_and_assets.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs`、`card-material.test.mjs` |
+| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`test_card_material.py`、`tests/test_knowledge_split_and_assets.py`、`tests/test_knowledge_workspaces.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs`、`card-material.test.mjs` |
 
 表结构见 `DATA_SCHEMA.md`。
 
@@ -37,13 +39,12 @@
 ## 不能违反的边界
 
 1. **不导入其它业务模块**：材料只经 `core/materials.py` 读取，映射只经 `core/mapping_store.py` 读写。
-2. **读写 `kg_*` 表**：`kg_runs` 只经 `runs.py`，其余只经 `store.py`。
+2. **读写 `kg_*` 表**：`kg_runs` 只经 `runs.py`，`kg_workspaces`/`kg_workspace_cards` 只经 `workspaces.py`（只读接口对未迁移老库零写库、零建子目录），其余只经 `store.py`。
 3. **AI 只提议**：没有用户确认的内容不进入图谱和 `knowledge_mappings`。
-4. **名称全局唯一**：标题与别名归一后登记在 `kg_card_names`，建卡前先查重。
+4. **名称全局唯一**：标题与别名归一后登记在 `kg_card_names`，跨工作区同样禁止重名。
 5. **引用可以成环**：遍历时按需展开，不能无限递归；上下级（`child`）不允许成环。
 6. **删除卡片时一并清理它的映射和复习排期**，撤销时一起恢复；合并时两者都迁移。
 7. **表名、接口地址、设置键 `knowledge` 和 `kg_entry` 不能改**，旧数据靠它们打开（`tests/test_knowledge_module_move.py`）。
-
 8. **手写或手改过的段落只有用户能改**，AI 的改动经 `updates.check` 拦截（`ADR-016`）。
 9. **程序改短文只经 `store.write_text`**，否则没有留底。
 
@@ -58,4 +59,4 @@
 
 ## Pending
 
-见 `roadmap/M4-*`。
+见 `roadmap/M4-*`、`roadmap/M6-*`。

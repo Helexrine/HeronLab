@@ -485,6 +485,26 @@ CREATE TABLE IF NOT EXISTS syllabus_mapping_runs (
     updated_at TEXT NOT NULL
 );
 
+-- Knowledge graph workspaces (M6 Batch 3)
+CREATE TABLE IF NOT EXISTS kg_workspaces (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    folder_id TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS kg_workspace_cards (
+    card_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kg_workspace_cards_ws ON kg_workspace_cards(workspace_id);
+
 -- Knowledge graph (ADR-011): standalone cards; a branch is an ordered list of cards
 CREATE TABLE IF NOT EXISTS kg_cards (
     id TEXT PRIMARY KEY,

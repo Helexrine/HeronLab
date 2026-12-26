@@ -489,3 +489,36 @@
   font-size: 12.5px;
   box-shadow: none;
 }
+
+.side-drilldown-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.side-drilldown-back {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+  box-shadow: none;
+  transform: none;
+}
+
+.side-drilldown-back:hover {
+  text-decoration: underline;
+}
+
+.side-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  background: var(--bg-surface-alt);
+  color: var(--text-secondary);
+  border: 1px solid var(--color-border);
+}

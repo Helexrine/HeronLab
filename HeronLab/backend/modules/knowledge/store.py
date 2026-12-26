@@ -53,7 +53,12 @@ def _find_id(conn: sqlite3.Connection, name: str) -> str | None:
 
 
 def _insert_card(
-    conn: sqlite3.Connection, title: str, body: str, aliases: Iterable[str], origin: str
+    conn: sqlite3.Connection,
+    title: str,
+    body: str,
+    aliases: Iterable[str],
+    origin: str,
+    workspace_id: str | None = None,
 ) -> str:
     title = _require_title(title)
     card_id, now = _new_id("kg"), utc_now()
@@ -63,6 +68,20 @@ def _insert_card(
         (card_id, title, body, origin, now, now),
     )
     _set_names(conn, card_id, title, aliases)
+    if workspace_id:
+        conn.execute(
+            "INSERT OR REPLACE INTO kg_workspace_cards (card_id, workspace_id) VALUES (?, ?)",
+            (card_id, workspace_id),
+        )
+    else:
+        ws_row = conn.execute(
+            "SELECT id FROM kg_workspaces ORDER BY is_default DESC, sort_order, created_at LIMIT 1"
+        ).fetchone()
+        if ws_row:
+            conn.execute(
+                "INSERT OR REPLACE INTO kg_workspace_cards (card_id, workspace_id) VALUES (?, ?)",
+                (card_id, ws_row["id"]),
+            )
     return card_id
 
 
@@ -102,12 +121,15 @@ def _mark_edited(conn: sqlite3.Connection, card_id: str) -> None:
     )
 
 
-def add_missing_cards(db: HeronDB, cards: list[dict[str, Any]], *, origin: str = "") -> int:
+def add_missing_cards(db: HeronDB, cards: list[dict[str, Any]], *, origin: str = "", workspace_id: str | None = None) -> int:
     """Add a set of cards that refer to each other by name; returns how many were created.
 
     A card whose title or alias is already known is reused and left exactly as it is.
     ``branches`` lists cards one level below, ``related`` lists cards without a level.
     """
+    from . import workspaces
+    workspaces.ensure_default_workspace_materialized(db)
+    target_ws = workspace_id or workspaces.get_card_workspace_id(db, "")
     with db.connect() as conn:
         created: list[tuple[str, dict[str, Any]]] = []
         for card in cards:
@@ -115,7 +137,7 @@ def add_missing_cards(db: HeronDB, cards: list[dict[str, Any]], *, origin: str =
             if any(_find_id(conn, name) for name in names):
                 continue
             card_id = _insert_card(
-                conn, card["title"], card.get("body", ""), card.get("aliases", []), origin
+                conn, card["title"], card.get("body", ""), card.get("aliases", []), origin, workspace_id=target_ws
             )
             created.append((card_id, card))
         for card_id, card in created:
@@ -143,9 +165,15 @@ def add_missing_cards(db: HeronDB, cards: list[dict[str, Any]], *, origin: str =
     return len(created)
 
 
-def get_graph(db: HeronDB) -> dict[str, Any]:
+def get_graph(db: HeronDB, workspace_id: str | None = None) -> dict[str, Any]:
     """Every card with its branches, and where nodes were dragged. Bodies are read one at a time."""
+    from . import workspaces
+    all_workspaces = workspaces.list_workspaces(db)
     with db.connect() as conn:
+        ws_by_card = {
+            r["card_id"]: r["workspace_id"]
+            for r in conn.execute("SELECT card_id, workspace_id FROM kg_workspace_cards")
+        }
         items: dict[str, list[str]] = {}
         for row in conn.execute(
             "SELECT branch_id, card_id FROM kg_branch_items ORDER BY branch_id, sort_order"
@@ -176,6 +204,7 @@ def get_graph(db: HeronDB) -> dict[str, Any]:
                 "has_body": bool(row["has_body"]),
                 "is_sample": row["origin"] == "sample",
                 "branches": branches.get(row["id"], []),
+                "workspace_id": ws_by_card.get(row["id"]) or workspaces.DEFAULT_WORKSPACE_ID,
             }
             for row in conn.execute(
                 "SELECT id, title, origin, TRIM(body_md) <> '' AS has_body"
@@ -193,7 +222,7 @@ def get_graph(db: HeronDB) -> dict[str, Any]:
         for card in cards:
             # None, "active" or "paused".
             card["review"] = (schedules.get(card["id"]) or {}).get("status")
-    return {"cards": cards, "positions": positions}
+    return {"cards": cards, "positions": positions, "workspaces": all_workspaces}
 
 
 def save_position(
@@ -430,9 +459,12 @@ def describe_for_review(db: HeronDB, card_ids: list[str]) -> dict[str, ReviewIte
     return out
 
 
-def create_card(db: HeronDB, title: str) -> str:
+def create_card(db: HeronDB, title: str, workspace_id: str | None = None) -> str:
+    from . import workspaces
+    workspaces.ensure_default_workspace_materialized(db)
+    target_ws = workspace_id or workspaces.get_card_workspace_id(db, "")
     with db.connect() as conn:
-        return _insert_card(conn, title, "", (), "")
+        return _insert_card(conn, title, "", (), "", workspace_id=target_ws)
 
 
 def rename_card(db: HeronDB, card_id: str, title: str, aliases: Iterable[str]) -> None:
@@ -466,6 +498,7 @@ def place_card(
     branch_title: str = "",
     kind: str = "child",
     from_branch_id: str = "",
+    workspace_id: str | None = None,
 ) -> str:
     """List a card in a branch of ``owner_id`` and return its id.
 
@@ -473,6 +506,8 @@ def place_card(
     The branch is ``branch_id``, or the one called ``branch_title``, created if missing.
     With ``from_branch_id`` the card moves here instead of being listed in both places.
     """
+    from . import workspaces
+    workspaces.ensure_default_workspace_materialized(db)
     if kind not in BRANCH_KINDS:
         raise ValueError(f"Unknown branch kind: {kind}")
     with db.connect() as conn:
@@ -480,7 +515,11 @@ def place_card(
         if card_id:
             _get_row(conn, "kg_cards", card_id)
         else:
-            card_id = _find_id(conn, title) or _insert_card(conn, title, "", (), "")
+            owner_ws_row = conn.execute(
+                "SELECT workspace_id FROM kg_workspace_cards WHERE card_id = ?", (owner_id,)
+            ).fetchone()
+            target_ws = workspace_id or (str(owner_ws_row["workspace_id"]) if owner_ws_row else None)
+            card_id = _find_id(conn, title) or _insert_card(conn, title, "", (), "", workspace_id=target_ws)
         if branch_id:
             branch = _get_row(conn, "kg_branches", branch_id)
             if branch["card_id"] != owner_id:
@@ -724,6 +763,7 @@ _CARD_ROWS = (
     ),
     ("kg_positions", "center_id = :id OR INSTR(node_key, :id) > 0"),
     ("kg_card_versions", "card_id = :id ORDER BY rowid"),
+    ("kg_workspace_cards", "card_id = :id"),
 )
 
 
@@ -780,8 +820,8 @@ def restore_card(db: HeronDB, undo_token: str) -> str:
         for name in rows["kg_card_names"]:
             if _find_id(conn, name["name"]) is not None:
                 raise RestoreBlockedError(f"name_taken:{name['name']}")
-        for table in ("kg_cards", "kg_card_names", "kg_branches", "kg_card_versions"):
-            for row in rows[table]:
+        for table in ("kg_cards", "kg_card_names", "kg_branches", "kg_card_versions", "kg_workspace_cards"):
+            for row in rows.get(table, []):
                 _insert_row(conn, table, row)
         children = []
         for item in rows["kg_branch_items"]:
@@ -824,6 +864,7 @@ def _delete_rows(conn: sqlite3.Connection, card_id: str) -> None:
     conn.execute("DELETE FROM kg_branches WHERE card_id = ?", (card_id,))
     conn.execute("DELETE FROM kg_card_names WHERE card_id = ?", (card_id,))
     conn.execute("DELETE FROM kg_card_versions WHERE card_id = ?", (card_id,))
+    conn.execute("DELETE FROM kg_workspace_cards WHERE card_id = ?", (card_id,))
     conn.execute("DELETE FROM kg_cards WHERE id = ?", (card_id,))
     _forget_positions(conn, card_id)
 

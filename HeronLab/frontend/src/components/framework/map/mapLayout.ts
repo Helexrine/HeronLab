@@ -136,7 +136,7 @@ export function layoutMap(
       x: 0,
       y: 0,
       width: reader ? (reader.width ?? READER_WIDTH) : NODE_WIDTH,
-      height: reader?.height ?? (item?.badge ? BADGED_HEIGHT : NODE_HEIGHT),
+      height: reader?.height ?? (item?.badge || item?.eyebrow ? BADGED_HEIGHT : NODE_HEIGHT),
     };
     nodes.set(key, node);
     return node;
@@ -223,29 +223,34 @@ function sideOf(dx: number, dy: number): Side {
 const middleX = (n: Rect) => n.x + n.width / 2;
 const middleY = (n: Rect) => n.y + n.height / 2;
 
+const baseHeight = (node: MapNode): number =>
+  node.item?.badge || node.item?.eyebrow ? BADGED_HEIGHT : NODE_HEIGHT;
+
 /** Puts a dragged node at its place. The gap is kept when one of the two is open and larger. */
 function placePinned(node: MapNode, parent: MapNode, [dx, dy]: Pin) {
   node.x = middleX(parent) + dx - node.width / 2;
   node.y = middleY(parent) + dy - node.height / 2;
+  const parentBaseH = baseHeight(parent);
   if (node.side === "right") node.x = parent.x + parent.width + dx - NODE_WIDTH;
   if (node.side === "left") node.x = parent.x + dx + NODE_WIDTH - node.width;
-  if (node.side === "down") node.y = parent.y + parent.height + dy - NODE_HEIGHT;
-  if (node.side === "up") node.y = parent.y + dy + NODE_HEIGHT - node.height;
+  if (node.side === "down") node.y = parent.y + parent.height + dy - parentBaseH;
+  if (node.side === "up") node.y = parent.y + dy + parentBaseH - node.height;
 }
 
 /** The pin that would hold a node of normal size where it is now. */
 export function pinOf(node: MapNode, parent: MapNode): Pin {
   const dx = middleX(node) - middleX(parent);
   const dy = middleY(node) - middleY(parent);
+  const parentBaseH = baseHeight(parent);
   switch (node.side) {
     case "right":
       return [node.x - parent.x - parent.width + NODE_WIDTH, dy, "right"];
     case "left":
       return [node.x + node.width - parent.x - NODE_WIDTH, dy, "left"];
     case "down":
-      return [dx, node.y - parent.y - parent.height + NODE_HEIGHT, "down"];
+      return [dx, node.y - parent.y - parent.height + parentBaseH, "down"];
     case "up":
-      return [dx, node.y + node.height - parent.y - NODE_HEIGHT, "up"];
+      return [dx, node.y + node.height - parent.y - parentBaseH, "up"];
   }
 }
 
@@ -257,7 +262,7 @@ function placeAround(root: MapNode) {
   };
   // A dragged node leaves its slot free, so that dragging one does not move its siblings.
   const breadth = (node: MapNode, side: Side): number => {
-    if (node.pin) return isAcross(side) ? NODE_HEIGHT : NODE_WIDTH;
+    if (node.pin) return isAcross(side) ? baseHeight(node) : NODE_WIDTH;
     return Math.max(isAcross(side) ? node.height : node.width, lineUp(node.children, side));
   };
 

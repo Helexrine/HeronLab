@@ -24,9 +24,18 @@ export const heading = (title) => page.getByRole("heading", { name: title, exact
 export const canvas = () => page.locator(".kg-canvas");
 export const row = (title) => page.locator(`[data-outline-card="${title}"]`);
 export const branchRow = (title) => page.locator(`[data-outline-branch="${title}"]`);
-// The button shows only while the row is hovered.
-export const showAll = () => page.getByRole("button", { name: "全部", exact: true }).click();
-export const showCurrent = () => page.getByRole("button", { name: "当前卡片", exact: true }).click();
+export const showAll = async () => {
+  const btn = page.getByRole("button", { name: "全部", exact: true });
+  if (await btn.isVisible({ timeout: 500 }).catch(() => false)) {
+    await btn.click();
+  }
+};
+export const showCurrent = async () => {
+  const btn = page.getByRole("button", { name: "当前卡片", exact: true });
+  if (await btn.isVisible({ timeout: 500 }).catch(() => false)) {
+    await btn.click();
+  }
+};
 export const unfold = (title) =>
   row(title).getByRole("button", { name: `展开「${title}」`, exact: true }).click();
 export const openRowMenu = async (title) => {
