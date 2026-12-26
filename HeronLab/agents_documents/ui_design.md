@@ -16,8 +16,8 @@
 
 ## 3. 拖拽手柄与排序交互
 
-- 可勾选的列表支持拖选框：容器接 `useDragPick`（`components/framework/useDragPick.ts`），每行给 `data-pick-id`。从空白处或勾选列拖起，划到的行勾上，按住 Ctrl 取消，Esc 放弃；有上下级的列表只勾划到的行。导图画布和可拖动排序的侧栏不用。
-- **相邻选中行合并黄框**：接入 `useDragPick` 的列表按可见 DOM 顺序自动为连续选中行标注 `data-picked="single|top|mid|bottom"`，合并为整行宽 2px 黄色描边块（不随子项缩进，半选上级不进框）。
+- 可勾选的列表支持拖选框：容器接 `useDragPick`（`components/framework/useDragPick.ts`），每行给 `data-pick-id`。从空白处或勾选列拖起，划到的行勾上，按住 Ctrl 取消，Esc 放弃；有上下级的列表只勾划到的行。拖选框使用动态虚线动画（marching ants，系统偏好减少动态效果时自动静止）。导图画布和可拖动排序的侧栏不用。
+- **相邻选中行合并黄框**：接入 `useDragPick` 的列表按可见 DOM 顺序自动为连续选中行标注 `data-picked="single|top|mid|bottom"`，合并为整行宽 2px 黄色描边块并带淡黄色半透明底色（不随子项缩进，半选上级不进框）。
 - 每个勾选框要标明用途：`data-tick="row"`（列表里选行，本文件接 `useDragPick`；由旁边的文件接时写 `row:文件名`）或 `data-tick="single"`（单个开关、全选）。没标或选行没接拖选，`tests/test_checkbox_contract.py` 不通过。
 
 - **工作区/模块拖拽条**：采用格子内**六个灰色圆点**的视觉效果，避免生硬的长条形拖拽块。
