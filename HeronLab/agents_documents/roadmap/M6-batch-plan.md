@@ -14,7 +14,7 @@
   - 主文字卡使用独立显式宽度（默认 `560px` 或 `mainSize.width`），禁止在 `.kg-reader-group` 内被 `width: 100%` 撑开；`onHeightChange(height, totalWidth)` 仅向上汇报外层总尺寸，复位按钮与双击角标同时重置**宽与高**（含同步清掉 `ItemMap` 中缓存的 `readerSizes` 宽/高）。
 - **缩放时内容区同步自适应填满**（`CardReader.tsx`、`PageImageCard.tsx`、`map.css`、`knowledge.css`）：
   - `.kg-reader` 设为 `display: flex; flex-direction: column;`，内部 `.kg-reader-body` / `.kg-reader-editor` / `.kg-page-card-content` 改为 `flex: 1 1 0; min-height: 0; max-height: none; overflow: auto;`（不再被固定 `max-height` 截断导致放大后出现空白）。
-- **增大缩放角标判定区**（`ResizeCorner.tsx`、`knowledge.css`）：可视直角三角形保持简洁，透明点击热区扩至 `24×24px` 以上（`padding` 或伪元素扩展），并加入清晰悬停高亮反馈。
+- **缩放角标视觉与热区优化**（`ResizeCorner.tsx`、`knowledge.css`）：右下角缩放角标改为**与卡片边框同色的纯净实心直角三角形**（去掉内部斜线），透明点击热区扩至 `24×24px` 以上（`padding` 或伪元素扩展），并加入清晰悬停高亮反馈。
 - **修复页图卡框选截图**（`PageImageCard.tsx`）：
   - 拖选完成松手后锁定选区，不再因再次点击直接重置框选；选区操作条（「插入短文 / 重选 / 取消」）放在独立高 `z-index` 层或页图顶栏下方，点击事件不穿透回绘制层；进入截图模式时，截图按钮持续高亮并给出明确模式状态提示。
 - **修复「适应整页」缩放逻辑**（`ZoomPane.tsx`）：
