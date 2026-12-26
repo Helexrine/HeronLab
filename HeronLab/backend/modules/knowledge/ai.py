@@ -45,7 +45,8 @@ Then point out items that state the same thing.
 - Organise by theme with short paragraphs, lists and tables; lead each paragraph with a bold keyword.
 - Use only what the items say. Do not add facts, numbers or formulas of your own.
 - State things that are the same once. Where books give different values, show them side by side and do not choose.
-- Use every item.""",
+- Use every item.
+- For chemical structural formulas or reaction schemes, you may use ```smiles or ```chem code blocks when chemical structures are described.""",
 }
 
 _FORMATS = {
@@ -68,7 +69,7 @@ Write `reason` and `note` in Chinese.""",
 Answer with JSON only: {"markdown": "..."}
 After every sentence, list entry or table cell, cite the items it comes from as [#3] or [#3,17], with the
 item numbers given. Do not write page numbers or book names as citations; the program adds them.
-Write formulas in LaTeX between $ signs. Do not repeat the card title as a heading.""",
+Write formulas in LaTeX between $ signs. When chemical structures or reactions are present, you may include ```smiles or ```chem code blocks. Do not repeat the card title as a heading.""",
 }
 
 # Steps the user does not set up: the step whose model they take, and their prompt.
@@ -89,7 +90,7 @@ it (NEW), mostly from another book. Find the NEW items that repeat OLD ones.
 - Where a new item gives another value than the text, state both side by side with their sources and do not choose.
 - Where an item in the text was corrected, correct the statement, unless its block is locked.
 - Use every new item. Use only what the items say; do not add facts, numbers or formulas of your own.
-- Write in the language and style of the text, with short paragraphs, lists and tables."""),
+- Write in the language and style of the text, with short paragraphs, lists, tables, and ```smiles / ```chem code blocks for chemical structures when applicable."""),
 }
 _FORMATS |= {
     "compare": """
@@ -103,7 +104,7 @@ Answer with JSON only:
 `after` puts a new block below block B3, and 0 puts it at the top; `replace` exchanges block B5. Do not write the
 block numbers into the text. After every sentence, list entry or table cell, cite the items it comes from as [#3]
 or [#3,17]. Do not write page numbers or book names as citations; the program adds them. Links that are already in
-a block stay as they are. Write formulas in LaTeX between $ signs.""",
+a block stay as they are. Write formulas in LaTeX between $ signs. You may use ```smiles or ```chem code blocks for chemical structures.""",
 }
 
 

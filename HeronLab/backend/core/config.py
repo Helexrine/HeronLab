@@ -103,6 +103,7 @@ def ensure_data_root_layout(root: Path) -> None:
         "workspaces/external",
         "assets",
         "assets/quiz",
+        "assets/knowledge",
         "presets",
         "presets/textbook",
         "folders",

@@ -160,3 +160,295 @@
 .kg-material td:not(:nth-child(2)) {
   white-space: nowrap;
 }
+
+/* Sidecar Page Image Cards & Connectors */
+.kg-reader-group {
+  position: relative;
+}
+
+.kg-reader--main {
+  position: relative;
+  flex: none;
+}
+
+.kg-sidecar-connector {
+  width: 32px;
+  height: 0;
+  margin-top: 24px;
+  border-top: 2px dashed var(--color-accent);
+  flex-shrink: 0;
+}
+
+.kg-page-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: var(--border-width-strong) solid var(--color-accent);
+  box-sizing: border-box;
+}
+
+.kg-page-card-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 16px;
+  background: var(--bg-surface-alt);
+  border-bottom: 2px solid var(--color-border);
+}
+
+.kg-page-card-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kg-page-card-no {
+  font-size: 13px;
+  padding: 0 4px;
+}
+
+.kg-page-card-content {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.kg-page-card-error {
+  padding: 8px 12px;
+}
+
+/* Crop selection overlay */
+.kg-crop-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  cursor: crosshair;
+  z-index: 20;
+  user-select: none;
+}
+
+.kg-crop-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px dashed var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+}
+
+.kg-crop-actions {
+  position: absolute;
+  bottom: -36px;
+  right: 0;
+  display: flex;
+  gap: 6px;
+  z-index: 30;
+}
+
+.kg-crop-actions button {
+  padding: 3px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Corner Resize */
+.kg-resize-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  user-select: none;
+  z-index: 10;
+  color: var(--color-accent);
+  opacity: 0.7;
+  transition: opacity 0.15s ease;
+}
+
+.kg-resize-corner:hover {
+  opacity: 1;
+}
+
+/* Split Card Dialog */
+.kg-split-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.kg-split-mode-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kg-split-error {
+  padding: 8px 12px;
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
+  border: var(--border-width) solid var(--color-danger);
+}
+
+.kg-split-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kg-split-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kg-split-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 8px;
+}
+
+.kg-split-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.kg-split-children-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kg-split-child-card {
+  padding: 10px;
+  border: var(--border-width) solid var(--color-border);
+  background: var(--bg-surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kg-split-child-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kg-split-title-input {
+  flex: 1 1 0;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-family: var(--font-heading);
+}
+
+.kg-split-child-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 6px 8px;
+}
+
+.kg-split-items-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.kg-split-item-pill {
+  padding: 2px 6px;
+  font-size: 11px;
+  box-shadow: none;
+  opacity: 0.6;
+}
+
+.kg-split-item-pill.active {
+  opacity: 1;
+  background: var(--color-accent);
+  color: var(--text-on-accent);
+}
+
+.kg-split-validation-msg {
+  color: var(--color-danger);
+  font-size: 13px;
+}
+
+.kg-split-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+/* Mapping step 4 unused items list */
+.map-unused-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-unused-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border: var(--border-width) solid var(--color-border);
+  background: var(--bg-surface-alt);
+}
+
+.map-unused-badge {
+  flex-shrink: 0;
+}
+
+.map-unused-text {
+  flex: 1 1 0;
+  font-size: 13.5px;
+  margin: 0;
+}
+
+.map-unused-text p {
+  margin: 0;
+}
+
+.map-unused-page {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  font-size: 12px;
+  box-shadow: none;
+}
+
+/* Mapping step 4 inline card title rename */
+.map-card-title-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.map-card-title-input {
+  font-size: 17px;
+  font-family: var(--font-heading);
+  padding: 2px 6px;
+}
+
+.map-card-title-btn {
+  padding: 2px 8px;
+  font-size: 12px;
+  box-shadow: none;
+}
+

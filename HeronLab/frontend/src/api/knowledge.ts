@@ -352,4 +352,61 @@ export const knowledgeApi = {
     req<{ created: number }>("/api/knowledge/sample", { method: "POST" }),
   removeKnowledgeSample: () =>
     req<{ deleted: number }>("/api/knowledge/sample", { method: "DELETE" }),
+  uploadCardAsset: async (cardId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{ filename: string; url: string }>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/assets`,
+      { method: "POST", body: fd }
+    );
+  },
+  cropCardAsset: (cardId: string, crop: { workspace_id: string; page: number; rect: number[] }) =>
+    req<{ filename: string; url: string; book_short: string; citation: string }>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/assets`,
+      jsonBody("POST", crop)
+    ),
+  splitCardPreview: (cardId: string, mode: "headings" | "ai", runId?: string) =>
+    req<SplitPreviewResult>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/split/preview`,
+      jsonBody("POST", { mode, run_id: runId })
+    ),
+  splitCardApply: (cardId: string, payload: SplitApplyPayload, runId?: string) =>
+    req<{ card_id: string; children: { id: string; title: string }[]; ok: boolean }>(
+      `/api/knowledge/cards/${encodeURIComponent(cardId)}/split/apply`,
+      jsonBody("POST", { ...payload, run_id: runId })
+    ),
+  renameRunCard: (runId: string, cid: string, title: string) =>
+    req<MappingRun>(
+      `/api/knowledge/mapping/runs/${encodeURIComponent(runId)}/cards/${encodeURIComponent(cid)}/rename`,
+      jsonBody("POST", { title })
+    ),
 };
+
+export interface SplitChildPreview {
+  temp_id: string;
+  title: string;
+  body: string;
+  items: number[];
+  name_conflict?: boolean;
+}
+
+export interface SplitPreviewResult {
+  card_id: string;
+  card_title: string;
+  parent_summary: string;
+  parent_items: number[];
+  children: SplitChildPreview[];
+  all_items: { n: number; text: string; short: string; page: number; workspace_id?: string; id?: string }[];
+}
+
+export interface SplitApplyPayload {
+  parent_summary: string;
+  parent_items: number[];
+  children: {
+    title: string;
+    body: string;
+    items: number[];
+  }[];
+  branch_title?: string;
+}
+

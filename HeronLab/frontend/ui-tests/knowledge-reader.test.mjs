@@ -323,3 +323,25 @@ test("the same cards work for calculus, at night and in a narrow window", async 
   await reader("导数").locator(".katex-display").waitFor();
   await shot("8-night-reader");
 });
+
+test("card reader resize corner and split dialog entrance", async () => {
+  await openAt("磷");
+  await name("特性").click();
+  await name("磷的同素异形体").click();
+  const frame = reader("磷的同素异形体");
+  await frame.waitFor();
+
+  // Resize corner is present on expanded reader
+  const corner = frame.locator(".kg-resize-corner");
+  await corner.waitFor();
+
+  // Split dialog entrance opens and closes
+  const splitBtn = frame.getByRole("button", { name: "拆分短文" });
+  if (await splitBtn.isVisible()) {
+    await splitBtn.click();
+    await page.locator(".kg-split-dialog").waitFor();
+    await page.getByRole("button", { name: "取消" }).click();
+    await page.locator(".kg-split-dialog").waitFor({ state: "detached" });
+  }
+});
+

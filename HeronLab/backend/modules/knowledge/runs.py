@@ -241,6 +241,37 @@ def _add_names(db: HeronDB, card_id: str, title: str, aliases: list[str]) -> Non
     knowledge_store.rename_card(db, card_id, title, free)
 
 
+def rename_card_in_run(db: HeronDB, run_id: str, cid: str, new_title: str) -> None:
+    """Rename a card in a mapping run and in kg_cards, checking for global duplicate names."""
+    title = new_title.strip()
+    if not title:
+        raise ValueError("Card title cannot be empty")
+
+    run = get_run(db, run_id)
+    card_entry = next((c for c in run.get("cards", []) if c.get("cid") == cid), None)
+    if card_entry is None:
+        raise LookupError(f"Card '{cid}' not found in run '{run_id}'")
+
+    card_id = card_entry.get("card_id")
+    if card_id:
+        knowledge_store.rename_card(db, card_id, title, card_entry.get("aliases") or [])
+    else:
+        norm = knowledge_store.normalize_name(title)
+        with db.connect() as conn:
+            conflict = conn.execute(
+                "SELECT card_id FROM kg_card_names WHERE name_norm = ?", (norm,)
+            ).fetchone()
+            if conflict:
+                raise knowledge_store.NameTakenError(f"Card name '{title}' already taken")
+
+    def change(r: dict[str, Any]) -> None:
+        target = next((c for c in r.get("cards", []) if c.get("cid") == cid), None)
+        if target:
+            target["title"] = title
+
+    update_run(db, run_id, change)
+
+
 def confirm_cards(db: HeronDB, run_id: str) -> dict[str, Any]:
     """Create and place the cards of the list."""
 

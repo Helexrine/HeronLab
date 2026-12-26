@@ -754,6 +754,85 @@ def migrate_target(
     }
 
 
+def transfer_mappings(
+    db: HeronDB,
+    target_type: str,
+    from_target_id: str,
+    to_target_id: str,
+    source_ids: Iterable[str],
+    *,
+    to_target_scope_id: str | None = None,
+) -> dict[str, int]:
+    """Re-point mappings for specified source_ids from ``from_target_id`` to ``to_target_id``, deduplicating conflicts safely."""
+    valid_tt = _validate_enum(target_type, _target_types(), "target_type")
+    old_tid = _require_non_empty(from_target_id, "from_target_id")
+    new_tid = _require_non_empty(to_target_id, "to_target_id")
+    s_ids = [str(sid).strip() for sid in source_ids if str(sid).strip()]
+    if not s_ids or old_tid == new_tid:
+        return {"migrated": 0, "deduplicated": 0, "total": 0}
+
+    now = utc_now()
+    migrated = 0
+    deduplicated = 0
+    new_scope = str(to_target_scope_id).strip() if to_target_scope_id is not None else None
+
+    with db.connect() as conn:
+        placeholders = ", ".join("?" for _ in s_ids)
+        rows = conn.execute(
+            f"""
+            SELECT * FROM knowledge_mappings
+            WHERE target_type = ? AND target_id = ? AND source_id IN ({placeholders})
+            """,
+            (valid_tt, old_tid, *s_ids),
+        ).fetchall()
+
+        for row in rows:
+            conflict = conn.execute(
+                """
+                SELECT * FROM knowledge_mappings
+                WHERE source_type = ? AND source_id = ? AND target_type = ? AND target_id = ?
+                """,
+                (row["source_type"], row["source_id"], valid_tt, new_tid),
+            ).fetchone()
+
+            if conflict is None:
+                next_scope = new_scope if new_scope is not None else str(row["target_scope_id"] or "")
+                conn.execute(
+                    """
+                    UPDATE knowledge_mappings
+                    SET target_id = ?, target_scope_id = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_tid, next_scope, now, row["id"]),
+                )
+                migrated += 1
+            else:
+                source, target = _mapping_row(row), _mapping_row(conflict)
+                src_prio = (_STATUS_PRIORITY.get(source["status"], 0), not is_auto(source))
+                dst_prio = (_STATUS_PRIORITY.get(target["status"], 0), not is_auto(target))
+                if src_prio > dst_prio:
+                    evidence = {k: v for k, v in target["evidence"].items() if k != "confirmed_by"}
+                    if is_auto(source):
+                        evidence["confirmed_by"] = AUTO
+                    conn.execute(
+                        """
+                        UPDATE knowledge_mappings
+                        SET status = ?, evidence_json = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (source["status"], json.dumps(evidence, ensure_ascii=False), now, target["id"]),
+                    )
+                conn.execute("DELETE FROM knowledge_mappings WHERE id = ?", (row["id"],))
+                deduplicated += 1
+
+    return {
+        "migrated": migrated,
+        "deduplicated": deduplicated,
+        "total": migrated + deduplicated,
+    }
+
+
+
 def summarize_source_references(
     db: HeronDB,
     source_workspace_id: str,

@@ -1,14 +1,23 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type CardMaterial, type CardVersion } from "../../api";
 import { MarkdownBody } from "../../components/MarkdownReader";
-import { citationAt, PageImageModal, type PageRef } from "../../components/PageImage";
+import { citationAt, type PageRef } from "../../components/PageImage";
 import { useI18n } from "../../i18n";
 import { CardMaterialView, changesOf } from "./CardMaterialView";
 import { CardVersions } from "./CardVersions";
 import { ChangeMark } from "./ChangeMark";
+import { PageImageCard } from "./PageImageCard";
+import { ResizeCorner } from "./ResizeCorner";
+import { SplitCardDialog } from "./SplitCardDialog";
 
 const AUTOSAVE_MS = 800;
+
+interface SidecarPage {
+  id: string;
+  ref: PageRef;
+  pinned: boolean;
+  size?: { width: number; height: number };
+}
 
 interface CardReaderProps {
   cardId: string;
@@ -21,7 +30,7 @@ interface CardReaderProps {
   /** Missing when the card is already the centre of the map. */
   onEnter?: () => void;
   onClose: () => void;
-  onHeightChange: (height: number) => void;
+  onHeightChange: (height: number, width?: number) => void;
   /** Called when a save starts; the promise settles when it is done. */
   onSaving: (done: Promise<void>) => void;
   onSaved: (body: string) => void;
@@ -33,7 +42,7 @@ interface CardReaderProps {
   onError: (message: string) => void;
 }
 
-/** A card opened inside the map: reads its Markdown body, or edits it with autosave. */
+/** A card opened inside the map: reads its Markdown body, or edits it with autosave and sidecars. */
 export const CardReader: React.FC<CardReaderProps> = ({
   cardId,
   title,
@@ -55,9 +64,20 @@ export const CardReader: React.FC<CardReaderProps> = ({
   const [material, setMaterial] = useState<CardMaterial | null>(null);
   const [versions, setVersions] = useState<CardVersion[]>([]);
   const [busy, setBusy] = useState(false);
-  const [source, setSource] = useState<PageRef | null>(null);
   const [body, setBody] = useState(draft ?? savedBody);
+  const [splitOpen, setSplitOpen] = useState(false);
+
+  // Layout & Size
+  const [mainSize, setMainSize] = useState<{ width: number; height: number } | null>(null);
+  const [isTextClosed, setIsTextClosed] = useState(false);
+  const [sidecarPages, setSidecarPages] = useState<SidecarPage[]>([]);
+  const unpinnedSizeRef = useRef<{ width: number; height: number } | null>(null);
+
+  const groupRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const savedRef = useRef(savedBody);
   const latestRef = useRef(draft ?? savedBody);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
@@ -90,15 +110,18 @@ export const CardReader: React.FC<CardReaderProps> = ({
   }, [body, save]);
   useEffect(() => () => save(), [save]);
 
+  // Report height and total width to mapLayout
   useLayoutEffect(() => {
-    const el = frameRef.current;
+    const el = groupRef.current;
     if (!el) return;
-    const report = () => callbacksRef.current.onHeightChange(el.offsetHeight);
+    const report = () => {
+      callbacksRef.current.onHeightChange(el.offsetHeight, el.offsetWidth);
+    };
     report();
     const observer = new ResizeObserver(report);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [sidecarPages.length, isTextClosed, mainSize, view]);
 
   const loadMaterial = useRef(() => {
     void api.getCardMaterial(cardId).then(setMaterial, () => undefined);
@@ -106,10 +129,21 @@ export const CardReader: React.FC<CardReaderProps> = ({
   }).current;
   useEffect(() => loadMaterial(), [loadMaterial]);
 
+  const bookShorts = useMemo(() => {
+    const map = new Map<string, string>();
+    if (material) {
+      for (const item of material.items) {
+        if (item.workspace_id && item.short) {
+          map.set(item.workspace_id, item.short);
+        }
+      }
+    }
+    return map;
+  }, [material]);
+
   const show = async (next: typeof view) => {
     if (next !== "edit") save();
     setView(next);
-    // What the text cites may have been edited just now.
     await queueRef.current;
     loadMaterial();
   };
@@ -139,96 +173,312 @@ export const CardReader: React.FC<CardReaderProps> = ({
       loadMaterial();
     });
 
+  const insertText = (chunk: string) => {
+    const ta = textareaRef.current;
+    if (view === "edit" && ta) {
+      const start = ta.selectionStart ?? body.length;
+      const end = ta.selectionEnd ?? body.length;
+      const next = body.slice(0, start) + chunk + body.slice(end);
+      latestRef.current = next;
+      setBody(next);
+    } else {
+      const next = body.trim() ? `${body.trimEnd()}\n\n${chunk}` : chunk;
+      latestRef.current = next;
+      setBody(next);
+    }
+    save();
+  };
+
+  const uploadAndInsert = async (file: File) => {
+    try {
+      const res = await api.uploadCardAsset(cardId, file);
+      insertText(`\n![](${res.url})\n`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  // Sidecar handlers
+  const handleCitationClick = (cited: PageRef) => {
+    setSidecarPages((prev) => {
+      const unpinnedIdx = prev.findIndex((p) => !p.pinned);
+      if (unpinnedIdx >= 0) {
+        const cur = prev[unpinnedIdx];
+        const next = [...prev];
+        next[unpinnedIdx] = {
+          ...cur,
+          ref: cited,
+          size: cur.size || unpinnedSizeRef.current || undefined,
+        };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          id: `page_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          ref: cited,
+          pinned: false,
+          size: unpinnedSizeRef.current || undefined,
+        },
+      ];
+    });
+  };
+
+  const handleTogglePin = (pageId: string) => {
+    setSidecarPages((prev) =>
+      prev.map((p) => {
+        if (p.id !== pageId) return p;
+        const nextPinned = !p.pinned;
+        if (!nextPinned && p.size) {
+          unpinnedSizeRef.current = p.size;
+        }
+        return { ...p, pinned: nextPinned };
+      })
+    );
+  };
+
+  const handlePageChange = (pageId: string, newPage: number) => {
+    setSidecarPages((prev) =>
+      prev.map((p) => (p.id === pageId ? { ...p, ref: { ...p.ref, page: newPage } } : p))
+    );
+  };
+
+  const handleResizeSidecar = (pageId: string, nextSize: { width: number; height: number }) => {
+    setSidecarPages((prev) =>
+      prev.map((p) => {
+        if (p.id !== pageId) return p;
+        if (!p.pinned) unpinnedSizeRef.current = nextSize;
+        return { ...p, size: nextSize };
+      })
+    );
+  };
+
+  const handleResetSidecarSize = (pageId: string) => {
+    setSidecarPages((prev) =>
+      prev.map((p) => {
+        if (p.id !== pageId) return p;
+        if (!p.pinned) unpinnedSizeRef.current = null;
+        return { ...p, size: undefined };
+      })
+    );
+  };
+
+  const handleCloseSidecar = (pageId: string) => {
+    setSidecarPages((prev) => {
+      const next = prev.filter((p) => p.id !== pageId);
+      if (isTextClosed && next.length === 0) {
+        onClose();
+      }
+      return next;
+    });
+  };
+
+  const handleCloseTextCard = () => {
+    const pinned = sidecarPages.filter((p) => p.pinned);
+    if (pinned.length > 0) {
+      setIsTextClosed(true);
+      setSidecarPages(pinned);
+    } else {
+      onClose();
+    }
+  };
+
+  const mainStyle: React.CSSProperties | undefined = mainSize
+    ? { width: `${mainSize.width}px`, height: `${mainSize.height}px` }
+    : undefined;
+
   return (
     <div
-      className="kg-reader"
-      ref={frameRef}
-      role="region"
-      aria-label={title}
+      className="kg-reader-group"
+      ref={groupRef}
+      style={{ display: "flex", alignItems: "flex-start", gap: 0 }}
       onClickCapture={(e) => {
         const cited = citationAt(e);
-        if (cited) setSource(cited);
+        if (cited) handleCitationClick(cited);
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
       }}
     >
-      <div className="kg-reader-bar">
-        <strong className="kg-reader-title" title={title}>
-          {title}
-        </strong>
-        <div className="md-mode-group" role="tablist">
-          {(["read", "edit", "material", "versions"] as const).map((mode) => {
-            const count = mode === "material" ? material?.items.length : mode === "versions" ? versions.length : null;
-            if (count !== null && !count) return null;
-            return (
-              <button
-                key={mode}
-                type="button"
-                role="tab"
-                aria-selected={view === mode}
-                className={`md-mode-btn ${view === mode ? "active" : ""}`}
-                onClick={() => void show(mode)}
-              >
-                {t(`knowledge.${mode}`)}
-                {count ? ` ${count}` : ""}
-                {mode === "material" && material && changesOf(material.counts) > 0 && <ChangeMark />}
-              </button>
-            );
-          })}
-        </div>
-        {tools}
-        {onEnter && (
-          <button type="button" className="kg-reader-btn" onClick={onEnter}>
-            {t("knowledge.enter")}
-          </button>
-        )}
-        <button
-          type="button"
-          className="kg-reader-btn"
-          autoFocus
-          aria-label={t("common.close")}
-          title={t("common.close")}
-          onClick={onClose}
+      {!isTextClosed && (
+        <div
+          className="kg-reader kg-reader--main"
+          ref={frameRef}
+          role="region"
+          aria-label={title}
+          style={mainStyle}
         >
-          ×
-        </button>
-      </div>
-      {view === "edit" ? (
-        <textarea
-          className="kg-reader-editor"
-          aria-label={t("knowledge.bodyLabel", { title })}
-          value={body}
-          autoFocus
-          spellCheck={false}
-          onChange={(e) => {
-            latestRef.current = e.target.value;
-            setBody(e.target.value);
-          }}
-          onBlur={save}
-        />
-      ) : view === "material" && material ? (
-        <CardMaterialView
-          material={material}
-          busy={busy}
-          onOpenPage={setSource}
-          onUpdate={() => void act(async () => onUpdateStarted((await api.updateCardText(cardId)).run_id))}
-          onSettle={() =>
-            void act(async () => {
-              setMaterial(await api.settleCardMaterial(cardId));
-              onMaterialSettled();
-            })
-          }
-        />
-      ) : view === "versions" ? (
-        <CardVersions versions={versions} busy={busy} onRestore={(id) => void restore(id)} />
-      ) : body.trim() ? (
-        <MarkdownBody className="kg-reader-body" markdown={body} />
-      ) : (
-        <div className="kg-reader-body muted">{t("knowledge.emptyCard")}</div>
+          <div className="kg-reader-bar">
+            <strong className="kg-reader-title" title={title}>
+              {title}
+            </strong>
+            <div className="md-mode-group" role="tablist">
+              {(["read", "edit", "material", "versions"] as const).map((mode) => {
+                const count = mode === "material" ? material?.items.length : mode === "versions" ? versions.length : null;
+                if (count !== null && !count) return null;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === mode}
+                    className={`md-mode-btn ${view === mode ? "active" : ""}`}
+                    onClick={() => void show(mode)}
+                  >
+                    {t(`knowledge.${mode}`)}
+                    {count ? ` ${count}` : ""}
+                    {mode === "material" && material && changesOf(material.counts) > 0 && <ChangeMark />}
+                  </button>
+                );
+              })}
+            </div>
+            {view === "edit" && (
+              <>
+                <button
+                  type="button"
+                  className="kg-reader-btn"
+                  title={t("knowledge.uploadImage")}
+                  aria-label={t("knowledge.uploadImage")}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  📷
+                </button>
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  accept="image/*"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      void uploadAndInsert(f);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+              </>
+            )}
+            <button
+              type="button"
+              className="kg-reader-btn"
+              title={t("knowledge.split")}
+              aria-label={t("knowledge.split")}
+              onClick={() => setSplitOpen(true)}
+            >
+              {t("knowledge.split")}
+            </button>
+            <button
+              type="button"
+              className="kg-reader-btn"
+              title={t("knowledge.resetSize")}
+              aria-label={t("knowledge.resetSize")}
+              onClick={() => setMainSize(null)}
+            >
+              ↺
+            </button>
+            {tools}
+            {onEnter && (
+              <button type="button" className="kg-reader-btn" onClick={onEnter}>
+                {t("knowledge.enter")}
+              </button>
+            )}
+            <button
+              type="button"
+              className="kg-reader-btn"
+              autoFocus
+              aria-label={t("common.close")}
+              title={t("common.close")}
+              onClick={handleCloseTextCard}
+            >
+              ×
+            </button>
+          </div>
+
+          {view === "edit" ? (
+            <textarea
+              ref={textareaRef}
+              className="kg-reader-editor"
+              aria-label={t("knowledge.bodyLabel", { title })}
+              value={body}
+              autoFocus
+              spellCheck={false}
+              onPaste={(e) => {
+                const file = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
+                if (file) {
+                  e.preventDefault();
+                  void uploadAndInsert(file);
+                }
+              }}
+              onChange={(e) => {
+                latestRef.current = e.target.value;
+                setBody(e.target.value);
+              }}
+              onBlur={save}
+            />
+          ) : view === "material" && material ? (
+            <CardMaterialView
+              material={material}
+              busy={busy}
+              onOpenPage={handleCitationClick}
+              onUpdate={() => void act(async () => onUpdateStarted((await api.updateCardText(cardId)).run_id))}
+              onSettle={() =>
+                void act(async () => {
+                  setMaterial(await api.settleCardMaterial(cardId));
+                  onMaterialSettled();
+                })
+              }
+            />
+          ) : view === "versions" ? (
+            <CardVersions versions={versions} busy={busy} onRestore={(id) => void restore(id)} />
+          ) : body.trim() ? (
+            <MarkdownBody className="kg-reader-body" markdown={body} />
+          ) : (
+            <div className="kg-reader-body muted">{t("knowledge.emptyCard")}</div>
+          )}
+
+          <ResizeCorner
+            targetRef={frameRef}
+            minWidth={360}
+            minHeight={260}
+            onResize={setMainSize}
+            onReset={() => setMainSize(null)}
+            title={t("knowledge.resetSize")}
+          />
+        </div>
       )}
-      {source &&
-        createPortal(<PageImageModal source={source} onClose={() => setSource(null)} />, document.body)}
+
+      {sidecarPages.map((pageItem) => (
+        <React.Fragment key={pageItem.id}>
+          <div className="kg-sidecar-connector" />
+          <PageImageCard
+            cardId={cardId}
+            refData={pageItem.ref}
+            bookShort={bookShorts.get(pageItem.ref.workspaceId)}
+            pinned={pageItem.pinned}
+            size={pageItem.size}
+            onPageChange={(p) => handlePageChange(pageItem.id, p)}
+            onTogglePin={() => handleTogglePin(pageItem.id)}
+            onClose={() => handleCloseSidecar(pageItem.id)}
+            onResize={(s) => handleResizeSidecar(pageItem.id, s)}
+            onResetSize={() => handleResetSidecarSize(pageItem.id)}
+            onInsertCrop={(cropMd) => insertText(cropMd)}
+          />
+        </React.Fragment>
+      ))}
+
+      {splitOpen && (
+        <SplitCardDialog
+          cardId={cardId}
+          cardTitle={title}
+          open={splitOpen}
+          onClose={() => setSplitOpen(false)}
+          onApplied={() => {
+            void api.getKnowledgeGraph().then(() => {
+              loadMaterial();
+            });
+          }}
+        />
+      )}
     </div>
   );
 };
