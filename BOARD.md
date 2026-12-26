@@ -15,7 +15,7 @@
 
 | 工具 / 分支 | 负责范围 | 状态 |
 | --- | --- | --- |
-| Antigravity · `feat/kg-v2-reading-and-split` | M6 PR 2a 知识图谱 2.0 单区阅读、页图侧挂、缩放复原、短文插图、映射第 4 步补齐与短文拆分 | PR #77 合并中 |
+| Antigravity · `feat/kg-v2-branches-and-canvas` | M6 PR 2b 手动空分支、改名/切换关系/调序、拖入画布临时游离卡与 Canvas 四边连接点 | PR #78 合并中 |
 | Claude Code | 空闲 | 待分配 |
 
 ## 3. 待本机打包验收清单（人话）

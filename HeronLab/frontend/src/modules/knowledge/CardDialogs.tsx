@@ -32,6 +32,7 @@ export type CardDialog =
   | { type: "merge"; card: KnowledgeCard }
   | { type: "delete"; card: KnowledgeCard }
   | { type: "trash"; card: KnowledgeCard; link: CardLink }
+  | { type: "newBranch"; card: KnowledgeCard; onAdded?: (branchId: string) => void }
   | { type: "renameBranch"; card: KnowledgeCard; branchId: string }
   | { type: "deleteBranch"; card: KnowledgeCard; branchId: string };
 
@@ -171,6 +172,8 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
         />
       );
     }
+    case "newBranch":
+      return <NewBranchDialog {...props} dialog={dialog} />;
     case "renameBranch": {
       const branch = dialog.card.branches.find((b) => b.id === dialog.branchId);
       return (
@@ -181,7 +184,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
           currentName={branch?.title || ""}
           onCancel={onClose}
           onConfirm={async (name) => {
-            if (dialog.card.branches.some((b) => b.title === name)) {
+            if (dialog.card.branches.some((b) => b.id !== dialog.branchId && b.title === name)) {
               throw new Error(t("knowledge.branchTaken", { title: name }));
             }
             await onChange(() => api.renameKnowledgeBranch(dialog.branchId, name));
@@ -500,6 +503,56 @@ const MergeDialog: React.FC<CardDialogsProps & { dialog: CardDialog & { type: "m
       {target && (
         <div className="muted">
           {t("knowledge.mergeHint", { source: card.title, target: target.title })}
+        </div>
+      )}
+    </FormDialog>
+  );
+};
+
+const NewBranchDialog: React.FC<
+  CardDialogsProps & { dialog: CardDialog & { type: "newBranch" } }
+> = ({ dialog: { card, onAdded }, onClose, onChange }) => {
+  const { t } = useI18n();
+  const [title, setTitle] = useState("");
+  const [kind, setKind] = useState<Kind>("child");
+  const trimmed = title.trim();
+  const taken = trimmed ? card.branches.some((b) => b.title === trimmed) : false;
+  return (
+    <FormDialog
+      title={t("knowledge.newBranchTitle", { title: card.title })}
+      submitLabel={t("knowledge.createBranch")}
+      canSubmit={Boolean(trimmed) && !taken}
+      onClose={onClose}
+      onSubmit={async () => {
+        const res = await onChange(() => api.createKnowledgeBranch(card.id, trimmed, kind));
+        onAdded?.(res.branch_id);
+      }}
+    >
+      <label className="field">
+        <span className="field-label">{t("knowledge.branchName")}</span>
+        <input
+          type="text"
+          autoFocus
+          placeholder={t("knowledge.branchExample")}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+      <div className="field">
+        <span className="field-label">{t("knowledge.kind")}</span>
+        <CustomSelect
+          ariaLabel={t("knowledge.kind")}
+          value={kind}
+          options={[
+            { value: "child", label: t("knowledge.kindChildLong") },
+            { value: "related", label: t("knowledge.kindRelatedLong") },
+          ]}
+          onChange={(next) => setKind(next as Kind)}
+        />
+      </div>
+      {taken && (
+        <div className="status-inline status-inline--error">
+          {t("knowledge.branchTaken", { title: trimmed })}
         </div>
       )}
     </FormDialog>

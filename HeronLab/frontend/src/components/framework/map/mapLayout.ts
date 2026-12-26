@@ -38,7 +38,11 @@ export interface MapNode extends Rect {
   /** Missing on branch nodes. */
   item?: MapItem;
   /** The branch shown by this node, or the branch that lists this item. */
-  branch?: { id: string; ownerId: string };
+  branch?: { id: string; ownerId: string; kind: "child" | "related" };
+  /** Kind of link connecting this node to its parent. */
+  linkKind: "child" | "related";
+  /** True for a branch node that currently holds no items. */
+  emptyBranch?: boolean;
   /** An item above the centre; expanding it shows the items above it in turn. */
   isParent: boolean;
   /** For an item above: the item below it on the map. */
@@ -57,7 +61,7 @@ export interface MapNode extends Rect {
  */
 export type Pin = readonly [number, number, Side];
 
-type ShownBranch = Pick<MapItem["branches"][number], "id" | "title" | "itemIds">;
+type ShownBranch = Pick<MapItem["branches"][number], "id" | "title" | "kind" | "itemIds">;
 
 export interface MapLayout {
   nodes: Map<string, MapNode>;
@@ -123,6 +127,7 @@ export function layoutMap(
       title,
       side,
       item,
+      linkKind: "child",
       isParent,
       pin,
       expandable,
@@ -140,17 +145,22 @@ export function layoutMap(
   const makeBranch = (
     parentKey: string,
     ownerId: string,
-    { id, title, itemIds }: ShownBranch,
+    { id, title, kind, itemIds }: ShownBranch,
     side: Side
   ) => {
     const node = makeNode(`${parentKey}/${id}`, title, side, true);
-    if (id !== LINKED_FROM) node.branch = { id, ownerId };
+    node.linkKind = kind;
+    if (id !== LINKED_FROM) {
+      node.branch = { id, ownerId, kind };
+      node.emptyBranch = itemIds.length === 0;
+    }
     if (node.expanded) {
       for (const itemId of itemIds) {
         const item = items.get(itemId);
         if (!item) continue;
         const child = makeItem(`${node.key}/${itemId}`, item, node.side);
         child.branch = node.branch;
+        child.linkKind = kind;
         node.children.push(child);
       }
     }
@@ -180,7 +190,7 @@ export function layoutMap(
   const branches: ShownBranch[] = [...center.branches];
   const linkedFrom = listedBy(items.values(), "related").get(centerId);
   if (linkedFrom) {
-    branches.push({ id: LINKED_FROM, title: linkedFromTitle, itemIds: linkedFrom.map((c) => c.id) });
+    branches.push({ id: LINKED_FROM, title: linkedFromTitle, kind: "related", itemIds: linkedFrom.map((c) => c.id) });
   }
   // The side depends only on the order, so expanding never moves a branch to another side.
   const sides: Side[] = parents.length > 0 ? ["right", "left", "down"] : ["right", "left", "down", "up"];

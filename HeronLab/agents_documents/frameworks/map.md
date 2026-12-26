@@ -23,6 +23,9 @@
 | `pins` + `onPin` + `onResetPins` | 节点不能拖动，没有“恢复自动排布” |
 | `onTrash` | 没有垃圾桶 |
 | `onDrop`、`onAdd`、`onCreate` | 大纲不能拖、没有加号和新建 |
+| `onCreateBranch` | 大纲「当前」底部没有新建分支按钮 |
+| `onDropToBranch` | 不能从大纲拖到画布分支框或空白处生成临时游离卡 |
+| `onConnect` / `isCrossGroup` | 卡片节点没有四边连接点，不触发跨组判断 |
 | `similar` | 大纲没有“待整理”筛选 |
 | `renderOpen` | 点击条目直接进入 |
 

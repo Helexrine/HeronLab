@@ -47,6 +47,7 @@ interface ItemOutlineProps {
   /** Without them, there are no "+" buttons, and nothing can be dragged. */
   onAdd?: (id: string, branchId?: string) => void;
   onCreate?: () => void;
+  onCreateBranch?: (itemId: string) => void;
   onDrop?: (drop: ItemDrop) => void;
   /** Groups of items with nearly the same name; without it there is nothing to sort. */
   similar?: string[][];
@@ -75,6 +76,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
   branchMenu,
   onAdd,
   onCreate,
+  onCreateBranch,
   onDrop,
   similar,
   searchTexts,
@@ -175,14 +177,20 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
     onEnter(item.id);
   };
 
-  const dropProps = (key: string, ownerId: string, branchId?: string) =>
+  const dropProps = (
+    key: string,
+    ownerId: string,
+    branchId?: string,
+    branchKind?: "child" | "related"
+  ) =>
     onDrop
       ? {
           "data-key": key,
           "data-owner": ownerId,
           "data-branch": branchId,
+          "data-branch-kind": branchKind,
           className: `${drag?.targetKey === key ? "is-drag-over" : ""} ${
-            drag && !canTake(ownerId, drag.item) ? "is-blocked" : ""
+            drag && !canTake(ownerId, drag.item, branchKind) ? "is-blocked" : ""
           }`,
         }
       : { className: "" };
@@ -288,7 +296,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
             open={isOpen(b.id)}
             onToggle={() => setOpen(b.id, !isOpen(b.id))}
             headerProps={{
-              ...(b.kind === "child" ? dropProps(b.id, centerId, b.id) : {}),
+              ...dropProps(b.id, centerId, b.id, b.kind),
               "data-outline-branch": b.title,
             }}
             actions={branchMenu && menu(b.title, branchMenu(center.id, b.id))}
@@ -322,6 +330,15 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
               </button>
             )}
           </div>
+        )}
+        {onCreateBranch && (
+          <button
+            type="button"
+            className="kg-outline-add-branch"
+            onClick={() => onCreateBranch(center.id)}
+          >
+            + {labels.newBranch || t("map.newBranch")}
+          </button>
         )}
       </>
     );

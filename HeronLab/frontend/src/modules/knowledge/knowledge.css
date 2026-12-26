@@ -452,3 +452,40 @@
   box-shadow: none;
 }
 
+/* Same-workspace connection popover */
+.kg-connect-popover {
+  min-width: 220px;
+  max-width: 300px;
+}
+
+.kg-connect-header {
+  padding: 6px 12px;
+  font-size: 12px;
+  border-bottom: var(--border-width) solid var(--color-border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kg-connect-error {
+  margin: 4px 10px 6px;
+}
+
+.kg-connect-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.kg-connect-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.kg-connect-actions button {
+  padding: 4px 10px;
+  font-size: 12.5px;
+  box-shadow: none;
+}

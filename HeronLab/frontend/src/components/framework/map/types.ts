@@ -33,6 +33,8 @@ export interface MapLabels {
   addItem?: string;
   /** Needed with `onCreate`. */
   newItem?: string;
+  /** Needed with `onCreateBranch`. */
+  newBranch?: string;
   /** Needed with `onDrop`: keeping a dragged item at its old place as well. */
   alsoHere?: string;
 }

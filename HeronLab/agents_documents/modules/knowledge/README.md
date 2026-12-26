@@ -9,7 +9,7 @@
 | 要改什么 | 从这里开始 |
 | --- | --- |
 | 模块声明 | `backend/modules/knowledge/manifest.py` |
-| 卡片、分支、名称查重、短文、格子位置 | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
+| 卡片、分支（含建空分支、改名、`child` ↔ `related` 切换防环、调序）、名称查重、短文、格子位置 | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
 | 示例卡片 | `sample.py` |
 | 加入复习、复习时怎么显示 | `store.py`；分支菜单「整支加入复习」在 `branch_review.py` 与 `useBranchReview.ts`（下级分支连同更下层一起，相关分支只算列出的卡片）；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
 | 删除卡片与撤销 | `store.delete_card`、`restore_card`；前端 `knowledgeUndo.ts` |
@@ -20,8 +20,8 @@
 | 短文留底与换回 | `store.write_text`、`restore_version`；界面 `CardVersions.tsx`、`CardMaterialView.tsx` |
 | 提示词、模型调用、映射设置（含自动确认的开关 `auto_confirm`） | `ai.py`；界面 `mapping/MappingSettings.tsx`，映射页弹窗与模块设置 `KnowledgeSettingsPanel.tsx` 共用 |
 | 页面：当前卡片、展开状态、返回历史、导图与映射记录切换（记录页 `mapping/MappingRecords.tsx`） | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
-| 导图和大纲（画布、布局、分组、拖动、节点菜单） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目在 `cardItems.ts` |
-| 增删改的弹窗、短文阅读与编辑 | `CardDialogs.tsx`、`CardReader.tsx` |
+| 导图和大纲（画布、布局、分组、拖动、拖入分支、临时游离卡、四边连接点） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目在 `cardItems.ts` |
+| 增删改与新建分支弹窗、同区连线二选一浮层、短文阅读与编辑 | `CardDialogs.tsx`、`ConnectPopover.tsx`、`CardReader.tsx` |
 | 原书页图侧挂卡片、卡片尺寸拖拽缩放与复原 | `PageImageCard.tsx`、`ResizeCorner.tsx`、`CardReader.tsx`；尺寸通过 `onHeight(height, width)` 传给 `ItemMap.tsx` |
 | 短文插图上传、页图高清裁剪与持久化 | `router.py`（`/api/knowledge/cards/{card_id}/assets`，文件存 `<HERON_DATA_ROOT>/assets/knowledge/<card_id>/`） |
 | 短文拆分（双入口 × `headings`/`ai` 双模式） | `split.py`、`SplitCardDialog.tsx`；接口在 `router.py`（`/api/knowledge/cards/{card_id}/split/{preview,apply}`） |
