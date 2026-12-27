@@ -36,6 +36,8 @@
 
 ## 4. Batch 4b：框架级「模块管理 › AI 工具」（含 MCP）与图谱右侧栏 AI 对话窗
 
+> 代码级落地方案见 [M6-batch4b-plan.md](M6-batch4b-plan.md)（已拍板拆为 **PR 4b-1** 框架级 AI 工具/MCP 与审批/焦点底座、**PR 4b-2** 知识图谱 AI 对话窗与工具集/复合变更单/可调跨区护栏）。
+
 - **框架级「模块管理 › 模块详情 › AI 工具」**：
   - 列出该模块注册的内置 AI 工具与共享框架工具（标注只读/写入），支持**独立开关**（关闭后从模型 Tool Schema 剔除省 token）与**单工具权限（`auto` / `ask` / `disabled`）**，并在同页**统一管理该模块对外推送的 MCP 工具**（`backend/core/mcp.py` / `ModuleManifest.mcp`）。
 - **知识图谱右侧栏 AI 对话窗**（复用 `AgentDockPanel` + `HarnessChatView`）：
