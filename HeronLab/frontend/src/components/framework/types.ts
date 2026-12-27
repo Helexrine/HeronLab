@@ -7,6 +7,7 @@ export interface ActiveWorkspaceRef {
   workspaceId: string;
   workspaceTitle: string;
   folderId?: string;
+  uiContext?: Record<string, unknown>;
 }
 
 /** Material another page asks to map: the picker opens at it. */

@@ -9,12 +9,36 @@ export interface AgentSettings {
 
 export type AgentRunStatus = "running" | "waiting_approval" | "done" | "error" | "cancelled";
 
+export type ApprovalRiskLevel = "normal" | "cross_workspace" | "destructive" | "locked_override";
+
+export interface ApprovalOperation {
+  action?: string;
+  label?: string;
+  target?: string;
+  summary?: string;
+  risk?: ApprovalRiskLevel;
+  [key: string]: unknown;
+}
+
+export interface ApprovalDiff {
+  title?: string;
+  path?: string;
+  before?: string;
+  after?: string;
+  old_text?: string;
+  new_text?: string;
+}
+
 export interface AgentPendingApproval {
   approval_id: string;
   tool_name: string;
   title?: string;
   summary?: string;
   details?: Record<string, unknown>;
+  risk_level?: ApprovalRiskLevel;
+  warnings?: string[];
+  operations?: Array<ApprovalOperation | string>;
+  diffs?: ApprovalDiff[];
   command?: string;
   cwd?: string;
   message_id?: string;
@@ -128,6 +152,10 @@ export interface AgentStreamEvent {
   title?: string;
   summary?: string;
   details?: Record<string, unknown>;
+  risk_level?: ApprovalRiskLevel;
+  warnings?: string[];
+  operations?: Array<ApprovalOperation | string>;
+  diffs?: ApprovalDiff[];
   command?: string;
   cwd?: string;
   module_type?: string;
@@ -306,12 +334,44 @@ export const agentApi = {
     }),
   listAgentMessages: (sessionId: string) =>
     req<ChatMessage[]>(`/api/agent/sessions/${encodeURIComponent(sessionId)}/messages`),
-  approveAgentCommand: (sessionId: string, approvalId: string, approved: boolean) =>
-    req<{ ok: boolean }>(`/api/agent/sessions/${encodeURIComponent(sessionId)}/approve-command`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ approval_id: approvalId, approved }),
-    }),
+  approveAgentCommand: (
+    sessionId: string,
+    approvalId: string,
+    approved: boolean,
+    reason?: string
+  ) => {
+    const cleanReason = reason?.trim() || "";
+    const payload = cleanReason
+      ? { approval_id: approvalId, approved, reason: cleanReason }
+      : { approval_id: approvalId, approved };
+    return req<{ ok: boolean }>(
+      `/api/agent/sessions/${encodeURIComponent(sessionId)}/approve-command`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+  approveAgentTool: (
+    sessionId: string,
+    approvalId: string,
+    approved: boolean,
+    reason?: string
+  ) => {
+    const cleanReason = reason?.trim() || "";
+    const payload = cleanReason
+      ? { approval_id: approvalId, approved, reason: cleanReason }
+      : { approval_id: approvalId, approved };
+    return req<{ ok: boolean }>(
+      `/api/agent/sessions/${encodeURIComponent(sessionId)}/approve-tool`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    );
+  },
   listActiveAgentRuns: () => req<AgentActiveRun[]>("/api/agent/runs/active"),
   cancelAgentRun: (sessionId: string) =>
     req<{ ok: boolean; cancelled: boolean }>(
@@ -351,6 +411,7 @@ export const agentApi = {
       model_profile_id: string;
       command_policy: AgentCommandPolicy;
       preset_goal_id?: string;
+      ui_context?: Record<string, unknown>;
     },
     onEvent: (ev: AgentStreamEvent) => void,
     signal?: AbortSignal

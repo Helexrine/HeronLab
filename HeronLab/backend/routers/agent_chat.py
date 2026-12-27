@@ -69,6 +69,7 @@ class EngineSettingsPayload(BaseModel):
 class ApproveCommandPayload(BaseModel):
     approval_id: str = Field(..., min_length=1)
     approved: bool
+    reason: str = ""
 
 
 class SaveAgentsMdPayload(BaseModel):
@@ -88,6 +89,7 @@ class StreamChatPayload(BaseModel):
     model_profile_id: str = ""
     command_policy: str = "ask"
     preset_goal_id: str | None = None
+    ui_context: dict[str, Any] | None = None
 
 
 @router.get("/tree")
@@ -271,7 +273,9 @@ def list_session_messages(session_id: str) -> list[dict[str, Any]]:
 
 @router.post("/sessions/{session_id}/approve-command")
 def approve_command(session_id: str, payload: ApproveCommandPayload) -> dict[str, bool]:
-    ok = resolve_command_approval(session_id, payload.approval_id, payload.approved)
+    ok = resolve_command_approval(
+        session_id, payload.approval_id, payload.approved, reason=payload.reason
+    )
     if not ok:
         raise HTTPException(status_code=404, detail="Pending command approval not found")
     return {"ok": True}
@@ -279,7 +283,9 @@ def approve_command(session_id: str, payload: ApproveCommandPayload) -> dict[str
 
 @router.post("/sessions/{session_id}/approve-tool")
 def approve_tool(session_id: str, payload: ApproveCommandPayload) -> dict[str, bool]:
-    ok = resolve_tool_approval(session_id, payload.approval_id, payload.approved)
+    ok = resolve_tool_approval(
+        session_id, payload.approval_id, payload.approved, reason=payload.reason
+    )
     if not ok:
         raise HTTPException(status_code=404, detail="Pending tool approval not found")
     return {"ok": True}
@@ -399,6 +405,7 @@ async def stream_agent_chat(session_id: str, payload: StreamChatPayload) -> Stre
             model_profile_id=payload.model_profile_id,
             command_policy=policy,
             preset_goal_id=payload.preset_goal_id,
+            ui_context=payload.ui_context,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))

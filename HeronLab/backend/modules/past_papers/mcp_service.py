@@ -72,4 +72,8 @@ SERVER = McpServer("heron-questions-mcp", "1.0.0", tools)
 
 
 def handle(db: HeronDB, message: Any) -> dict[str, Any] | None:
-    return handle_jsonrpc(SERVER, message, lambda name, arguments: call_tool(db, name, arguments))
+    from backend.core.mcp import handle_module_jsonrpc
+
+    return handle_module_jsonrpc(
+        db, "past_papers", SERVER, message, lambda name, arguments: call_tool(db, name, arguments)
+    )

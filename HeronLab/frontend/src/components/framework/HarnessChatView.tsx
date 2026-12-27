@@ -13,6 +13,8 @@ import { ChatComposer } from "./chat/ChatComposer";
 import { ChatMessageList } from "./chat/ChatMessageList";
 import { useHarnessChatStream } from "./chat/useHarnessChatStream";
 
+const AI_TOOLS_CHANGED_EVENT = "heron:ai-tools-changed";
+
 interface HarnessChatViewProps {
   moduleType: string;
   workspaceId: string;
@@ -25,6 +27,7 @@ interface HarnessChatViewProps {
   onSelectEngineId: (id: string) => void;
   commandPolicy: AgentCommandPolicy;
   onChangeCommandPolicy: (p: AgentCommandPolicy) => void;
+  uiContext?: Record<string, unknown>;
   onSessionCreated?: (s: ChatSession) => void;
   onSessionUpdated?: () => void;
   onWorkspaceMutated?: (moduleType: string, workspaceId: string) => void;
@@ -41,7 +44,8 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   selectedEngineId,
   onSelectEngineId,
   commandPolicy,
-  onChangeCommandPolicy,
+  onChangeCommandPolicy: _onChangeCommandPolicy,
+  uiContext,
   onSessionCreated,
   onSessionUpdated,
   onWorkspaceMutated,
@@ -55,6 +59,61 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     effort: ChatSession["reasoning_effort"];
   } | null>(null);
   const [engines, setEngines] = useState<ChatEngineStatus[] | null>(null);
+  const [moduleCommandPolicy, setModuleCommandPolicy] = useState<AgentCommandPolicy | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setModuleCommandPolicy(null);
+    if (!moduleType) return;
+    const loadPolicy = () => {
+      api
+        .getModuleAiTools(moduleType, commandPolicy)
+        .then((res) => {
+          if (!cancelled && res.effective_command_policy) {
+            setModuleCommandPolicy(res.effective_command_policy);
+          }
+        })
+        .catch(() => {
+          // keep fallback commandPolicy until reachable
+        });
+    };
+    loadPolicy();
+    const onChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ moduleId?: string }>).detail;
+      if (!detail || detail.moduleId === moduleType) {
+        loadPolicy();
+      }
+    };
+    window.addEventListener(AI_TOOLS_CHANGED_EVENT, onChanged);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(AI_TOOLS_CHANGED_EVENT, onChanged);
+    };
+  }, [moduleType, commandPolicy]);
+
+  const effectiveCommandPolicy: AgentCommandPolicy = moduleCommandPolicy ?? commandPolicy;
+
+  const handleChangeModuleCommandPolicy = (nextPolicy: AgentCommandPolicy) => {
+    setModuleCommandPolicy(nextPolicy);
+    if (!moduleType) return;
+    const updateBody =
+      nextPolicy === "disabled"
+        ? { kind: "agent" as const, name: "run_command", enabled: false }
+        : { kind: "agent" as const, name: "run_command", enabled: true, policy: nextPolicy };
+    api
+      .updateModuleAiTool(moduleType, updateBody, commandPolicy)
+      .then((res) => {
+        if (res.effective_command_policy) {
+          setModuleCommandPolicy(res.effective_command_policy);
+        }
+        window.dispatchEvent(
+          new CustomEvent(AI_TOOLS_CHANGED_EVENT, { detail: { moduleId: moduleType } })
+        );
+      })
+      .catch(() => {
+        // leave optimistic selection visible; next reload reconciles with backend
+      });
+  };
 
   const effectiveModelId =
     selectedModelId || session?.model_profile_id || llmProfiles[0]?.id || "";
@@ -89,6 +148,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     engineId,
     chatEffort,
     commandPolicy,
+    uiContext,
     onSessionCreated,
     onSessionUpdated,
     onWorkspaceMutated,
@@ -187,7 +247,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
             efforts={efforts}
             chatEffort={chatEffort}
             defaultEffort={defaultEffort}
-            commandPolicy={commandPolicy}
+            commandPolicy={effectiveCommandPolicy}
             sessionUsage={stream.sessionUsage}
             cacheHitRate={stream.cacheHitRate}
             onSelectModelId={onSelectModelId}
@@ -198,7 +258,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
               // The default may have been changed in the settings meanwhile.
               if (!usesApi) loadEngines();
             }}
-            onChangeCommandPolicy={onChangeCommandPolicy}
+            onChangeCommandPolicy={handleChangeModuleCommandPolicy}
             onSend={() =>
               void stream.sendMessage(inputText, {
                 onClearInput: () => setInputText(""),

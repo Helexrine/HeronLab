@@ -14,10 +14,11 @@ import { ConfirmModal } from "../../components/ConfirmModal";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { HERON_TABS, type HeronModuleProps } from "../../moduleRegistry";
 import { ArchivePurgeModal } from "./ArchivePurgeModal";
+import { ModuleAiToolsTab } from "./ModuleAiToolsTab";
 import { RestoreConflictModal } from "./RestoreConflictModal";
 import "./moduleManager.css";
 
-type DetailTab = "active" | "archived" | "settings";
+type DetailTab = "active" | "archived" | "settings" | "ai_tools";
 
 const ROLE_LABEL_KEYS: Record<ModuleRole, TranslationKey> = {
   framework: "modules.role.framework",
@@ -176,6 +177,8 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
       setDetailTab("active");
     } else if (hasSettings) {
       setDetailTab("settings");
+    } else if (mod.has_ai_tools) {
+      setDetailTab("ai_tools");
     } else {
       setDetailTab("active");
     }
@@ -426,21 +429,27 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
 
   const showWorkspaceTabs = selectedModule.supports_workspaces;
   const showSettingsTab = Boolean(SelectedSettingsComponent);
+  const showAiToolsTab = Boolean(selectedModule.has_ai_tools);
   const effectiveTab: DetailTab =
-    detailTab === "settings" && showSettingsTab
-      ? "settings"
-      : detailTab === "archived" && showWorkspaceTabs
-        ? "archived"
-        : showWorkspaceTabs
-          ? "active"
-          : showSettingsTab
-            ? "settings"
-            : "active";
+    detailTab === "ai_tools" && showAiToolsTab
+      ? "ai_tools"
+      : detailTab === "settings" && showSettingsTab
+        ? "settings"
+        : detailTab === "archived" && showWorkspaceTabs
+          ? "archived"
+          : showWorkspaceTabs
+            ? "active"
+            : showSettingsTab
+              ? "settings"
+              : showAiToolsTab
+                ? "ai_tools"
+                : "active";
 
   const caps: string[] = [];
   if (selectedModule.supports_workspaces) caps.push(t("modules.cap.workspaces"));
   if (selectedModule.supports_directory_sidebar) caps.push(t("modules.cap.directory"));
   if (selectedModule.supports_agent_dock) caps.push(t("modules.cap.agentDock"));
+  if (selectedModule.has_mcp) caps.push(t("modules.cap.mcp"));
   if (showSettingsTab || selectedModule.has_module_settings) {
     caps.push(t("modules.cap.settings"));
   }
@@ -483,7 +492,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
         </div>
       )}
 
-      {(showWorkspaceTabs || showSettingsTab) && (
+      {(showWorkspaceTabs || showSettingsTab || showAiToolsTab) && (
         <div className="mm-subtabs" role="tablist">
           {showWorkspaceTabs && (
             <>
@@ -518,6 +527,17 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
               {t("modules.tab.settings")}
             </button>
           )}
+          {showAiToolsTab && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === "ai_tools"}
+              className={`mm-subtab-btn${effectiveTab === "ai_tools" ? " active" : ""}`}
+              onClick={() => setDetailTab("ai_tools")}
+            >
+              {t("modules.tab.aiTools")}
+            </button>
+          )}
         </div>
       )}
 
@@ -529,7 +549,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
       )}
 
       <div className="mm-detail-body">
-        {!showWorkspaceTabs && !showSettingsTab ? (
+        {!showWorkspaceTabs && !showSettingsTab && !showAiToolsTab ? (
           <div className="mm-detail-scroll">
             <div className="mm-meta-panel">
               {selectedModule.description && (
@@ -561,6 +581,14 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
               </div>
               <div className="muted">{t("modules.meta.noWorkspaces")}</div>
             </div>
+          </div>
+        ) : effectiveTab === "ai_tools" && showAiToolsTab ? (
+          <div className="mm-detail-scroll">
+            <ModuleAiToolsTab
+              moduleId={selectedModule.id}
+              commandPolicy={settings.agentCommandPolicy}
+              reloadToken={reloadToken}
+            />
           </div>
         ) : effectiveTab === "settings" && SelectedSettingsComponent ? (
           <div className="mm-detail-scroll">

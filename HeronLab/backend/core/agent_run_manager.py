@@ -158,12 +158,29 @@ class AgentRunManager:
         self._emit(run, event)
         return True
 
+    def _normalize_pending_approval(self, info: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "approval_id": info.get("approval_id") or "",
+            "tool_name": info.get("tool_name") or "",
+            "title": info.get("title") or "",
+            "summary": info.get("summary") or "",
+            "details": info.get("details") or {},
+            "risk_level": info.get("risk_level") or "normal",
+            "warnings": list(info.get("warnings") or []),
+            "operations": list(info.get("operations") or []),
+            "diffs": list(info.get("diffs") or []),
+            "command": info.get("command") or "",
+            "cwd": info.get("cwd") or "",
+            "message_id": info.get("message_id") or "",
+            "tool_call": dict(info["tool_call"]) if isinstance(info.get("tool_call"), dict) else None,
+        }
+
     def set_waiting_approval(self, session_id: str, approval_info: dict[str, Any]) -> None:
         run = self._runs.get(session_id)
         if not run or not run.is_active():
             return
         run.status = "waiting_approval"
-        run.pending_approval = dict(approval_info)
+        run.pending_approval = self._normalize_pending_approval(approval_info)
 
     def clear_waiting_approval(self, session_id: str, approval_id: str | None = None) -> None:
         run = self._runs.get(session_id)
@@ -180,19 +197,12 @@ class AgentRunManager:
         ev_type = ev.get("type")
         if ev_type in ("command_approval_required", "tool_approval_required"):
             run.status = "waiting_approval"
-            run.pending_approval = {
-                "approval_id": ev.get("approval_id") or "",
-                "tool_name": ev.get("tool_name")
+            tool_name = (
+                ev.get("tool_name")
                 or (ev.get("tool_call") or {}).get("name")
-                or ("run_command" if ev_type == "command_approval_required" else ""),
-                "title": ev.get("title") or "",
-                "summary": ev.get("summary") or "",
-                "details": ev.get("details") or {},
-                "command": ev.get("command") or "",
-                "cwd": ev.get("cwd") or "",
-                "message_id": ev.get("message_id") or "",
-                "tool_call": dict(ev["tool_call"]) if isinstance(ev.get("tool_call"), dict) else None,
-            }
+                or ("run_command" if ev_type == "command_approval_required" else "")
+            )
+            run.pending_approval = self._normalize_pending_approval({**ev, "tool_name": tool_name})
         elif ev_type == "tool_result":
             if run.status == "waiting_approval":
                 run.status = "running"
@@ -216,6 +226,7 @@ class AgentRunManager:
         model_profile_id: str,
         command_policy: str = "ask",
         preset_goal_id: str | None = None,
+        ui_context: dict[str, Any] | None = None,
     ) -> AgentRunState:
         self._prune_finished()
         existing = self._runs.get(session_id)
@@ -251,6 +262,7 @@ class AgentRunManager:
                     model_profile_id=model_profile_id,
                     command_policy=command_policy,
                     preset_goal_id=preset_goal_id,
+                    ui_context=dict(ui_context) if isinstance(ui_context, dict) else None,
                 ),
             ),
             name=f"agent-run-{session_id}",

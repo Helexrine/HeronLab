@@ -17,6 +17,7 @@ class EngineTurn:
     model_profile_id: str = ""
     command_policy: str = "ask"
     preset_goal_id: str | None = None
+    ui_context: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

@@ -3,13 +3,13 @@
 > **性质**：实时客观快照（可随时覆写保持精短）。历史变更见 `changelog/CHANGELOG.md`（索引）与 `changelog/releases/`；模块内部细节见各 `modules/<name>/README.md`。
 
 - **当前发布基线**：`v0.8.0-rc2`（同步于 `pyproject.toml`、`backend/main.py`、`frontend/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`）
-- **最后核对日期**：2026-12-26
+- **最后核对日期**：2026-12-27
 
 ## 各模块当前状态
 
 | 模块 | 现状 | 待办 | 等你验收 | 文档 |
 | --- | --- | --- | --- | --- |
-| 框架（导航、设置、对话、任务、发布） | 可用；对话可选 API 模型或本机 Claude Code（只读） | 1 | — | `project_architecture.md` |
+| 框架（导航、设置、对话、任务、发布） | 可用；模块管理新增「AI 工具」（含 MCP 过滤与策略覆盖），对话升级结构化审批卡、瞬态 `ui_context` 与共享渐进式材料检索 | 1 | AI 工具管理与审批卡 | `project_architecture.md` |
 | 教材解构 | 可用；可按小节提取条目并核对识别 | 0 | PaddleOCR 与小节提取 | `modules/textbook/README.md` |
 | 考纲库 | 可用；教材映射与覆盖率在这里 | 0 | 有把握的映射自动确认 | `modules/syllabus/README.md` |
 | 会话管理 | 可用；以会话列表查找、整理和继续会话 | 0 | — | `modules/sessions/README.md` |

@@ -871,7 +871,9 @@ def handle_mcp_jsonrpc(
         except QuizError as exc:
             raise McpToolError(exc.code, str(exc), exc.details) from exc
 
-    return handle_jsonrpc(SERVER, request_obj, call)
+    from backend.core.mcp import handle_module_jsonrpc
+
+    return handle_module_jsonrpc(db, "quiz", SERVER, request_obj, call)
 
 
 # ---------------------------------------------------------------------------

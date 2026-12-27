@@ -123,7 +123,8 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
     } catch {
       if (requestRef.current === request) setSessions([]);
     }
-  }, [activeWorkspace]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWorkspace?.moduleType, activeWorkspace?.workspaceId]);
 
   useEffect(() => {
     void loadSessions();
@@ -295,6 +296,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
               onSelectEngineId={onChangeDefaultEngine}
               commandPolicy={commandPolicy}
               onChangeCommandPolicy={onChangeCommandPolicy}
+              uiContext={activeWorkspace.uiContext}
               onSessionCreated={(created) => {
                 setSessions((prev) => [created, ...prev]);
                 setSelectedId(created.id);

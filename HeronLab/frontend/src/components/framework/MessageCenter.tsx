@@ -134,6 +134,8 @@ const Approval: React.FC<{
   const [failed, setFailed] = useState(false);
   const asked = run.pending_approval;
   const workspace = run.workspace_title || run.workspace_id;
+  const riskLevel = asked?.risk_level || "normal";
+  const canDirectApprove = riskLevel === "normal";
 
   const answer = async (approved: boolean) => {
     if (!asked) return;
@@ -151,7 +153,10 @@ const Approval: React.FC<{
   return (
     <div className="message-approval">
       <div className="message-approval-head">
-        <span className="message-dot message-dot--warning" aria-hidden="true" />
+        <span
+          className={`message-dot message-dot--${canDirectApprove ? "warning" : "danger"}`}
+          aria-hidden="true"
+        />
         <span className="message-text">
           <strong>{`${workspace} · ${asked?.title || t("msg.approval")}`}</strong>
           <span className="muted">{run.session_title}</span>
@@ -166,6 +171,9 @@ const Approval: React.FC<{
       ) : (
         asked?.summary && <div className="message-approval-body">{asked.summary}</div>
       )}
+      {!canDirectApprove && (
+        <div className="message-approval-body muted">{t("agent.approval.reviewInChatHint")}</div>
+      )}
       {failed && <div className="message-error">{t("msg.approvalFailed")}</div>}
       <div className="message-actions">
         <button type="button" onClick={() => onView(run)}>
@@ -176,9 +184,11 @@ const Approval: React.FC<{
             <button type="button" disabled={busy} onClick={() => void answer(false)}>
               {t("msg.deny")}
             </button>
-            <button type="button" className="primary" disabled={busy} onClick={() => void answer(true)}>
-              {t("msg.allow")}
-            </button>
+            {canDirectApprove && (
+              <button type="button" className="primary" disabled={busy} onClick={() => void answer(true)}>
+                {t("msg.allow")}
+              </button>
+            )}
           </>
         )}
       </div>

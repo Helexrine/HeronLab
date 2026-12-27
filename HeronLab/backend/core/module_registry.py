@@ -86,6 +86,53 @@ class ModuleRestoreHandler:
     persist_state_in_archive: bool = False
 
 
+RiskLevel = Literal["normal", "cross_workspace", "destructive", "locked_override"]
+ToolAccess = Literal["read", "write"]
+ToolPolicyMode = Literal["auto", "ask"]
+ToolGroup = Literal["module", "shared_file", "shared_material"]
+
+
+@dataclass(frozen=True)
+class AgentToolSpec:
+    """Declarative metadata and default policy for a workspace Agent tool."""
+
+    name: str
+    group: ToolGroup = "module"
+    access: ToolAccess = "read"
+    destructive: bool = False
+    default_enabled: bool = True
+    default_policy: ToolPolicyMode = "auto"
+    min_policy: ToolPolicyMode = "auto"
+    label_zh: str = ""
+    label_en: str = ""
+    description_zh: str = ""
+    description_en: str = ""
+
+
+@dataclass
+class ToolApprovalSpec:
+    """Structured approval card payload returned by ``prepare_tool_call``."""
+
+    title: str
+    summary: str
+    risk_level: RiskLevel = "normal"
+    warnings: list[str] = field(default_factory=list)
+    operations: list[dict[str, Any]] = field(default_factory=list)
+    diffs: list[dict[str, Any]] = field(default_factory=list)
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ToolCallPlan:
+    """Outcome of dry-run validation before executing a tool call."""
+
+    action: Literal["run", "approve", "error"]
+    error: str = ""
+    approval: ToolApprovalSpec | None = None
+    prepared_args: dict[str, Any] | None = None
+    basis: dict[str, Any] | None = None
+
+
 @dataclass
 class AgentToolContext:
     """What a module's Agent tool may use while it runs."""
@@ -95,6 +142,9 @@ class AgentToolContext:
     ws_root: Path
     session_id: str | None
     truncate: Callable[[str], str]
+    ui_context: dict[str, Any] = field(default_factory=dict)
+    turn_state: dict[str, Any] = field(default_factory=dict)
+    basis: dict[str, Any] | None = None
 
 
 @dataclass
@@ -109,6 +159,12 @@ class ModuleAgentCapability:
     execute_tool: (
         Callable[[AgentToolContext, str, dict[str, Any]], str | None] | None
     ) = None
+    tool_specs: Callable[[], list[AgentToolSpec]] | None = None
+    default_shared_tool_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+    prepare_tool_call: (
+        Callable[[AgentToolContext, str, dict[str, Any], str], ToolCallPlan | None] | None
+    ) = None
+    format_ui_context: Callable[[AgentToolContext, dict[str, Any]], str] | None = None
 
 
 @dataclass
@@ -186,6 +242,14 @@ class ModuleManifest:
     # startup and again after the data root moves.
     prepare_data: Callable[["HeronDB"], None] | None = None
 
+    def supports_ai_agent(self) -> bool:
+        return bool(
+            self.supports_workspaces
+            or self.supports_agent_dock
+            or self.agent.list_tools is not None
+            or self.agent.tool_specs is not None
+        )
+
     def to_public_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -200,6 +264,8 @@ class ModuleManifest:
             "supports_directory_sidebar": self.supports_directory_sidebar,
             "has_module_settings": self.has_module_settings,
             "togglable": self.togglable,
+            "has_mcp": self.mcp is not None,
+            "has_ai_tools": self.supports_ai_agent() or (self.mcp is not None),
             "materials": [source.kind for source in self.materials],
             "mapping_target": (
                 {

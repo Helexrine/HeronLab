@@ -8,8 +8,14 @@
 - 导图框架新增四向吸附高光（上方贴顶黄色窄条专属上级卡片、左/右/下斜线平分绿色分支区）、上级连线方向箭头 `A ← B`（`#kg-parent-arrow`），以及连线三选一弹窗「设为上级」柔和切入目标卡并聚焦游离卡（2026-12-26）。
 - 考纲新增 `GET /api/modules/syllabus/{syllabus_id}/pdf-page` 原 PDF 页面渲染接口（含高亮查找），抽取模块无关 `SidecarPageCard`/`ResizeCorner` 至 `components/framework/` 供知识图谱与考纲导图共用侧挂 PDF 原页卡（2026-12-27）。
 - 知识图谱阅读模式插图/裁图进入段落间隙插入选择器；知识设置新增「导图与卡片」页签（虚线关联 `自动切换 / 始终直连 / 始终收进关联分支`、自动阈值默认 `6`、展开卡表头 `双行 / 单行`）（2026-12-27）。
+- 框架新增「模块管理 › AI 工具」标签页（`ModuleAiToolsTab`）与 `GET/PATCH/POST /api/modules-manager/modules/{id}/ai-tools` 接口，统一管理模块内置工具、共享框架工具（文件 + 材料检索）及对外 MCP 工具（`quiz` / `past_papers` HTTP 与 stdio 实时过滤，禁调返回 `TOOL_DISABLED`），策略以差量存入 `global_settings`（零 SQLite Schema 变更）（2026-12-27）。
+- 框架新增共享 3 步渐进式只读材料检索工具组（`backend/core/material_agent_tools.py`：`materials_list_sources`、`materials_search_items`、`materials_read_item`），自动装配给声明了 `mapping_target` 的模块并支持同轮 `turn_state` 缓存（2026-12-27）。
+- 框架升级通用审批卡 `ToolApprovalCard`（风险等级横幅、警示列表、操作清单、可折叠行级 diff 与「拒绝并附修改意见」透传拒因）；`agent_run_manager` 完整保留并回放审批元数据（2026-12-27）。
 
 ### Changed
+- `agent_harness.py` / `agent_tools.py` 支持瞬态 `ui_context` 注入（仅挂当轮最后一条 `user` 消息，不落库、不动 `system_prompt`）、当前轮工具输出保留上限升至 `MAX_TOOL_OUTPUT_CHARS = 12000`（历史轮维持 `4000`）、空工具列表省略 `tools` 字段防 400、抽取引擎无关 `run_tool_invocation_stream` / `invoke_agent_tool` 并在批准后复核策略；`ChatComposer` 命令策略与当前模块 `run_command` 双向联动且沿用升级不放宽的回退顺序（2026-12-27）。
+- `MessageCenter` 对非 `normal` 风险等级审批隐藏直接「允许」按钮，仅保留「拒绝」与「看详情」（2026-12-27）。
+- `ModuleManifest.to_public_dict()` 新增 `has_mcp` 与 `has_ai_tools`；`ModuleAgentCapability` 新增可选 `tool_specs`、`default_shared_tool_overrides`、`prepare_tool_call`、`format_ui_context`（2026-12-27）。
 - 导图框架 `ItemMap`/`mapLayout`/`types` 新增通用 `eyebrow` 提示并在布局、拖动换算及临时卡高度中统一计入 `BADGED_HEIGHT = 58`；跨工作区引用卡片标题上方显示所属工作区名灰色小字，四边连接点跨区拖拽直接建立虚线关联（同区升级为三选一浮层）（2026-12-26）。
 - `ItemOutline` 新增可选 `footer` 插槽并在 `centerId` 不在当前条目列表时自动切回全部条目树；「全部」视图重构为真实「卡片 › 分支 › 子卡片」递归层级（含空分支，关联分支收在末尾标灰），移除「也在/位于」前缀，多归属直接平权显示 `A、B`（2026-12-26）。
 - `DELETE /api/knowledge/cards/{id}/positions` 支持 `keep_sides=1` 参数，「自动整理」保留各根分支与直连相关卡片已吸附方位仅重新排齐间距；画布分离触摸板双指捏合缩放、双指平移与鼠标滚轮缩放（2026-12-26 / 2026-12-27）。

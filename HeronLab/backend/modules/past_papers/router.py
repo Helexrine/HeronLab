@@ -26,7 +26,8 @@ from .payload import Asset, set_id
 
 router = APIRouter(prefix="/api/modules/past_papers", tags=["past_papers"])
 mcp_router = http_router(
-    "/api/mcp/questions", "questions-mcp", mcp_service.tools, lambda body: mcp_service.handle(get_db(), body)
+    "/api/mcp/questions", "questions-mcp", mcp_service.tools, lambda body: mcp_service.handle(get_db(), body),
+    module_id="past_papers",
 )
 
 _FILE_RE = re.compile(
