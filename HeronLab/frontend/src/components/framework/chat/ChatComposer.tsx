@@ -52,6 +52,7 @@ export interface ChatComposerProps {
   engineId: string;
   engineLabel: string;
   usesApi: boolean;
+  supportedEngines?: readonly string[];
   engines: ChatEngineStatus[] | null;
   efforts: NonNullable<ChatEngineStatus["efforts"]>;
   chatEffort: ChatSession["reasoning_effort"];
@@ -83,6 +84,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   engineId,
   engineLabel,
   usesApi,
+  supportedEngines,
   engines,
   efforts,
   chatEffort,
@@ -223,6 +225,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               <EngineOptions
                 engines={engines}
                 currentId={engineId}
+                supportedEngines={supportedEngines}
                 startsNewSession={hasMessages}
                 onSelect={(id) => {
                   setModelMenuOpen(false);

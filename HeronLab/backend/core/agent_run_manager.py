@@ -10,7 +10,7 @@ from typing import Any, AsyncIterator
 
 from .chat_engines import DEFAULT_ENGINE_ID, ChatEngine, EngineTurn, get_engine
 from .db import HeronDB
-from .module_registry import list_workspace_modules
+from .module_registry import get_module, list_workspace_modules
 
 COMPLETED_RUN_TTL_SECONDS = 600.0
 MAX_BUFFERED_EVENTS_PER_RUN = 50000
@@ -238,9 +238,16 @@ class AgentRunManager:
             raise ValueError("Chat session not found")
         if session.get("kind") == "pipeline_trace":
             raise ValueError("Pipeline trace sessions are read-only")
-        engine = get_engine(str(session.get("engine_id") or DEFAULT_ENGINE_ID))
+        engine_id = str(session.get("engine_id") or DEFAULT_ENGINE_ID)
+        engine = get_engine(engine_id)
 
         module_type = str(session.get("module_type") or "")
+        manifest = get_module(module_type)
+        resolved_engine_id = str(getattr(engine, "id", engine_id) or engine_id)
+        if manifest is not None and not manifest.supports_chat_engine(resolved_engine_id):
+            raise ValueError(
+                f"Module '{module_type}' does not support chat engine '{resolved_engine_id}'"
+            )
         workspace_id = str(session.get("workspace_id") or "")
         run = AgentRunState(
             run_id=f"run-{uuid.uuid4().hex[:10]}",

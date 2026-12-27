@@ -53,7 +53,7 @@
 | 语音识别 | `backend/core/speech.py`、`speech_api.py` |
 | 记录“材料的某一条对应某个目标” | `backend/core/mapping_store.py`（`ADR-007`） |
 | 让外部 AI 经 MCP 推送数据 | `backend/core/mcp.py`；例子 `backend/modules/past_papers/mcp_service.py` |
-| 右侧对话 | `supports_agent_dock=True`，加 manifest 的 `agent`（可选声明 `tool_specs`、`default_shared_tool_overrides`、`prepare_tool_call`、`format_ui_context`；`AgentToolContext` 含 `ui_context`/`turn_state`/`basis`；`ToolApprovalSpec` 与 `ToolCallPlan` 用于干跑校验与风险审批；`mapping_target` 模块自动装配共享渐进式材料检索工具；有 Agent 或 MCP 的模块自动在「模块管理 › AI 工具」显示并对外暴露 `has_mcp` / `has_ai_tools`） |
+| 右侧对话 | `supports_agent_dock=True`，加 manifest 的 `agent`（可选声明 `tool_specs`、`default_shared_tool_overrides`、`supported_engines`、`prepare_tool_call`、`format_ui_context`；`AgentToolContext` 含 `ui_context`/`turn_state`/`basis`；`ToolApprovalSpec` 与 `ToolCallPlan` 用于干跑校验与风险审批；`mapping_target` 模块自动装配共享渐进式材料检索工具；有 Agent 或 MCP 的模块自动在「模块管理 › AI 工具」显示并对外暴露 `has_mcp` / `has_ai_tools` / `supported_engines`） |
 | 导航角标和提醒条 | manifest 的 `get_attention`，加前端的 `attention` |
 | 模块管理里的设置页 | 前端的 `settingsComponent`，manifest 的 `has_module_settings=True` |
 | 首页用网格而不是目录栏 | `navigationMode: "grid"` 与 `GridNavigator` |

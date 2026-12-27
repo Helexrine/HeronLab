@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { api, type LLMProfile, type MappingSettings as Saved, type MaterialSource } from "../../../api";
+import {
+  api,
+  DEFAULT_KNOWLEDGE_AGENT_GUARDRAILS,
+  type KnowledgeAgentGuardrails,
+  type LLMProfile,
+  type MappingSettings as Saved,
+  type MaterialSource,
+} from "../../../api";
 import { CustomSelect } from "../../../components/CustomSelect";
 import { type IsTabVisible, useModuleName } from "../../../components/framework/materials/useMaterialModules";
 import { useMaterialSources } from "../../../components/framework/materials/useMaterialSources";
@@ -10,6 +17,36 @@ import { useCardText } from "./cardText";
 
 const CARD_STEPS = ["card", "assign", "draft"] as const;
 const DISPLAY_TAB = "display";
+const AGENT_TAB = "agent";
+
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+function normalizeGuardrails(raw: Partial<KnowledgeAgentGuardrails> | undefined): KnowledgeAgentGuardrails {
+  const src = raw || {};
+  const d = DEFAULT_KNOWLEDGE_AGENT_GUARDRAILS;
+  const readMode = src.cross_workspace_read_mode;
+  const writeMode = src.cross_workspace_write_mode;
+  return {
+    cross_workspace_search_enabled:
+      typeof src.cross_workspace_search_enabled === "boolean"
+        ? src.cross_workspace_search_enabled
+        : d.cross_workspace_search_enabled,
+    cross_workspace_search_limit: clampInt(src.cross_workspace_search_limit, d.cross_workspace_search_limit, 1, 50),
+    cross_workspace_read_mode:
+      readMode === "always_ask" || readMode === "disabled" ? readMode : d.cross_workspace_read_mode,
+    cross_workspace_read_max_cards: clampInt(src.cross_workspace_read_max_cards, d.cross_workspace_read_max_cards, 1, 20),
+    cross_workspace_read_max_chars: clampInt(src.cross_workspace_read_max_chars, d.cross_workspace_read_max_chars, 500, 10000),
+    cross_workspace_write_mode:
+      writeMode === "disabled" || writeMode === "auto" ? writeMode : d.cross_workspace_write_mode,
+    material_search_limit: clampInt(src.material_search_limit, d.material_search_limit, 1, 50),
+    material_read_max_chars: clampInt(src.material_read_max_chars, d.material_read_max_chars, 500, 10000),
+    focus_max_open_cards: clampInt(src.focus_max_open_cards, d.focus_max_open_cards, 1, 6),
+  };
+}
 
 /** A model call with its own model and prompt. */
 interface Step {
@@ -28,7 +65,7 @@ interface Props {
   onClose?: () => void;
 }
 
-/** The model and prompt of preparing material and of each step after it, plus map/card display settings. */
+/** The model and prompt of preparing material and of each step after it, plus map/card display and AI guardrail settings. */
 export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const { t } = useI18n();
   const mt = useCardText();
@@ -43,6 +80,9 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const [relatedDisplayMode, setRelatedDisplayMode] = useState<"auto" | "direct" | "branch">("auto");
   const [relatedCollapseThreshold, setRelatedCollapseThreshold] = useState(6);
   const [readerHeaderStyle, setReaderHeaderStyle] = useState<"two-row" | "single-row">("two-row");
+  const [agentGuardrails, setAgentGuardrails] = useState<KnowledgeAgentGuardrails>(
+    DEFAULT_KNOWLEDGE_AGENT_GUARDRAILS
+  );
   const [books, setBooks] = useState<Saved["books"]>([]);
   const [bookNames, setBookNames] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
@@ -69,6 +109,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
         const thresh = Number(graph.settings.related_collapse_threshold);
         setRelatedCollapseThreshold(Number.isFinite(thresh) ? Math.max(1, Math.min(50, Math.round(thresh))) : 6);
         setReaderHeaderStyle(graph.settings.reader_header_style === "single-row" ? "single-row" : "two-row");
+        setAgentGuardrails(normalizeGuardrails(graph.settings.agent_guardrails));
         setSteps([
           ...own.map((source, i) => ({
             id: `${source.module}/${source.kind}`,
@@ -90,17 +131,28 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [sources]);
 
-  const step = active === DISPLAY_TAB ? undefined : (steps?.find((s) => s.id === active) ?? steps?.[0]);
+  const step =
+    active === DISPLAY_TAB || active === AGENT_TAB
+      ? undefined
+      : (steps?.find((s) => s.id === active) ?? steps?.[0]);
   const set = (patch: Partial<Step>) => {
     setSaved(false);
     setSteps((all) => all && all.map((s) => (s.id === step?.id ? { ...s, ...patch } : s)));
+  };
+  const setGuardrail = <K extends keyof KnowledgeAgentGuardrails>(
+    key: K,
+    value: KnowledgeAgentGuardrails[K]
+  ) => {
+    setSaved(false);
+    setAgentGuardrails((prev) => ({ ...prev, [key]: value }));
   };
 
   const save = async () => {
     if (!steps) return;
     try {
       const clampedThreshold = Math.max(1, Math.min(50, Math.round(Number(relatedCollapseThreshold) || 6)));
-      const patch: Record<string, string | boolean | number | Record<string, string>> = {
+      const clampedGuardrails = normalizeGuardrails(agentGuardrails);
+      const patch: Record<string, string | boolean | number | Record<string, string> | KnowledgeAgentGuardrails> = {
         book_names: bookNames,
         auto_confirm: autoConfirm ? "on" : "off",
         review_unsure_duplicates: reviewUnsureDuplicates,
@@ -108,18 +160,21 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
         related_display_mode: relatedDisplayMode,
         related_collapse_threshold: clampedThreshold,
         reader_header_style: readerHeaderStyle,
+        agent_guardrails: clampedGuardrails,
       };
       for (const { id, source, model, prompt } of steps) {
         if (source) await api.saveMaterialSettings(source, { model, prompt });
         else Object.assign(patch, { [`${id}_profile_id`]: model, [`${id}_prompt`]: prompt });
       }
       await api.saveMappingSettings(patch);
+      setAgentGuardrails(clampedGuardrails);
       window.dispatchEvent(
         new CustomEvent("heron:knowledge-settings-updated", {
           detail: {
             related_display_mode: relatedDisplayMode,
             related_collapse_threshold: clampedThreshold,
             reader_header_style: readerHeaderStyle,
+            agent_guardrails: clampedGuardrails,
           },
         })
       );
@@ -177,6 +232,16 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
                 {relatedModeLabel} · {headerStyleLabel}
               </small>
             </button>
+            <button
+              type="button"
+              className={`map-settings-step ${active === AGENT_TAB ? "primary" : ""}`}
+              onClick={() => setActive(AGENT_TAB)}
+            >
+              <strong>{t("knowledge.settings.agentTab")}</strong>
+              <small>
+                {t(`knowledge.settings.agentWriteMode.${agentGuardrails.cross_workspace_write_mode}` as const)}
+              </small>
+            </button>
           </div>
           <div>
             {active === DISPLAY_TAB ? (
@@ -226,6 +291,127 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
                       setSaved(false);
                       setReaderHeaderStyle(val === "single-row" ? "single-row" : "two-row");
                     }}
+                  />
+                </label>
+              </div>
+            ) : active === AGENT_TAB ? (
+              <div className="kg-form kg-guardrails-form">
+                <div className="map-spread">
+                  <span>{t("knowledge.settings.agentTab")}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaved(false);
+                      setAgentGuardrails(DEFAULT_KNOWLEDGE_AGENT_GUARDRAILS);
+                    }}
+                  >
+                    {t("knowledge.settings.agentReset")}
+                  </button>
+                </div>
+                <label className="map-row">
+                  <input
+                    type="checkbox"
+                    data-tick="single"
+                    checked={agentGuardrails.cross_workspace_search_enabled}
+                    onChange={(e) => setGuardrail("cross_workspace_search_enabled", e.target.checked)}
+                  />
+                  {t("knowledge.settings.agentCrossSearchEnabled")}
+                </label>
+                <label className="field">
+                  {t("knowledge.settings.agentCrossSearchLimit")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={agentGuardrails.cross_workspace_search_limit}
+                    onChange={(e) => setGuardrail("cross_workspace_search_limit", Number(e.target.value))}
+                  />
+                </label>
+                <label className="field">
+                  {t("knowledge.settings.agentCrossReadMode")}
+                  <CustomSelect
+                    value={agentGuardrails.cross_workspace_read_mode}
+                    options={[
+                      { value: "capped_auto", label: t("knowledge.settings.agentReadMode.capped_auto") },
+                      { value: "always_ask", label: t("knowledge.settings.agentReadMode.always_ask") },
+                      { value: "disabled", label: t("knowledge.settings.agentReadMode.disabled") },
+                    ]}
+                    onChange={(val) =>
+                      setGuardrail(
+                        "cross_workspace_read_mode",
+                        val === "always_ask" || val === "disabled" ? val : "capped_auto"
+                      )
+                    }
+                  />
+                </label>
+                <label className="field">
+                  {t("knowledge.settings.agentCrossReadMaxCards")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={agentGuardrails.cross_workspace_read_max_cards}
+                    onChange={(e) => setGuardrail("cross_workspace_read_max_cards", Number(e.target.value))}
+                  />
+                </label>
+                <label className="field">
+                  {t("knowledge.settings.agentCrossReadMaxChars")}
+                  <input
+                    type="number"
+                    min={500}
+                    max={10000}
+                    step={100}
+                    value={agentGuardrails.cross_workspace_read_max_chars}
+                    onChange={(e) => setGuardrail("cross_workspace_read_max_chars", Number(e.target.value))}
+                  />
+                </label>
+                <label className="field">
+                  {t("knowledge.settings.agentCrossWriteMode")}
+                  <CustomSelect
+                    value={agentGuardrails.cross_workspace_write_mode}
+                    options={[
+                      { value: "ask", label: t("knowledge.settings.agentWriteMode.ask") },
+                      { value: "disabled", label: t("knowledge.settings.agentWriteMode.disabled") },
+                      { value: "auto", label: t("knowledge.settings.agentWriteMode.auto") },
+                    ]}
+                    onChange={(val) =>
+                      setGuardrail(
+                        "cross_workspace_write_mode",
+                        val === "disabled" || val === "auto" ? val : "ask"
+                      )
+                    }
+                  />
+                </label>
+                <div className="muted">{t("knowledge.settings.agentCrossWriteHint")}</div>
+                <label className="field">
+                  {t("knowledge.settings.agentMaterialSearchLimit")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={agentGuardrails.material_search_limit}
+                    onChange={(e) => setGuardrail("material_search_limit", Number(e.target.value))}
+                  />
+                </label>
+                <label className="field">
+                  {t("knowledge.settings.agentMaterialReadMaxChars")}
+                  <input
+                    type="number"
+                    min={500}
+                    max={10000}
+                    step={100}
+                    value={agentGuardrails.material_read_max_chars}
+                    onChange={(e) => setGuardrail("material_read_max_chars", Number(e.target.value))}
+                  />
+                </label>
+                <label className="field">
+                  {t("knowledge.settings.agentFocusMaxOpenCards")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={6}
+                    value={agentGuardrails.focus_max_open_cards}
+                    onChange={(e) => setGuardrail("focus_max_open_cards", Number(e.target.value))}
                   />
                 </label>
               </div>

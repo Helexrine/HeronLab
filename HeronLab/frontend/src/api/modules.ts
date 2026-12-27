@@ -38,6 +38,7 @@ export interface ManagedModuleSummary {
   togglable: boolean;
   has_mcp: boolean;
   has_ai_tools: boolean;
+  supported_engines?: string[] | null;
   active_count: number;
   archived_count: number;
 }

@@ -44,6 +44,7 @@ interface CardReaderProps {
   /** The text caught up with its material, or fell behind it. */
   onMaterialSettled: () => void;
   onSplitApplied?: (parentSummary: string) => void;
+  onDraftChange?: (draft: string | undefined) => void;
   /** The side towards which this reader and its sidecars expand. */
   expandSide?: "left" | "right";
   onError: (message: string) => void;
@@ -66,6 +67,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
   onUpdateStarted,
   onMaterialSettled,
   onSplitApplied,
+  onDraftChange,
   expandSide = "right",
   onError,
 }) => {
@@ -75,6 +77,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
   const [versions, setVersions] = useState<CardVersion[]>([]);
   const [busy, setBusy] = useState(false);
   const [body, setBody] = useState(draft ?? savedBody);
+  const [externalConflictBody, setExternalConflictBody] = useState<string | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
   const [pendingInsert, setPendingInsert] = useState<string | null>(null);
 
@@ -91,42 +94,96 @@ export const CardReader: React.FC<CardReaderProps> = ({
 
   const savedRef = useRef(savedBody);
   const latestRef = useRef(draft ?? savedBody);
+  const conflictRef = useRef<string | null>(null);
+  conflictRef.current = externalConflictBody;
   const queueRef = useRef<Promise<void>>(Promise.resolve());
-  const callbacksRef = useRef({ onSaving, onSaved, onSaveFailed, onHeightChange });
-  callbacksRef.current = { onSaving, onSaved, onSaveFailed, onHeightChange };
+  const callbacksRef = useRef({ onSaving, onSaved, onSaveFailed, onHeightChange, onDraftChange });
+  callbacksRef.current = { onSaving, onSaved, onSaveFailed, onHeightChange, onDraftChange };
 
   useEffect(() => {
-    if (savedBody !== savedRef.current && latestRef.current === savedRef.current) {
-      savedRef.current = savedBody;
-      latestRef.current = savedBody;
-      setBody(savedBody);
+    if (savedBody !== savedRef.current) {
+      if (latestRef.current === savedRef.current) {
+        savedRef.current = savedBody;
+        latestRef.current = savedBody;
+        setBody(savedBody);
+        setExternalConflictBody(null);
+        conflictRef.current = null;
+        void api.getCardMaterial(cardId).then(setMaterial, () => undefined);
+        void api.listCardVersions(cardId).then(setVersions, () => undefined);
+      } else {
+        conflictRef.current = savedBody;
+        setExternalConflictBody(savedBody);
+      }
     }
-  }, [savedBody]);
+  }, [savedBody, cardId]);
 
   // Saves run one after another, so an older text never overwrites a newer one.
   const save = useRef(() => {
     queueRef.current = queueRef.current.then(async () => {
+      if (conflictRef.current !== null) return;
       const text = latestRef.current;
       if (text === savedRef.current) return;
       try {
-        await api.saveKnowledgeCardBody(cardId, text);
+        await api.saveKnowledgeCardBody(cardId, text, savedRef.current);
         savedRef.current = text;
         callbacksRef.current.onSaved(text);
+        callbacksRef.current.onDraftChange?.(latestRef.current === text ? undefined : latestRef.current);
       } catch (err) {
-        callbacksRef.current.onSaveFailed(
-          text,
-          err instanceof Error ? err.message : String(err)
-        );
+        const message = err instanceof Error ? err.message : String(err);
+        if (message.includes("BODY_CONFLICT")) {
+          try {
+            const fresh = await api.getKnowledgeCardBody(cardId);
+            conflictRef.current = fresh.body;
+            setExternalConflictBody(fresh.body);
+          } catch {
+            conflictRef.current = savedRef.current;
+            setExternalConflictBody(savedRef.current);
+          }
+          callbacksRef.current.onDraftChange?.(text);
+          return;
+        }
+        callbacksRef.current.onSaveFailed(text, message);
       }
     });
     callbacksRef.current.onSaving(queueRef.current);
   }).current;
 
+  const overwriteWithDraft = async () => {
+    setBusy(true);
+    try {
+      const text = latestRef.current;
+      await api.saveKnowledgeCardBody(cardId, text);
+      savedRef.current = text;
+      conflictRef.current = null;
+      setExternalConflictBody(null);
+      callbacksRef.current.onSaved(text);
+      callbacksRef.current.onDraftChange?.(undefined);
+      loadMaterial();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discardDraftAndReload = () => {
+    if (conflictRef.current === null) return;
+    const latest = conflictRef.current;
+    savedRef.current = latest;
+    latestRef.current = latest;
+    conflictRef.current = null;
+    setExternalConflictBody(null);
+    setBody(latest);
+    callbacksRef.current.onDraftChange?.(undefined);
+    callbacksRef.current.onSaved(latest);
+    loadMaterial();
+  };
+
   useEffect(() => {
-    if (body === savedRef.current) return;
+    if (body === savedRef.current || externalConflictBody !== null) return;
     const timer = window.setTimeout(save, AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
-  }, [body, save]);
+  }, [body, save, externalConflictBody]);
   useEffect(() => () => save(), [save]);
 
   // Report height and total width to mapLayout
@@ -550,6 +607,29 @@ export const CardReader: React.FC<CardReaderProps> = ({
             </div>
           )}
 
+          {externalConflictBody !== null && (
+            <div className="kg-reader-conflict" role="alert">
+              <span>{t("knowledge.draftConflict")}</span>
+              <div className="kg-reader-conflict-actions">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void overwriteWithDraft()}
+                >
+                  {t("knowledge.draftConflictOverwrite")}
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={discardDraftAndReload}
+                >
+                  {t("knowledge.draftConflictReload")}
+                </button>
+              </div>
+            </div>
+          )}
+
           {view === "edit" ? (
             <textarea
               ref={textareaRef}
@@ -566,8 +646,10 @@ export const CardReader: React.FC<CardReaderProps> = ({
                 }
               }}
               onChange={(e) => {
-                latestRef.current = e.target.value;
-                setBody(e.target.value);
+                const next = e.target.value;
+                latestRef.current = next;
+                setBody(next);
+                callbacksRef.current.onDraftChange?.(next === savedRef.current ? undefined : next);
               }}
               onBlur={save}
             />

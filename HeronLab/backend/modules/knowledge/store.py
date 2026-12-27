@@ -12,7 +12,7 @@ import sqlite3
 import unicodedata
 import uuid
 from collections import OrderedDict
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from backend.core import mapping_store, review
 from backend.core.db import HeronDB, utc_now
@@ -34,6 +34,18 @@ class RestoreBlockedError(ValueError):
 
 class NotFoundError(LookupError):
     """A card or branch does not exist (any more)."""
+
+
+class PlanStaleError(ValueError):
+    """Graph or material state changed since dry-run."""
+
+
+class BodyConflictError(ValueError):
+    """Card body changed since the client last loaded it."""
+
+    def __init__(self, current_body: str, message: str = "BODY_CONFLICT") -> None:
+        super().__init__(message)
+        self.current_body = current_body
 
 
 def normalize_name(name: str) -> str:
@@ -280,8 +292,21 @@ def list_bodies(db: HeronDB) -> dict[str, str]:
     return {row["id"]: row["body_md"] for row in rows}
 
 
-def save_card_body_conn(conn: sqlite3.Connection, card_id: str, body: str) -> bool:
+def save_card_body_conn(
+    conn: sqlite3.Connection,
+    card_id: str,
+    body: str,
+    *,
+    expected_body: str | None = None,
+) -> bool:
     """Store an edited body on an existing connection. An edited sample card becomes the user's own."""
+    if expected_body is not None:
+        row = conn.execute("SELECT body_md FROM kg_cards WHERE id = ?", (card_id,)).fetchone()
+        if row is None:
+            return False
+        current = str(row["body_md"])
+        if current != expected_body:
+            raise BodyConflictError(current)
     cur = conn.execute(
         "UPDATE kg_cards SET body_md = ?, origin = '', updated_at = ?"
         " WHERE id = ? AND body_md <> ?",
@@ -292,10 +317,18 @@ def save_card_body_conn(conn: sqlite3.Connection, card_id: str, body: str) -> bo
     return conn.execute("SELECT 1 FROM kg_cards WHERE id = ?", (card_id,)).fetchone() is not None
 
 
-def save_card_body(db: HeronDB, card_id: str, body: str) -> bool:
+def save_card_body(
+    db: HeronDB,
+    card_id: str,
+    body: str,
+    *,
+    expected_body: str | None = None,
+) -> bool:
     """Store an edited body. An edited sample card becomes the user's own."""
     with db.connect() as conn:
-        return save_card_body_conn(conn, card_id, body)
+        if expected_body is not None:
+            conn.execute("BEGIN IMMEDIATE")
+        return save_card_body_conn(conn, card_id, body, expected_body=expected_body)
 
 
 # ---- the texts a card has had ----
@@ -1017,3 +1050,201 @@ def delete_cards_by_origin(db: HeronDB, origin: str) -> int:
         if ids:
             mapping_store.delete_by_target(db, "kg_entry", target_ids=ids, conn=conn)
     return len(ids)
+
+
+def apply_batch_changes(
+    db: HeronDB,
+    operations: list[dict[str, Any]],
+    *,
+    default_workspace_id: str | None = None,
+    verify_basis: Callable[[sqlite3.Connection], None] | None = None,
+) -> dict[str, Any]:
+    """Execute a sequence of graph mutations in one SQLite ``BEGIN IMMEDIATE`` transaction.
+
+    All writes go through ``*_conn`` helpers so nothing opens a second connection inside
+    the transaction. Undo tokens for deleted cards are registered only after commit.
+    """
+    if not operations:
+        raise ValueError("operations must be a non-empty list")
+
+    from . import workspaces
+
+    workspaces.ensure_default_workspace_materialized(db)
+
+    temp_cards: dict[str, str] = {}
+    temp_branches: dict[str, str] = {}
+    results: list[dict[str, Any]] = []
+    pending_deletes: list[tuple[int, str, str, dict[str, Any]]] = []
+
+    def _res_card(raw: Any) -> str:
+        val = str(raw or "").strip()
+        if not val:
+            raise ValueError("Card id is required")
+        return temp_cards.get(val, val)
+
+    def _res_branch(raw: Any) -> str:
+        val = str(raw or "").strip()
+        if not val:
+            raise ValueError("Branch id is required")
+        return temp_branches.get(val, val)
+
+    def _require_workspace(conn: sqlite3.Connection, ws_id: str) -> str:
+        row = conn.execute("SELECT id FROM kg_workspaces WHERE id = ?", (ws_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"Workspace {ws_id} not found")
+        return str(row["id"])
+
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if verify_basis is not None:
+            verify_basis(conn)
+
+        default_ws = default_workspace_id
+        if not default_ws:
+            ws_row = conn.execute(
+                "SELECT id FROM kg_workspaces ORDER BY is_default DESC, sort_order, created_at LIMIT 1"
+            ).fetchone()
+            default_ws = str(ws_row["id"]) if ws_row else workspaces.DEFAULT_WORKSPACE_ID
+
+        for idx, op in enumerate(operations):
+            kind = str(op.get("op") or "").strip()
+            if kind == "create_card":
+                target_ws = _require_workspace(conn, str(op.get("workspace_id") or default_ws).strip())
+                aliases = [str(a) for a in (op.get("aliases") or []) if str(a).strip()]
+                cid = create_card_conn(
+                    conn,
+                    str(op.get("title") or ""),
+                    workspace_id=target_ws,
+                    body="",
+                    aliases=aliases,
+                )
+                body_md = str(op.get("body_md") or op.get("body") or "")
+                if body_md.strip():
+                    write_text_conn(
+                        conn,
+                        cid,
+                        body_md,
+                        op.get("sources") if isinstance(op.get("sources"), dict) else {"items": [], "hand": []},
+                        before={},
+                        kind=str(op.get("version_kind") or "written"),
+                    )
+                temp_id = str(op.get("temp_id") or "").strip()
+                if temp_id:
+                    if temp_id in temp_cards:
+                        raise ValueError(f"Duplicate temp_id '{temp_id}'")
+                    temp_cards[temp_id] = cid
+                results.append({"op": kind, "card_id": cid, "workspace_id": target_ws})
+            elif kind == "update_card_meta":
+                cid = _res_card(op.get("card_id"))
+                aliases = [str(a) for a in (op.get("aliases") or [])]
+                rename_card_conn(conn, cid, str(op.get("title") or ""), aliases)
+                results.append({"op": kind, "card_id": cid})
+            elif kind == "write_card_body":
+                cid = _res_card(op.get("card_id"))
+                body_md = str(op.get("body_md") or "")
+                sources = op.get("sources") if isinstance(op.get("sources"), dict) else {"items": [], "hand": []}
+                before = op.get("before") if isinstance(op.get("before"), dict) else {}
+                version_kind = str(op.get("version_kind") or "written")
+                write_text_conn(conn, cid, body_md, sources, before=before, kind=version_kind)
+                results.append({"op": kind, "card_id": cid})
+            elif kind == "create_branch":
+                owner_id = _res_card(op.get("card_id") or op.get("owner_id"))
+                b_kind = str(op.get("kind") or "child")
+                bid = create_branch_conn(conn, owner_id, str(op.get("title") or ""), b_kind)
+                temp_id = str(op.get("temp_id") or "").strip()
+                if temp_id:
+                    if temp_id in temp_branches:
+                        raise ValueError(f"Duplicate temp_id '{temp_id}'")
+                    temp_branches[temp_id] = bid
+                results.append({"op": kind, "card_id": owner_id, "branch_id": bid})
+            elif kind == "update_branch":
+                bid = _res_branch(op.get("branch_id"))
+                update_branch_conn(
+                    conn,
+                    bid,
+                    title=op.get("title") if "title" in op and op.get("title") is not None else None,
+                    kind=str(op["kind"]) if "kind" in op and op.get("kind") is not None else None,
+                )
+                results.append({"op": kind, "branch_id": bid})
+            elif kind == "reorder_branches":
+                owner_id = _res_card(op.get("card_id") or op.get("owner_id"))
+                resolved_ids = [_res_branch(bid) for bid in (op.get("branch_ids") or [])]
+                reorder_branches_conn(conn, owner_id, resolved_ids)
+                results.append({"op": kind, "card_id": owner_id, "branch_ids": resolved_ids})
+            elif kind == "delete_branch":
+                bid = _res_branch(op.get("branch_id"))
+                delete_branch_conn(conn, bid)
+                results.append({"op": kind, "branch_id": bid})
+            elif kind == "place_card":
+                owner_id = _res_card(op.get("owner_id"))
+                raw_cid = str(op.get("card_id") or "").strip()
+                cid = _res_card(raw_cid) if raw_cid else ""
+                raw_bid = str(op.get("branch_id") or "").strip()
+                bid = _res_branch(raw_bid) if raw_bid else ""
+                raw_from = str(op.get("from_branch_id") or "").strip()
+                from_bid = _res_branch(raw_from) if raw_from else ""
+                ws_opt = str(op.get("workspace_id") or "").strip() or None
+                if ws_opt is not None:
+                    ws_opt = _require_workspace(conn, ws_opt)
+                placed_id = place_card_conn(
+                    conn,
+                    owner_id,
+                    card_id=cid,
+                    title=str(op.get("title") or ""),
+                    branch_id=bid,
+                    branch_title=str(op.get("branch_title") or ""),
+                    kind=str(op.get("kind") or "child"),
+                    from_branch_id=from_bid,
+                    workspace_id=ws_opt,
+                )
+                results.append({"op": kind, "owner_id": owner_id, "card_id": placed_id})
+            elif kind == "remove_from_branch":
+                bid = _res_branch(op.get("branch_id"))
+                cid = _res_card(op.get("card_id"))
+                remove_from_branch_conn(conn, bid, cid)
+                results.append({"op": kind, "branch_id": bid, "card_id": cid})
+            elif kind == "move_card_workspace":
+                cid = _res_card(op.get("card_id"))
+                target_ws = _require_workspace(conn, str(op.get("target_workspace_id") or "").strip())
+                workspaces.move_card_conn(conn, cid, target_ws)
+                results.append({"op": kind, "card_id": cid, "workspace_id": target_ws})
+            elif kind == "merge_cards":
+                source_id = _res_card(op.get("source_id"))
+                target_id = _res_card(op.get("target_id"))
+                keep_sources = op.get("keep_sources")
+                if isinstance(keep_sources, dict):
+                    for mid in (source_id, target_id):
+                        kept = keep_sources.get(mid)
+                        if not isinstance(kept, dict):
+                            continue
+                        row = _get_row(conn, "kg_cards", mid)
+                        cur_body = str(row["body_md"])
+                        latest = _latest(conn, mid)
+                        if cur_body.strip() and (latest is None or latest["body"] != cur_body):
+                            write_text_conn(conn, mid, cur_body, kept, before=kept)
+                merge_cards_conn(conn, source_id, target_id, db=db)
+                results.append({"op": kind, "source_id": source_id, "target_id": target_id})
+            elif kind == "delete_card":
+                cid = _res_card(op.get("card_id"))
+                title = str(_get_row(conn, "kg_cards", cid)["title"])
+                saved = delete_card_conn(conn, cid, db=db)
+                res_entry: dict[str, Any] = {"op": kind, "card_id": cid, "title": title}
+                pending_deletes.append((len(results), cid, title, saved))
+                results.append(res_entry)
+            else:
+                raise ValueError(f"Unsupported batch operation at index {idx}: '{kind}'")
+
+    deleted_cards: list[dict[str, str]] = []
+    for result_idx, cid, title, saved in pending_deletes:
+        token = register_deleted_card(saved)
+        results[result_idx]["undo_token"] = token
+        deleted_cards.append({"card_id": cid, "title": title, "undo_token": token})
+
+    return {
+        "ok": True,
+        "applied_count": len(results),
+        "created_cards": temp_cards,
+        "created_branches": temp_branches,
+        "deleted_cards": deleted_cards,
+        "results": results,
+    }

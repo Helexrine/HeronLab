@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Iterable
+import sqlite3
+from typing import Any, Callable, Iterable
 
 from backend.core import mapping_review, mapping_store
 from backend.core.db import HeronDB
@@ -301,17 +302,35 @@ def _parse_item_nums(raw: Any) -> list[int]:
     return [n for n in (raw or []) if isinstance(n, int) and not isinstance(n, bool)]
 
 
+def _resolve_split_assigned_items(
+    raw_keys: Any,
+    raw_nums: Any,
+    item_by_key: dict[str, dict[str, Any]],
+    item_by_num: dict[int, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[int]]:
+    if isinstance(raw_keys, list):
+        assigned = [item_by_key[str(k)] for k in raw_keys if str(k) in item_by_key]
+        nums = [int(it["n"]) for it in assigned if isinstance(it.get("n"), int)]
+        return assigned, nums
+    nums = _parse_item_nums(raw_nums)
+    assigned = [item_by_num[n] for n in nums if n in item_by_num]
+    return assigned, nums
+
+
 def split_apply(
     db: HeronDB,
     card_id: str,
     payload: dict[str, Any],
     run_id: str | None = None,
+    *,
+    verify_basis: Callable[[sqlite3.Connection], None] | None = None,
 ) -> dict[str, Any]:
     """Execute splitting card_id atomically: update parent, create children, transfer mappings, sync runs."""
     parent_summary = str(payload.get("parent_summary") or "").strip()
     raw_children = payload.get("children") or []
     branch_title = str(payload.get("branch_title") or "下级").strip() or "下级"
     parent_item_nums = _parse_item_nums(payload.get("parent_items"))
+    parent_item_keys = payload.get("parent_item_keys")
 
     if not raw_children:
         raise ValueError("At least one child card is required for splitting")
@@ -333,6 +352,7 @@ def split_apply(
                 "norm": norm,
                 "raw_body": str(child.get("body") or child.get("body_md") or "").strip(),
                 "items": _parse_item_nums(child.get("items")),
+                "item_keys": child.get("item_keys"),
             }
         )
 
@@ -361,13 +381,16 @@ def split_apply(
     item_by_key: dict[str, dict[str, Any]] = {}
     for idx, item in enumerate(items_list, start=1):
         num = item.get("n") or idx
-        item_by_num[num] = item
-        item_by_key[key_of(item)] = item
+        item_entry = {**item, "n": num} if "n" not in item else item
+        item_by_num[num] = item_entry
+        item_by_key[key_of(item_entry)] = item_entry
 
     hand_exact, hand_stripped = _parent_hand_sets(before_text)
 
     rendered_parent_summary = citations.render(parent_summary, item_by_num)
-    parent_assigned_items = [item_by_num[n] for n in parent_item_nums if n in item_by_num]
+    parent_assigned_items, _ = _resolve_split_assigned_items(
+        parent_item_keys, parent_item_nums, item_by_key, item_by_num
+    )
     parent_sources = _build_split_sources(
         rendered_parent_summary,
         parent_assigned_items,
@@ -379,7 +402,9 @@ def split_apply(
     prepared_children: list[dict[str, Any]] = []
     for child in parsed_children:
         rendered_body = citations.render(child["raw_body"], item_by_num)
-        assigned_items = [item_by_num[n] for n in child["items"] if n in item_by_num]
+        assigned_items, resolved_nums = _resolve_split_assigned_items(
+            child["item_keys"], child["items"], item_by_key, item_by_num
+        )
         child_sources = _build_split_sources(
             rendered_body,
             assigned_items,
@@ -390,6 +415,7 @@ def split_apply(
         prepared_children.append(
             {
                 **child,
+                "items": resolved_nums,
                 "rendered_body": rendered_body,
                 "assigned_items": assigned_items,
                 "sources": child_sources,
@@ -404,6 +430,8 @@ def split_apply(
     # 4. Execute all graph & mapping writes in a single BEGIN IMMEDIATE transaction
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if verify_basis is not None:
+            verify_basis(conn)
         knowledge_store._get_row(conn, "kg_cards", card_id)
         for child in prepared_children:
             conflict = conn.execute(

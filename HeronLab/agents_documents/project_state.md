@@ -9,14 +9,14 @@
 
 | 模块 | 现状 | 待办 | 等你验收 | 文档 |
 | --- | --- | --- | --- | --- |
-| 框架（导航、设置、对话、任务、发布） | 可用；模块管理新增「AI 工具」（含 MCP 过滤与策略覆盖），对话升级结构化审批卡、瞬态 `ui_context` 与共享渐进式材料检索 | 1 | AI 工具管理与审批卡 | `project_architecture.md` |
+| 框架（导航、设置、对话、任务、发布） | 可用；模块管理新增「AI 工具」（含 MCP 过滤与策略覆盖），对话升级结构化审批卡、瞬态 `ui_context`、按模块引擎限制（`supported_engines`）、对话内通用 `undo_actions` 与共享渐进式材料检索 | 1 | AI 工具管理、引擎限制与审批卡 | `project_architecture.md` |
 | 教材解构 | 可用；可按小节提取条目并核对识别 | 0 | PaddleOCR 与小节提取 | `modules/textbook/README.md` |
 | 考纲库 | 可用；教材映射与覆盖率在这里 | 0 | 有把握的映射自动确认 | `modules/syllabus/README.md` |
 | 会话管理 | 可用；以会话列表查找、整理和继续会话 | 0 | — | `modules/sessions/README.md` |
 | Memory Quiz | 可用 | 0 | — | `modules/quiz/README.md` |
 | 复习 | 测验题与知识卡片在一处复习，单张或列表 | 0 | 整个模块 | `modules/review/README.md` |
 | 视频笔记 | 转写、整理与核对页面已完成；尚无 Obsidian 发布与 Agent 工具 | 3 | — | `modules/video_notes/README.md` |
-| 知识图谱 | 导图、大纲（含短文搜索）、页图侧挂与缩放复原、插图/化学式、短文双模式拆分、空分支、临时卡、四边连接点、工作区化（默认区迁移、归档恢复）与双模式侧栏已完成 | 见 M4、M6 | Batch 2 单区体验、Batch 3 工作区与双模式侧栏 | `modules/knowledge/README.md`、`roadmap/M4-*`、`roadmap/M6-*` |
+| 知识图谱 | 导图、大纲（含短文搜索）、页图侧挂与缩放复原、插图/化学式、短文双模式拆分、工作区化与双模式侧栏，以及右侧栏 AI 对话窗（仅 API 引擎，16 工具、原子变更单、跨区护栏与草稿冲突保护）已完成 | 见 M4、M6 | Batch 2–3、Batch 4b-2 图谱 AI 对话窗 | `modules/knowledge/README.md`、`roadmap/M4-*`、`roadmap/M6-*` |
 | 题库（`past_papers`） | 统一导入接口、9MA0 与 OCR 化学 A、物理 A 官网下载与切题、侧边栏、批量下载、MCP 推送、共用导入窗口与来源开关、手动录入、删除与重新切题（可撤销）、搜索与校对已实现，待用户验收 | 2 | 是 | `modules/past_papers/README.md` |
 
 「现状」只写一句话；做过什么见 `changelog/UNRELEASED.md`，还没合并的工作见 GitHub 上打开的 PR。

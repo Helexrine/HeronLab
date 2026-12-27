@@ -55,6 +55,7 @@ class CardsBulkMove(BaseModel):
 
 class CardBody(BaseModel):
     body: str
+    expected_body: str | None = None
 
 
 class CardNames(BaseModel):
@@ -178,7 +179,16 @@ def get_card_body(card_id: str) -> dict[str, str]:
 
 @router.put("/cards/{card_id}/body")
 def save_card_body(card_id: str, payload: CardBody) -> dict[str, str]:
-    if not knowledge_store.save_card_body(get_db(), card_id, payload.body):
+    try:
+        saved = knowledge_store.save_card_body(
+            get_db(),
+            card_id,
+            payload.body,
+            expected_body=payload.expected_body,
+        )
+    except knowledge_store.BodyConflictError as exc:
+        raise HTTPException(status_code=409, detail="BODY_CONFLICT") from exc
+    if not saved:
         raise HTTPException(status_code=404, detail="Card not found")
     return {"body": payload.body}
 

@@ -87,6 +87,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   onConsumeStartMapping,
   initialWorkspaceId,
   onConsumeInitialWorkspace,
+  onActiveWorkspaceChange,
   onOpenArchive,
   reviewAvailable = false,
 }) => {
@@ -210,6 +211,48 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     }
   }, [showError, loadChanges, loadDisplaySettings]);
 
+  const openCardsRef = useRef(openCards);
+  openCardsRef.current = openCards;
+  const placeRef = useRef(place);
+  placeRef.current = place;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const activeWsIdRef = useRef(activeWorkspaceId);
+  activeWsIdRef.current = activeWorkspaceId;
+
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId) || null,
+    [workspaces, activeWorkspaceId]
+  );
+  const activeWsTitle = activeWorkspace?.title || "";
+  const activeWsFolderId = activeWorkspace?.folder_id || "";
+  const centerCardId = center?.id || "";
+  const openCardIdsKey = openCards.map((c) => c.cardId).join(",");
+
+  useEffect(() => {
+    if (!onActiveWorkspaceChange) return;
+    if (!activeWorkspaceId) {
+      onActiveWorkspaceChange(null);
+      return;
+    }
+    const openCardIds = openCardIdsKey ? openCardIdsKey.split(",").filter(Boolean) : [];
+    onActiveWorkspaceChange({
+      moduleType: "knowledge",
+      workspaceId: activeWorkspaceId,
+      workspaceTitle: activeWsTitle || activeWorkspaceId,
+      folderId: activeWsFolderId || undefined,
+      uiContext: {
+        view,
+        center_card_id: centerCardId || undefined,
+        open_card_ids: openCardIds,
+      },
+    });
+  }, [onActiveWorkspaceChange, activeWorkspaceId, activeWsTitle, activeWsFolderId, view, centerCardId, openCardIdsKey]);
+
+  useEffect(() => {
+    return () => onActiveWorkspaceChange?.(null);
+  }, [onActiveWorkspaceChange]);
+
   useEffect(() => {
     const onSettingsUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<Record<string, unknown>>).detail;
@@ -219,6 +262,80 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     window.addEventListener("heron:knowledge-settings-updated", onSettingsUpdated);
     return () => window.removeEventListener("heron:knowledge-settings-updated", onSettingsUpdated);
   }, [applyDisplaySettings, loadDisplaySettings]);
+
+  useEffect(() => {
+    const onWorkspaceMutated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ moduleType?: string; source?: string }>).detail;
+      if (detail?.moduleType !== "knowledge" || detail?.source === "review-toggle") return;
+      loadChanges();
+      loadDisplaySettings();
+      void (async () => {
+        try {
+          const graph = await api.getKnowledgeGraph();
+          setCards(graph.cards);
+          setPositions(graph.positions);
+          if (graph.workspaces) {
+            setWorkspaces(graph.workspaces);
+            setActiveWorkspaceId((prev) => {
+              if (prev && graph.workspaces?.some((w) => w.id === prev)) return prev;
+              const def = graph.workspaces?.find((w) => w.is_default);
+              return def ? def.id : graph.workspaces?.[0]?.id || "";
+            });
+          }
+          const cardMap = new Map(graph.cards.map((c) => [c.id, c]));
+          const curOpen = openCardsRef.current;
+          if (curOpen.length > 0) {
+            const refreshed = await Promise.all(
+              curOpen.map(async (oc) => {
+                if (!cardMap.has(oc.cardId)) return null;
+                try {
+                  const { body } = await api.getKnowledgeCardBody(oc.cardId);
+                  return { cardId: oc.cardId, body };
+                } catch {
+                  return { cardId: oc.cardId, body: oc.body };
+                }
+              })
+            );
+            const bodyByCardId = new Map(
+              refreshed.filter((x): x is { cardId: string; body: string } => x !== null).map((x) => [x.cardId, x.body])
+            );
+            setOpenCards((prev) =>
+              prev
+                .filter((oc) => bodyByCardId.has(oc.cardId))
+                .map((oc) => ({
+                  ...oc,
+                  body: bodyByCardId.get(oc.cardId)!,
+                  draft: draftsRef.current.get(oc.cardId) ?? oc.draft,
+                }))
+            );
+          }
+          const curPlace = placeRef.current;
+          if (curPlace && !cardMap.has(curPlace.cardId)) {
+            const prevHistory = historyRef.current;
+            let fallback: Place | null = null;
+            for (let i = prevHistory.length - 1; i >= 0; i -= 1) {
+              if (cardMap.has(prevHistory[i].cardId)) {
+                fallback = prevHistory[i];
+                break;
+              }
+            }
+            if (!fallback) {
+              const targetWs = activeWsIdRef.current;
+              const orderedNext = entrancesFirst(graph.cards);
+              const inWs = orderedNext.find((c) => c.workspace_id === targetWs);
+              const pick = inWs || orderedNext[0];
+              fallback = pick ? { cardId: pick.id, expanded: new Set() } : null;
+            }
+            setPlace(fallback);
+          }
+        } catch (err) {
+          showError(err instanceof Error ? err.message : String(err));
+        }
+      })();
+    };
+    window.addEventListener("heron:workspace-mutated", onWorkspaceMutated);
+    return () => window.removeEventListener("heron:workspace-mutated", onWorkspaceMutated);
+  }, [loadChanges, loadDisplaySettings, showError]);
 
   useEffect(() => {
     void reload();
@@ -670,7 +787,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       await Promise.all(savingRef.current.values());
       await change(() => api.setKnowledgeCardReview(card.id, action));
       window.dispatchEvent(
-        new CustomEvent("heron:workspace-mutated", { detail: { moduleType: "knowledge" } })
+        new CustomEvent("heron:workspace-mutated", {
+          detail: { moduleType: "knowledge", source: "review-toggle" },
+        })
       );
     } catch (err) {
       showError(err instanceof Error ? err.message : String(err));
@@ -847,7 +966,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           savingRef.current.set(cardId, done);
         }}
         onSaved={(body) => {
-          draftsRef.current.delete(cardId);
+          if (draftsRef.current.get(cardId) === body) {
+            draftsRef.current.delete(cardId);
+          }
+          setOpenCards((all) =>
+            all.map((c) =>
+              c.cardId === cardId ? { ...c, body, draft: draftsRef.current.get(cardId) } : c
+            )
+          );
           setCards(
             (list) =>
               list &&
@@ -866,10 +992,21 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         }}
         onMaterialSettled={loadChanges}
         onSplitApplied={(parentSummary) => {
+          draftsRef.current.delete(cardId);
           setOpenCards((all) =>
             all.map((c) => (c.cardId === cardId ? { ...c, body: parentSummary, draft: undefined } : c))
           );
           void reload();
+        }}
+        onDraftChange={(nextDraft) => {
+          if (nextDraft === undefined) {
+            draftsRef.current.delete(cardId);
+          } else {
+            draftsRef.current.set(cardId, nextDraft);
+          }
+          setOpenCards((all) =>
+            all.map((c) => (c.cardId === cardId ? { ...c, draft: nextDraft } : c))
+          );
         }}
         expandSide={node.side === "left" ? "left" : "right"}
         onError={showError}
@@ -944,6 +1081,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           }}
           onDrop={(dropped) => void drop(dropped)}
           similar={similar}
+          markOf={(id) => items.get(id)?.mark}
           searchTexts={async (query) =>
             (await api.searchKnowledgeTexts(query)).map(({ card_id, ...hit }) => ({ id: card_id, ...hit }))
           }

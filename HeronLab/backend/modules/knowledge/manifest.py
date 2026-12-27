@@ -142,10 +142,58 @@ _PRESET_GOALS = [
         "id": "kg-audit-cards",
         "label_zh": "检查知识卡片完整度与分支结构",
         "label_en": "Audit Knowledge Cards & Branches",
-        "prompt": "Inspect cards and branches in the current knowledge workspace, check for missing links or empty branches, and write a summary.",
-        "target_hint": "kg_audit.md",
+        "prompt": "Inspect cards and branches in the current knowledge workspace, check for missing links or empty branches, and summarize issues and recommended edits.",
+        "target_hint": "summary",
+    },
+    {
+        "id": "kg-split-long-card",
+        "label_zh": "拆分当前长卡片",
+        "label_en": "Split Current Long Card",
+        "prompt": "Inspect the currently focused card and its mapped materials, plan a clean split into a parent overview and focused child cards, and submit kg_split_card for approval.",
+        "target_hint": "split plan",
+    },
+    {
+        "id": "kg-organize-branches",
+        "label_zh": "梳理分支层级与关联",
+        "label_en": "Organize Branches & Links",
+        "prompt": "Review the focused card's neighborhood and propose branch reorganization, child/related link cleanups, or metadata improvements via kg_apply_changes.",
+        "target_hint": "batch change plan",
     },
 ]
+
+
+def _agent_list_tools() -> list[dict[str, Any]]:
+    from . import agent_tools
+
+    return agent_tools.list_tools()
+
+
+def _agent_tool_specs() -> list[Any]:
+    from . import agent_tools
+
+    return agent_tools.get_tool_specs()
+
+
+def _agent_prepare_tool_call(
+    ctx: Any, tool_name: str, arguments: dict[str, Any], policy: str
+) -> Any:
+    from . import agent_tools
+
+    return agent_tools.prepare_tool_call(ctx, tool_name, arguments, policy)
+
+
+def _agent_execute_tool(
+    ctx: Any, tool_name: str, arguments: dict[str, Any]
+) -> str | None:
+    from . import agent_tools
+
+    return agent_tools.execute_tool(ctx, tool_name, arguments)
+
+
+def _agent_format_ui_context(ctx: Any, ui_context: dict[str, Any]) -> str:
+    from . import agent_tools
+
+    return agent_tools.format_ui_context(ctx, ui_context)
 
 
 def _review_items(db: "HeronDB", item_ids: list[str]) -> dict[str, ReviewItem]:
@@ -169,7 +217,7 @@ MANIFEST = ModuleManifest(
     api_prefix="/api/knowledge",
     uses=("jobs", "map", "review", "text_check", "materials", "mapping_review"),
     supports_workspaces=True,
-    supports_agent_dock=False,
+    supports_agent_dock=True,
     supports_directory_sidebar=False,
     has_module_settings=True,
     togglable=True,
@@ -195,6 +243,17 @@ MANIFEST = ModuleManifest(
     agent=ModuleAgentCapability(
         build_summary=_agent_summary,
         preset_goals=_PRESET_GOALS,
+        list_tools=_agent_list_tools,
+        tool_specs=_agent_tool_specs,
+        default_shared_tool_overrides={
+            "write_file": {"enabled": False},
+            "edit_file": {"enabled": False},
+            "run_command": {"enabled": False},
+        },
+        prepare_tool_call=_agent_prepare_tool_call,
+        execute_tool=_agent_execute_tool,
+        format_ui_context=_agent_format_ui_context,
+        supported_engines=("api",),
     ),
     mapping_target=MappingTarget("kg_entry", ("text_item",)),
     review=ReviewSource(mode="recall", describe=_review_items),

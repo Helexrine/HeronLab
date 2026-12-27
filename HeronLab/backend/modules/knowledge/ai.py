@@ -32,6 +32,30 @@ _ENUM_DEFAULTS: dict[str, tuple[str, tuple[str, ...]]] = {
 _INT_DEFAULTS: dict[str, tuple[int, int, int]] = {
     "related_collapse_threshold": (6, 1, 50),
 }
+DEFAULT_AGENT_GUARDRAILS: dict[str, Any] = {
+    "cross_workspace_search_enabled": True,
+    "cross_workspace_search_limit": 10,
+    "cross_workspace_read_mode": "capped_auto",
+    "cross_workspace_read_max_cards": 3,
+    "cross_workspace_read_max_chars": 4000,
+    "cross_workspace_write_mode": "ask",
+    "material_search_limit": 12,
+    "material_read_max_chars": 4000,
+    "focus_max_open_cards": 4,
+}
+_GUARDRAIL_BOOLS = ("cross_workspace_search_enabled",)
+_GUARDRAIL_ENUMS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "cross_workspace_read_mode": ("capped_auto", ("capped_auto", "always_ask", "disabled")),
+    "cross_workspace_write_mode": ("ask", ("ask", "disabled", "auto")),
+}
+_GUARDRAIL_INTS: dict[str, tuple[int, int, int]] = {
+    "cross_workspace_search_limit": (10, 1, 50),
+    "cross_workspace_read_max_cards": (3, 1, 20),
+    "cross_workspace_read_max_chars": (4000, 500, 10000),
+    "material_search_limit": (12, 1, 50),
+    "material_read_max_chars": (4000, 500, 10000),
+    "focus_max_open_cards": (4, 1, 6),
+}
 
 DEFAULT_PROMPTS = {
     "card": """You plan knowledge cards for the items below, which come from one or more textbooks.
@@ -119,12 +143,46 @@ class ChatClient(Protocol):
     async def chat_json(self, profile_id: str, system_prompt: str, user_prompt: str, **kwargs: Any) -> Any: ...
 
 
+def normalize_agent_guardrails(raw: Any) -> dict[str, Any]:
+    """Normalize and clamp knowledge Agent guardrail settings with defaults for missing keys."""
+    src = raw if isinstance(raw, dict) else {}
+    out: dict[str, Any] = dict(DEFAULT_AGENT_GUARDRAILS)
+    for key in _GUARDRAIL_BOOLS:
+        if key not in src:
+            continue
+        val = src[key]
+        if isinstance(val, str):
+            out[key] = val.strip().lower() in ("on", "true", "1")
+        else:
+            out[key] = bool(val)
+    for key, (default, allowed) in _GUARDRAIL_ENUMS.items():
+        if key not in src:
+            continue
+        val = str(src[key] or "").strip()
+        out[key] = val if val in allowed else default
+    for key, (default, lo, hi) in _GUARDRAIL_INTS.items():
+        if key not in src:
+            continue
+        try:
+            num = int(src[key])
+        except (TypeError, ValueError):
+            num = default
+        out[key] = max(lo, min(hi, num))
+    return out
+
+
+def get_agent_guardrails(db: HeronDB) -> dict[str, Any]:
+    saved = db.get_tool_settings(MODULE_ID, {})
+    return normalize_agent_guardrails(saved.get("agent_guardrails"))
+
+
 def get_settings(db: HeronDB) -> dict[str, Any]:
     defaults: dict[str, Any] = {f"{step}_{key}": "" for step in STEPS for key in ("profile_id", "prompt")}
     defaults["auto_confirm"] = "on"
     defaults.update(_BOOL_DEFAULTS)
     defaults.update({k: v[0] for k, v in _ENUM_DEFAULTS.items()})
     defaults.update({k: v[0] for k, v in _INT_DEFAULTS.items()})
+    defaults["agent_guardrails"] = dict(DEFAULT_AGENT_GUARDRAILS)
     settings = db.get_tool_settings(MODULE_ID, defaults)
     for key in _BOOL_DEFAULTS:
         raw = settings.get(key)
@@ -141,6 +199,7 @@ def get_settings(db: HeronDB) -> dict[str, Any]:
         except (TypeError, ValueError):
             num = default
         settings[key] = max(lo, min(hi, num))
+    settings["agent_guardrails"] = normalize_agent_guardrails(settings.get("agent_guardrails"))
     settings["book_names"] = book_names(db)
     return settings
 
@@ -150,6 +209,10 @@ def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, Any]:
     for key, value in patch.items():
         if key == "book_names" and isinstance(value, dict):
             current[key] = _checked_names(value)
+            continue
+        if key == "agent_guardrails" and isinstance(value, dict):
+            merged = {**current["agent_guardrails"], **value}
+            current[key] = normalize_agent_guardrails(merged)
             continue
         if key not in current:
             continue

@@ -264,6 +264,7 @@ test("a pass comes back where it was left, and is listed in the records", async 
   // The module manager shows the same settings, without a dialog.
   await tab("modules").click();
   await page.locator(".mm-module-card", { hasText: "知识图谱" }).first().click();
+  await page.getByRole("tab", { name: "设置" }).click();
   await page.getByRole("button", { name: /归属与查重/ }).click();
   const auto = page.getByRole("checkbox").first();
   assert.equal(await auto.isChecked(), false); // switched off above
