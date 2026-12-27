@@ -15,7 +15,7 @@ export const StartModels: React.FC<{ isTabVisible?: IsTabVisible }> = ({ isTabVi
   const sources = useMaterialSources("knowledge", isTabVisible);
   const [profiles, setProfiles] = useState<LLMProfile[]>([]);
   const [prepare, setPrepare] = useState<[MaterialSource, MaterialSettings][]>([]);
-  const [graph, setGraph] = useState<Record<string, string | boolean> | null>(null);
+  const [graph, setGraph] = useState<Record<string, string | boolean | number> | null>(null);
   const [error, setError] = useState("");
   const models = useNoteModels(profiles);
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));

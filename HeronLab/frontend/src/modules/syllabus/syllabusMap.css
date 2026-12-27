@@ -117,33 +117,29 @@
   border-width: 2px 0 0;
 }
 
-/* A point and the mapping opened from it, one open node of the map. */
-.syl-map-pair {
-  display: flex;
-  align-items: flex-start;
-}
-
-.syl-map-pair > .kg-reader:first-child {
-  flex: 0 0 auto;
-}
-
-.syl-map-pair:has(.syl-detail-card) > .kg-reader {
-  width: 560px;
-}
-
+/* A point, optional mapping card, and sidecar PDF page cards grouped in one map node. */
 .syl-map-pair > .syl-detail-card {
   position: relative;
   flex: 0 0 auto;
-  margin-left: 56px;
+  width: 480px;
 }
 
-.syl-detail-card::before {
-  content: "";
-  position: absolute;
-  right: 100%;
-  top: 22px;
-  width: 56px;
-  border-top: 2px solid var(--color-border);
+.syl-preview-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.syl-preview-page-field {
+  width: 110px;
+  margin-bottom: 0;
+}
+
+.syl-preview-pdf-wrap {
+  min-height: 360px;
 }
 
 .syl-evidence-item {
@@ -187,6 +183,7 @@
 .syl-detail-notice {
   padding: 6px 10px;
   border: 1.5px solid var(--color-warning);
+  margin-bottom: 8px;
 }
 
 .syl-detail-body .syl-detail-image {

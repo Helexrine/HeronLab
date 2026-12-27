@@ -25,6 +25,7 @@ import {
   READER_WIDTH,
   type ReaderSize,
   type Rect,
+  type RelatedDisplayMode,
   ROOT_KEY,
   type Side,
   subtreeOf,
@@ -92,6 +93,7 @@ export interface ItemConnectEvent {
   crossGroup: boolean;
   at: { x: number; y: number };
   dismissTemp: (key: string) => void;
+  suggestedPin?: Pin;
 }
 
 interface FloatingItem {
@@ -215,6 +217,8 @@ interface ItemMapProps {
   initialFloating?: InitialFloatingRequest | null;
   onConnect?: (event: ItemConnectEvent) => void;
   isCrossGroup?: (sourceId: string, targetId: string) => boolean;
+  relatedDisplayMode?: RelatedDisplayMode;
+  relatedCollapseThreshold?: number;
 }
 
 /** What the view should do once the next layout is known. */
@@ -256,6 +260,8 @@ export const ItemMap: React.FC<ItemMapProps> = ({
   initialFloating,
   onConnect,
   isCrossGroup,
+  relatedDisplayMode,
+  relatedCollapseThreshold,
 }) => {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -303,8 +309,12 @@ export const ItemMap: React.FC<ItemMapProps> = ({
   const trashRef = useRef<HTMLDivElement | null>(null);
   const shownPins = useMemo(() => (held ? { ...pins, [held.key]: held.pin } : pins), [pins, held]);
   const layout = useMemo(
-    () => layoutMap(items, centerId, expanded, readers, shownPins, labels.linkedFrom),
-    [items, centerId, expanded, readers, shownPins, labels.linkedFrom]
+    () =>
+      layoutMap(items, centerId, expanded, readers, shownPins, labels.linkedFrom, {
+        relatedDisplayMode,
+        relatedCollapseThreshold,
+      }),
+    [items, centerId, expanded, readers, shownPins, labels.linkedFrom, relatedDisplayMode, relatedCollapseThreshold]
   );
 
   const floatingNodes = useMemo(() => {
@@ -664,7 +674,8 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     start: { pointerId: number; clientX: number; clientY: number }
   ) => {
     if (!node.parent) return;
-    const isRootBranch = node.parent.key === ROOT_KEY && !node.isParent && !node.item;
+    const isRootSnapNode =
+      node.parent.key === ROOT_KEY && !node.isParent && (!node.item || Boolean(node.isDirectRelated));
     const from = node.pin ?? pinOf(node, node.parent);
     const scale = view.scale;
     let current = { key: node.key, pin: from, overTrash: false };
@@ -672,7 +683,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     nextMoveRef.current = null;
     beforeOpenRef.current = null;
     setHeld(current);
-    if (isRootBranch && canvasRef.current) {
+    if (isRootSnapNode && canvasRef.current) {
       const box = canvasRef.current.getBoundingClientRect();
       setSnapOverlay({
         kind: "branch",
@@ -689,9 +700,9 @@ export const ItemMap: React.FC<ItemMapProps> = ({
         from,
         (ev.clientX - start.clientX) / scale,
         (ev.clientY - start.clientY) / scale,
-        !isRootBranch
+        !isRootSnapNode
       );
-      if (isRootBranch && canvasRef.current) {
+      if (isRootSnapNode && canvasRef.current) {
         const box = canvasRef.current.getBoundingClientRect();
         const snapped = branchSnapSide(box, ev.clientX, ev.clientY);
         nextPin = [nextPin[0], nextPin[1], snapped];
@@ -922,6 +933,26 @@ export const ItemMap: React.FC<ItemMapProps> = ({
       const { targetId, targetKey } = current;
       finish();
       if (targetId && targetKey && targetId !== sourceId) {
+        let suggestedPin: Pin | undefined;
+        const rootNode = shownRef.current?.layout.root;
+        const tempKey = targetKey.startsWith("temp/")
+          ? targetKey
+          : node.key.startsWith("temp/")
+            ? node.key
+            : undefined;
+        const isWithRoot =
+          (node.key === ROOT_KEY && targetKey.startsWith("temp/")) ||
+          (targetKey === ROOT_KEY && node.key.startsWith("temp/"));
+        if (isWithRoot && tempKey && rootNode) {
+          const tempNode = floatingNodesRef.current.get(tempKey);
+          if (tempNode) {
+            const dx = tempNode.x + tempNode.width / 2 - (rootNode.x + rootNode.width / 2);
+            const dy = tempNode.y + tempNode.height / 2 - (rootNode.y + rootNode.height / 2);
+            const clampedSide: Side =
+              dy > Math.abs(dx) ? "down" : dx < 0 ? "left" : "right";
+            suggestedPin = pinOf({ ...tempNode, side: clampedSide }, rootNode);
+          }
+        }
         const crossGroup = Boolean(isCrossGroupRef.current?.(sourceId, targetId));
         onConnectRef.current?.({
           sourceId,
@@ -931,6 +962,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
           crossGroup,
           at: { x: ev.clientX, y: ev.clientY },
           dismissTemp,
+          suggestedPin,
         });
       }
     };
@@ -945,17 +977,17 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     window.addEventListener("keydown", onKey);
   };
 
-  const renderPorts = (node: MapNode) => {
+  const renderPorts = (node: MapNode, targetOnly = false) => {
     if (!onConnect || !node.item) return null;
     return PORT_SIDES.map((side) => (
       <span
         key={side}
-        className={`kg-port kg-port--${side} ${
+        className={`kg-port kg-port--${side} ${targetOnly ? "kg-port--target-only" : ""} ${
           connecting?.targetKey === node.key && connecting.targetPort === side ? "is-snapped" : ""
         }`}
         data-kg-port={side}
-        title={t("map.connectPort")}
-        onPointerDown={(e) => startConnect(node, side, e)}
+        title={targetOnly ? undefined : t("map.connectPort")}
+        onPointerDown={targetOnly ? undefined : (e) => startConnect(node, side, e)}
       />
     ));
   };
@@ -993,11 +1025,18 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     };
     if (renderOpen && openItems.some((c) => c.key === node.key)) {
       return (
-        <div key={node.key} className="kg-node kg-node--open" style={style}>
+        <div
+          key={node.key}
+          className={`kg-node kg-node--open ${connecting?.targetKey === node.key ? "is-connect-target" : ""}`}
+          style={style}
+          data-kg-key={node.key}
+          data-kg-card-id={node.item?.id}
+        >
           {renderOpen(node, {
             onHeight: (height, width) => setReaderSize(node.key, height, width),
             onClose: () => close(node.key),
           })}
+          {renderPorts(node, true)}
         </div>
       );
     }
@@ -1134,11 +1173,20 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     };
     if (renderOpen && openItems.some((c) => c.key === node.key)) {
       return (
-        <div key={node.key} className="kg-node kg-node--open kg-node--temp-open" style={style}>
+        <div
+          key={node.key}
+          className={`kg-node kg-node--open kg-node--temp-open ${
+            connecting?.targetKey === node.key ? "is-connect-target" : ""
+          }`}
+          style={style}
+          data-kg-key={node.key}
+          data-kg-card-id={item.id}
+        >
           {renderOpen(node, {
             onHeight: (height, width) => setReaderSize(node.key, height, width),
             onClose: () => close(node.key),
           })}
+          {renderPorts(node, true)}
         </div>
       );
     }
@@ -1295,14 +1343,15 @@ export const ItemMap: React.FC<ItemMapProps> = ({
           <defs>
             <marker
               id="kg-parent-arrow"
-              viewBox="0 0 8 8"
-              refX="7"
-              refY="4"
-              markerWidth="7"
-              markerHeight="7"
+              markerUnits="userSpaceOnUse"
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="10"
+              markerHeight="10"
               orient="auto"
             >
-              <path d="M 0 0 L 8 4 L 0 8 Z" />
+              <path d="M 0 1.5 L 9 5 L 0 8.5 Z" />
             </marker>
           </defs>
           {nodes.flatMap((parent) =>

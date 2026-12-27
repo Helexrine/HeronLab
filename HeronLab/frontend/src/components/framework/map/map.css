@@ -84,7 +84,7 @@
   pointer-events: none;
 }
 
-.kg-links path {
+.kg-links > path {
   fill: none;
   stroke: var(--text-muted);
   stroke-width: 2;
@@ -102,7 +102,7 @@
 /* Nodes, lines and the view move on one curve, so the clicked node stays put. */
 .kg-world,
 .kg-node,
-.kg-links path {
+.kg-links > path {
   transition-duration: 0.28s;
   transition-timing-function: ease;
 }
@@ -112,7 +112,7 @@
   transition-property: transform;
 }
 
-.kg-links path {
+.kg-links > path {
   transition-property: d;
 }
 
@@ -343,7 +343,7 @@
 }
 
 .kg-canvas.is-arranging .kg-node,
-.kg-canvas.is-arranging .kg-links path {
+.kg-canvas.is-arranging .kg-links > path {
   transition: none;
 }
 
@@ -422,11 +422,11 @@
 @media (prefers-reduced-motion: reduce) {
   .kg-world,
   .kg-node,
-  .kg-links path {
+  .kg-links > path {
     transition: none;
   }
   .kg-node--temp,
-  .kg-links path.kg-link--connecting {
+  .kg-links > path.kg-link--connecting {
     animation: none;
   }
 }
@@ -480,7 +480,7 @@
 }
 
 /* PR 2b: related dashed links, empty branches, drop highlights, temp cards, and ports. */
-.kg-links path.kg-link--related {
+.kg-links > path.kg-link--related {
   stroke-dasharray: 6 4;
 }
 
@@ -494,7 +494,7 @@
   }
 }
 
-.kg-links path.kg-link--connecting {
+.kg-links > path.kg-link--connecting {
   stroke: var(--color-accent);
   stroke-width: 2.5;
   stroke-dasharray: 6 4;
@@ -628,9 +628,19 @@
 
 .kg-node--card:hover .kg-port,
 .kg-node--card:focus-within .kg-port,
-.kg-canvas.is-connecting .kg-port {
+.kg-canvas.is-connecting .kg-node--card .kg-port {
   opacity: 1;
   pointer-events: auto;
+}
+
+.kg-node--open .kg-port {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kg-canvas.is-connecting .kg-node--open.is-connect-target .kg-port {
+  opacity: 1;
+  pointer-events: none;
 }
 
 .kg-port:hover,
@@ -638,7 +648,8 @@
   background: var(--color-accent);
 }
 
-.kg-node--card.is-connect-target {
+.kg-node--card.is-connect-target,
+.kg-node--open.is-connect-target {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -669,12 +680,15 @@
 }
 
 /* Batch 4a: Parent arrow link, four-way snap zones, gentle transition, and outline branch states */
-.kg-links path.kg-link--parent {
+.kg-links > path.kg-link--parent {
   stroke: var(--color-accent);
 }
 
 #kg-parent-arrow path {
   fill: var(--color-accent);
+  stroke: none;
+  stroke-width: 0;
+  transition: none;
 }
 
 .kg-snap-overlay {

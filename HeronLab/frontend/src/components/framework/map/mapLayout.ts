@@ -16,6 +16,12 @@ export const ROOT_KEY = "root";
 
 /** The direction in which a part of the map grows away from the centre. */
 export type Side = "right" | "left" | "down" | "up";
+export type RelatedDisplayMode = "auto" | "direct" | "branch";
+
+export interface MapLayoutOptions {
+  relatedDisplayMode?: RelatedDisplayMode;
+  relatedCollapseThreshold?: number;
+}
 
 export interface Rect {
   x: number;
@@ -43,6 +49,8 @@ export interface MapNode extends Rect {
   linkKind: "child" | "related";
   /** True for a branch node that currently holds no items. */
   emptyBranch?: boolean;
+  /** True for an item linked directly to the centre card with a dashed line. */
+  isDirectRelated?: boolean;
   /** An item above the centre; expanding it shows the items above it in turn. */
   isParent: boolean;
   /** For an item above: the item below it on the map. */
@@ -107,10 +115,13 @@ export function layoutMap(
   /** Sizes of the items whose content is open, by node key. */
   readers: ReadonlyMap<string, ReaderSize>,
   pins: Readonly<Record<string, Pin>>,
-  linkedFromTitle: string
+  linkedFromTitle: string,
+  options?: MapLayoutOptions
 ): MapLayout | null {
   const center = items.get(centerId);
   if (!center) return null;
+  const relatedDisplayMode = options?.relatedDisplayMode ?? "auto";
+  const relatedCollapseThreshold = options?.relatedCollapseThreshold ?? 6;
   const nodes = new Map<string, MapNode>();
   const parentsOf = listedBy(items.values(), "child");
 
@@ -182,6 +193,17 @@ export function layoutMap(
     return node;
   };
 
+  const makeDirectRelated = (item: MapItem, side: Side): MapNode => {
+    const key = `${ROOT_KEY}/related/${item.id}`;
+    const node = makeNode(key, item.title, side, item.branches.length > 0, item, false, false);
+    node.linkKind = "related";
+    node.isDirectRelated = true;
+    if (node.expanded) {
+      node.children = item.branches.map((b) => makeBranch(key, item.id, b, node.side));
+    }
+    return node;
+  };
+
   const makeParent = (key: string, item: MapItem, lowerId: string, side: Side): MapNode => {
     const above = parentsOf.get(item.id) || [];
     const node = makeNode(key, item.title, side, above.length > 0, item, true);
@@ -194,16 +216,68 @@ export function layoutMap(
   root.expanded = true;
   const parents = (parentsOf.get(centerId) || []).filter((c) => c.id !== centerId);
   root.children = parents.map((c) => makeParent(`${ROOT_KEY}/${PARENTS}/${c.id}`, c, centerId, "up"));
-  const branches: ShownBranch[] = [...center.branches];
-  const linkedFrom = listedBy(items.values(), "related").get(centerId);
-  if (linkedFrom) {
-    branches.push({ id: LINKED_FROM, title: linkedFromTitle, kind: "related", itemIds: linkedFrom.map((c) => c.id) });
+
+  const childBranches = center.branches.filter((b) => b.kind === "child");
+  const relatedBranches = center.branches.filter((b) => b.kind === "related");
+  const emptyRelatedBranches = relatedBranches.filter((b) => b.itemIds.length === 0);
+  const incomingRelated = listedBy(items.values(), "related").get(centerId) || [];
+
+  const outgoingRelatedIds = new Set<string>();
+  const allRelatedIds: string[] = [];
+  const relatedSeen = new Set<string>([centerId]);
+
+  for (const b of relatedBranches) {
+    for (const id of b.itemIds) {
+      if (!items.has(id) || id === centerId) continue;
+      outgoingRelatedIds.add(id);
+      if (!relatedSeen.has(id)) {
+        relatedSeen.add(id);
+        allRelatedIds.push(id);
+      }
+    }
   }
-  // Top side is reserved for parent cards; branches only live on right, left, and down.
+  for (const c of incomingRelated) {
+    if (!items.has(c.id) || relatedSeen.has(c.id)) continue;
+    relatedSeen.add(c.id);
+    allRelatedIds.push(c.id);
+  }
+
+  const useDirectRelated =
+    relatedDisplayMode === "direct" ||
+    (relatedDisplayMode === "auto" && allRelatedIds.length <= relatedCollapseThreshold);
+
+  // Top side is reserved for parent cards; branches and direct related nodes only live on right, left, and down.
   const sides: Side[] = ["right", "left", "down"];
-  branches.forEach((b, i) => {
-    root.children.push(makeBranch(ROOT_KEY, centerId, b, sides[i % sides.length], true));
-  });
+  if (useDirectRelated) {
+    const rootChildren: MapNode[] = [];
+    const branchList: ShownBranch[] = [...childBranches, ...emptyRelatedBranches];
+    let idx = 0;
+    for (const b of branchList) {
+      rootChildren.push(makeBranch(ROOT_KEY, centerId, b, sides[idx % sides.length], true));
+      idx += 1;
+    }
+    for (const id of allRelatedIds) {
+      const relItem = items.get(id);
+      if (!relItem) continue;
+      rootChildren.push(makeDirectRelated(relItem, sides[idx % sides.length]));
+      idx += 1;
+    }
+    root.children.push(...rootChildren);
+  } else {
+    const branches: ShownBranch[] = [...center.branches];
+    const extraIncoming = incomingRelated.filter((c) => c.id !== centerId && !outgoingRelatedIds.has(c.id));
+    if (extraIncoming.length > 0) {
+      branches.push({
+        id: LINKED_FROM,
+        title: linkedFromTitle,
+        kind: "related",
+        itemIds: extraIncoming.map((c) => c.id),
+      });
+    }
+    branches.forEach((b, i) => {
+      root.children.push(makeBranch(ROOT_KEY, centerId, b, sides[i % sides.length], true));
+    });
+  }
 
   placeAround(root);
   return { nodes, root };

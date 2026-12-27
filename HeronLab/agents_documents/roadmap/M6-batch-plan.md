@@ -44,9 +44,9 @@
 - **触摸板与鼠标手势分离**（`ItemMap.tsx`）：
   - **双指捏合**（`e.ctrlKey` 精细 `deltaY`）= 缩放画布（校准灵敏度）；**双指滑动** = 平移画布；**外接鼠标滚轮**仍直接缩放画布。
 
-### 5. Batch 4a 验证与门禁
-- 跑通 `test_css_contract.py`、`test_checkbox_contract.py`、`test_i18n_keys.py`、`test_module_contract.py`、`test_knowledge_graph.py`、`test_knowledge_workspaces.py`。
-- 补齐/更新 Playwright UI 测试：`knowledge-reader.test.mjs`、`knowledge-canvas-v2.test.mjs`、`knowledge-workspaces.test.mjs`、`textbook-preview.test.mjs`。
+### 5. Batch 4a Round 1（PR #83 已合入 `master`）与 Round 2 跟进（`feat/m6-batch4a-r2`）
+- Round 1 完成上述 1–4 项并已合入 `master`；验证涵盖 `test_css_contract.py`、`test_checkbox_contract.py`、`test_i18n_keys.py`、`test_module_contract.py`、`test_knowledge_graph.py`、`test_knowledge_workspaces.py` 及 6 组 Playwright UI 测试。
+- Round 2 跟进修复（PR 4a-r2）：桌面端 `/api/` 图片渲染解析 + 阅读模式段落间隙插入选择器；对称虚线关联（`auto` 默认阈值 `6` / `direct` / `branch`）与直连相关卡片绿色三向吸附；展开卡片四向连接点仅连线悬停显现；修复上级箭头灰圈；`ModalDialog` Portal 化与 `SplitCardDialog` 段落切分线 + 人工编辑（移除 AI 选项卡）；双行（默认）/单行展开卡表头防溢出；抽取框架 `SidecarPageCard`/`ResizeCorner` 并为考纲导图与预览弹窗接入 PDF 原页预览。
 
 ## Batch 4b：框架级「模块管理 › AI 工具」（含 MCP）与图谱右侧栏 AI 对话窗（PR 4b）
 
@@ -54,6 +54,6 @@
   - 列出模块注册的内置 AI 工具与共享框架工具（标只读/写入），提供**独立开关**（关闭后从模型 Tool Schema 剔除省 token）与**单工具权限（`auto`/`ask`/`disabled`）**，同页统一纳管该模块对外推送的 **MCP 工具**（`backend/core/mcp.py` / `ModuleManifest.mcp`）。
 - **知识图谱右侧栏 AI 对话窗**（复用 `AgentDockPanel` + `HarnessChatView`）：
   - 按工作区隔离会话与 `Agents.md`；每轮动态注入 <100 token 轻量画布焦点（中心卡 `id+标题+分支标题` + 已展开卡 `id+标题`）。
-  - 完整图谱读写编排工具 + 经 `backend/core/materials.py` 三步渐进式只读材料检索（遵守模块不互引用红线）。
+  - 完整图谱读写编排工具（含原 `SplitCardDialog` 移交过来的「**AI 辅助拆分短文**」工具，复用后端 `split.py` 拆分预览与应用逻辑）+ 经 `backend/core/materials.py` 三步渐进式只读材料检索（遵守模块不互引用红线）。
   - 复合变更单一次审批 + 删卡/删分支/合并/覆盖长文强制审批并写 `kg_card_versions` 快照；全部跨区读写护栏参数在设置页开放手动调试，跨区写合并授权与 diff 为单张醒目审批卡。
 - **验证**：`test_module_contract.py`、`test_materials_and_review.py`、`test_data_contract_invariants.py`、`test_i18n_keys.py` 及对应前后端单测与 UI 测试。

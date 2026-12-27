@@ -119,6 +119,7 @@ export interface SectionItems {
 
 export interface PageImageData {
   page: number;
+  page_count?: number;
   image: string;
   boxes: [number, number, number, number][];
 }

@@ -245,9 +245,10 @@ def reset_positions(db: HeronDB, center_id: str, keep_sides: bool = False) -> No
             return
         conn.execute(
             "DELETE FROM kg_positions WHERE center_id = ? AND NOT ("
-            "  node_key LIKE 'root/%'"
-            "  AND node_key NOT LIKE 'root/%/%'"
-            "  AND node_key NOT LIKE 'root/parents/%'"
+            "  ("
+            "    (node_key LIKE 'root/%' AND node_key NOT LIKE 'root/%/%' AND node_key NOT LIKE 'root/parents/%')"
+            "    OR (node_key LIKE 'root/related/%' AND node_key NOT LIKE 'root/related/%/%')"
+            "  )"
             "  AND side IN ('left', 'right', 'down')"
             ")",
             (center_id,),

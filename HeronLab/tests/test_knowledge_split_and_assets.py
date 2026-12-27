@@ -331,3 +331,34 @@ def test_rename_card_in_run_and_conflict(env) -> None:
     )
     assert conflict_res.status_code == 409
     assert "Global Existing Card" in conflict_res.json()["detail"]
+
+
+def test_split_preview_manual_mode(env) -> None:
+    client, db, _, _ = env
+
+    # Card without '##' headings returns 200 with source_body and empty children
+    plain_id = store.create_card(db, "Plain Manual")
+    plain_body = "Paragraph one.\n\nParagraph two."
+    store.save_card_body(db, plain_id, plain_body)
+    res_plain = client.post(
+        f"/api/knowledge/cards/{plain_id}/split/preview",
+        json={"mode": "manual"},
+    )
+    assert res_plain.status_code == 200
+    data_plain = res_plain.json()
+    assert data_plain["source_body"] == plain_body
+    assert data_plain["parent_summary"] == plain_body
+    assert data_plain["children"] == []
+
+    # Card with '##' headings pre-populates children and keeps source_body
+    headed_id = store.create_card(db, "Headed Manual")
+    headed_body = "Intro\n\n## Part A\nBody A\n\n## Part B\nBody B"
+    store.save_card_body(db, headed_id, headed_body)
+    res_headed = client.post(
+        f"/api/knowledge/cards/{headed_id}/split/preview",
+        json={"mode": "manual"},
+    )
+    assert res_headed.status_code == 200
+    data_headed = res_headed.json()
+    assert data_headed["source_body"] == headed_body
+    assert [c["title"] for c in data_headed["children"]] == ["Part A", "Part B"]

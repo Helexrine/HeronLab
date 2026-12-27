@@ -27,6 +27,7 @@
 | `onDropToBranch` | 不能从大纲拖到画布分支框或空白处生成临时游离卡 |
 | `onSetParent` / `initialFloating` | 不显示上方黄色上级吸附区，也不支持柔和切入目标卡并聚焦游离卡 |
 | `onConnect` / `isCrossGroup` | 卡片节点没有四边方形连接点，不触发跨组判断 |
+| `relatedDisplayMode` / `relatedCollapseThreshold` | 默认 `auto`（阈值 `6`），对称合并出/入向 `related` 卡片 |
 | `similar` | 大纲没有“待整理”筛选 |
 | `footer`（`ItemOutline`） | 侧栏底部不渲染额外入口（如「已归档」链接） |
 | `renderOpen` | 点击条目直接进入 |
@@ -38,8 +39,10 @@
 
 ## 常见的坑
 
-- `renderOpen` 的内容放在 `.kg-reader` 框里（样式在 `map.css`），滚动区用 `.kg-reader-body`（缩放后加 `.is-resized` 自动填满高度），否则滚轮会变成缩放。打开的内容比一张卡片宽时（并排两张），`onHeight` 的第二个参数给出总宽度。
-- 根分支只占右/左/下三侧（上方保留给上级卡片箭头 `A ← B`）；`dx=0, dy=0` 的 pin 仅保留方位并参与自动排布。
+- `renderOpen` 的内容放在 `.kg-reader` 框里（样式在 `map.css`），滚动区用 `.kg-reader-body`（缩放后加 `.is-resized` 自动填满高度），否则滚轮会变成缩放。打开的内容比一张卡片宽时（并排两张），`onHeight` 的第二个参数给出总宽度。侧挂 PDF 原页卡片与实心三角缩放角标位于模块无关的 `components/framework/{SidecarPageCard,ResizeCorner}.tsx`（样式 `sidecarPageCard.css`）。
+- 根分支与直连相关节点（`root/related/<id>`）只占右/左/下三侧（上方保留给上级卡片箭头 `A ← B`）；`dx=0, dy=0` 的 pin 仅保留方位并参与自动排布。直连模式下空的 `related` 分支仍保留渲染。
+- 展开卡片（`.kg-node--open` / `.kg-node--temp-open`）的四边连接点仅作目标吸附用：平时悬停不显示且不可拖线，仅当拖线经过展开卡片时显现并就近吸附。
+- `.kg-links` 的默认描边样式必须用子选择器 `.kg-links > path`，避免泄漏到 `<defs><marker id="kg-parent-arrow"><path>` 产生灰圈。
 - 大纲「全部」视图按「卡片 › 分支 › 子卡片」真实层级递归展开（含空分支，关联分支收在末尾标灰），多归属副标题直接显示 `A、B`。
 - 根节点即使 `hasBody` 为假也会调用 `onOpen`；没有内容可开的条目，模块忽略即可。
 - 换了一整套内容（换一本、换一个目录）时，给 `ItemMap` 和 `ItemOutline` 换 `key`。

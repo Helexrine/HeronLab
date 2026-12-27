@@ -541,7 +541,7 @@ def _crop_workspace_page(source_file: Path, pdf_page: int, x0: float, y0: float,
 
 # ---- card split ----
 class SplitPreviewRequest(BaseModel):
-    mode: Literal["headings", "ai"] = "headings"
+    mode: Literal["headings", "ai", "manual"] = "headings"
     run_id: str | None = None
 
 

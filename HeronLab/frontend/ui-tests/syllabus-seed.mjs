@@ -59,6 +59,36 @@ export function addMappings(app, syllabus, rows) {
   );
 }
 
+export function attachSyllabusPdf(app, syllabusId) {
+  const script = `
+import sys, pymupdf
+from pathlib import Path
+from backend.core.db import get_db
+from backend.modules.syllabus.library import syllabus_dir
+sid, root = sys.argv[1], Path(sys.argv[2])
+pdf_path = root / f"{sid}.pdf"
+doc = pymupdf.open()
+for i in (1, 2):
+    p = doc.new_page(width=400, height=600)
+    p.insert_text((72, 100), f"Syllabus PDF Page {i}")
+doc.save(str(pdf_path))
+doc.close()
+db = get_db()
+db.update_syllabus(sid, source_file=str(pdf_path))
+sdir = syllabus_dir(sid, db)
+(sdir / "raw.md").write_text('<a id="p0001"></a>\\nExtracted text page 1\\n\\n<a id="p0002"></a>\\nExtracted text page 2\\n', encoding="utf-8")
+`;
+  execFileSync(findPython(), ["-c", script, syllabusId, path.join(app.dataRoot, "data")], {
+    cwd: REPO_DIR,
+    env: {
+      ...process.env,
+      HERON_DATA_ROOT: path.join(app.dataRoot, "data"),
+      HERON_POINTER_DIR: path.join(app.dataRoot, "pointer"),
+      PYTHONDONTWRITEBYTECODE: "1",
+    },
+  });
+}
+
 export async function seedSyllabus(app) {
   const books = [];
   for (const title of ["Pure Mathematics Year 2", "Advanced Calculus"]) {

@@ -65,9 +65,10 @@
 - **右侧 LLM 交互坞（`AgentDockPanel.tsx` + `HarnessChatView.tsx` + `SessionCardStrip.tsx`）**：绑定当前 `activeWorkspace`，提供多会话卡片条、模型与对话引擎选择（`EngineOptions.tsx`）、SSE 流式对话、工具调用与命令审批卡片；`HarnessChatView.tsx` 为薄编排壳，职责拆入 `components/framework/chat/`（`chatFormatters.ts`、`useHarnessChatStream.ts`、`ChatMessageList.tsx`、`ChatComposer.tsx`）；对话栏 Token 用量来自后端实时采集与消息持久化。
 - **可拖拽重组面板（`SnapBoard.tsx`）**：基于 `full` / `split` 行模型与指针拖拽（左/右/中/上下边吸附）；`split` 的每一列可上下叠放多个面板，列宽与上下高度由 `SnapSplitter.tsx` 分隔条调整，含叠放列的行铺满页面剩余高度、各面板独立滚动；布局计算在 `snapLayout.ts`，结果按 `boardId` 持久化在 `localStorage`（前缀 `heron.snapBoard.v1.`，详见 `decisions/ADR-003`）。
 - **壳层宽度预算**：目录栏、工作区、LLM 停靠栏均可在空间不足时收缩，最小宽度分别为 240 / 240 / 260px；工作区按实际内容宽度（ResizeObserver 的 760 / 560 / 360px 断点）而非视口宽度切换分栏、标题和表单布局。工作区不能使用 CSS size containment，因为其中的弹窗依赖相对视口定位。
+- **跨模块原页侧挂（`SidecarPageCard.tsx` + `ResizeCorner.tsx` + `ZoomPane.tsx`）**：模块无关的 PDF 原页侧挂卡片（翻页、缩放、固定、拖拽改尺寸、可选裁图与无 PDF 回退），供知识图谱与考纲导图共用。
 
 ### 共享通用组件（`frontend/src/components/`）
-`SettingsModal.tsx`（通用/主题字体/存储/大模型/OCR/语音识别分页设置；模块可用 `onOpenModelSettings(page)` 直接打开某一页）、`LlmModelsPanel.tsx`（大模型页：API 模型与本机程序；新增本机程序时在其 `ENGINE_PANELS` 登记设置面板）、`LocalEngineList.tsx`、`ClaudeCodePanel.tsx`、`OcrProfilesPanel.tsx`、`SpeechPanel.tsx`、`MarkdownReader.tsx`、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`（桌面端调用 `pick_file` 并回填本地路径，浏览器开发态回退 HTML 文件框）、`FontPicker.tsx`、`CustomSelect.tsx`、`ModalDialog.tsx`（弹窗外壳：标题、页签、底栏、Esc/点击空白关闭；`ConfirmModal.tsx` 与 `RenameModal.tsx` 基于它）、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条，目录级固定为黄色 `#fbbf24`）。
+`SettingsModal.tsx`（通用/主题字体/存储/大模型/OCR/语音识别分页设置；模块可用 `onOpenModelSettings(page)` 直接打开某一页）、`LlmModelsPanel.tsx`（大模型页：API 模型与本机程序；新增本机程序时在其 `ENGINE_PANELS` 登记设置面板）、`LocalEngineList.tsx`、`ClaudeCodePanel.tsx`、`OcrProfilesPanel.tsx`、`SpeechPanel.tsx`、`MarkdownReader.tsx`（桌面端仅在渲染层把 `/api/...` 图片地址解析到后端 URL）、`TaskProgressCenter.tsx`、`ReasoningPanel.tsx`、`FilePickerInput.tsx`（桌面端调用 `pick_file` 并回填本地路径，浏览器开发态回退 HTML 文件框）、`FontPicker.tsx`、`CustomSelect.tsx`、`ModalDialog.tsx`（经 `createPortal(..., document.body)` 挂载防 `transform` 祖先困住定位；`ConfirmModal.tsx` 与 `RenameModal.tsx` 基于它）、`CoverageProgress.tsx`（考纲/教材共享的跨书覆盖分段条，目录级固定为黄色 `#fbbf24`）。
 
 ## 4. 可插拔模块注册契约
 

@@ -1,6 +1,7 @@
 """Syllabus Library FastAPI router (/api/modules/syllabus)."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -963,6 +964,37 @@ def api_get_syllabus_page_preview(
         )
     raw_md = _read_raw_md_or_400(sdir)
     return parser_mod.get_pdf_page_preview(raw_md, pdf_page, max_chars=max_chars)
+
+
+@router.get("/{syllabus_id}/pdf-page")
+def api_get_syllabus_pdf_page(syllabus_id: str, page: int = 1, find: str = "") -> dict[str, Any]:
+    row = require_syllabus(syllabus_id)
+    source = Path(str(row.get("source_file") or "").strip())
+    if source.suffix.lower() != ".pdf" or not source.is_file():
+        raise HTTPException(status_code=404, detail="没有可显示的考纲原 PDF。")
+    import pymupdf
+
+    with pymupdf.open(str(source)) as doc:
+        page_count = len(doc)
+        if not 1 <= page <= page_count:
+            raise HTTPException(status_code=404, detail=f"考纲 PDF 没有第 {page} 页（共 {page_count} 页）。")
+        page_obj = doc[page - 1]
+        png = page_obj.get_pixmap(dpi=130).tobytes("png")
+        boxes: list[list[float]] = []
+        wanted = find.strip()
+        if wanted:
+            rect = page_obj.rect
+            if rect.width and rect.height:
+                boxes = [
+                    [r.x0 / rect.width, r.y0 / rect.height, r.x1 / rect.width, r.y1 / rect.height]
+                    for r in page_obj.search_for(wanted)[:4]
+                ]
+    return {
+        "page": page,
+        "page_count": page_count,
+        "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii"),
+        "boxes": boxes,
+    }
 
 
 @router.get("/{syllabus_id}/markdown")

@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "../i18n";
 
 export interface ModalDialogProps {
@@ -53,12 +54,20 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
     </>
   );
 
-  return (
+  return createPortal(
     <div
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (!e.defaultPrevented && !busy) onClose();
+        }
+      }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
@@ -106,6 +115,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
           content
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

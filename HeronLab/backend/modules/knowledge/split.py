@@ -53,10 +53,34 @@ async def split_preview(
 
     if mode == "headings":
         return _preview_by_headings(db, card_id, card_title, body_md, all_items)
+    elif mode == "manual":
+        return _preview_manual(db, card_id, card_title, body_md, all_items)
     elif mode == "ai":
         return await _preview_by_ai(db, card_id, card_title, body_md, all_items)
     else:
         raise ValueError(f"Unknown split mode: {mode}")
+
+
+def _preview_manual(
+    db: HeronDB,
+    card_id: str,
+    card_title: str,
+    body_md: str,
+    all_items: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Return source_body plus optional heading-based initial split without failing if no '## ' headings exist."""
+    try:
+        return _preview_by_headings(db, card_id, card_title, body_md, all_items)
+    except ValueError:
+        return {
+            "card_id": card_id,
+            "card_title": card_title,
+            "source_body": body_md,
+            "parent_summary": body_md,
+            "parent_items": [it["n"] for it in all_items],
+            "children": [],
+            "all_items": all_items,
+        }
 
 
 def _preview_by_headings(
@@ -119,6 +143,7 @@ def _preview_by_headings(
     return {
         "card_id": card_id,
         "card_title": card_title,
+        "source_body": body_md,
         "parent_summary": parent_summary,
         "parent_items": parent_items,
         "children": children,
@@ -202,6 +227,7 @@ async def _preview_by_ai(
     return {
         "card_id": card_id,
         "card_title": card_title,
+        "source_body": body_md,
         "parent_summary": parent_summary or body_md[:200],
         "parent_items": parent_items,
         "children": children,

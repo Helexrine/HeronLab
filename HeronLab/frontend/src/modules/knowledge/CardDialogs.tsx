@@ -9,15 +9,30 @@ import { findByName, searchCards } from "./cardNames";
 import { isAbove, listedBy } from "./cardItems";
 import { deleteCardWithUndo } from "./knowledgeUndo";
 
-/** That one card is listed below another, in one or more of its branches. */
+/** That one card is listed below another, or linked symmetrically as related. */
 export interface CardLink {
   lower: KnowledgeCard;
   upper: KnowledgeCard;
   branches: KnowledgeCard["branches"];
+  relatedPair?: {
+    center: KnowledgeCard;
+    other: KnowledgeCard;
+    removals: { branchId: string; cardId: string; pruneIfEmpty: boolean }[];
+  };
 }
 
 /** Ends the link; both cards stay. */
-export async function removeLink({ lower, branches: [first, ...rest] }: CardLink): Promise<KnowledgeGraph> {
+export async function removeLink(link: CardLink): Promise<KnowledgeGraph> {
+  if (link.relatedPair && link.relatedPair.removals.length > 0) {
+    let graph: KnowledgeGraph | null = null;
+    for (const r of link.relatedPair.removals) {
+      graph = r.pruneIfEmpty
+        ? await api.deleteKnowledgeBranch(r.branchId)
+        : await api.removeFromKnowledgeBranch(r.branchId, r.cardId);
+    }
+    return graph!;
+  }
+  const { lower, branches: [first, ...rest] } = link;
   let graph = await api.removeFromKnowledgeBranch(first.id, lower.id);
   for (const branch of rest) graph = await api.removeFromKnowledgeBranch(branch.id, lower.id);
   return graph;
@@ -113,6 +128,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
         .join(" ");
       if (dialog.type === "trash") {
         const { link } = dialog;
+        const isUnlink = Boolean(link.relatedPair);
         return (
           <ModalDialog
             open
@@ -137,19 +153,24 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
                   autoFocus
                   onClick={() => void confirm(() => removeLink(link))}
                 >
-                  {t("knowledge.onlyTakeOut")}
+                  {t(isUnlink ? "knowledge.onlyUnlink" : "knowledge.onlyTakeOut")}
                 </button>
               </>
             }
           >
             <div className="kg-form">
               <div>
-                <strong>{t("knowledge.onlyTakeOut")}</strong>
-                {t("knowledge.onlyTakeOutEffect", {
-                  lower: link.lower.title,
-                  upper: link.upper.title,
-                  branch: link.branches.map((b) => b.title).join("、"),
-                })}
+                <strong>{t(isUnlink ? "knowledge.onlyUnlink" : "knowledge.onlyTakeOut")}</strong>
+                {isUnlink && link.relatedPair
+                  ? t("knowledge.onlyUnlinkEffect", {
+                      other: link.relatedPair.other.title,
+                      center: link.relatedPair.center.title,
+                    })
+                  : t("knowledge.onlyTakeOutEffect", {
+                      lower: link.lower.title,
+                      upper: link.upper.title,
+                      branch: link.branches.map((b) => b.title).join("、"),
+                    })}
               </div>
               <div>
                 <strong>{t("knowledge.deleteCard")}</strong>

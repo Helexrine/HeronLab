@@ -317,3 +317,111 @@ test("trackpad two-finger pan translates canvas while pinch zooms", async () => 
   const zoomed = await box("元素");
   assert.ok(zoomed.width > panned.width * 1.1, `expected pinch zoom in: ${panned.width} -> ${zoomed.width}`);
 });
+
+test("symmetric direct related links work from temp card to center, snap on 3 sides, and toggle via settings", async () => {
+  const createdA = await app.post("/api/knowledge/cards", { title: "中心卡甲" });
+  const wsId = createdA.cards.find((c) => c.title === "中心卡甲").workspace_id;
+  await app.post("/api/knowledge/cards", { title: "相关卡乙", workspace_id: wsId });
+
+  await openAt("中心卡甲");
+  await showAll();
+  const search = page.getByLabel("搜索名称或别名");
+  await search.fill("相关卡乙");
+  await row("相关卡乙").first().waitFor();
+  const cv = await canvas().boundingBox();
+  await dragFromOutlineTo("相关卡乙", { x: cv.x + cv.width - 150, y: cv.y + 180 });
+  await search.fill("");
+
+  const tempRel = canvas().locator('.kg-node--temp[data-kg-node="相关卡乙"]');
+  await tempRel.waitFor();
+
+  // Drag wire FROM temp card TO center card -> choose "拉虚线关联"
+  await dragPortTo("相关卡乙", "left", node("中心卡甲").first());
+  const pop = page.locator(".kg-connect-popover");
+  await pop.waitFor();
+  await pop.getByRole("menuitem", { name: "拉虚线关联" }).click();
+  await pop.waitFor({ state: "detached" });
+  await settle();
+
+  // Temp card is dismissed and replaced by direct dashed card
+  await tempRel.waitFor({ state: "detached" });
+  const directCard = node("相关卡乙").first();
+  await directCard.waitFor();
+  assert.equal(await canvas().locator('path[data-link-kind="related"]').count(), 1);
+
+  // Drag direct related card to left side -> triggers green 3-way snap overlay and keeps side on auto-arrange
+  const handle = canvas().getByRole("button", { name: "管理「相关卡乙」", exact: true });
+  const hBox = await handle.boundingBox();
+  await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(cv.x + 120, cv.y + cv.height / 2, { steps: 8 });
+  assert.equal(await canvas().locator('[data-snap-kind="branch"]').count(), 1);
+  await page.mouse.up();
+  await settle();
+  assert.ok((await box("相关卡乙")).x < (await box("中心卡甲")).x);
+
+  await page.getByRole("button", { name: "自动整理" }).click();
+  await settle();
+  assert.ok((await box("相关卡乙")).x < (await box("中心卡甲")).x, "auto-arrange keeps snapped side for direct related card");
+
+  // Entering the other card shows the symmetric dashed link back
+  await enter("相关卡乙").click();
+  await heading("相关卡乙").waitFor();
+  await settle();
+  await node("中心卡甲").waitFor();
+  assert.equal(await canvas().locator('path[data-link-kind="related"]').count(), 1);
+
+  // Switching display mode to "branch" groups related cards into a branch box
+  await app.put("/api/knowledge/mapping/settings", { related_display_mode: "branch" });
+  await page.reload();
+  await page.locator('[data-rail-tab-id="knowledge"]').click();
+  await heading("相关卡乙").waitFor();
+  await settle();
+  await node("关联自").waitFor();
+
+  // Restore default auto mode
+  await app.put("/api/knowledge/mapping/settings", { related_display_mode: "auto" });
+});
+
+test("expanded cards hide ports on normal hover, reveal target ports during wire drag, and parent arrow has no stroke halo", async () => {
+  await openAt("氮族");
+  await settle();
+
+  // Verify parent arrow path has no stroke (prevents ugly gray ring around arrowhead)
+  const arrowStroke = await page.locator("#kg-parent-arrow path").evaluate((el) => getComputedStyle(el).stroke);
+  assert.equal(arrowStroke, "none");
+
+  // Open center card and hover directly -> ports remain hidden
+  await name("氮族").click();
+  const openNode = canvas().locator(".kg-node--open").first();
+  await openNode.waitFor();
+  await settle();
+  await openNode.hover();
+  const hoverOpacity = await openNode.locator(".kg-port").first().evaluate((el) => getComputedStyle(el).opacity);
+  assert.equal(hoverOpacity, "0");
+
+  // Drag a floating card and pull a wire onto the open card -> all 4 ports appear
+  await showAll();
+  const search = page.getByLabel("搜索名称或别名");
+  await search.fill("微积分");
+  await row("微积分").first().waitFor();
+  const cv = await canvas().boundingBox();
+  await dragFromOutlineTo("微积分", { x: cv.x + cv.width - 130, y: cv.y + 120 });
+  await search.fill("");
+  const tempCalc = canvas().locator('.kg-node--temp[data-kg-node="微积分"]');
+  await tempCalc.waitFor();
+
+  await tempCalc.hover();
+  const pBox = await tempCalc.locator('[data-kg-port="left"]').boundingBox();
+  const oBox = await openNode.boundingBox();
+  await page.mouse.move(pBox.x + pBox.width / 2, pBox.y + pBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(oBox.x + oBox.width / 2, oBox.y + oBox.height / 2, { steps: 10 });
+
+  const duringOpacity = await openNode.locator(".kg-port").first().evaluate((el) => getComputedStyle(el).opacity);
+  assert.equal(duringOpacity, "1");
+  assert.equal(await openNode.locator(".kg-port.is-snapped").count(), 1);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+});
+

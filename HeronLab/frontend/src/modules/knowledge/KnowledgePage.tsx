@@ -15,7 +15,7 @@ import {
   type ItemConnectEvent,
 } from "../../components/framework/map/ItemMap";
 import { KnowledgeSidebar } from "./KnowledgeSidebar";
-import { type MapNode, type Pin, ROOT_KEY } from "../../components/framework/map/mapLayout";
+import { type MapNode, type Pin, type RelatedDisplayMode, ROOT_KEY } from "../../components/framework/map/mapLayout";
 import type { MapLabels } from "../../components/framework/map/types";
 import type { ItemDrop } from "../../components/framework/map/useItemDrag";
 import { isAbove, listedBy, toMapItem } from "./cardItems";
@@ -25,6 +25,7 @@ import { ChangeMark } from "./ChangeMark";
 import { ConnectPopover } from "./ConnectPopover";
 import { onCardRestored } from "./knowledgeUndo";
 import { ReviewMark } from "./ReviewMark";
+import { SplitCardDialog } from "./SplitCardDialog";
 import { useCardText } from "./mapping/cardText";
 import { MappingRecords } from "./mapping/MappingRecords";
 import { MappingStart } from "./mapping/MappingStart";
@@ -38,7 +39,12 @@ const MAP_STORAGE_KEY = "heron.knowledge";
 const NO_PINS = {};
 
 /** Where a node is, as far as its menu and the bin need to know. */
-type NodePlace = { branch?: { id: string; ownerId: string }; key?: string; lowerId?: string };
+type NodePlace = {
+  branch?: { id: string; ownerId: string };
+  key?: string;
+  lowerId?: string;
+  isDirectRelated?: boolean;
+};
 
 /** A card whose text is open at one place of the map. */
 interface OpenCard {
@@ -100,7 +106,11 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [dialog, setDialog] = useState<CardDialog | null>(null);
   const [connectEvent, setConnectEvent] = useState<ItemConnectEvent | null>(null);
+  const [splitCard, setSplitCard] = useState<KnowledgeCard | null>(null);
   const [pendingFloating, setPendingFloating] = useState<InitialFloatingRequest | null>(null);
+  const [relatedDisplayMode, setRelatedDisplayMode] = useState<RelatedDisplayMode>("auto");
+  const [relatedCollapseThreshold, setRelatedCollapseThreshold] = useState(6);
+  const [readerHeaderStyle, setReaderHeaderStyle] = useState<"two-row" | "single-row">("two-row");
   const [msg, setMsg] = useState("");
   const openRequestRef = useRef(0);
   const savingRef = useRef(new Map<string, Promise<void>>());
@@ -153,12 +163,35 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   );
   const showError = useCallback((message: string) => setMsg(`Error: ${message}`), []);
 
+  const applyDisplaySettings = useCallback((raw: Record<string, unknown>) => {
+    const mode = raw.related_display_mode;
+    if (mode === "auto" || mode === "direct" || mode === "branch") {
+      setRelatedDisplayMode(mode);
+    }
+    const thresh = Number(raw.related_collapse_threshold);
+    if (Number.isFinite(thresh) && thresh >= 1) {
+      setRelatedCollapseThreshold(Math.max(1, Math.min(50, Math.round(thresh))));
+    }
+    const header = raw.reader_header_style;
+    if (header === "two-row" || header === "single-row") {
+      setReaderHeaderStyle(header);
+    }
+  }, []);
+
+  const loadDisplaySettings = useCallback(() => {
+    api.getMappingSettings().then(
+      (res) => applyDisplaySettings(res.settings),
+      () => undefined
+    );
+  }, [applyDisplaySettings]);
+
   const loadChanges = useCallback(() => {
     api.getMaterialChanges().then((changes) => setBehind(new Set(Object.keys(changes))), () => undefined);
   }, []);
 
   const reload = useCallback(async () => {
     loadChanges();
+    loadDisplaySettings();
     try {
       const graph = await api.getKnowledgeGraph();
       setCards(graph.cards);
@@ -175,7 +208,17 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       setCards((prev) => prev || []);
       showError(err instanceof Error ? err.message : String(err));
     }
-  }, [showError, loadChanges]);
+  }, [showError, loadChanges, loadDisplaySettings]);
+
+  useEffect(() => {
+    const onSettingsUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<Record<string, unknown>>).detail;
+      if (detail) applyDisplaySettings(detail);
+      else loadDisplaySettings();
+    };
+    window.addEventListener("heron:knowledge-settings-updated", onSettingsUpdated);
+    return () => window.removeEventListener("heron:knowledge-settings-updated", onSettingsUpdated);
+  }, [applyDisplaySettings, loadDisplaySettings]);
 
   useEffect(() => {
     void reload();
@@ -368,16 +411,52 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     const owner = node.branch && byId.get(node.branch.ownerId);
     const nodeCard = node.item && byId.get(node.item.id);
     if (nodeCard) {
-      const link = linkOf(nodeCard, node);
+      const link = linkOf(nodeCard, {
+        branch: node.branch,
+        key: node.key,
+        lowerId: node.lowerId,
+        isDirectRelated: node.isDirectRelated,
+      });
       setDialog(link ? { type: "trash", card: nodeCard, link } : { type: "delete", card: nodeCard });
     } else if (node.branch && owner) {
       setDialog({ type: "deleteBranch", card: owner, branchId: node.branch.id });
     }
   };
 
-  /** What taking a node out ends: its place in a branch, or for a card above, that of the card below it. */
+  const buildRelatedPair = (other: KnowledgeCard) => {
+    if (!center || center.id === other.id) return undefined;
+    const defaultTitle = t("knowledge.defaultRelatedBranch");
+    const removals: { branchId: string; cardId: string; pruneIfEmpty: boolean }[] = [];
+    for (const b of center.branches) {
+      if (b.kind === "related" && b.card_ids.includes(other.id)) {
+        removals.push({
+          branchId: b.id,
+          cardId: other.id,
+          pruneIfEmpty: b.title === defaultTitle && b.card_ids.length === 1,
+        });
+      }
+    }
+    for (const b of other.branches) {
+      if (b.kind === "related" && b.card_ids.includes(center.id)) {
+        removals.push({
+          branchId: b.id,
+          cardId: center.id,
+          pruneIfEmpty: b.title === defaultTitle && b.card_ids.length === 1,
+        });
+      }
+    }
+    return removals.length > 0 ? { center, other, removals } : undefined;
+  };
+
+  /** What taking a node out ends: its place in a branch, a parent edge, or a symmetric related link. */
   const linkOf = (card: KnowledgeCard, node?: NodePlace): CardLink | undefined => {
-    const { lowerId, branch } = node || {};
+    const { lowerId, branch, isDirectRelated, key } = node || {};
+    if (isDirectRelated || (key && key.includes("/linked-from/") && !branch)) {
+      const relatedPair = buildRelatedPair(card);
+      if (relatedPair) {
+        return { lower: card, upper: relatedPair.center, branches: [], relatedPair };
+      }
+    }
     const lower = lowerId ? byId.get(lowerId) : card;
     const upper = lowerId ? card : branch && byId.get(branch.ownerId);
     const branches = upper?.branches.filter((b) =>
@@ -463,39 +542,81 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     }
   };
 
-  const linkRelated = async (source: KnowledgeCard, target: KnowledgeCard, sourceKey: string) => {
+  const countSymmetricRelated = (card: KnowledgeCard, extraId?: string) => {
+    const seen = new Set<string>();
+    for (const b of card.branches) {
+      if (b.kind === "related") b.card_ids.forEach((id) => id !== card.id && seen.add(id));
+    }
+    for (const c of cards || []) {
+      if (c.id === card.id) continue;
+      if (c.branches.some((b) => b.kind === "related" && b.card_ids.includes(card.id))) {
+        seen.add(c.id);
+      }
+    }
+    if (extraId && extraId !== card.id) seen.add(extraId);
+    return seen.size;
+  };
+
+  const linkRelated = async (
+    source: KnowledgeCard,
+    target: KnowledgeCard,
+    sourceKey: string,
+    suggestedPin?: Pin
+  ) => {
+    const isTargetCenter = Boolean(place?.cardId && target.id === place.cardId);
+    const owner = isTargetCenter ? target : source;
+    const other = isTargetCenter ? source : target;
+    const ownerKey = isTargetCenter ? ROOT_KEY : sourceKey;
+
+    const alreadyLinked =
+      owner.branches.some((b) => b.kind === "related" && b.card_ids.includes(other.id)) ||
+      other.branches.some((b) => b.kind === "related" && b.card_ids.includes(owner.id));
+
     const defaultTitle = t("knowledge.defaultRelatedBranch");
-    const exactRelated = source.branches.find(
+    const exactRelated = owner.branches.find(
       (b) => b.title === defaultTitle && b.kind === "related"
     );
-    const titleTakenByChild = source.branches.some(
+    const titleTakenByChild = owner.branches.some(
       (b) => b.title === defaultTitle && b.kind !== "related"
     );
     const fallbackRelated = titleTakenByChild
-      ? source.branches.find((b) => b.kind === "related")
+      ? owner.branches.find((b) => b.kind === "related")
       : undefined;
     let branchTitle = defaultTitle;
     if (titleTakenByChild && !fallbackRelated) {
       let n = 2;
-      while (source.branches.some((b) => b.title === `${defaultTitle} ${n}`)) n += 1;
+      while (owner.branches.some((b) => b.title === `${defaultTitle} ${n}`)) n += 1;
       branchTitle = `${defaultTitle} ${n}`;
     }
     const existing = exactRelated ?? fallbackRelated;
-    const graph = await change(() =>
-      api.placeKnowledgeCard({
-        owner_id: source.id,
-        card_id: target.id,
-        ...(existing ? { branch_id: existing.id } : { branch_title: branchTitle, kind: "related" }),
-      })
-    );
-    if (!sourceKey.startsWith("temp/")) {
-      const updatedSource = graph.cards.find((c) => c.id === source.id);
+
+    let graph: KnowledgeGraph | null = null;
+    if (!alreadyLinked) {
+      graph = await change(() =>
+        api.placeKnowledgeCard({
+          owner_id: owner.id,
+          card_id: other.id,
+          ...(existing ? { branch_id: existing.id } : { branch_title: branchTitle, kind: "related" }),
+        })
+      );
+    }
+
+    const totalRelatedAfter = countSymmetricRelated(owner, other.id);
+    const useDirect =
+      owner.id === place?.cardId &&
+      (relatedDisplayMode === "direct" ||
+        (relatedDisplayMode === "auto" && totalRelatedAfter <= relatedCollapseThreshold));
+
+    if (useDirect && suggestedPin) {
+      await pin(owner.id, `${ROOT_KEY}/related/${other.id}`, suggestedPin);
+    } else if (!useDirect && graph && !ownerKey.startsWith("temp/")) {
+      const updatedOwner = graph.cards.find((c) => c.id === owner.id);
       const usedBranch =
-        updatedSource?.branches.find((b) => b.id === existing?.id) ??
-        updatedSource?.branches.find((b) => b.title === branchTitle);
+        updatedOwner?.branches.find((b) => b.id === existing?.id) ??
+        updatedOwner?.branches.find((b) => b.title === branchTitle);
       if (usedBranch) {
         setPlace(
-          (p) => p && { ...p, expanded: new Set([...p.expanded, sourceKey, `${sourceKey}/${usedBranch.id}`]) }
+          (p) => p && { ...p, expanded: new Set([...p.expanded, ownerKey, `${ownerKey}/${usedBranch.id}`]) }
         );
       }
     }
@@ -532,10 +653,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     if (!source || !target) return;
     if (event.crossGroup) {
       try {
-        await linkRelated(source, target, event.sourceKey);
-        if (event.targetKey.startsWith("temp/") && !event.sourceKey.startsWith("temp/")) {
-          event.dismissTemp(event.targetKey);
-        }
+        await linkRelated(source, target, event.sourceKey, event.suggestedPin);
+        if (event.targetKey.startsWith("temp/")) event.dismissTemp(event.targetKey);
+        if (event.sourceKey.startsWith("temp/")) event.dismissTemp(event.sourceKey);
       } catch (err) {
         showError(err instanceof Error ? err.message : String(err));
       }
@@ -581,21 +701,6 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     };
   };
 
-  const readerTools = (card: KnowledgeCard) => {
-    const item = reviewItem(card);
-    return (
-      <button
-        type="button"
-        className="kg-reader-btn"
-        disabled={item.disabled}
-        title={item.title}
-        onClick={item.onSelect}
-      >
-        {item.label}
-      </button>
-    );
-  };
-
   const cardMenu = (
     card: KnowledgeCard,
     node?: NodePlace
@@ -616,6 +721,12 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         onSelect: () => setDialog({ type: "newBranch", card, onAdded: nodeKey ? showAdded(nodeKey) : undefined }),
       },
       ...(reviewAvailable ? [reviewItem(card)] : []),
+      {
+        id: "split",
+        label: t("knowledge.split"),
+        disabled: !card.has_body,
+        onSelect: () => setSplitCard(card),
+      },
       { id: "names", label: t("knowledge.names"), onSelect: () => setDialog({ type: "names", card }) },
       ...(branch
         ? [
@@ -630,9 +741,11 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         ? [
             {
               id: "take-out",
-              label: branch
-                ? t("knowledge.takeOut", { branch: branch.title })
-                : t("knowledge.takeLowerOut", { lower: link.lower.title }),
+              label: link.relatedPair
+                ? t("knowledge.unlinkRelated", { title: link.relatedPair.center.title })
+                : branch
+                  ? t("knowledge.takeOut", { branch: branch.title })
+                  : t("knowledge.takeLowerOut", { lower: link.lower.title }),
               onSelect: () => void takeOut(link),
             },
           ]
@@ -649,7 +762,14 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
 
   const nodeMenu = (node: MapNode): PageHeaderMenuItem[] => {
     const nodeCard = node.item && byId.get(node.item.id);
-    if (nodeCard) return cardMenu(nodeCard, node);
+    if (nodeCard) {
+      return cardMenu(nodeCard, {
+        branch: node.branch,
+        key: node.key,
+        lowerId: node.lowerId,
+        isDirectRelated: node.isDirectRelated,
+      });
+    }
     const card = node.branch && byId.get(node.branch.ownerId);
     if (!node.branch || !card) return [];
     return branchMenu(card, node.branch.id, node.key.slice(0, node.key.lastIndexOf("/")));
@@ -718,7 +838,8 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
         title={node.title}
         savedBody={open.body}
         draft={open.draft}
-        tools={reviewAvailable && byId.has(cardId) ? readerTools(byId.get(cardId)!) : undefined}
+        headerStyle={readerHeaderStyle}
+        reviewAction={reviewAvailable && byId.has(cardId) ? reviewItem(byId.get(cardId)!) : undefined}
         onEnter={node.key === ROOT_KEY ? undefined : () => enter(cardId)}
         onClose={actions.onClose}
         onHeightChange={actions.onHeight}
@@ -744,6 +865,12 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           showRun(id, 4);
         }}
         onMaterialSettled={loadChanges}
+        onSplitApplied={(parentSummary) => {
+          setOpenCards((all) =>
+            all.map((c) => (c.cardId === cardId ? { ...c, body: parentSummary, draft: undefined } : c))
+          );
+          void reload();
+        }}
         expandSide={node.side === "left" ? "left" : "right"}
         onError={showError}
       />
@@ -883,6 +1010,8 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               }}
               initialFloating={pendingFloating}
               onConnect={(ev) => void handleConnect(ev)}
+              relatedDisplayMode={relatedDisplayMode}
+              relatedCollapseThreshold={relatedCollapseThreshold}
               isCrossGroup={(sourceId, targetId) => {
                 const s = byId.get(sourceId);
                 const t = byId.get(targetId);
@@ -927,6 +1056,20 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
             }}
           />
         )}
+        {splitCard && (
+          <SplitCardDialog
+            cardId={splitCard.id}
+            cardTitle={splitCard.title}
+            open={Boolean(splitCard)}
+            onClose={() => setSplitCard(null)}
+            onApplied={(res) => {
+              setOpenCards((all) =>
+                all.map((c) => (c.cardId === res.card_id ? { ...c, body: res.parent_summary, draft: undefined } : c))
+              );
+              void reload();
+            }}
+          />
+        )}
         {connectEvent && (() => {
           const source = byId.get(connectEvent.sourceId);
           const target = byId.get(connectEvent.targetId);
@@ -946,12 +1089,12 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               parentBlockedReason={parentBlockedReason}
               onClose={() => setConnectEvent(null)}
               onLinkRelated={async () => {
-                await linkRelated(source, target, connectEvent.sourceKey);
-                if (
-                  connectEvent.targetKey.startsWith("temp/") &&
-                  !connectEvent.sourceKey.startsWith("temp/")
-                ) {
+                await linkRelated(source, target, connectEvent.sourceKey, connectEvent.suggestedPin);
+                if (connectEvent.targetKey.startsWith("temp/")) {
                   connectEvent.dismissTemp(connectEvent.targetKey);
+                }
+                if (connectEvent.sourceKey.startsWith("temp/")) {
+                  connectEvent.dismissTemp(connectEvent.sourceKey);
                 }
               }}
               onCreateChildBranch={async (branchTitle) => {
