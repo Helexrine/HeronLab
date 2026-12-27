@@ -1,7 +1,7 @@
 import { req, jsonBody } from "./client";
 import type { JobRecord } from "./global";
 import type { ItemHome, RunItem } from "./knowledge";
-import type { MaterialUnitRef } from "./textbook";
+import type { MaterialUnitRef, PageImageData } from "./textbook";
 
 export interface SyllabusBookRef {
   id: string;
@@ -483,6 +483,12 @@ export const syllabusApi = {
   getSyllabusPagePreview: (id: string, pdfPage: number, maxChars = 1200) =>
     req<SyllabusPagePreview>(
       `/api/modules/syllabus/${id}/page-preview?pdf_page=${encodeURIComponent(String(pdfPage))}&max_chars=${encodeURIComponent(String(maxChars))}`
+    ),
+  getSyllabusPdfPage: (id: string, page: number, find = "") =>
+    req<PageImageData>(
+      `/api/modules/syllabus/${id}/pdf-page?page=${encodeURIComponent(String(page))}${
+        find ? `&find=${encodeURIComponent(find)}` : ""
+      }`
     ),
   listSyllabusRoutes: (id: string) =>
     req<{ syllabus_id: string; active_route_id: string; routes: SyllabusRoute[] }>(

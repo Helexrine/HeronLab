@@ -39,11 +39,19 @@ function titleOf(hit: CoverageHit, detail?: MaterialItemDetail): string {
   return detail?.title || formatEvidenceDetail(hit).primary;
 }
 
-const Body: React.FC<{ hit: CoverageHit; detail?: MaterialItemDetail; error?: string }> = ({
-  hit,
-  detail,
-  error,
-}) => {
+export interface MaterialPageOpenRef {
+  workspaceId: string;
+  title: string;
+  page: number;
+  find?: string;
+}
+
+const Body: React.FC<{
+  hit: CoverageHit;
+  detail?: MaterialItemDetail;
+  error?: string;
+  onOpenPage?: (ref: MaterialPageOpenRef) => void;
+}> = ({ hit, detail, error, onOpenPage }) => {
   const { t } = useI18n();
   const [source, setSource] = useState<PageRef | null>(null);
   const status = (hit.status || "suggested") as MappingStatus;
@@ -55,7 +63,14 @@ const Body: React.FC<{ hit: CoverageHit; detail?: MaterialItemDetail; error?: st
   const updated = Boolean(
     detail?.version && hit.source_version && detail.version !== hit.source_version
   );
-  const open = () => setSource({ workspaceId: hit.workspace_id, page });
+  const bookTitle = detail?.container_title || hit.book_title || hit.workspace_id;
+  const open = () => {
+    if (onOpenPage) {
+      onOpenPage({ workspaceId: hit.workspace_id, title: bookTitle, page });
+    } else {
+      setSource({ workspaceId: hit.workspace_id, page });
+    }
+  };
   const note = typeof hit.evidence?.note === "string" ? hit.evidence.note : "";
 
   return (
@@ -102,7 +117,8 @@ export const MappingCard: React.FC<{
   hit: CoverageHit;
   onClose: () => void;
   onOpenSource: OpenSource;
-}> = ({ hit, onClose, onOpenSource }) => {
+  onOpenPage?: (ref: MaterialPageOpenRef) => void;
+}> = ({ hit, onClose, onOpenSource, onOpenPage }) => {
   const { t } = useI18n();
   const { detail, error } = useDetail(hit);
   const title = titleOf(hit, detail);
@@ -141,7 +157,7 @@ export const MappingCard: React.FC<{
         </button>
       </div>
       <div className="kg-reader-body syl-point-panel syl-detail-body">
-        <Body hit={hit} detail={detail} error={error} />
+        <Body hit={hit} detail={detail} error={error} onOpenPage={onOpenPage} />
       </div>
     </div>
   );

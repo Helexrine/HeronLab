@@ -102,6 +102,9 @@ export const SyllabusMapView: React.FC<SyllabusMapViewProps> = ({
     return (
       <SyllabusPointPanel
         key={node.key + id}
+        syllabusId={syllabusId}
+        syllabusTitle={byId.get(SYLLABUS_ROOT)?.title}
+        expandSide={node.side === "left" ? "left" : "right"}
         point={point}
         coverage={coverage}
         title={node.title}
@@ -114,17 +117,10 @@ export const SyllabusMapView: React.FC<SyllabusMapViewProps> = ({
         onUpdateMappingStatus={onUpdateMappingStatus}
         onRecomputeChapter={onRecomputeChapter}
         selectedId={hit?.mapping_id}
+        selectedHit={hit}
+        onCloseDetail={() => setShown(null)}
+        onOpenSource={onOpenSource}
         onSelect={(next) => setShown({ pointId: id, mappingId: next.mapping_id || "" })}
-        detail={
-          hit && (
-            <MappingCard
-              key={hit.mapping_id}
-              hit={hit}
-              onClose={() => setShown(null)}
-              onOpenSource={onOpenSource}
-            />
-          )
-        }
       />
     );
   };

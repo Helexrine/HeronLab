@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { api, SyllabusPagePreview } from "../../api";
+import { api, type PageImageData, type SyllabusPagePreview } from "../../api";
+import { ZoomPane } from "../../components/framework/ZoomPane";
+import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
 
 export interface SyllabusPagePreviewModalProps {
@@ -16,17 +18,23 @@ export const SyllabusPagePreviewModal: React.FC<SyllabusPagePreviewModalProps> =
   onClose,
 }) => {
   const { t } = useI18n();
+  const [mode, setMode] = useState<"pdf" | "text">("pdf");
   const [page, setPage] = useState(initialPdfPage);
   const [pageInput, setPageInput] = useState(String(initialPdfPage));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [preview, setPreview] = useState<SyllabusPagePreview | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState(false);
+  const [pdfData, setPdfData] = useState<PageImageData | null>(null);
+  const [textPreview, setTextPreview] = useState<SyllabusPagePreview | null>(null);
 
   useEffect(() => {
     if (!open) return;
     const p = Math.max(1, initialPdfPage || 1);
     setPage(p);
     setPageInput(String(p));
+    setMode("pdf");
+    setFallbackNotice(false);
+    setError("");
   }, [open, initialPdfPage]);
 
   useEffect(() => {
@@ -34,69 +42,91 @@ export const SyllabusPagePreviewModal: React.FC<SyllabusPagePreviewModalProps> =
     let cancelled = false;
     setLoading(true);
     setError("");
-    api
-      .getSyllabusPagePreview(syllabusId, page, 3000)
-      .then((res) => {
-        if (!cancelled) setPreview(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setPreview(null);
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+
+    if (mode === "pdf") {
+      api
+        .getSyllabusPdfPage(syllabusId, page)
+        .then((res) => {
+          if (!cancelled) {
+            setPdfData(res);
+            setFallbackNotice(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setPdfData(null);
+            setFallbackNotice(true);
+            setMode("text");
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    } else {
+      api
+        .getSyllabusPagePreview(syllabusId, page, 3000)
+        .then((res) => {
+          if (!cancelled) setTextPreview(res);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setTextPreview(null);
+            setError(err instanceof Error ? err.message : String(err));
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }
+
     return () => {
       cancelled = true;
     };
-  }, [open, syllabusId, page]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, syllabusId, page, mode]);
 
   if (!open) return null;
 
+  const totalPages = pdfData?.page_count;
+
   const jumpToPage = (nextPage: number) => {
-    const safe = Math.max(1, Math.floor(nextPage || 1));
+    const safeMax = totalPages ? Math.max(1, totalPages) : Infinity;
+    const safe = Math.min(safeMax, Math.max(1, Math.floor(nextPage || 1)));
     setPage(safe);
     setPageInput(String(safe));
   };
 
-  return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("syllabus.preview.title")}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal-dialog syl-modal-wide">
-        <div className="modal-header">
-          <span className="modal-title-badge">
-            {t("syllabus.preview.title")} · P{page}
-          </span>
-          <button
-            type="button"
-            className="modal-close-btn"
-            aria-label={t("common.close")}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
+  const title = totalPages
+    ? `${t("syllabus.preview.title")} · ${t("syllabus.preview.pageOf", { page, total: totalPages })}`
+    : `${t("syllabus.preview.title")} · P${page}`;
 
-        <div className="modal-body syl-preview-body">
-          <div className="row form-row-aligned" style={{ marginBottom: 10 }}>
+  return (
+    <ModalDialog open={open} title={title} className="syl-modal-wide" onClose={onClose}>
+      <div className="syl-preview-body">
+        <div className="syl-preview-toolbar">
+          <div className="md-mode-group" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "pdf"}
+              className={`md-mode-btn ${mode === "pdf" ? "active" : ""}`}
+              onClick={() => {
+                setFallbackNotice(false);
+                setMode("pdf");
+              }}
+            >
+              {t("syllabus.preview.modePdf")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "text"}
+              className={`md-mode-btn ${mode === "text" ? "active" : ""}`}
+              onClick={() => setMode("text")}
+            >
+              {t("syllabus.preview.modeText")}
+            </button>
+          </div>
+          <div className="row form-row-aligned">
             <button
               type="button"
               className="form-row-btn"
@@ -105,11 +135,12 @@ export const SyllabusPagePreviewModal: React.FC<SyllabusPagePreviewModalProps> =
             >
               {t("syllabus.preview.prev")}
             </button>
-            <label className="field" style={{ width: 120, marginBottom: 0 }}>
+            <label className="field syl-preview-page-field">
               <span className="field-label">{t("syllabus.preview.pageLabel")}</span>
               <input
                 type="number"
                 min={1}
+                max={totalPages || undefined}
                 value={pageInput}
                 onChange={(e) => setPageInput(e.target.value)}
                 onBlur={() => {
@@ -127,13 +158,45 @@ export const SyllabusPagePreviewModal: React.FC<SyllabusPagePreviewModalProps> =
             <button
               type="button"
               className="form-row-btn"
-              disabled={loading}
+              disabled={Boolean(totalPages && page >= totalPages) || loading}
               onClick={() => jumpToPage(page + 1)}
             >
               {t("syllabus.preview.next")}
             </button>
           </div>
+        </div>
 
+        {fallbackNotice && (
+          <div className="syl-detail-notice">{t("syllabus.preview.noPdfFallback")}</div>
+        )}
+
+        {mode === "pdf" ? (
+          <div className="syl-preview-pdf-wrap">
+            {loading && !pdfData ? (
+              <div className="muted">{t("common.loading")}</div>
+            ) : (
+              <ZoomPane className="zoom-pane--modal" defaultFit="page" focusKey={pdfData}>
+                {pdfData && (
+                  <div className="page-image-sheet">
+                    <img src={pdfData.image} alt={`P${pdfData.page}`} draggable={false} />
+                    {pdfData.boxes.map(([x0, y0, x1, y1], i) => (
+                      <span
+                        key={i}
+                        className="page-image-box"
+                        style={{
+                          left: `${x0 * 100}%`,
+                          top: `${y0 * 100}%`,
+                          width: `${(x1 - x0) * 100}%`,
+                          height: `${(y1 - y0) * 100}%`,
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </ZoomPane>
+            )}
+          </div>
+        ) : (
           <div className="syl-preview-scroll mono-box">
             {loading ? (
               <span className="muted">{t("common.loading")}</span>
@@ -141,20 +204,14 @@ export const SyllabusPagePreviewModal: React.FC<SyllabusPagePreviewModalProps> =
               <span className="syl-text-danger">
                 {t("syllabus.preview.loadError")}: {error}
               </span>
-            ) : !preview || !preview.exists ? (
+            ) : !textPreview || !textPreview.exists ? (
               <span className="muted">{t("syllabus.preview.notFound")}</span>
             ) : (
-              preview.text
+              textPreview.text
             )}
           </div>
-        </div>
-
-        <div className="modal-footer">
-          <button type="button" onClick={onClose}>
-            {t("common.close")}
-          </button>
-        </div>
+        )}
       </div>
-    </div>
+    </ModalDialog>
   );
 };

@@ -1,4 +1,5 @@
 import React, { useCallback, useRef } from "react";
+import "./sidecarPageCard.css";
 
 interface ResizeCornerProps {
   targetRef: React.RefObject<HTMLElement | null>;

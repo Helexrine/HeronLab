@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { startApp } from "./harness.mjs";
-import { createSyllabus, seedSyllabus } from "./syllabus-seed.mjs";
+import { attachSyllabusPdf, createSyllabus, seedSyllabus } from "./syllabus-seed.mjs";
 
 let app;
 let page;
@@ -217,3 +217,60 @@ test("hundreds of points stay quick to unfold and zoom", async () => {
   console.log(`# unfolding four topics ${unfold} ms, six zoom steps ${zoom} ms`);
   assert.ok(unfold < 8000 && zoom < 4000, `unfold ${unfold} ms, zoom ${zoom} ms`);
 });
+
+test("syllabus PDF page opens as a sidecar card in map view and defaults to PDF in preview modal", async () => {
+  const syl = await createSyllabus(
+    app,
+    "PDF Spec",
+    [["P", "Core"]],
+    [["P", "1", "Algebra", "1.1", "Quadratics", { description: "Solve quadratic equations.", pdf_pages: [1] }]]
+  );
+  await app.put(`/api/modules/syllabus/${syl.id}/parts`, {
+    parts: [
+      {
+        id: syl.partIds.get("P"),
+        part_code: "P",
+        title: "Core",
+        page_ranges: [{ start_pdf_page: 1, end_pdf_page: 2, role: "content" }],
+        sort_order: 0,
+      },
+    ],
+  });
+  attachSyllabusPdf(app, syl.id);
+
+  page = await app.openTab("syllabus");
+  await page.locator(".kg-canvas").waitFor();
+  await choose("PDF Spec");
+  await node("1 Algebra").waitFor();
+  await enter("1 Algebra").click();
+  await node("1.1 Quadratics").waitFor();
+  await settle();
+
+  // Open point and click PDF page button -> opens sidecar PDF page card beside the point
+  await name("1.1 Quadratics").click();
+  const panel = page.getByRole("region", { name: "1.1 Quadratics" });
+  await panel.waitFor();
+  await panel.locator(".syl-point-pages").getByRole("button", { name: "1" }).click();
+  const sidecar = page.locator(".kg-page-card");
+  await sidecar.waitFor();
+  await sidecar.locator("img").waitFor();
+  assert.match(await sidecar.locator(".kg-page-card-no").innerText(), /p\.1\s*\/\s*2/);
+
+  // Flip to page 2
+  await sidecar.getByRole("button", { name: "next page" }).click();
+  await sidecar.locator(".kg-page-card-no", { hasText: "p.2" }).waitFor();
+
+  // Switch to maintain view -> click "预览" -> modal opens in "原页" mode with "提取文字" toggle
+  await button("编辑 / 维护").click();
+  await button("预览").click();
+  const modal = page.getByRole("dialog");
+  await modal.waitFor();
+  assert.equal(await modal.getByRole("tab", { name: "原页" }).getAttribute("aria-selected"), "true");
+  await modal.locator(".page-image-sheet img").waitFor();
+  await modal.getByRole("tab", { name: "提取文字" }).click();
+  assert.equal(await modal.getByRole("tab", { name: "提取文字" }).getAttribute("aria-selected"), "true");
+  await modal.getByText("Extracted text page 1").waitFor();
+  await page.keyboard.press("Escape");
+  await modal.waitFor({ state: "detached" });
+});
+
