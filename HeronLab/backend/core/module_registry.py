@@ -165,6 +165,7 @@ class ModuleAgentCapability:
         Callable[[AgentToolContext, str, dict[str, Any], str], ToolCallPlan | None] | None
     ) = None
     format_ui_context: Callable[[AgentToolContext, dict[str, Any]], str] | None = None
+    supported_engines: tuple[str, ...] | None = None
 
 
 @dataclass
@@ -250,6 +251,10 @@ class ModuleManifest:
             or self.agent.tool_specs is not None
         )
 
+    def supports_chat_engine(self, engine_id: str) -> bool:
+        allowed = self.agent.supported_engines
+        return allowed is None or engine_id in allowed
+
     def to_public_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -266,6 +271,11 @@ class ModuleManifest:
             "togglable": self.togglable,
             "has_mcp": self.mcp is not None,
             "has_ai_tools": self.supports_ai_agent() or (self.mcp is not None),
+            "supported_engines": (
+                list(self.agent.supported_engines)
+                if self.agent.supported_engines is not None
+                else None
+            ),
             "materials": [source.kind for source in self.materials],
             "mapping_target": (
                 {

@@ -223,8 +223,35 @@ export interface MappingRunSummary {
   steps: Partial<Record<"card" | "assign" | "draft", { model: string; seconds: number }>>;
 }
 
+export interface KnowledgeAgentGuardrails {
+  cross_workspace_search_enabled: boolean;
+  cross_workspace_search_limit: number;
+  cross_workspace_read_mode: "capped_auto" | "always_ask" | "disabled";
+  cross_workspace_read_max_cards: number;
+  cross_workspace_read_max_chars: number;
+  cross_workspace_write_mode: "ask" | "disabled" | "auto";
+  material_search_limit: number;
+  material_read_max_chars: number;
+  focus_max_open_cards: number;
+}
+
+export const DEFAULT_KNOWLEDGE_AGENT_GUARDRAILS: KnowledgeAgentGuardrails = {
+  cross_workspace_search_enabled: true,
+  cross_workspace_search_limit: 10,
+  cross_workspace_read_mode: "capped_auto",
+  cross_workspace_read_max_cards: 3,
+  cross_workspace_read_max_chars: 4000,
+  cross_workspace_write_mode: "ask",
+  material_search_limit: 12,
+  material_read_max_chars: 4000,
+  focus_max_open_cards: 4,
+};
+
 export interface MappingSettings {
-  settings: Record<string, string | boolean | number> & { book_names?: Record<string, string> };
+  settings: Record<string, string | boolean | number | Record<string, unknown>> & {
+    book_names?: Record<string, string>;
+    agent_guardrails?: Partial<KnowledgeAgentGuardrails>;
+  };
   defaults: Record<"card" | "assign" | "draft", string>;
   /** The books on the cards; `short` is what citations call them. */
   books: { id: string; title: string; short: string }[];
@@ -235,8 +262,12 @@ const runUrl = (id: string) => `${MAPPING_API}/runs/${encodeURIComponent(id)}`;
 
 export const knowledgeApi = {
   getMappingSettings: () => req<MappingSettings>(`${MAPPING_API}/settings`),
-  saveMappingSettings: (patch: Record<string, string | boolean | number | Record<string, string>>) =>
-    req<MappingSettings>(`${MAPPING_API}/settings`, jsonBody("PUT", patch)),
+  saveMappingSettings: (
+    patch: Record<
+      string,
+      string | boolean | number | Record<string, string> | Partial<KnowledgeAgentGuardrails>
+    >
+  ) => req<MappingSettings>(`${MAPPING_API}/settings`, jsonBody("PUT", patch)),
   listMappingRuns: () => req<MappingRunSummary[]>(`${MAPPING_API}/runs`),
   createMappingRun: (sections: MaterialUnitRef[]) =>
     req<{ run_id: string }>(`${MAPPING_API}/runs`, jsonBody("POST", { sections })),
@@ -313,11 +344,13 @@ export const knowledgeApi = {
     req<KnowledgeTextHit[]>(`/api/knowledge/search?q=${encodeURIComponent(q)}`),
   getKnowledgeCardBody: (cardId: string) =>
     req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`),
-  saveKnowledgeCardBody: (cardId: string, body: string) =>
+  saveKnowledgeCardBody: (cardId: string, body: string, expectedBody?: string) =>
     req<{ body: string }>(`/api/knowledge/cards/${encodeURIComponent(cardId)}/body`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body }),
+      body: JSON.stringify(
+        expectedBody !== undefined ? { body, expected_body: expectedBody } : { body }
+      ),
     }),
   createKnowledgeCard: (title: string, workspace_id?: string) =>
     req<KnowledgeGraph & { card_id: string }>(

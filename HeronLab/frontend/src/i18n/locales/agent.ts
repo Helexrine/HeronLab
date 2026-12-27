@@ -102,6 +102,10 @@ export const zh = {
   "agent.approval.sendDenyReason": "发送并拒绝",
   "agent.approval.cancelReason": "取消",
   "agent.approval.reviewInChatHint": "该操作风险较高，请前往对话查看详情后再决定是否批准。",
+  "agent.engine.unsupportedModule": "当前模块暂不支持该引擎",
+  "agent.toolUndo": "撤销",
+  "agent.toolUndoDone": "已撤销",
+  "agent.toolUndoFailed": "无法撤销：{reason}",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
@@ -208,4 +212,8 @@ export const en: Record<keyof typeof zh, string> = {
   "agent.approval.sendDenyReason": "Send & Deny",
   "agent.approval.cancelReason": "Cancel",
   "agent.approval.reviewInChatHint": "High-risk action. Open the chat to review details before approving.",
+  "agent.engine.unsupportedModule": "Not supported in this module yet",
+  "agent.toolUndo": "Undo",
+  "agent.toolUndoDone": "Undone",
+  "agent.toolUndoFailed": "Could not undo: {reason}",
 };

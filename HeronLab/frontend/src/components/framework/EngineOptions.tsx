@@ -34,6 +34,7 @@ interface EngineOptionsProps {
   /** `null` while the installed engines are still being checked. */
   engines: ChatEngineStatus[] | null;
   currentId: string;
+  supportedEngines?: readonly string[];
   startsNewSession: boolean;
   onSelect: (id: string) => void;
 }
@@ -42,6 +43,7 @@ interface EngineOptionsProps {
 export const EngineOptions: React.FC<EngineOptionsProps> = ({
   engines,
   currentId,
+  supportedEngines,
   startsNewSession,
   onSelect,
 }) => {
@@ -55,8 +57,10 @@ export const EngineOptions: React.FC<EngineOptionsProps> = ({
         .filter((engine) => engine.id !== API_ENGINE_ID && engine.settings.enabled)
         .map((engine) => {
           const isCurrent = engine.id === currentId;
-          const details =
-            engine.state === "ready"
+          const unsupported = Boolean(supportedEngines && !supportedEngines.includes(engine.id));
+          const details = unsupported
+            ? [t("agent.engine.unsupportedModule")]
+            : engine.state === "ready"
               ? [
                   engine.account,
                   engine.version,
@@ -75,7 +79,7 @@ export const EngineOptions: React.FC<EngineOptionsProps> = ({
                 type="button"
                 role="menuitem"
                 className={`harness-model-option ${isCurrent ? "is-selected" : ""}`}
-                disabled={engine.state !== "ready"}
+                disabled={unsupported || engine.state !== "ready"}
                 onClick={() => onSelect(engine.id)}
               >
                 <span className="harness-model-option-name">{engine.name}</span>
@@ -83,7 +87,7 @@ export const EngineOptions: React.FC<EngineOptionsProps> = ({
                   {details.filter(Boolean).join(" · ")}
                 </span>
               </button>
-              <EngineSetupHint engine={engine} />
+              {!unsupported && <EngineSetupHint engine={engine} />}
             </React.Fragment>
           );
         })}

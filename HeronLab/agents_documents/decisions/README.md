@@ -20,7 +20,8 @@
 | [ADR-013](ADR-013-review-module.md) | 复习从测验拆出成独立模块，排期做成框架（取代 ADR-008 的复习归属） | Accepted | `backend/core/review.py`, `backend/modules/{review,quiz,knowledge}/` |
 | [ADR-014](ADR-014-materials-and-mapping-review.md) | 材料接口与映射审核框架 | Accepted | `backend/core/{materials,materials_api,mapping_review}.py`, `frontend/src/components/framework/{materials,mapping}/` |
 | [ADR-015](ADR-015-question-import-interface.md) | 题库的统一导入接口：一种格式、一个入口、可插的导入模块、只能新增的 MCP | Accepted | `backend/modules/past_papers/*`, `backend/core/mcp.py` |
-| [ADR-016](ADR-016-updating-card-texts.md) | 往已有短文里补第二本书：只做编辑、锁定手改段落、写入前留底 | Accepted | `backend/modules/knowledge/*` |
+| [ADR-016](ADR-016-updating-card-texts.md) | 往已有短文里补第二本书：只做编辑、锁定手改段落、写入前留底 | Accepted（第 3 条对话例外见 ADR-017） | `backend/modules/knowledge/*` |
+| [ADR-017](ADR-017-locked-block-approval-override.md) | 经用户逐次批准后允许 Agent 改写锁定段落（改写后仍锁定并留底） | Accepted | `backend/modules/knowledge/{agent_tools,store,split}.py` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

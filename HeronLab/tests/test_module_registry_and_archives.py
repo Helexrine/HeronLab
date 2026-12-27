@@ -114,12 +114,15 @@ def test_registry_metadata_health_modules_and_items() -> None:
         "togglable",
         "has_mcp",
         "has_ai_tools",
+        "supported_engines",
     }
     by_id = {m["id"]: m for m in public}
     assert by_id["quiz"]["has_mcp"] is True and by_id["quiz"]["has_ai_tools"] is True
     assert by_id["past_papers"]["has_mcp"] is True and by_id["past_papers"]["has_ai_tools"] is True
     assert by_id["textbook"]["has_mcp"] is False and by_id["textbook"]["has_ai_tools"] is True
     assert by_id["modules"]["has_mcp"] is False and by_id["modules"]["has_ai_tools"] is False
+    assert by_id["knowledge"]["supports_agent_dock"] is True
+    assert by_id["knowledge"]["supported_engines"] == ["api"]
 
     async def _run_api() -> None:
         app = create_app()

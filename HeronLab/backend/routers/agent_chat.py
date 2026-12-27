@@ -32,6 +32,7 @@ from backend.core.chat_engines import (
 )
 from backend.core.db import HeronDB, get_db
 from backend.core.module_registry import (
+    get_module,
     list_workspace_modules,
     resolve_module_workspace_dir,
 )
@@ -158,6 +159,17 @@ def _require_engine(engine_id: str) -> str:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _require_engine_for_module(module_type: str, engine_id: str) -> str:
+    resolved = _require_engine(engine_id)
+    manifest = get_module(module_type)
+    if manifest is not None and not manifest.supports_chat_engine(resolved):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Module '{module_type}' does not support chat engine '{resolved}'",
+        )
+    return resolved
+
+
 @router.get("/engines")
 def list_engines(
     refresh: bool = Query(default=False), probe: bool = Query(default=True)
@@ -193,14 +205,16 @@ def list_sessions(
 @router.post("/sessions")
 def create_session(payload: CreateSessionPayload) -> dict[str, Any]:
     db = get_db()
-    engine_id = _require_engine(payload.engine_id)
+    module_type = payload.module_type.strip()
+    workspace_id = payload.workspace_id.strip()
+    engine_id = _require_engine_for_module(module_type, payload.engine_id)
     try:
-        resolve_workspace_root(db, payload.module_type.strip(), payload.workspace_id.strip())
+        resolve_workspace_root(db, module_type, workspace_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     return db.create_chat_session(
-        module_type=payload.module_type.strip(),
-        workspace_id=payload.workspace_id.strip(),
+        module_type=module_type,
+        workspace_id=workspace_id,
         title=payload.title,
         model_profile_id=payload.model_profile_id,
         engine_id=engine_id,
@@ -213,12 +227,13 @@ def update_session(session_id: str, payload: UpdateSessionPayload) -> dict[str, 
     db = get_db()
     session = db.get_chat_session(session_id)
     effort = payload.reasoning_effort
-    if session and payload.engine_id and payload.engine_id != session["engine_id"]:
-        _require_engine(payload.engine_id)
-        # Each engine keeps its own context, so a started conversation stays on its engine.
-        if agent_run_manager.has_active_run(session_id) or db.list_chat_messages(session_id):
-            raise HTTPException(status_code=409, detail="A started chat cannot change its engine")
-        effort = effort or ""  # the same level name means something else to another engine
+    if session and payload.engine_id:
+        _require_engine_for_module(str(session.get("module_type") or ""), payload.engine_id)
+        if payload.engine_id != session["engine_id"]:
+            # Each engine keeps its own context, so a started conversation stays on its engine.
+            if agent_run_manager.has_active_run(session_id) or db.list_chat_messages(session_id):
+                raise HTTPException(status_code=409, detail="A started chat cannot change its engine")
+            effort = effort or ""  # the same level name means something else to another engine
     updated = db.update_chat_session(
         session_id,
         title=payload.title,

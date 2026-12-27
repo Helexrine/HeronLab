@@ -9,6 +9,7 @@ import {
   type ReasoningTrace,
 } from "../../api";
 import { useI18n } from "../../i18n";
+import { resolveEffectiveEngineId } from "../../moduleRegistry";
 import { clampAgentDockWidth } from "../../settings/appSettings";
 import { HarnessChatView } from "./HarnessChatView";
 import { SessionCardStrip } from "./SessionCardStrip";
@@ -185,7 +186,7 @@ export const AgentDockPanel: React.FC<AgentDockPanelProps> = ({
       module_type: activeWorkspace.moduleType,
       workspace_id: activeWorkspace.workspaceId,
       model_profile_id: defaultModelId || llmProfiles[0]?.id || "",
-      engine_id: defaultEngineId,
+      engine_id: resolveEffectiveEngineId(activeWorkspace.moduleType, defaultEngineId),
     });
     setSessions((prev) => [created, ...prev]);
     setSelectedId(created.id);

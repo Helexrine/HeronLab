@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, ChatToolCall, ReasoningTrace } from "../../../api";
+import { jsonBody, req } from "../../../api/client";
 import { useI18n } from "../../../i18n";
 import {
   formatCompactTokens,
@@ -10,6 +11,41 @@ import {
   type UsageTotals,
 } from "./chatFormatters";
 import { ToolApprovalCard } from "./ToolApprovalCard";
+
+interface ToolUndoAction {
+  id: string;
+  label: string;
+  method: "POST";
+  endpoint: string;
+  body: Record<string, unknown>;
+}
+
+function parseUndoActions(output: string): ToolUndoAction[] {
+  if (!output || output[0] !== "{") return [];
+  try {
+    const parsed = JSON.parse(output) as { undo_actions?: unknown };
+    if (!Array.isArray(parsed?.undo_actions)) return [];
+    const out: ToolUndoAction[] = [];
+    for (const raw of parsed.undo_actions) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = raw as Record<string, unknown>;
+      const method = String(item.method || "").toUpperCase();
+      const endpoint = String(item.endpoint || "");
+      const id = String(item.id || "");
+      const label = String(item.label || "");
+      const body =
+        item.body && typeof item.body === "object" && !Array.isArray(item.body)
+          ? (item.body as Record<string, unknown>)
+          : {};
+      if (id && method === "POST" && endpoint.startsWith("/api/")) {
+        out.push({ id, label, method: "POST", endpoint, body });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
 
 const ReasoningBlock: React.FC<{ reasoning: string; isStreaming: boolean }> = ({
   reasoning,
@@ -50,12 +86,53 @@ const ToolCallStrip: React.FC<{
   pairedResult?: ChatMessage;
   approvalId?: string;
   approvalMeta?: ApprovalMeta;
+  moduleType?: string;
+  workspaceId?: string;
   onApprove?: (approvalId: string, approved: boolean, reason?: string) => void;
-}> = ({ toolCall, pairedResult, approvalId, approvalMeta, onApprove }) => {
+  onWorkspaceMutated?: (moduleType: string, workspaceId: string) => void;
+}> = ({
+  toolCall,
+  pairedResult,
+  approvalId,
+  approvalMeta,
+  moduleType,
+  workspaceId,
+  onApprove,
+  onWorkspaceMutated,
+}) => {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState<boolean>(false);
+  const [undoStates, setUndoStates] = useState<
+    Record<string, { status: "idle" | "running" | "done" | "error"; error?: string }>
+  >({});
   const status = toolCall.status || (pairedResult ? "done" : "pending");
   const output = toolCall.output ?? pairedResult?.content ?? "";
   const isAwaiting = status === "awaiting_approval";
+  const undoActions = useMemo(
+    () => (status === "done" ? parseUndoActions(output) : []),
+    [status, output]
+  );
+
+  const handleRunUndo = async (action: ToolUndoAction) => {
+    setUndoStates((prev) => ({ ...prev, [action.id]: { status: "running" } }));
+    try {
+      await req(action.endpoint, jsonBody("POST", action.body));
+      setUndoStates((prev) => ({ ...prev, [action.id]: { status: "done" } }));
+      onWorkspaceMutated?.(moduleType || "", workspaceId || "");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      let friendly = msg;
+      if (msg.startsWith("name_taken:")) {
+        friendly = t("agent.toolUndoFailed", { reason: msg.slice("name_taken:".length) });
+      } else if (msg === "rearranged") {
+        friendly = t("agent.toolUndoFailed", { reason: msg });
+      }
+      setUndoStates((prev) => ({
+        ...prev,
+        [action.id]: { status: "error", error: friendly },
+      }));
+    }
+  };
 
   return (
     <div className={`chat-tool-block status-${status}`}>
@@ -68,6 +145,37 @@ const ToolCallStrip: React.FC<{
         <span className="chat-tool-label">{formatToolLabel(toolCall)}</span>
         <span className={`chat-tool-status status-${status}`}>{status}</span>
       </button>
+
+      {undoActions.length > 0 && (
+        <div className="chat-tool-undo-bar">
+          {undoActions.map((action) => {
+            const st = undoStates[action.id] || { status: "idle" };
+            const buttonLabel =
+              undoActions.length === 1 ? action.label || t("agent.toolUndo") : action.label || t("agent.toolUndo");
+            return (
+              <div key={action.id} className="chat-tool-undo-item">
+                {st.status === "done" ? (
+                  <span className="chat-tool-undo-done">{t("agent.toolUndoDone")}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="chat-tool-undo-btn"
+                    disabled={st.status === "running"}
+                    onClick={() => void handleRunUndo(action)}
+                  >
+                    {buttonLabel}
+                  </button>
+                )}
+                {st.status === "error" && st.error && (
+                  <span className="chat-tool-undo-error" role="alert">
+                    {st.error}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {isAwaiting && approvalId && onApprove && (
         <ToolApprovalCard
@@ -106,6 +214,8 @@ const MarkdownContent: React.FC<{ content: string; className?: string }> = ({
 
 export interface ChatMessageListProps {
   sessionId?: string;
+  moduleType?: string;
+  workspaceId?: string;
   liveTrace?: ReasoningTrace | null;
   loadingMessages: boolean;
   isStreaming: boolean;
@@ -117,12 +227,15 @@ export interface ChatMessageListProps {
   isStepLimitPaused: boolean;
   scrollSignal: number;
   onApproveCommand: (approvalId: string, approved: boolean, reason?: string) => void;
+  onWorkspaceMutated?: (moduleType: string, workspaceId: string) => void;
   onContinue: () => void;
 }
 
 /** Scrollable message feed with live trace preview, tool approvals, and sticky-bottom tracking. */
 export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   sessionId,
+  moduleType,
+  workspaceId,
   liveTrace,
   loadingMessages,
   isStreaming,
@@ -134,6 +247,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   isStepLimitPaused,
   scrollSignal,
   onApproveCommand,
+  onWorkspaceMutated,
   onContinue,
 }) => {
   const { t, lang } = useI18n();
@@ -291,7 +405,10 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                         pairedResult={toolResultByCallId.get(tc.id)}
                         approvalId={approvalMap[tc.id] || tc.id}
                         approvalMeta={approvalMetaMap[tc.id]}
+                        moduleType={moduleType}
+                        workspaceId={workspaceId}
                         onApprove={onApproveCommand}
+                        onWorkspaceMutated={onWorkspaceMutated}
                       />
                     ))}
                   </div>

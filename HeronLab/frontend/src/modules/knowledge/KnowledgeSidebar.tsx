@@ -41,6 +41,7 @@ export interface KnowledgeSidebarProps {
   onDrop?: (drop: ItemDrop) => void;
   onMoveCardToWorkspace?: (cardId: string, targetWorkspaceId: string) => Promise<void>;
   similar?: string[][];
+  markOf?: (cardId: string) => React.ReactNode;
   searchTexts?: (query: string) => Promise<TextHit[]>;
   collapsed: boolean;
   width: number;
@@ -68,6 +69,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
   onDrop,
   onMoveCardToWorkspace,
   similar,
+  markOf,
   searchTexts,
   collapsed,
   width,
@@ -138,8 +140,12 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
   const cardById = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
 
   const mapItems = useMemo(
-    () => cards.map((c) => toMapItem(c, activeWorkspaceId, workspaceTitleById)),
-    [cards, activeWorkspaceId, workspaceTitleById]
+    () =>
+      cards.map((c) => ({
+        ...toMapItem(c, activeWorkspaceId, workspaceTitleById),
+        mark: markOf?.(c.id),
+      })),
+    [cards, activeWorkspaceId, workspaceTitleById, markOf]
   );
 
   const byId = useMemo(() => new Map(mapItems.map((c) => [c.id, c])), [mapItems]);
@@ -342,6 +348,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
         data-outline-card={item.title}
         title={item.title}
         selected={isSelected}
+        mark={item.mark}
         meta={meta}
         onClick={() => handleCardClick(item.id)}
         onPress={press && ((e) => press(e, item, place))}
@@ -442,8 +449,11 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
     const wsCards = cards.filter(
       (c) => !c.workspace_id || c.workspace_id === currentDrilledWs.id
     );
-    return wsCards.map((c) => toMapItem(c, activeWorkspaceId, workspaceTitleById));
-  }, [cards, currentDrilledWs, activeWorkspaceId, workspaceTitleById, mapItems]);
+    return wsCards.map((c) => ({
+      ...toMapItem(c, activeWorkspaceId, workspaceTitleById),
+      mark: markOf?.(c.id),
+    }));
+  }, [cards, currentDrilledWs, activeWorkspaceId, workspaceTitleById, mapItems, markOf]);
 
   const drilldownHeader = currentDrilledWs ? (
     <div className="side-drilldown-bar">

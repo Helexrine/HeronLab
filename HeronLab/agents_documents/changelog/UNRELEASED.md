@@ -11,11 +11,14 @@
 - 框架新增「模块管理 › AI 工具」标签页（`ModuleAiToolsTab`）与 `GET/PATCH/POST /api/modules-manager/modules/{id}/ai-tools` 接口，统一管理模块内置工具、共享框架工具（文件 + 材料检索）及对外 MCP 工具（`quiz` / `past_papers` HTTP 与 stdio 实时过滤，禁调返回 `TOOL_DISABLED`），策略以差量存入 `global_settings`（零 SQLite Schema 变更）（2026-12-27）。
 - 框架新增共享 3 步渐进式只读材料检索工具组（`backend/core/material_agent_tools.py`：`materials_list_sources`、`materials_search_items`、`materials_read_item`），自动装配给声明了 `mapping_target` 的模块并支持同轮 `turn_state` 缓存（2026-12-27）。
 - 框架升级通用审批卡 `ToolApprovalCard`（风险等级横幅、警示列表、操作清单、可折叠行级 diff 与「拒绝并附修改意见」透传拒因）；`agent_run_manager` 完整保留并回放审批元数据（2026-12-27）。
+- 框架支持按模块声明对话引擎限制（`ModuleAgentCapability.supported_engines` / `supports_chat_engine`，前端 `supportedEngines` 自动回退并禁用不支持的引擎，后端 `POST`/`PATCH /sessions` 与 `start_run` 拒绝）与对话内通用 `undo_actions` 按钮条（`ChatMessageList.tsx`，仅允许 `POST /api/*` 并在成功后触发 `workspace_mutated`）（2026-12-27）。
+- 知识图谱接入右侧栏 AI 对话窗（暂限 `api` 引擎，默认关闭 `write_file`/`edit_file`/`run_command`），新增 16 个 `kg_*` 图谱工具（`backend/modules/knowledge/agent_tools.py`）、单事务 `store.apply_batch_changes` 原子变更单（提交后登记删除撤销凭证）、`PLAN_STALE` basis 校验、`[#n]` 预解析、未读完长卡拒覆写、经审批改写锁定段落（仍锁定并留底，见 `ADR-017`）、`kg_split_card` 拆分工具与 9 项可调跨区护栏 `agent_guardrails`（`MappingSettings` 新增「AI 对话与跨区护栏」页签）（2026-12-27）。
 
 ### Changed
 - `agent_harness.py` / `agent_tools.py` 支持瞬态 `ui_context` 注入（仅挂当轮最后一条 `user` 消息，不落库、不动 `system_prompt`）、当前轮工具输出保留上限升至 `MAX_TOOL_OUTPUT_CHARS = 12000`（历史轮维持 `4000`）、空工具列表省略 `tools` 字段防 400、抽取引擎无关 `run_tool_invocation_stream` / `invoke_agent_tool` 并在批准后复核策略；`ChatComposer` 命令策略与当前模块 `run_command` 双向联动且沿用升级不放宽的回退顺序（2026-12-27）。
 - `MessageCenter` 对非 `normal` 风险等级审批隐藏直接「允许」按钮，仅保留「拒绝」与「看详情」（2026-12-27）。
-- `ModuleManifest.to_public_dict()` 新增 `has_mcp` 与 `has_ai_tools`；`ModuleAgentCapability` 新增可选 `tool_specs`、`default_shared_tool_overrides`、`prepare_tool_call`、`format_ui_context`（2026-12-27）。
+- `ModuleManifest.to_public_dict()` 新增 `has_mcp`、`has_ai_tools` 与 `supported_engines`；`ModuleAgentCapability` 新增可选 `tool_specs`、`default_shared_tool_overrides`、`supported_engines`、`prepare_tool_call`、`format_ui_context`（2026-12-27）。
+- `PUT /api/knowledge/cards/{card_id}/body` 支持可选 `expected_body`，冲突返 HTTP 409 `BODY_CONFLICT`；`CardReader` 新增冲突条（「用我的草稿覆盖」/「放弃草稿并重载」），`KnowledgePage` 以标量依赖同步 `uiContext` 并在 `heron:workspace-mutated` 时无感刷新干净卡片、保留未保存草稿及中心卡被删后平滑回退（忽略 `source: "review-toggle"`）；`split.split_apply` 支持 `verify_basis` 与 `item_keys`（2026-12-27）。
 - 导图框架 `ItemMap`/`mapLayout`/`types` 新增通用 `eyebrow` 提示并在布局、拖动换算及临时卡高度中统一计入 `BADGED_HEIGHT = 58`；跨工作区引用卡片标题上方显示所属工作区名灰色小字，四边连接点跨区拖拽直接建立虚线关联（同区升级为三选一浮层）（2026-12-26）。
 - `ItemOutline` 新增可选 `footer` 插槽并在 `centerId` 不在当前条目列表时自动切回全部条目树；「全部」视图重构为真实「卡片 › 分支 › 子卡片」递归层级（含空分支，关联分支收在末尾标灰），移除「也在/位于」前缀，多归属直接平权显示 `A、B`（2026-12-26）。
 - `DELETE /api/knowledge/cards/{id}/positions` 支持 `keep_sides=1` 参数，「自动整理」保留各根分支与直连相关卡片已吸附方位仅重新排齐间距；画布分离触摸板双指捏合缩放、双指平移与鼠标滚轮缩放（2026-12-26 / 2026-12-27）。

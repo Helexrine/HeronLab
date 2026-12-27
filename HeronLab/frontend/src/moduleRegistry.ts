@@ -107,6 +107,7 @@ export interface HeronTabModule {
   role: HeronModuleRole;
   navigationMode: HeronNavigationMode;
   usesAgentDock: boolean;
+  supportedEngines?: readonly string[];
   togglable: boolean;
   /**
    * What the module keeps about where the user was (``frameworks/place.md``): the open item,
@@ -231,7 +232,8 @@ export const HERON_TABS: HeronTabModule[] = [
     icon: "knowledge",
     role: "target",
     navigationMode: "none",
-    usesAgentDock: false,
+    usesAgentDock: true,
+    supportedEngines: ["api"],
     togglable: true,
     hasArchive: true,
     workspaceContainerClass: "container--knowledge",
@@ -274,4 +276,14 @@ export function getVisibleTabs(
   return tabs.filter(
     (tab) => tab.role === "framework" || !tab.togglable || !hidden.has(tab.id)
   );
+}
+
+export function getModuleSupportedEngines(moduleType: string): readonly string[] | undefined {
+  return HERON_TABS.find((tab) => tab.id === moduleType)?.supportedEngines;
+}
+
+export function resolveEffectiveEngineId(moduleType: string, preferredEngineId: string): string {
+  const supported = getModuleSupportedEngines(moduleType);
+  if (!supported || supported.length === 0) return preferredEngineId;
+  return supported.includes(preferredEngineId) ? preferredEngineId : supported[0] || "api";
 }

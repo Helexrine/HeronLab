@@ -8,6 +8,7 @@ import {
   type ReasoningTrace,
 } from "../../api";
 import { useI18n } from "../../i18n";
+import { getModuleSupportedEngines, resolveEffectiveEngineId } from "../../moduleRegistry";
 import { API_ENGINE_ID, engineName } from "./EngineOptions";
 import { ChatComposer } from "./chat/ChatComposer";
 import { ChatMessageList } from "./chat/ChatMessageList";
@@ -119,7 +120,8 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     selectedModelId || session?.model_profile_id || llmProfiles[0]?.id || "";
   const effectiveProfile = llmProfiles.find((p) => p.id === effectiveModelId) || null;
 
-  const engineId = session?.engine_id || selectedEngineId;
+  const supportedEngines = getModuleSupportedEngines(moduleType);
+  const engineId = resolveEffectiveEngineId(moduleType, session?.engine_id || selectedEngineId);
   const usesApi = engineId === API_ENGINE_ID;
   const engineLabel = usesApi
     ? effectiveProfile?.name || t("agent.noModel")
@@ -190,6 +192,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
   };
 
   const handleSelectEngine = async (nextEngineId: string) => {
+    if (supportedEngines && !supportedEngines.includes(nextEngineId)) return;
     if (nextEngineId !== engineId) setEffortPick(null);
     onSelectEngineId(nextEngineId);
     if (!session || session.engine_id === nextEngineId) return;
@@ -212,6 +215,8 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
     <div className="harness-chat-view">
       <ChatMessageList
         sessionId={session?.id}
+        moduleType={moduleType}
+        workspaceId={workspaceId}
         liveTrace={liveTrace}
         loadingMessages={stream.loadingMessages}
         isStreaming={stream.isStreaming}
@@ -223,6 +228,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
         isStepLimitPaused={stream.isStepLimitPaused}
         scrollSignal={scrollSignal}
         onApproveCommand={stream.handleApproveCommand}
+        onWorkspaceMutated={onWorkspaceMutated}
         onContinue={() => void stream.sendMessage("继续")}
       />
 
@@ -243,6 +249,7 @@ export const HarnessChatView: React.FC<HarnessChatViewProps> = ({
             engineId={engineId}
             engineLabel={engineLabel}
             usesApi={usesApi}
+            supportedEngines={supportedEngines}
             engines={engines}
             efforts={efforts}
             chatEffort={chatEffort}
