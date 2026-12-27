@@ -79,7 +79,7 @@ test("one shared card leads from phosphorus to chlorine and back", async () => {
 
 test("parents and branches surround the card without overlapping", async () => {
   await openAt("氮族");
-  for (const title of ["特性", "元素", "氢化物", "适用规律"]) {
+  for (const title of ["特性", "元素", "氢化物"]) {
     await name(title).click();
     await page.getByRole("button", { name: "看全图" }).click();
     await settle();
@@ -91,10 +91,13 @@ test("parents and branches surround the card without overlapping", async () => {
   assert.ok((await box("特性")).x > center.x + center.width);
   assert.ok((await box("元素")).x < center.x);
   assert.ok((await box("氢化物")).y > center.y + center.height);
+  for (const title of ["主族的价电子构型", "同族金属性递变", "惰性电子对效应"]) {
+    await node(title).waitFor();
+  }
   const boxes = await Promise.all(
     (await page.locator("[data-kg-node]").all()).map((n) => n.boundingBox())
   );
-  assert.equal(boxes.length, 19);
+  assert.equal(boxes.length, 18);
   boxes.forEach((p, i) =>
     boxes.slice(i + 1).forEach((q) => {
       const apart =
@@ -106,7 +109,6 @@ test("parents and branches surround the card without overlapping", async () => {
 
   await goTo("极限");
   assert.equal(await page.locator(".kg-node--parent").count(), 1, "only 微积分 is above 极限");
-  await name("关联自").click();
   await node("导数").waitFor();
 });
 
@@ -387,7 +389,6 @@ test("likely duplicates are listed and can be merged or renamed", async () => {
 test("several texts stay open together until the whole map is shown", async () => {
   await openAt("氮族");
   await name("特性").click();
-  await name("适用规律").click();
   await name("氮族的氧化态").click();
   await reader("氮族的氧化态").waitFor();
   await settle();

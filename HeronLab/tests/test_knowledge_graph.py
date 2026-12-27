@@ -439,3 +439,65 @@ def test_empty_branch_create_update_kind_and_reorder(env) -> None:
         "/api/knowledge/cards/missing/branches/order", json={"branch_ids": []}
     ).status_code == 404
 
+
+def test_reset_positions_keep_sides_direct_related(env) -> None:
+    client, db = env
+    center = store.create_card(db, "Center")
+    rel = store.create_card(db, "Rel")
+    branch_id = store.create_branch(db, center, "Child", "child")
+    store.place_card(db, center, card_id=rel, branch_title="Related", kind="related")
+
+    store.save_position(db, center, f"root/{branch_id}", 120.0, 40.0, "left")
+    store.save_position(db, center, f"root/related/{rel}", 240.0, 80.0, "right")
+    store.save_position(db, center, f"root/related/{rel}/nested", 10.0, 10.0, "right")
+    store.save_position(db, center, "root/parents/p1", 0.0, -90.0, "up")
+
+    res = client.delete(f"/api/knowledge/cards/{center}/positions?keep_sides=1")
+    assert res.status_code == 200
+    saved = res.json()["positions"].get(center, {})
+    assert saved == {
+        f"root/{branch_id}": [0.0, 0.0, "left"],
+        f"root/related/{rel}": [0.0, 0.0, "right"],
+    }
+
+
+def test_knowledge_display_settings_validation(env) -> None:
+    client, _ = env
+    initial = client.get("/api/knowledge/mapping/settings")
+    assert initial.status_code == 200
+    cfg = initial.json()["settings"]
+    assert cfg["related_display_mode"] == "auto"
+    assert cfg["related_collapse_threshold"] == 6
+    assert cfg["reader_header_style"] == "two-row"
+
+    # Persist valid values and clamp threshold bounds
+    res = client.put(
+        "/api/knowledge/mapping/settings",
+        json={
+            "related_display_mode": "direct",
+            "related_collapse_threshold": 999,
+            "reader_header_style": "single-row",
+        },
+    )
+    assert res.status_code == 200
+    updated = res.json()["settings"]
+    assert updated["related_display_mode"] == "direct"
+    assert updated["related_collapse_threshold"] == 50
+    assert updated["reader_header_style"] == "single-row"
+
+    # Invalid enum values are ignored; threshold clamps lower bound to 1
+    res2 = client.put(
+        "/api/knowledge/mapping/settings",
+        json={
+            "related_display_mode": "invalid",
+            "related_collapse_threshold": 0,
+            "reader_header_style": "bogus",
+        },
+    )
+    assert res2.status_code == 200
+    kept = res2.json()["settings"]
+    assert kept["related_display_mode"] == "direct"
+    assert kept["related_collapse_threshold"] == 1
+    assert kept["reader_header_style"] == "single-row"
+
+
