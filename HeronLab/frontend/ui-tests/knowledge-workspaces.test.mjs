@@ -86,42 +86,7 @@ test("drilldown workspace creation and switching do not jump the canvas", async 
   assert.equal(await page.locator(".kg-node--root", { hasText: "氮气" }).count(), 1);
 });
 
-test("nested sidebar persists mode, allows multi-expand without jumping canvas, and double-click toggles", async () => {
-  await app.post("/api/knowledge/cards", { title: "氨气" });
-  const physChem = await app.post("/api/knowledge/workspaces", { title: "物理化学" });
-  await app.post("/api/knowledge/cards", { title: "熵", workspace_id: physChem.id });
-
-  await openPage();
-  // Switch to nested mode
-  await page.getByRole("button", { name: "单树嵌套式", exact: true }).click();
-  await page.locator('[data-outline-workspace="默认工作区"]').waitFor();
-  await page.locator('[data-outline-workspace="物理化学"]').waitFor();
-  // Both workspaces open simultaneously
-  await row("氨气").waitFor();
-  await row("熵").waitFor();
-  await goTo("氨气");
-
-  // Persistence across reload
-  await page.reload();
-  await page.locator('[data-rail-tab-id="knowledge"]').click();
-  await heading("氨气").waitFor();
-  assert.equal(
-    await page.getByRole("button", { name: "单树嵌套式", exact: true }).getAttribute("aria-pressed"),
-    "true"
-  );
-
-  // Double-clicking a workspace toggles it closed and back open without jumping canvas
-  const physHeader = page.locator('[data-outline-workspace="物理化学"]');
-  await physHeader.dblclick();
-  await row("熵").waitFor({ state: "detached" });
-  await heading("氨气").waitFor();
-
-  await physHeader.dblclick();
-  await row("熵").waitFor();
-  await heading("氨气").waitFor();
-});
-
-test("cross-workspace drag shows gray eyebrow, connects directly as related, same-workspace pops choice, and move card updates workspace", async () => {
+test("cross-workspace drag via search shows gray eyebrow, connects directly as related, same-workspace pops 3-choice popover, and move card updates workspace", async () => {
   const rA = await app.post("/api/knowledge/cards", { title: "磷化氢" });
   const wsDefaultId = rA.cards[0].workspace_id;
   await app.post("/api/knowledge/cards", { title: "氯气", workspace_id: wsDefaultId });
@@ -129,18 +94,18 @@ test("cross-workspace drag shows gray eyebrow, connects directly as related, sam
   await app.post("/api/knowledge/cards", { title: "滴定", workspace_id: analytical.id });
 
   await openPage();
-  // Ensure nested mode is active (localStorage starts fresh in new browser context)
-  const nestedBtn = page.getByRole("button", { name: "单树嵌套式", exact: true });
-  if ((await nestedBtn.getAttribute("aria-pressed")) !== "true") {
-    await nestedBtn.click();
-  }
-  await row("磷化氢").waitFor();
-  await row("氯气").waitFor();
-  await row("滴定").waitFor();
+  // Nested mode switch is removed
+  assert.equal(await page.getByRole("button", { name: "单树嵌套式" }).count(), 0);
   await goTo("磷化氢");
   await settle();
 
   const cv = await canvas().boundingBox();
+
+  // Navigate to All Workspaces and search cross-workspace card 滴定
+  await page.getByRole("button", { name: /所有工作区/ }).click();
+  const search = page.getByLabel("搜索名称或别名");
+  await search.fill("滴定");
+  await row("滴定").waitFor();
 
   // 1. Cross-workspace drag onto blank canvas -> temp card with gray eyebrow
   await dragFromOutlineTo("滴定", { x: cv.x + cv.width - 150, y: cv.y + 120 });
@@ -166,13 +131,16 @@ test("cross-workspace drag shows gray eyebrow, connects directly as related, sam
   await linkedTitration.waitFor();
   assert.equal((await linkedTitration.locator(".kg-node-eyebrow").innerText()).trim(), "分析化学");
 
-  // 3. Same-workspace 4-edge port connect -> opens two-choice ConnectPopover
+  // 3. Same-workspace 4-edge port connect -> opens 3-choice ConnectPopover
+  await search.fill("氯气");
+  await row("氯气").waitFor();
   await dragFromOutlineTo("氯气", { x: cv.x + cv.width - 150, y: cv.y + 260 });
   const tempChlorine = canvas().locator('.kg-node--temp[data-kg-node="氯气"]');
   await tempChlorine.waitFor();
   assert.equal(await tempChlorine.locator(".kg-node-eyebrow").count(), 0);
   await dragPortTo("磷化氢", "right", tempChlorine);
   await pop.waitFor();
+  assert.equal(await pop.getByRole("menuitem").count(), 3);
   await page.keyboard.press("Escape");
   await pop.waitFor({ state: "detached" });
 

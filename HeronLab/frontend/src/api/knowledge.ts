@@ -419,10 +419,11 @@ export const knowledgeApi = {
       `/api/knowledge/cards/${encodeURIComponent(centerId)}/positions`,
       jsonBody("PUT", { node_key: nodeKey, dx, dy, side })
     ),
-  resetKnowledgePositions: (centerId: string) =>
-    req<KnowledgeGraph>(`/api/knowledge/cards/${encodeURIComponent(centerId)}/positions`, {
-      method: "DELETE",
-    }),
+  resetKnowledgePositions: (centerId: string, keepSides = true) =>
+    req<KnowledgeGraph>(
+      `/api/knowledge/cards/${encodeURIComponent(centerId)}/positions${keepSides ? "?keep_sides=1" : ""}`,
+      { method: "DELETE" }
+    ),
   addKnowledgeSample: () =>
     req<{ created: number }>("/api/knowledge/sample", { method: "POST" }),
   removeKnowledgeSample: () =>

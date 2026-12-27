@@ -9,10 +9,8 @@ import { ConfirmModal } from "../../components/ConfirmModal";
 import { ModalDialog } from "../../components/ModalDialog";
 import { CustomSelect } from "../../components/CustomSelect";
 import { SidebarFrame } from "../../components/framework/SidebarFrame";
-import { SidebarGroup } from "../../components/framework/SidebarGroup";
 import { SidebarRow } from "../../components/framework/SidebarRow";
-import { SidebarViewSwitch } from "../../components/framework/SidebarViewSwitch";
-import { ItemMenu, PopupMenu } from "../../components/framework/map/ItemMenu";
+import { ItemMenu } from "../../components/framework/map/ItemMenu";
 import { ItemOutline } from "../../components/framework/map/ItemOutline";
 import type { PlaceRef } from "../../components/framework/map/outlineData";
 import { searchItems } from "../../components/framework/map/search";
@@ -22,9 +20,6 @@ import { MoreMenu, type PageHeaderMenuItem } from "../../components/framework/Pa
 import { useI18n } from "../../i18n";
 import { toMapItem } from "./cardItems";
 import "./knowledge.css";
-
-const SIDEBAR_MODE_KEY = "heron.knowledge.sidebarMode";
-type SidebarMode = "drilldown" | "nested";
 
 export interface KnowledgeSidebarProps {
   workspaces: KnowledgeWorkspace[];
@@ -82,23 +77,10 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
 }) => {
   const { t } = useI18n();
 
-  const [mode, setMode] = useState<SidebarMode>(() => {
-    try {
-      const saved = localStorage.getItem(SIDEBAR_MODE_KEY);
-      if (saved === "drilldown" || saved === "nested") return saved;
-    } catch {
-      // Ignore
-    }
-    return "drilldown";
-  });
-
   const [drilledWsId, setDrilledWsId] = useState<string | null>(activeWorkspaceId || "default");
   const userBrowsingAllWs = useRef(false);
-  const [closedWsIds, setClosedWsIds] = useState<Set<string>>(() => new Set());
-  const [closedGroupKeys, setClosedGroupKeys] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
   const [inTexts, setInTexts] = useState<{ query: string; hits: TextHit[] }>({ query: "", hits: [] });
-  const [choice, setChoice] = useState<{ drop: ItemDrop; x: number; y: number } | null>(null);
 
   // Dialog states
   const [createWsOpen, setCreateWsOpen] = useState(false);
@@ -121,15 +103,6 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
   const listRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef(searchTexts);
   searchRef.current = searchTexts;
-
-  const handleModeChange = (newMode: SidebarMode) => {
-    setMode(newMode);
-    try {
-      localStorage.setItem(SIDEBAR_MODE_KEY, newMode);
-    } catch {
-      // Ignore
-    }
-  };
 
   // Keep drilledWsId initialized and synced with activeWorkspaceId unless user explicitly navigated to all
   useEffect(() => {
@@ -171,29 +144,10 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
 
   const byId = useMemo(() => new Map(mapItems.map((c) => [c.id, c])), [mapItems]);
 
-  const { drag, start, wasDragged, canTake } = useItemDrag(byId, listRef, (drop, at) => {
-    if (drop.fromBranchId && at) setChoice({ drop, ...at });
-    else onDrop?.(drop);
+  const { drag, start, wasDragged, canTake } = useItemDrag(byId, listRef, (drop) => {
+    onDrop?.(drop);
   });
   const press = onDrop ? start : undefined;
-
-  const toggleGroupOpen = (key: string) => {
-    setClosedGroupKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
-  const toggleWsOpen = (wsId: string) => {
-    setClosedWsIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(wsId)) next.delete(wsId);
-      else next.add(wsId);
-      return next;
-    });
-  };
 
   const currentDrilledWs = useMemo(() => {
     if (!drilledWsId) return null;
@@ -226,17 +180,9 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
       setCreateWsOpen(false);
       setNewWsTitle("");
       setNewWsSubject("");
-      if (mode === "drilldown") {
-        userBrowsingAllWs.current = false;
-        setDrilledWsId(created.id);
-        onSelectWorkspace(created.id);
-      } else {
-        setClosedWsIds((prev) => {
-          const next = new Set(prev);
-          next.delete(created.id);
-          return next;
-        });
-      }
+      userBrowsingAllWs.current = false;
+      setDrilledWsId(created.id);
+      onSelectWorkspace(created.id);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -408,137 +354,6 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
     );
   };
 
-  const renderCardTreeItem = (
-    item: MapItem,
-    itemKey: string,
-    place?: PlaceRef,
-    ancestors: Set<string> = new Set()
-  ): React.ReactNode => {
-    const hasBranches = item.branches.length > 0;
-    if (!hasBranches || ancestors.has(item.id)) {
-      return renderCardRow(item, itemKey, place);
-    }
-
-    const nextAncestors = new Set(ancestors);
-    nextAncestors.add(item.id);
-
-    const open = !closedGroupKeys.has(itemKey);
-    const isSelected = item.id === centerId;
-    const card = cardById.get(item.id);
-    const menuItems = card ? wrappedItemMenu(card.id, place) : [];
-    const props = dropProps(itemKey, item.id);
-
-    return (
-      <SidebarGroup
-        key={itemKey}
-        level="group"
-        title={item.title}
-        count={item.branches.reduce((sum, b) => sum + b.itemIds.length, 0)}
-        open={open}
-        selected={isSelected}
-        onToggle={() => toggleGroupOpen(itemKey)}
-        onOpen={() => handleCardClick(item.id)}
-        onPress={press && ((e) => press(e, item, place))}
-        headerProps={{
-          ...props,
-          "data-outline-card": item.title,
-        }}
-        actions={
-          menuItems.length > 0 ? (
-            <ItemMenu label={t("map.manage", { title: item.title })} items={menuItems} />
-          ) : undefined
-        }
-        buttons={
-          onAdd ? (
-            <button
-              type="button"
-              className="icon-btn-utility"
-              title={t("knowledge.addTitle", { title: item.title })}
-              aria-label={t("knowledge.addTitle", { title: item.title })}
-              onClick={(e) => {
-                e.stopPropagation();
-                onAdd(item.id);
-              }}
-            >
-              +
-            </button>
-          ) : undefined
-        }
-      >
-        {open &&
-          item.branches.map((b) => (
-            <SidebarGroup
-              key={`${itemKey}/br/${b.id}`}
-              title={b.title}
-              count={b.itemIds.length}
-              note={b.kind === "related" ? t("knowledge.kindRelated") : undefined}
-              open={!closedGroupKeys.has(`${itemKey}/br/${b.id}`)}
-              onToggle={() => toggleGroupOpen(`${itemKey}/br/${b.id}`)}
-              headerProps={{
-                ...dropProps(`${itemKey}/br/${b.id}`, item.id, b.id, b.kind),
-                "data-outline-branch": b.title,
-              }}
-              actions={
-                branchMenu ? (
-                  <MoreMenu items={branchMenu(item.id, b.id)} />
-                ) : undefined
-              }
-            >
-              {!closedGroupKeys.has(`${itemKey}/br/${b.id}`) &&
-                b.itemIds.map((childId) => {
-                  const childItem = byId.get(childId);
-                  if (!childItem) return null;
-                  const childPlace = { id: b.id, ownerId: item.id };
-                  const childKey = `${itemKey}/br/${b.id}/${childId}`;
-                  if (b.kind === "related" || nextAncestors.has(childId)) {
-                    return renderCardRow(childItem, childKey, childPlace);
-                  }
-                  return renderCardTreeItem(childItem, childKey, childPlace, nextAncestors);
-                })}
-            </SidebarGroup>
-          ))}
-      </SidebarGroup>
-    );
-  };
-
-  const renderWorkspaceCardTree = (workspaceId: string, prefix = "") => {
-    const wsCards = cards.filter((c) => !c.workspace_id || c.workspace_id === workspaceId);
-    if (wsCards.length === 0) {
-      return (
-        <div className="dir-empty muted kg-outline-empty" style={{ padding: "16px 8px" }}>
-          <div>{t("knowledge.workspace.empty")}</div>
-          <div style={{ marginTop: 8 }}>
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ fontSize: 12, padding: "2px 8px" }}
-              onClick={() => onCreateCard(workspaceId)}
-            >
-              + {t("knowledge.newCard")}
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    const wsMapItems = wsCards.map((c) => byId.get(c.id) || toMapItem(c));
-    const childIdSet = new Set(
-      wsMapItems.flatMap((i) =>
-        i.branches.filter((b) => b.kind === "child").flatMap((b) => b.itemIds)
-      )
-    );
-    const rootCards = wsMapItems.filter((i) => !childIdSet.has(i.id));
-    const displayRoots = rootCards.length > 0 ? rootCards : wsMapItems;
-
-    return (
-      <>
-        {displayRoots.map((item) =>
-          renderCardTreeItem(item, `${prefix}card/${item.id}`)
-        )}
-      </>
-    );
-  };
-
   // Search hits rendering
   const renderSearchResults = () => {
     const found = searchItems(mapItems, query);
@@ -621,80 +436,6 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
     );
   };
 
-  // Render Nested Mode List
-  const renderNestedWorkspaceList = () => {
-    return (
-      <>
-        <input
-          type="search"
-          className="side-list-search"
-          placeholder={t("map.search")}
-          aria-label={t("map.search")}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setQuery("");
-          }}
-        />
-
-        <div className="side-list kg-outline" ref={listRef}>
-          {query.trim() ? (
-            renderSearchResults()
-          ) : (
-            workspaces.map((ws) => {
-              const wsCardCount =
-                ws.card_count ?? cards.filter((c) => c.workspace_id === ws.id).length;
-              const open = !closedWsIds.has(ws.id);
-
-              return (
-                <SidebarGroup
-                  key={ws.id}
-                  level="folder"
-                  title={ws.title}
-                  count={wsCardCount}
-                  note={ws.is_default ? t("knowledge.workspace.default") : undefined}
-                  open={open}
-                  selected={ws.id === activeWorkspaceId}
-                  onOpen={() => onSelectWorkspace(ws.id)}
-                  onToggle={() => toggleWsOpen(ws.id)}
-                  headerProps={{
-                    "data-outline-workspace": ws.title,
-                    onDoubleClick: (e) => {
-                      const target = e.target as HTMLElement;
-                      if (
-                        target.closest(".side-group-caret, button.icon-btn-utility, .more-menu-wrap")
-                      ) {
-                        return;
-                      }
-                      toggleWsOpen(ws.id);
-                    },
-                  }}
-                  actions={<MoreMenu items={getWorkspaceMenu(ws)} label={t("knowledge.workspace")} />}
-                  buttons={
-                    <button
-                      type="button"
-                      className="icon-btn-utility"
-                      title={t("knowledge.newCard")}
-                      aria-label={t("knowledge.newCard")}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCreateCard(ws.id);
-                      }}
-                    >
-                      +
-                    </button>
-                  }
-                >
-                  {open && renderWorkspaceCardTree(ws.id, `nested/${ws.id}/`)}
-                </SidebarGroup>
-              );
-            })
-          )}
-        </div>
-      </>
-    );
-  };
-
   // Cards for drilled workspace (or all cards if single workspace)
   const drilledWorkspaceCards = useMemo(() => {
     if (!currentDrilledWs) return mapItems;
@@ -705,35 +446,22 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
   }, [cards, currentDrilledWs, activeWorkspaceId, workspaceTitleById, mapItems]);
 
   const drilldownHeader = currentDrilledWs ? (
-    <>
-      <div className="side-filters">
-        <SidebarViewSwitch
-          label={t("knowledge.workspace")}
-          value={mode}
-          options={[
-            { value: "drilldown", label: t("knowledge.workspaceMode.drilldown") },
-            { value: "nested", label: t("knowledge.workspaceMode.nested") },
-          ]}
-          onChange={handleModeChange}
-        />
+    <div className="side-drilldown-bar">
+      <button
+        type="button"
+        className="side-drilldown-back"
+        onClick={() => {
+          userBrowsingAllWs.current = true;
+          setDrilledWsId(null);
+        }}
+      >
+        ‹ {t("knowledge.workspace.backToAll")}
+      </button>
+      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <span style={{ fontSize: 12, fontWeight: 600 }}>{currentDrilledWs.title}</span>
+        <MoreMenu items={getWorkspaceMenu(currentDrilledWs)} label={t("knowledge.workspace")} />
       </div>
-      <div className="side-drilldown-bar">
-        <button
-          type="button"
-          className="side-drilldown-back"
-          onClick={() => {
-            userBrowsingAllWs.current = true;
-            setDrilledWsId(null);
-          }}
-        >
-          ‹ {t("knowledge.workspace.backToAll")}
-        </button>
-        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>{currentDrilledWs.title}</span>
-          <MoreMenu items={getWorkspaceMenu(currentDrilledWs)} label={t("knowledge.workspace")} />
-        </div>
-      </div>
-    </>
+    </div>
   ) : undefined;
 
   // Render Modals
@@ -877,21 +605,6 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
         </ModalDialog>
       )}
 
-      {/* Drop Choice Popup for Nested Mode */}
-      {choice && (
-        <PopupMenu
-          anchor={{ left: choice.x, top: choice.y, bottom: choice.y }}
-          onClose={() => setChoice(null)}
-          items={[
-            { id: "move", label: t("map.moveHere"), onSelect: () => onDrop?.(choice.drop) },
-            {
-              id: "both",
-              label: labels.alsoHere ?? "",
-              onSelect: () => onDrop?.({ ...choice.drop, fromBranchId: undefined }),
-            },
-          ]}
-        />
-      )}
     </>
   );
 
@@ -901,8 +614,8 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
     </button>
   ) : undefined;
 
-  // If in drilldown mode and looking into a workspace, render ItemOutline with the drilldownHeader!
-  if (mode === "drilldown" && currentDrilledWs) {
+  // Inside a workspace: render ItemOutline with the drilldown back bar
+  if (currentDrilledWs) {
     return (
       <>
         <ItemOutline
@@ -932,7 +645,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
     );
   }
 
-  // Drilldown All Workspaces view or Nested Mode view
+  // All Workspaces view
   return (
     <>
       <SidebarFrame
@@ -954,37 +667,21 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
         }
       >
         <div className="side-filters">
-          <SidebarViewSwitch
-            label={t("knowledge.workspace")}
-            value={mode}
-            options={[
-              { value: "drilldown", label: t("knowledge.workspaceMode.drilldown") },
-              { value: "nested", label: t("knowledge.workspaceMode.nested") },
-            ]}
-            onChange={handleModeChange}
+          <input
+            type="search"
+            className="side-list-search"
+            placeholder={t("map.search")}
+            aria-label={t("map.search")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQuery("");
+            }}
           />
         </div>
-
-        {mode === "drilldown" ? (
-          <>
-            <input
-              type="search"
-              className="side-list-search"
-              placeholder={t("map.search")}
-              aria-label={t("map.search")}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") setQuery("");
-              }}
-            />
-            <div className="side-list kg-outline" ref={listRef}>
-              {query.trim() ? renderSearchResults() : renderDrilldownWorkspaceList()}
-            </div>
-          </>
-        ) : (
-          renderNestedWorkspaceList()
-        )}
+        <div className="side-list kg-outline" ref={listRef}>
+          {query.trim() ? renderSearchResults() : renderDrilldownWorkspaceList()}
+        </div>
         {archiveFooter}
       </SidebarFrame>
 

@@ -143,6 +143,7 @@ test("a chosen chapter shows its page by the offset, and a typed number goes the
 
   // Dragging the resize handle changes preview height.
   const handle = page.locator(".chapter-preview .zoom-resize-handle");
+  await handle.scrollIntoViewIfNeeded();
   const handleBox = await handle.boundingBox();
   assert.ok(handleBox, "resize handle exists");
   const heightBefore = (await page.locator(".chapter-preview .page-image-scroll").boundingBox()).height;

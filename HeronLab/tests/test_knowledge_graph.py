@@ -249,6 +249,32 @@ def test_dragged_positions_last_until_their_node_is_gone(env) -> None:
     assert store.get_graph(db)["positions"] == {}
 
 
+def test_reset_positions_keep_sides_preserves_root_branch_sides(env) -> None:
+    client, db = env
+    client.post("/api/knowledge/sample")
+    cards = _cards(db)
+    group, element = cards["氮族"]["id"], cards["磷"]["id"]
+    branch = next(b["id"] for b in cards["氮族"]["branches"] if b["title"] == "元素")
+    url = f"/api/knowledge/cards/{group}/positions"
+    root_key = f"root/{branch}"
+    child_key = f"root/{branch}/{element}"
+    parent_key = f"root/parents/{element}"
+    client.put(url, json={"node_key": root_key, "dx": 320, "dy": -40, "side": "right"})
+    client.put(url, json={"node_key": child_key, "dx": 100, "dy": 50, "side": "right"})
+    client.put(url, json={"node_key": parent_key, "dx": 10, "dy": -80, "side": "up"})
+
+    res = client.delete(f"{url}?keep_sides=1")
+    assert res.status_code == 200
+    saved = res.json()["positions"][group]
+    assert saved == {root_key: [0, 0, "right"]}
+
+    # Root branch pinned to "up" is not kept on keep_sides reset.
+    client.put(url, json={"node_key": root_key, "dx": 0, "dy": -120, "side": "up"})
+    res2 = client.delete(f"{url}?keep_sides=1")
+    assert res2.status_code == 200
+    assert group not in res2.json()["positions"]
+
+
 _CARD_TABLES = (
     "kg_cards", "kg_card_names", "kg_branches", "kg_branch_items", "kg_positions",
     "knowledge_mappings", "review_schedule", "review_log",

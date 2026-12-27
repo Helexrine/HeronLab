@@ -14,11 +14,11 @@ import {
   belowOf,
   childIds,
   hasBelow,
+  hasBranches,
   keysAlong,
+  orderedBranches,
   outlineOf,
   pathTo,
-  type OutlineEntry,
-  type OutlineGroup,
   type PlaceRef,
 } from "./outlineData";
 import { searchItems } from "./search";
@@ -124,7 +124,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
     () => (similar ?? []).map((ids) => ids.flatMap((id) => byId.get(id) ?? [])),
     [similar, byId]
   );
-  const loose = useMemo(() => items.filter((c) => !upper.has(c.id) && !hasBelow(c)), [items, upper]);
+  const loose = useMemo(() => items.filter((c) => !upper.has(c.id) && !hasBranches(c)), [items, upper]);
 
   const { drag, start, wasDragged, canTake } = useItemDrag(byId, listRef, (drop, at) => {
     // An item that already has a place can move, or be listed in both.
@@ -162,17 +162,11 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
   const isShown = (item: MapItem) => !showsAll || !inTopic || inTopic.has(item.id);
 
   const names = (ids: string[]) => ids.map((id) => byId.get(id)?.title).join(" › ");
-  const upperTitles = (item: MapItem, exceptId?: string) =>
-    (upper.get(item.id) ?? [])
-      .filter((c) => c.id !== exceptId)
-      .map((c) => c.title)
-      .join("、");
-  const alsoIn = (item: MapItem, exceptId?: string) => {
-    const places = upperTitles(item, exceptId);
-    return places && t("map.alsoIn", { places });
-  };
-  const isIn = (item: MapItem) =>
-    upper.has(item.id) ? t("map.isIn", { places: upperTitles(item) }) : t("map.noParent");
+  const upperTitles = (item: MapItem) =>
+    (upper.get(item.id) ?? []).map((c) => c.title).join("、");
+  const sharedParents = (item: MapItem) =>
+    (upper.get(item.id)?.length ?? 0) > 1 ? upperTitles(item) : "";
+  const parentSummary = (item: MapItem) => upperTitles(item) || t("map.noParent");
 
   const go = (item: MapItem, place?: PlaceRef) => {
     if (wasDragged()) return;
@@ -260,6 +254,15 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
     );
   };
 
+  const renderBranchHeaderClass = (
+    baseClass: string,
+    kind: "child" | "related",
+    empty: boolean
+  ) =>
+    `${baseClass} ${kind === "related" ? "kg-outline-branch--related" : ""} ${
+      empty ? "kg-outline-branch--empty" : ""
+    }`;
+
   const renderCurrent = () => {
     const center = byId.get(centerId);
     if (!center) return null;
@@ -290,33 +293,39 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
               })
             )
           )}
-        {center.branches.map((b) => (
-          <SidebarGroup
-            key={b.id}
-            title={b.title}
-            count={b.itemIds.length}
-            note={b.kind === "related" ? t("map.kindRelated") : undefined}
-            open={isOpen(b.id)}
-            onToggle={() => setOpen(b.id, !isOpen(b.id))}
-            headerProps={{
-              ...dropProps(b.id, centerId, b.id, b.kind),
-              "data-outline-branch": b.title,
-            }}
-            actions={branchMenu && menu(b.title, branchMenu(center.id, b.id))}
-            buttons={addButton(center, b.title, b.id)}
-          >
-            {b.itemIds.map((id) => {
-              const item = byId.get(id);
-              return (
-                item &&
-                row(item, `${b.id}/${id}`, {
-                  meta: b.kind === "child" ? alsoIn(item, centerId) : undefined,
-                  place: { id: b.id, ownerId: centerId },
-                })
-              );
-            })}
-          </SidebarGroup>
-        ))}
+        {orderedBranches(center).map((b) => {
+          const props = dropProps(b.id, centerId, b.id, b.kind);
+          const empty = b.itemIds.length === 0;
+          return (
+            <SidebarGroup
+              key={b.id}
+              title={b.title}
+              count={b.itemIds.length}
+              note={b.kind === "related" ? t("map.kindRelated") : empty ? t("map.emptyBranch") : undefined}
+              open={isOpen(b.id)}
+              onToggle={() => setOpen(b.id, !isOpen(b.id))}
+              headerProps={{
+                ...props,
+                className: renderBranchHeaderClass(props.className, b.kind, empty),
+                "data-outline-branch": b.title,
+                "data-branch-kind": b.kind,
+              }}
+              actions={branchMenu && menu(b.title, branchMenu(center.id, b.id))}
+              buttons={addButton(center, b.title, b.id)}
+            >
+              {b.itemIds.map((id) => {
+                const item = byId.get(id);
+                return (
+                  item &&
+                  row(item, `${b.id}/${id}`, {
+                    meta: b.kind === "child" ? sharedParents(item) || undefined : undefined,
+                    place: { id: b.id, ownerId: centerId },
+                  })
+                );
+              })}
+            </SidebarGroup>
+          );
+        })}
         {linked.length > 0 &&
           section(
             "linked",
@@ -347,29 +356,33 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
     );
   };
 
-  const entryRow = ({ item, place, branchTitle }: OutlineEntry, groupKey: string) =>
-    row(item, `${groupKey}/${place?.id}/${item.id}`, {
-      meta: [branchTitle, alsoIn(item, place?.ownerId)].filter(Boolean).join(" · "),
-      place,
-      isPlace: true,
-    });
-
-  const renderGroup = (
-    group: OutlineGroup,
-    level: "section" | "folder" | "group"
+  const renderCardNode = (
+    item: MapItem,
+    key: string,
+    place: PlaceRef | undefined,
+    ancestors: Set<string>,
+    depth: number
   ): React.ReactNode => {
-    const { key, item, place } = group;
+    const shared = sharedParents(item) || undefined;
+    if (!hasBranches(item) || ancestors.has(item.id)) {
+      return row(item, key, { meta: shared, place, isPlace: true });
+    }
+    const nextAncestors = new Set(ancestors);
+    nextAncestors.add(item.id);
     const open = isOpen(key, pathKeys.includes(key));
     const isCenter = item.id === centerId;
-    const selected = isCenter && pathKeys.includes(key);
+    const selected = isCenter && place?.ownerId === ownerOnPath;
     const props = dropProps(key, item.id);
+    const level: "section" | "folder" | "group" =
+      depth === 0 ? "section" : depth === 1 ? "folder" : "group";
+    const count = belowOf(item, byId).size;
     return (
       <SidebarGroup
         key={key}
         level={level}
         title={item.title}
-        count={group.count}
-        note={[group.trail.join(" › "), alsoIn(item, place?.ownerId)].filter(Boolean).join(" · ")}
+        count={count}
+        note={shared}
         tooltip={tooltip(item)}
         open={open}
         onToggle={() => setOpen(key, !open)}
@@ -384,12 +397,48 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
         actions={itemMenu && menu(item.title, itemMenu(item.id, place))}
         buttons={addButton(item, item.title)}
       >
-        {open && (
-          <>
-            {group.entries.map((entry) => entryRow(entry, key))}
-            {group.groups.map((g) => renderGroup(g, level === "section" ? "folder" : "group"))}
-          </>
-        )}
+        {open &&
+          orderedBranches(item).map((b) => {
+            const branchKey = `${key}/br/${b.id}`;
+            const branchOpen = isOpen(branchKey, pathKeys.includes(branchKey));
+            const branchProps = dropProps(branchKey, item.id, b.id, b.kind);
+            const empty = b.itemIds.length === 0;
+            return (
+              <SidebarGroup
+                key={branchKey}
+                level="group"
+                title={b.title}
+                count={b.itemIds.length}
+                note={b.kind === "related" ? t("map.kindRelated") : empty ? t("map.emptyBranch") : undefined}
+                open={branchOpen}
+                onToggle={() => setOpen(branchKey, !branchOpen)}
+                headerProps={{
+                  ...branchProps,
+                  className: renderBranchHeaderClass(branchProps.className, b.kind, empty),
+                  "data-outline-branch": b.title,
+                  "data-branch-kind": b.kind,
+                }}
+                actions={branchMenu && menu(b.title, branchMenu(item.id, b.id))}
+                buttons={addButton(item, b.title, b.id)}
+              >
+                {branchOpen &&
+                  b.itemIds.map((id) => {
+                    const childItem = byId.get(id);
+                    if (!childItem) return null;
+                    const childKey = `${branchKey}/${id}`;
+                    const childPlace: PlaceRef = { id: b.id, ownerId: item.id };
+                    if (b.kind === "related" || nextAncestors.has(id)) {
+                      return row(childItem, childKey, {
+                        meta: b.kind === "child" ? sharedParents(childItem) || undefined : undefined,
+                        place: childPlace,
+                        isPlace: b.kind === "child",
+                      });
+                    }
+                    return renderCardNode(childItem, childKey, childPlace, nextAncestors, depth + 1);
+                  })}
+              </SidebarGroup>
+            );
+          })}
       </SidebarGroup>
     );
   };
@@ -428,7 +477,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
                     t("map.sameAs", {
                       titles: group.filter((c) => c !== item).map((c) => c.title).join("、"),
                     }),
-                    isIn(item),
+                    parentSummary(item),
                   ].join(" · "),
                 })
               )
@@ -441,7 +490,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
 
   const renderFound = () => {
     const found = searchItems(items, query).filter(isShown);
-    const rows = found.map((item) => row(item, `found/${item.id}`, { meta: isIn(item) }));
+    const rows = found.map((item) => row(item, `found/${item.id}`, { meta: parentSummary(item) }));
     if (!searchTexts) return rows.length > 0 ? rows : null;
     // Until the answer for what is typed now has come, only the names are known.
     if (inTexts.query !== query) return rows;
@@ -479,7 +528,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
     if (shownTopics.length === 0 && !showsLoose) return null;
     return (
       <>
-        {shownTopics.map((g) => renderGroup(g, "section"))}
+        {shownTopics.map((g) => renderCardNode(g.item, g.key, undefined, new Set(), 0))}
         {showsLoose && looseGroup}
       </>
     );

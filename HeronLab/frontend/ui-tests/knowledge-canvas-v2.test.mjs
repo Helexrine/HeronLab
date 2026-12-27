@@ -141,15 +141,18 @@ test("dragging from outline and from temp card into empty branch box adds cards"
 
   // 1) Drag directly from outline onto empty branch box
   await showAll();
+  const search = page.getByLabel("搜索名称或别名");
+  await search.fill("氨");
+  await row("氨").first().waitFor();
   const refBox = await refBranch.boundingBox();
   await dragFromOutlineTo("氨", { x: refBox.x + refBox.width / 2, y: refBox.y + refBox.height / 2 });
+  await search.fill("");
   await node("氨").waitFor();
   let phosphorus = (await app.get("/api/knowledge/graph")).cards.find((c) => c.title === "磷");
   let ammonia = (await app.get("/api/knowledge/graph")).cards.find((c) => c.title === "氨");
   assert.ok(phosphorus.branches.find((b) => b.title === "参考").card_ids.includes(ammonia.id));
 
   // 2) Drag from outline to blank canvas -> temp card -> drag temp card onto branch box
-  const search = page.getByLabel("搜索名称或别名");
   await search.fill("硝酸");
   const cv = await canvas().boundingBox();
   await dragFromOutlineTo("硝酸", { x: cv.x + cv.width - 140, y: cv.y + 110 });
@@ -178,8 +181,12 @@ test("4-edge ports appear on cards only and create related or new child branches
   assert.equal(await node("元素").locator(".kg-port").count(), 0);
 
   await showAll();
+  const search = page.getByLabel("搜索名称或别名");
+  await search.fill("氨");
+  await row("氨").first().waitFor();
   const cv = await canvas().boundingBox();
   await dragFromOutlineTo("氨", { x: cv.x + cv.width - 140, y: cv.y + 120 });
+  await search.fill("");
   const tempAmmonia = canvas().locator('.kg-node--temp[data-kg-node="氨"]');
   await tempAmmonia.waitFor();
 
@@ -200,13 +207,16 @@ test("4-edge ports appear on cards only and create related or new child branches
     "Expected ammonia in a related branch of 氮族"
   );
 
-  // Connect port -> temp card -> choose "新建下级分支并放入"
+  // Connect port -> temp card -> choose "设为下级（放入分支）"
+  await search.fill("微积分");
+  await row("微积分").first().waitFor();
   await dragFromOutlineTo("微积分", { x: cv.x + cv.width - 140, y: cv.y + 240 });
+  await search.fill("");
   const tempCalc = canvas().locator('.kg-node--temp[data-kg-node="微积分"]');
   await tempCalc.waitFor();
   await dragPortTo("氮族", "right", tempCalc);
   await pop.waitFor();
-  await pop.getByRole("menuitem", { name: "新建下级分支并放入" }).click();
+  await pop.getByRole("menuitem", { name: "设为下级（放入分支）" }).click();
   await pop.getByLabel("分支名称").fill("拓展");
   await pop.getByRole("button", { name: "创建并放入" }).click();
   await pop.waitFor({ state: "detached" });
@@ -219,4 +229,91 @@ test("4-edge ports appear on cards only and create related or new child branches
   const extBranch = nitrogen.branches.find((b) => b.title === "拓展");
   assert.ok(extBranch && extBranch.kind === "child" && extBranch.card_ids.includes(calc.id));
   await node("拓展").waitFor();
+});
+
+test("square ports, 3-choice set parent enters target focusing temp card, and parent arrow links back", async () => {
+  const createdB = await app.post("/api/knowledge/cards", { title: "动量" });
+  const wsId = createdB.cards.find((c) => c.title === "动量").workspace_id;
+  const createdC = await app.post("/api/knowledge/cards", { title: "力学", workspace_id: wsId });
+  const cId = createdC.cards.find((c) => c.title === "力学").id;
+  await app.post(`/api/knowledge/cards/${cId}/branches`, { title: "核心概念", kind: "child" });
+
+  await openAt("动量");
+  // Ports are crisp right-angled squares
+  const portRadius = await node("动量")
+    .locator(".kg-port")
+    .first()
+    .evaluate((el) => getComputedStyle(el).borderRadius);
+  assert.equal(portRadius, "0px");
+
+  // Search for 力学 and drag to blank canvas as temp card
+  await showAll();
+  const cv = await canvas().boundingBox();
+  await dragFromOutlineTo("力学", { x: cv.x + cv.width - 140, y: cv.y + 140 });
+  const tempC = canvas().locator('.kg-node--temp[data-kg-node="力学"]');
+  await tempC.waitFor();
+
+  // Connect port -> temp C -> choose "设为上级"
+  await dragPortTo("动量", "right", tempC);
+  const pop = page.locator(".kg-connect-popover");
+  await pop.waitFor();
+  await pop.getByRole("menuitem", { name: "设为上级" }).click();
+
+  // Transitions into 力学 with temp card 动量 placed and focused
+  await heading("力学").waitFor();
+  const tempB = canvas().locator('.kg-node--temp[data-kg-node="动量"]');
+  await tempB.waitFor();
+  await settle();
+  const tempBox = await tempB.boundingBox();
+  const branchBox = await node("核心概念").boundingBox();
+  await page.mouse.move(tempBox.x + tempBox.width / 2, tempBox.y + tempBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(branchBox.x + branchBox.width / 2, branchBox.y + branchBox.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await settle();
+
+  await tempB.waitFor({ state: "detached" });
+  await node("动量").waitFor();
+
+  // Return to 动量 and verify parent arrow link C <- B
+  await page.getByRole("button", { name: "返回「动量」" }).click();
+  await heading("动量").waitFor();
+  await node("力学").waitFor();
+  const parentLink = canvas().locator('path[data-link-kind="parent"]');
+  assert.equal(await parentLink.count(), 1);
+  assert.equal(await parentLink.getAttribute("marker-end"), "url(#kg-parent-arrow)");
+});
+
+test("trackpad two-finger pan translates canvas while pinch zooms", async () => {
+  await openAt("氮族");
+  await settle();
+  const before = await box("元素");
+
+  // Trackpad two-finger pan: pixel delta with small/non-zero deltaX
+  await canvas().dispatchEvent("wheel", {
+    deltaMode: 0,
+    deltaX: 60,
+    deltaY: 40,
+    ctrlKey: false,
+    bubbles: true,
+    cancelable: true,
+  });
+  await settle();
+  const panned = await box("元素");
+  assert.ok(Math.abs(panned.x - before.x + 60) < 3, `expected pan x by -60, got ${panned.x - before.x}`);
+  assert.ok(Math.abs(panned.y - before.y + 40) < 3, `expected pan y by -40, got ${panned.y - before.y}`);
+  assert.ok(Math.abs(panned.width - before.width) < 1, "pan should not change scale");
+
+  // Trackpad pinch zoom: ctrlKey wheel
+  await canvas().dispatchEvent("wheel", {
+    deltaMode: 0,
+    deltaX: 0,
+    deltaY: -25,
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await settle();
+  const zoomed = await box("元素");
+  assert.ok(zoomed.width > panned.width * 1.1, `expected pinch zoom in: ${panned.width} -> ${zoomed.width}`);
 });

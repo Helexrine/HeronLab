@@ -70,10 +70,10 @@ test("a card is dragged by its menu button and stays there", async () => {
   const again = await offset();
   assert.ok(Math.abs(placed.x - again.x) < 0.02 && Math.abs(placed.y - again.y) < 0.05);
 
-  await page.getByRole("button", { name: "恢复自动排布" }).click();
+  await page.getByRole("button", { name: "自动整理" }).click();
   await settle();
-  assert.ok((await box("元素")).x < (await box("氮族")).x);
-  assert.equal(await page.getByRole("button", { name: "恢复自动排布" }).count(), 0);
+  assert.ok((await box("元素")).x > (await box("氮族")).x, "auto-arrange preserves snapped right side");
+  assert.equal(await page.getByRole("button", { name: "自动整理" }).count(), 0);
   // A short press still opens the menu.
   await handle("元素").click();
   await page.getByRole("menu").waitFor();
@@ -206,7 +206,7 @@ test("positions and settings saved before the map became a framework still apply
   const offset = (b) => [b.x + b.width / 2 - (root.x + root.width / 2), b.y + b.height / 2 - (root.y + root.height / 2)];
   const [dx, dy] = offset(moved).map((v) => v / scale);
   assert.ok(Math.abs(dy - 180) < 3 && dx < -200, `the branch is where it was left: ${dx}, ${dy}`);
-  await page.getByRole("button", { name: "恢复自动排布" }).waitFor();
+  await page.getByRole("button", { name: "自动整理" }).waitFor();
 });
 
 test("closing text brings back the view from before it was opened", async () => {
@@ -343,5 +343,52 @@ test("card reader resize corner and split dialog entrance", async () => {
     await page.getByRole("button", { name: "取消" }).click();
     await page.locator(".kg-split-dialog").waitFor({ state: "detached" });
   }
+});
+
+test("resizing reader expands content area, reset restores width and height, and center card leaves left branches unoccluded", async () => {
+  await openAt("氮族");
+  // Turn off autoZoom so we can verify raw pixel expansion & reset
+  await page.getByRole("switch", { name: /自动缩放/ }).click();
+  await name("特性").click();
+  await settle();
+
+  // Open center card and confirm left-side branch is never occluded
+  const leftBranch = node("元素");
+  await name("氮族").click();
+  const rootFrame = reader("氮族");
+  await rootFrame.waitFor();
+  await settle();
+  const rootBox = await rootFrame.boundingBox();
+  const leftBox = await leftBranch.boundingBox();
+  assert.ok(
+    leftBox.x + leftBox.width <= rootBox.x + 2,
+    `left branch occluded by center card: leftRight=${leftBox.x + leftBox.width}, rootLeft=${rootBox.x}`
+  );
+
+  // Measure initial reader and body dimensions
+  const initFrame = await rootFrame.boundingBox();
+  const initBody = await rootFrame.locator(".kg-reader-body").boundingBox();
+  const corner = rootFrame.locator(".kg-resize-corner");
+  const cBox = await corner.boundingBox();
+  assert.ok(cBox.width >= 24 && cBox.height >= 24, `expected resize corner >= 24x24, got ${cBox.width}x${cBox.height}`);
+
+  // Drag corner to enlarge both width and height
+  await page.mouse.move(cBox.x + cBox.width - 4, cBox.y + cBox.height - 4);
+  await page.mouse.down();
+  await page.mouse.move(cBox.x + cBox.width + 120, cBox.y + cBox.height + 160, { steps: 6 });
+  await page.mouse.up();
+  await settle();
+
+  const grownFrame = await rootFrame.boundingBox();
+  const grownBody = await rootFrame.locator(".kg-reader-body").boundingBox();
+  assert.ok(grownFrame.width > initFrame.width + 60, `width should grow: ${initFrame.width} -> ${grownFrame.width}`);
+  assert.ok(grownBody.height > initBody.height + 80, `body should fill grown height: ${initBody.height} -> ${grownBody.height}`);
+
+  // Reset button restores both width and height
+  await rootFrame.getByRole("button", { name: "复原尺寸" }).click();
+  await settle();
+  const resetFrame = await rootFrame.boundingBox();
+  assert.ok(Math.abs(resetFrame.width - initFrame.width) < 4, `width should reset: ${initFrame.width} vs ${resetFrame.width}`);
+  assert.ok(Math.abs(resetFrame.height - initFrame.height) < 4, `height should reset: ${initFrame.height} vs ${resetFrame.height}`);
 });
 

@@ -383,8 +383,8 @@ def save_position(card_id: str, payload: NodePosition) -> dict[str, bool]:
 
 
 @router.delete("/cards/{card_id}/positions")
-def reset_positions(card_id: str) -> dict[str, Any]:
-    knowledge_store.reset_positions(get_db(), card_id)
+def reset_positions(card_id: str, keep_sides: bool = False) -> dict[str, Any]:
+    knowledge_store.reset_positions(get_db(), card_id, keep_sides=keep_sides)
     return get_graph()
 
 

@@ -39,6 +39,8 @@ interface CardReaderProps {
   onUpdateStarted: (runId: string) => void;
   /** The text caught up with its material, or fell behind it. */
   onMaterialSettled: () => void;
+  /** The side towards which this reader and its sidecars expand. */
+  expandSide?: "left" | "right";
   onError: (message: string) => void;
 }
 
@@ -57,6 +59,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
   onSaveFailed,
   onUpdateStarted,
   onMaterialSettled,
+  expandSide = "right",
   onError,
 }) => {
   const { t } = useI18n();
@@ -289,9 +292,8 @@ export const CardReader: React.FC<CardReaderProps> = ({
 
   return (
     <div
-      className="kg-reader-group"
+      className={`kg-reader-group ${expandSide === "left" ? "kg-reader-group--left" : ""}`}
       ref={groupRef}
-      style={{ display: "flex", alignItems: "flex-start", gap: 0 }}
       onClickCapture={(e) => {
         const cited = citationAt(e);
         if (cited) handleCitationClick(cited);
@@ -302,7 +304,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
     >
       {!isTextClosed && (
         <div
-          className="kg-reader kg-reader--main"
+          className={`kg-reader kg-reader--main ${mainSize ? "is-resized" : ""}`}
           ref={frameRef}
           role="region"
           aria-label={title}
@@ -341,7 +343,11 @@ export const CardReader: React.FC<CardReaderProps> = ({
                   aria-label={t("knowledge.uploadImage")}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  📷
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                    <rect x="2" y="3" width="12" height="10" />
+                    <path d="M4 11l3-3 2 2 3-3 2 2" />
+                    <circle cx="5.5" cy="6" r="1" />
+                  </svg>
                 </button>
                 <input
                   type="file"
@@ -374,7 +380,9 @@ export const CardReader: React.FC<CardReaderProps> = ({
               aria-label={t("knowledge.resetSize")}
               onClick={() => setMainSize(null)}
             >
-              ↺
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path d="M3 8a5 5 0 1 1 1.5 3.6M3 4v4h4" />
+              </svg>
             </button>
             {tools}
             {onEnter && (

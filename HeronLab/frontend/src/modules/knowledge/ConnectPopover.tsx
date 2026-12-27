@@ -8,20 +8,24 @@ interface ConnectPopoverProps {
   target: KnowledgeCard;
   at: { x: number; y: number };
   childBlockedReason?: string;
+  parentBlockedReason?: string;
   onClose: () => void;
   onLinkRelated: () => Promise<void>;
   onCreateChildBranch: (branchTitle: string) => Promise<void>;
+  onSetParent: () => void;
 }
 
-/** Minimalist 2-choice popover shown when connecting two cards in the same workspace. */
+/** Minimalist 3-choice popover shown when connecting two cards in the same workspace. */
 export const ConnectPopover: React.FC<ConnectPopoverProps> = ({
   source,
   target,
   at,
   childBlockedReason,
+  parentBlockedReason,
   onClose,
   onLinkRelated,
   onCreateChildBranch,
+  onSetParent,
 }) => {
   const { t } = useI18n();
   const [step, setStep] = useState<"choice" | "name">("choice");
@@ -121,6 +125,19 @@ export const ConnectPopover: React.FC<ConnectPopoverProps> = ({
             onClick={() => setStep("name")}
           >
             {t("knowledge.connectNewChildBranch")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="more-menu-item"
+            disabled={busy || Boolean(parentBlockedReason)}
+            title={parentBlockedReason || undefined}
+            onClick={() => {
+              onClose();
+              onSetParent();
+            }}
+          >
+            {t("knowledge.connectSetParent")}
           </button>
           {error && <div className="status-inline status-inline--error kg-connect-error">{error}</div>}
         </>

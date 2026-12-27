@@ -238,9 +238,24 @@ def save_position(
         )
 
 
-def reset_positions(db: HeronDB, center_id: str) -> None:
+def reset_positions(db: HeronDB, center_id: str, keep_sides: bool = False) -> None:
     with db.connect() as conn:
-        conn.execute("DELETE FROM kg_positions WHERE center_id = ?", (center_id,))
+        if not keep_sides:
+            conn.execute("DELETE FROM kg_positions WHERE center_id = ?", (center_id,))
+            return
+        conn.execute(
+            "DELETE FROM kg_positions WHERE center_id = ? AND NOT ("
+            "  node_key LIKE 'root/%'"
+            "  AND node_key NOT LIKE 'root/%/%'"
+            "  AND node_key NOT LIKE 'root/parents/%'"
+            "  AND side IN ('left', 'right', 'down')"
+            ")",
+            (center_id,),
+        )
+        conn.execute(
+            "UPDATE kg_positions SET dx = 0, dy = 0 WHERE center_id = ?",
+            (center_id,),
+        )
 
 
 def _forget_positions(conn: sqlite3.Connection, key_part: str) -> None:

@@ -82,8 +82,6 @@ export const ResizeCorner: React.FC<ResizeCornerProps> = ({
     >
       <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
         <polygon points="14,0 14,14 0,14" fill="currentColor" />
-        <line x1="6" y1="14" x2="14" y2="6" stroke="var(--bg-surface)" strokeWidth="1" />
-        <line x1="10" y1="14" x2="14" y2="10" stroke="var(--bg-surface)" strokeWidth="1" />
       </svg>
     </div>
   );
