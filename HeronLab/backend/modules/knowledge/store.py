@@ -280,17 +280,22 @@ def list_bodies(db: HeronDB) -> dict[str, str]:
     return {row["id"]: row["body_md"] for row in rows}
 
 
+def save_card_body_conn(conn: sqlite3.Connection, card_id: str, body: str) -> bool:
+    """Store an edited body on an existing connection. An edited sample card becomes the user's own."""
+    cur = conn.execute(
+        "UPDATE kg_cards SET body_md = ?, origin = '', updated_at = ?"
+        " WHERE id = ? AND body_md <> ?",
+        (body, utc_now(), card_id, body),
+    )
+    if cur.rowcount:
+        return True
+    return conn.execute("SELECT 1 FROM kg_cards WHERE id = ?", (card_id,)).fetchone() is not None
+
+
 def save_card_body(db: HeronDB, card_id: str, body: str) -> bool:
     """Store an edited body. An edited sample card becomes the user's own."""
     with db.connect() as conn:
-        cur = conn.execute(
-            "UPDATE kg_cards SET body_md = ?, origin = '', updated_at = ?"
-            " WHERE id = ? AND body_md <> ?",
-            (body, utc_now(), card_id, body),
-        )
-        if cur.rowcount:
-            return True
-        return conn.execute("SELECT 1 FROM kg_cards WHERE id = ?", (card_id,)).fetchone() is not None
+        return save_card_body_conn(conn, card_id, body)
 
 
 # ---- the texts a card has had ----
@@ -344,6 +349,30 @@ def list_versions(db: HeronDB, card_id: str) -> list[dict[str, Any]]:
     return versions
 
 
+def write_text_conn(
+    conn: sqlite3.Connection, card_id: str, body: str, sources: dict[str, Any], *, before: dict[str, Any],
+    expected: str | None = None, kind: str = "written",
+) -> None:
+    """Give a card a new text and keep the one it had, using an existing connection."""
+    current = str(_get_row(conn, "kg_cards", card_id)["body_md"])
+    if expected is not None and current != expected:
+        raise ValueError("这张卡片的短文在草稿写好之后改过，请重写草稿。")
+    latest = _latest(conn, card_id)
+    if current.strip() and current != body and (latest is None or latest["body"] != current):
+        _add_version(conn, card_id, current, "edited", before)
+    elif latest and latest["body"] == body == current:
+        # The same text again: only what it is known to be written from is new.
+        conn.execute(
+            "UPDATE kg_card_versions SET sources_json = ? WHERE id = ?",
+            (json.dumps(sources, ensure_ascii=False), latest["id"]),
+        )
+        return
+    _add_version(conn, card_id, body, kind, sources)
+    if current != body:
+        conn.execute("UPDATE kg_cards SET body_md = ? WHERE id = ?", (body, card_id))
+        _mark_edited(conn, card_id)
+
+
 def write_text(
     db: HeronDB, card_id: str, body: str, sources: dict[str, Any], *, before: dict[str, Any],
     expected: str | None = None, kind: str = "written",
@@ -355,23 +384,7 @@ def write_text(
     """
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        current = str(_get_row(conn, "kg_cards", card_id)["body_md"])
-        if expected is not None and current != expected:
-            raise ValueError("这张卡片的短文在草稿写好之后改过，请重写草稿。")
-        latest = _latest(conn, card_id)
-        if current.strip() and current != body and (latest is None or latest["body"] != current):
-            _add_version(conn, card_id, current, "edited", before)
-        elif latest and latest["body"] == body == current:
-            # The same text again: only what it is known to be written from is new.
-            conn.execute(
-                "UPDATE kg_card_versions SET sources_json = ? WHERE id = ?",
-                (json.dumps(sources, ensure_ascii=False), latest["id"]),
-            )
-            return
-        _add_version(conn, card_id, body, kind, sources)
-        if current != body:
-            conn.execute("UPDATE kg_cards SET body_md = ? WHERE id = ?", (body, card_id))
-            _mark_edited(conn, card_id)
+        write_text_conn(conn, card_id, body, sources, before=before, expected=expected, kind=kind)
 
 
 def restore_version(db: HeronDB, card_id: str, version_id: str, *, before: dict[str, Any]) -> str:
@@ -475,21 +488,41 @@ def describe_for_review(db: HeronDB, card_ids: list[str]) -> dict[str, ReviewIte
     return out
 
 
+def create_card_conn(
+    conn: sqlite3.Connection,
+    title: str,
+    workspace_id: str | None = None,
+    *,
+    body: str = "",
+    aliases: Iterable[str] = (),
+    origin: str = "",
+) -> str:
+    """Insert a card using an existing connection without materializing workspaces."""
+    return _insert_card(conn, title, body, aliases, origin, workspace_id=workspace_id)
+
+
 def create_card(db: HeronDB, title: str, workspace_id: str | None = None) -> str:
     from . import workspaces
     workspaces.ensure_default_workspace_materialized(db)
     target_ws = workspace_id or workspaces.get_card_workspace_id(db, "")
     with db.connect() as conn:
-        return _insert_card(conn, title, "", (), "", workspace_id=target_ws)
+        return create_card_conn(conn, title, workspace_id=target_ws)
+
+
+def rename_card_conn(
+    conn: sqlite3.Connection, card_id: str, title: str, aliases: Iterable[str]
+) -> None:
+    """Rename a card and replace its aliases using an existing connection."""
+    title = _require_title(title)
+    _get_row(conn, "kg_cards", card_id)
+    _set_names(conn, card_id, title, aliases)
+    conn.execute("UPDATE kg_cards SET title = ? WHERE id = ?", (title, card_id))
+    _mark_edited(conn, card_id)
 
 
 def rename_card(db: HeronDB, card_id: str, title: str, aliases: Iterable[str]) -> None:
-    title = _require_title(title)
     with db.connect() as conn:
-        _get_row(conn, "kg_cards", card_id)
-        _set_names(conn, card_id, title, aliases)
-        conn.execute("UPDATE kg_cards SET title = ? WHERE id = ?", (title, card_id))
-        _mark_edited(conn, card_id)
+        rename_card_conn(conn, card_id, title, aliases)
 
 
 def _is_above(conn: sqlite3.Connection, upper_id: str, lower_id: str) -> bool:
@@ -502,6 +535,61 @@ def _is_above(conn: sqlite3.Connection, upper_id: str, lower_id: str) -> bool:
         (lower_id, upper_id),
     ).fetchone()
     return row is not None
+
+
+def place_card_conn(
+    conn: sqlite3.Connection,
+    owner_id: str,
+    *,
+    card_id: str = "",
+    title: str = "",
+    branch_id: str = "",
+    branch_title: str = "",
+    kind: str = "child",
+    from_branch_id: str = "",
+    workspace_id: str | None = None,
+) -> str:
+    """List a card in a branch of ``owner_id`` using an existing connection and return its id."""
+    if kind not in BRANCH_KINDS:
+        raise ValueError(f"Unknown branch kind: {kind}")
+    _get_row(conn, "kg_cards", owner_id)
+    if card_id:
+        _get_row(conn, "kg_cards", card_id)
+    else:
+        owner_ws_row = conn.execute(
+            "SELECT workspace_id FROM kg_workspace_cards WHERE card_id = ?", (owner_id,)
+        ).fetchone()
+        target_ws = workspace_id or (str(owner_ws_row["workspace_id"]) if owner_ws_row else None)
+        card_id = _find_id(conn, title) or _insert_card(conn, title, "", (), "", workspace_id=target_ws)
+    if branch_id:
+        branch = _get_row(conn, "kg_branches", branch_id)
+        if branch["card_id"] != owner_id:
+            raise ValueError("The branch belongs to another card")
+        kind = branch["kind"]
+    else:
+        branch_title = _require_title(branch_title)
+        known = conn.execute(
+            "SELECT id, kind FROM kg_branches WHERE card_id = ? AND title = ?",
+            (owner_id, branch_title),
+        ).fetchone()
+        if known and known["kind"] != kind:
+            raise ValueError(f"The branch '{branch_title}' is of another kind")
+        branch_id = known["id"] if known else _new_id("kgb")
+        if not known:
+            conn.execute(
+                "INSERT INTO kg_branches (id, card_id, title, sort_order, kind) VALUES (?, ?, ?,"
+                " (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM kg_branches WHERE card_id = ?), ?)",
+                (branch_id, owner_id, branch_title, owner_id, kind),
+            )
+    if from_branch_id and from_branch_id != branch_id:
+        _remove_item(conn, from_branch_id, card_id)
+    if card_id == owner_id:
+        raise ValueError("A card cannot be placed in itself")
+    if kind == "child" and _is_above(conn, card_id, owner_id):
+        raise ValueError("That card is already above this one")
+    _append_item(conn, branch_id, card_id)
+    _mark_edited(conn, owner_id)
+    return card_id
 
 
 def place_card(
@@ -523,48 +611,21 @@ def place_card(
     With ``from_branch_id`` the card moves here instead of being listed in both places.
     """
     from . import workspaces
-    workspaces.ensure_default_workspace_materialized(db)
     if kind not in BRANCH_KINDS:
         raise ValueError(f"Unknown branch kind: {kind}")
+    workspaces.ensure_default_workspace_materialized(db)
     with db.connect() as conn:
-        _get_row(conn, "kg_cards", owner_id)
-        if card_id:
-            _get_row(conn, "kg_cards", card_id)
-        else:
-            owner_ws_row = conn.execute(
-                "SELECT workspace_id FROM kg_workspace_cards WHERE card_id = ?", (owner_id,)
-            ).fetchone()
-            target_ws = workspace_id or (str(owner_ws_row["workspace_id"]) if owner_ws_row else None)
-            card_id = _find_id(conn, title) or _insert_card(conn, title, "", (), "", workspace_id=target_ws)
-        if branch_id:
-            branch = _get_row(conn, "kg_branches", branch_id)
-            if branch["card_id"] != owner_id:
-                raise ValueError("The branch belongs to another card")
-            kind = branch["kind"]
-        else:
-            branch_title = _require_title(branch_title)
-            known = conn.execute(
-                "SELECT id, kind FROM kg_branches WHERE card_id = ? AND title = ?",
-                (owner_id, branch_title),
-            ).fetchone()
-            if known and known["kind"] != kind:
-                raise ValueError(f"The branch '{branch_title}' is of another kind")
-            branch_id = known["id"] if known else _new_id("kgb")
-            if not known:
-                conn.execute(
-                    "INSERT INTO kg_branches (id, card_id, title, sort_order, kind) VALUES (?, ?, ?,"
-                    " (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM kg_branches WHERE card_id = ?), ?)",
-                    (branch_id, owner_id, branch_title, owner_id, kind),
-                )
-        if from_branch_id and from_branch_id != branch_id:
-            _remove_item(conn, from_branch_id, card_id)
-        if card_id == owner_id:
-            raise ValueError("A card cannot be placed in itself")
-        if kind == "child" and _is_above(conn, card_id, owner_id):
-            raise ValueError("That card is already above this one")
-        _append_item(conn, branch_id, card_id)
-        _mark_edited(conn, owner_id)
-    return card_id
+        return place_card_conn(
+            conn,
+            owner_id,
+            card_id=card_id,
+            title=title,
+            branch_id=branch_id,
+            branch_title=branch_title,
+            kind=kind,
+            from_branch_id=from_branch_id,
+            workspace_id=workspace_id,
+        )
 
 
 def _append_item(conn: sqlite3.Connection, branch_id: str, card_id: str) -> None:
@@ -584,100 +645,189 @@ def _remove_item(conn: sqlite3.Connection, branch_id: str, card_id: str) -> None
     _mark_edited(conn, branch["card_id"])
 
 
+def remove_from_branch_conn(conn: sqlite3.Connection, branch_id: str, card_id: str) -> None:
+    """Take a card out of one branch using an existing connection; the card itself stays."""
+    _remove_item(conn, branch_id, card_id)
+
+
 def remove_from_branch(db: HeronDB, branch_id: str, card_id: str) -> None:
     """Take a card out of one branch; the card itself stays."""
     with db.connect() as conn:
-        _remove_item(conn, branch_id, card_id)
+        remove_from_branch_conn(conn, branch_id, card_id)
 
 
-def create_branch(db: HeronDB, card_id: str, title: str, kind: str = "child") -> str:
+def create_branch_conn(conn: sqlite3.Connection, card_id: str, title: str, kind: str = "child") -> str:
+    """Create a branch on ``card_id`` using an existing connection."""
     if kind not in BRANCH_KINDS:
         raise ValueError(f"Unknown branch kind: {kind}")
     title = _require_title(title)
-    with db.connect() as conn:
-        _get_row(conn, "kg_cards", card_id)
-        if conn.execute(
-            "SELECT 1 FROM kg_branches WHERE card_id = ? AND title = ?",
-            (card_id, title),
-        ).fetchone():
-            raise NameTakenError(f"This card already has a branch named '{title}'")
-        branch_id = _new_id("kgb")
-        conn.execute(
-            "INSERT INTO kg_branches (id, card_id, title, sort_order, kind) VALUES (?, ?, ?,"
-            " (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM kg_branches WHERE card_id = ?), ?)",
-            (branch_id, card_id, title, card_id, kind),
-        )
-        _mark_edited(conn, card_id)
+    _get_row(conn, "kg_cards", card_id)
+    if conn.execute(
+        "SELECT 1 FROM kg_branches WHERE card_id = ? AND title = ?",
+        (card_id, title),
+    ).fetchone():
+        raise NameTakenError(f"This card already has a branch named '{title}'")
+    branch_id = _new_id("kgb")
+    conn.execute(
+        "INSERT INTO kg_branches (id, card_id, title, sort_order, kind) VALUES (?, ?, ?,"
+        " (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM kg_branches WHERE card_id = ?), ?)",
+        (branch_id, card_id, title, card_id, kind),
+    )
+    _mark_edited(conn, card_id)
     return branch_id
 
 
-def update_branch(
-    db: HeronDB, branch_id: str, *, title: str | None = None, kind: str | None = None
+def create_branch(db: HeronDB, card_id: str, title: str, kind: str = "child") -> str:
+    with db.connect() as conn:
+        return create_branch_conn(conn, card_id, title, kind)
+
+
+def update_branch_conn(
+    conn: sqlite3.Connection, branch_id: str, *, title: str | None = None, kind: str | None = None
 ) -> None:
+    """Update a branch's title and/or kind using an existing connection."""
     if title is None and kind is None:
         raise ValueError("Nothing to update")
     if kind is not None and kind not in BRANCH_KINDS:
         raise ValueError(f"Unknown branch kind: {kind}")
     if title is not None:
         title = _require_title(title)
+    branch = _get_row(conn, "kg_branches", branch_id)
+    owner_id = str(branch["card_id"])
+    if title is not None:
+        if conn.execute(
+            "SELECT 1 FROM kg_branches WHERE card_id = ? AND title = ? AND id <> ?",
+            (owner_id, title, branch_id),
+        ).fetchone():
+            raise NameTakenError(f"This card already has a branch named '{title}'")
+    if kind == "child" and branch["kind"] != "child":
+        for row in conn.execute(
+            "SELECT card_id FROM kg_branch_items WHERE branch_id = ?", (branch_id,)
+        ).fetchall():
+            item_id = str(row["card_id"])
+            if item_id == owner_id or _is_above(conn, item_id, owner_id):
+                raise ValueError("That card is already above this one")
+    conn.execute(
+        "UPDATE kg_branches SET title = ?, kind = ? WHERE id = ?",
+        (
+            title if title is not None else branch["title"],
+            kind if kind is not None else branch["kind"],
+            branch_id,
+        ),
+    )
+    _mark_edited(conn, owner_id)
+
+
+def update_branch(
+    db: HeronDB, branch_id: str, *, title: str | None = None, kind: str | None = None
+) -> None:
     with db.connect() as conn:
-        branch = _get_row(conn, "kg_branches", branch_id)
-        owner_id = str(branch["card_id"])
-        if title is not None:
-            if conn.execute(
-                "SELECT 1 FROM kg_branches WHERE card_id = ? AND title = ? AND id <> ?",
-                (owner_id, title, branch_id),
-            ).fetchone():
-                raise NameTakenError(f"This card already has a branch named '{title}'")
-        if kind == "child" and branch["kind"] != "child":
-            for row in conn.execute(
-                "SELECT card_id FROM kg_branch_items WHERE branch_id = ?", (branch_id,)
-            ).fetchall():
-                item_id = str(row["card_id"])
-                if item_id == owner_id or _is_above(conn, item_id, owner_id):
-                    raise ValueError("That card is already above this one")
-        conn.execute(
-            "UPDATE kg_branches SET title = ?, kind = ? WHERE id = ?",
-            (
-                title if title is not None else branch["title"],
-                kind if kind is not None else branch["kind"],
-                branch_id,
-            ),
-        )
-        _mark_edited(conn, owner_id)
+        update_branch_conn(conn, branch_id, title=title, kind=kind)
+
+
+def rename_branch_conn(conn: sqlite3.Connection, branch_id: str, title: str) -> None:
+    update_branch_conn(conn, branch_id, title=title)
 
 
 def rename_branch(db: HeronDB, branch_id: str, title: str) -> None:
     update_branch(db, branch_id, title=title)
 
 
+def reorder_branches_conn(conn: sqlite3.Connection, card_id: str, branch_ids: list[str]) -> None:
+    """Reorder a card's branches using an existing connection."""
+    _get_row(conn, "kg_cards", card_id)
+    existing = [
+        str(r["id"])
+        for r in conn.execute(
+            "SELECT id FROM kg_branches WHERE card_id = ?", (card_id,)
+        ).fetchall()
+    ]
+    if len(branch_ids) != len(set(branch_ids)) or set(branch_ids) != set(existing):
+        raise ValueError("Branch ids must match the card's branches")
+    for order, bid in enumerate(branch_ids):
+        conn.execute(
+            "UPDATE kg_branches SET sort_order = ? WHERE id = ? AND card_id = ?",
+            (order, bid, card_id),
+        )
+    _mark_edited(conn, card_id)
+
+
 def reorder_branches(db: HeronDB, card_id: str, branch_ids: list[str]) -> None:
     with db.connect() as conn:
-        _get_row(conn, "kg_cards", card_id)
-        existing = [
-            str(r["id"])
-            for r in conn.execute(
-                "SELECT id FROM kg_branches WHERE card_id = ?", (card_id,)
-            ).fetchall()
-        ]
-        if len(branch_ids) != len(set(branch_ids)) or set(branch_ids) != set(existing):
-            raise ValueError("Branch ids must match the card's branches")
-        for order, bid in enumerate(branch_ids):
-            conn.execute(
-                "UPDATE kg_branches SET sort_order = ? WHERE id = ? AND card_id = ?",
-                (order, bid, card_id),
-            )
-        _mark_edited(conn, card_id)
+        reorder_branches_conn(conn, card_id, branch_ids)
+
+
+def delete_branch_conn(conn: sqlite3.Connection, branch_id: str) -> None:
+    """Delete a branch using an existing connection; the cards it lists stay."""
+    branch = _get_row(conn, "kg_branches", branch_id)
+    conn.execute("DELETE FROM kg_branch_items WHERE branch_id = ?", (branch_id,))
+    conn.execute("DELETE FROM kg_branches WHERE id = ?", (branch_id,))
+    _forget_positions(conn, branch_id)
+    _mark_edited(conn, branch["card_id"])
 
 
 def delete_branch(db: HeronDB, branch_id: str) -> None:
     """Delete a branch; the cards it lists stay."""
     with db.connect() as conn:
-        branch = _get_row(conn, "kg_branches", branch_id)
-        conn.execute("DELETE FROM kg_branch_items WHERE branch_id = ?", (branch_id,))
-        conn.execute("DELETE FROM kg_branches WHERE id = ?", (branch_id,))
-        _forget_positions(conn, branch_id)
-        _mark_edited(conn, branch["card_id"])
+        delete_branch_conn(conn, branch_id)
+
+
+def merge_cards_conn(
+    conn: sqlite3.Connection, source_id: str, target_id: str, *, db: HeronDB | None = None
+) -> None:
+    """Fold one card into another using an existing connection (including mappings and review)."""
+    if source_id == target_id:
+        raise ValueError("A card cannot be merged with itself")
+    source = _get_row(conn, "kg_cards", source_id)
+    target = _get_row(conn, "kg_cards", target_id)
+    # Places that listed the source now list the target, at the same position.
+    conn.execute(
+        "UPDATE OR IGNORE kg_branch_items SET card_id = ? WHERE card_id = ?",
+        (target_id, source_id),
+    )
+    for branch in conn.execute(
+        "SELECT id, title, kind FROM kg_branches WHERE card_id = ? ORDER BY sort_order",
+        (source_id,),
+    ).fetchall():
+        same = conn.execute(
+            "SELECT id FROM kg_branches WHERE card_id = ? AND title = ?",
+            (target_id, branch["title"]),
+        ).fetchone()
+        if same:
+            for item in conn.execute(
+                "SELECT card_id FROM kg_branch_items WHERE branch_id = ? ORDER BY sort_order",
+                (branch["id"],),
+            ).fetchall():
+                _append_item(conn, same["id"], item["card_id"])
+        else:
+            conn.execute(
+                "UPDATE kg_branches SET card_id = ?, sort_order ="
+                " (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM kg_branches WHERE card_id = ?)"
+                " WHERE id = ?",
+                (target_id, target_id, branch["id"]),
+            )
+    conn.execute(
+        "DELETE FROM kg_branch_items WHERE card_id = ? AND branch_id IN"
+        " (SELECT id FROM kg_branches WHERE card_id = ?)",
+        (target_id, target_id),
+    )
+    for item in conn.execute(
+        "SELECT i.card_id FROM kg_branch_items i JOIN kg_branches b ON b.id = i.branch_id"
+        " WHERE b.card_id = ? AND b.kind = 'child'",
+        (target_id,),
+    ).fetchall():
+        if _is_above(conn, item["card_id"], target_id):
+            raise ValueError("These cards are on different levels of one line")
+    bodies = [str(row["body_md"]).strip() for row in (target, source)]
+    merged = "\n\n---\n\n".join(b for b in bodies if b) if bodies[1] and bodies[1] != bodies[0] else ""
+    _merge_versions(conn, source, target, merged)
+    if merged:
+        conn.execute("UPDATE kg_cards SET body_md = ? WHERE id = ?", (merged, target_id))
+    conn.execute("UPDATE kg_card_names SET card_id = ? WHERE card_id = ?", (target_id, source_id))
+    review.transfer(db, REVIEW_ID, source_id, target_id, conn=conn)  # type: ignore[arg-type]
+    _mark_edited(conn, target_id)
+    _delete_rows(conn, source_id)
+    mapping_store.migrate_target_conn(conn, "kg_entry", source_id, target_id)
 
 
 def merge_cards(db: HeronDB, source_id: str, target_id: str) -> None:
@@ -685,56 +835,8 @@ def merge_cards(db: HeronDB, source_id: str, target_id: str) -> None:
     if source_id == target_id:
         raise ValueError("A card cannot be merged with itself")
     with db.connect() as conn:
-        source = _get_row(conn, "kg_cards", source_id)
-        target = _get_row(conn, "kg_cards", target_id)
-        # Places that listed the source now list the target, at the same position.
-        conn.execute(
-            "UPDATE OR IGNORE kg_branch_items SET card_id = ? WHERE card_id = ?",
-            (target_id, source_id),
-        )
-        for branch in conn.execute(
-            "SELECT id, title, kind FROM kg_branches WHERE card_id = ? ORDER BY sort_order",
-            (source_id,),
-        ).fetchall():
-            same = conn.execute(
-                "SELECT id FROM kg_branches WHERE card_id = ? AND title = ?",
-                (target_id, branch["title"]),
-            ).fetchone()
-            if same:
-                for item in conn.execute(
-                    "SELECT card_id FROM kg_branch_items WHERE branch_id = ? ORDER BY sort_order",
-                    (branch["id"],),
-                ).fetchall():
-                    _append_item(conn, same["id"], item["card_id"])
-            else:
-                conn.execute(
-                    "UPDATE kg_branches SET card_id = ?, sort_order ="
-                    " (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM kg_branches WHERE card_id = ?)"
-                    " WHERE id = ?",
-                    (target_id, target_id, branch["id"]),
-                )
-        conn.execute(
-            "DELETE FROM kg_branch_items WHERE card_id = ? AND branch_id IN"
-            " (SELECT id FROM kg_branches WHERE card_id = ?)",
-            (target_id, target_id),
-        )
-        for item in conn.execute(
-            "SELECT i.card_id FROM kg_branch_items i JOIN kg_branches b ON b.id = i.branch_id"
-            " WHERE b.card_id = ? AND b.kind = 'child'",
-            (target_id,),
-        ).fetchall():
-            if _is_above(conn, item["card_id"], target_id):
-                raise ValueError("These cards are on different levels of one line")
-        bodies = [str(row["body_md"]).strip() for row in (target, source)]
-        merged = "\n\n---\n\n".join(b for b in bodies if b) if bodies[1] and bodies[1] != bodies[0] else ""
-        _merge_versions(conn, source, target, merged)
-        if merged:
-            conn.execute("UPDATE kg_cards SET body_md = ? WHERE id = ?", (merged, target_id))
-        conn.execute("UPDATE kg_card_names SET card_id = ? WHERE card_id = ?", (target_id, source_id))
-        review.transfer(db, REVIEW_ID, source_id, target_id, conn=conn)
-        _mark_edited(conn, target_id)
-        _delete_rows(conn, source_id)
-    mapping_store.migrate_target(db, "kg_entry", source_id, target_id)
+        conn.execute("BEGIN IMMEDIATE")
+        merge_cards_conn(conn, source_id, target_id, db=db)
 
 
 def _merge_versions(conn: sqlite3.Connection, source: sqlite3.Row, target: sqlite3.Row, merged: str) -> None:
@@ -783,6 +885,40 @@ _CARD_ROWS = (
 )
 
 
+def delete_card_conn(
+    conn: sqlite3.Connection, card_id: str, *, db: HeronDB | None = None
+) -> dict[str, Any]:
+    """Delete a card using an existing connection and return its undo snapshot without storing it.
+
+    Call ``register_deleted_card(saved)`` only after the enclosing transaction commits.
+    """
+    _get_row(conn, "kg_cards", card_id)
+    saved = {
+        "rows": {
+            table: [
+                dict(r)
+                for r in conn.execute(f"SELECT * FROM {table} WHERE {where}", {"id": card_id})
+            ]
+            for table, where in _CARD_ROWS
+        },
+        "review": review.snapshot(db, REVIEW_ID, [card_id], conn=conn),  # type: ignore[arg-type]
+        "mappings": mapping_store.snapshot_by_target(conn, "kg_entry", card_id),
+    }
+    _delete_rows(conn, card_id)
+    review.remove(db, REVIEW_ID, [card_id], conn=conn)  # type: ignore[arg-type]
+    mapping_store.delete_by_target(db, "kg_entry", target_ids=[card_id], conn=conn)  # type: ignore[arg-type]
+    return saved
+
+
+def register_deleted_card(saved: dict[str, Any]) -> str:
+    """Register a committed delete snapshot in memory and return its undo token."""
+    token = uuid.uuid4().hex
+    _DELETED_CARDS[token] = saved
+    while len(_DELETED_CARDS) > _DELETED_CARDS_LIMIT:
+        _DELETED_CARDS.popitem(last=False)
+    return token
+
+
 def delete_card(db: HeronDB, card_id: str) -> str:
     """Delete a card everywhere it is listed; the cards in its branches stay.
 
@@ -791,26 +927,8 @@ def delete_card(db: HeronDB, card_id: str) -> str:
     """
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        _get_row(conn, "kg_cards", card_id)
-        saved = {
-            "rows": {
-                table: [
-                    dict(r)
-                    for r in conn.execute(f"SELECT * FROM {table} WHERE {where}", {"id": card_id})
-                ]
-                for table, where in _CARD_ROWS
-            },
-            "review": review.snapshot(db, REVIEW_ID, [card_id], conn=conn),
-            "mappings": mapping_store.snapshot_by_target(conn, "kg_entry", card_id),
-        }
-        _delete_rows(conn, card_id)
-        review.remove(db, REVIEW_ID, [card_id], conn=conn)
-        mapping_store.delete_by_target(db, "kg_entry", target_ids=[card_id], conn=conn)
-    token = uuid.uuid4().hex
-    _DELETED_CARDS[token] = saved
-    while len(_DELETED_CARDS) > _DELETED_CARDS_LIMIT:
-        _DELETED_CARDS.popitem(last=False)
-    return token
+        saved = delete_card_conn(conn, card_id, db=db)
+    return register_deleted_card(saved)
 
 
 def _insert_row(conn: sqlite3.Connection, table: str, row: dict[str, Any], verb: str = "INSERT") -> None:
@@ -896,6 +1014,6 @@ def delete_cards_by_origin(db: HeronDB, origin: str) -> int:
         for card_id in ids:
             _delete_rows(conn, card_id)
         review.remove(db, REVIEW_ID, ids, conn=conn)
-    if ids:
-        mapping_store.delete_by_target(db, "kg_entry", target_ids=ids)
+        if ids:
+            mapping_store.delete_by_target(db, "kg_entry", target_ids=ids, conn=conn)
     return len(ids)

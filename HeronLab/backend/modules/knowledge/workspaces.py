@@ -749,20 +749,39 @@ def finalize_restored_workspace(
     }
 
 
+def move_card_conn(conn: sqlite3.Connection, card_id: str, target_workspace_id: str) -> None:
+    """Move a card to ``target_workspace_id`` using an existing connection."""
+    target = conn.execute(
+        "SELECT id FROM kg_workspaces WHERE id = ?", (target_workspace_id,)
+    ).fetchone()
+    if not target:
+        raise LookupError(f"Target workspace {target_workspace_id} not found")
+    card = conn.execute("SELECT id FROM kg_cards WHERE id = ?", (card_id,)).fetchone()
+    if not card:
+        raise LookupError(f"Card {card_id} not found")
+    conn.execute(
+        "INSERT OR REPLACE INTO kg_workspace_cards (card_id, workspace_id) VALUES (?, ?)",
+        (card_id, target_workspace_id),
+    )
+
+
 def move_card(db: HeronDB, card_id: str, target_workspace_id: str) -> None:
     ensure_default_workspace_materialized(db)
     with db.connect() as conn:
-        target = conn.execute(
-            "SELECT id FROM kg_workspaces WHERE id = ?", (target_workspace_id,)
-        ).fetchone()
-        if not target:
-            raise LookupError(f"Target workspace {target_workspace_id} not found")
-        card = conn.execute("SELECT id FROM kg_cards WHERE id = ?", (card_id,)).fetchone()
-        if not card:
-            raise LookupError(f"Card {card_id} not found")
+        move_card_conn(conn, card_id, target_workspace_id)
+
+
+def move_cards_bulk_conn(conn: sqlite3.Connection, card_ids: list[str], target_workspace_id: str) -> None:
+    """Bulk move cards to ``target_workspace_id`` using an existing connection."""
+    target = conn.execute(
+        "SELECT id FROM kg_workspaces WHERE id = ?", (target_workspace_id,)
+    ).fetchone()
+    if not target:
+        raise LookupError(f"Target workspace {target_workspace_id} not found")
+    for cid in card_ids:
         conn.execute(
             "INSERT OR REPLACE INTO kg_workspace_cards (card_id, workspace_id) VALUES (?, ?)",
-            (card_id, target_workspace_id),
+            (cid, target_workspace_id),
         )
 
 
@@ -770,13 +789,4 @@ def move_cards_bulk(db: HeronDB, card_ids: list[str], target_workspace_id: str) 
     ensure_default_workspace_materialized(db)
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        target = conn.execute(
-            "SELECT id FROM kg_workspaces WHERE id = ?", (target_workspace_id,)
-        ).fetchone()
-        if not target:
-            raise LookupError(f"Target workspace {target_workspace_id} not found")
-        for cid in card_ids:
-            conn.execute(
-                "INSERT OR REPLACE INTO kg_workspace_cards (card_id, workspace_id) VALUES (?, ?)",
-                (cid, target_workspace_id),
-            )
+        move_cards_bulk_conn(conn, card_ids, target_workspace_id)

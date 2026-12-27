@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.core import mapping_store
+from backend.core import mapping_store, material_items, review
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
-from backend.modules.knowledge import store
+from backend.modules.knowledge import split as kg_split, store, updates, workspaces as kg_workspaces
 from backend.modules.knowledge import runs as kg_runs
 
 
@@ -362,3 +362,382 @@ def test_split_preview_manual_mode(env) -> None:
     data_headed = res_headed.json()
     assert data_headed["source_body"] == headed_body
     assert [c["title"] for c in data_headed["children"]] == ["Part A", "Part B"]
+
+
+def _seed_mapped_parent(
+    db: HeronDB,
+    tmp_path: Path,
+    *,
+    title: str = "Parent Topic",
+    book_title: str = "Greenwood",
+) -> tuple[str, str, str, list[dict]]:
+    """Create a textbook workspace with two confirmed items mapped to a new card."""
+    ws_dir = tmp_path / book_title
+    (ws_dir / "parsed").mkdir(parents=True, exist_ok=True)
+    (ws_dir / "parsed" / "book_full.md").write_text(
+        "<a id=\"p0513\"></a>\n<!-- pdf_page 12 printed_page 513 -->\n\n"
+        "## 15.5 Hydrides\n\n"
+        "Ammonia boils at 239.7 K.\n\n"
+        "Ammonia is a weak base.\n",
+        encoding="utf-8",
+    )
+    ws = db.create_workspace(
+        module_type="textbook",
+        slug=book_title.lower(),
+        title=book_title,
+        subject="Chemistry",
+        workspace_path=ws_dir,
+        output_path=ws_dir / "output",
+    )
+    section = material_items.read_sections(ws_dir)[0]
+    items = [
+        {"id": "it-1", "kind": "fact", "text": "Ammonia boils at 239.7 K.", "page": 513},
+        {"id": "it-2", "kind": "fact", "text": "Ammonia is a weak base.", "page": 513},
+    ]
+    material_items.save(
+        ws_dir,
+        {
+            "key": section["key"],
+            "rules": material_items.CHECK_RULES,
+            "items": items,
+            "corrections": [],
+        },
+    )
+    card_id = store.create_card(db, title)
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws["id"],
+                "source_id": it["id"],
+                "target_type": "kg_entry",
+                "target_id": card_id,
+                "match_level": "direct",
+                "status": "confirmed",
+                "evidence": {"unit": section["key"]},
+            }
+            for it in items
+        ],
+    )
+    return card_id, ws["id"], section["key"], items
+
+
+def test_split_apply_rejects_child_matching_parent_title_or_alias(env) -> None:
+    client, db, _, _ = env
+    parent_id = store.create_card(db, "Halogens")
+    store.rename_card(db, parent_id, "Halogens", ["Group 17"])
+    original_body = "Overview text.\n\n## group 17\nAlias heading.\n\n## Halogens\nTitle heading."
+    store.save_card_body(db, parent_id, original_body)
+
+    # Preview must flag collisions with the parent's own title and alias
+    preview = client.post(
+        f"/api/knowledge/cards/{parent_id}/split/preview",
+        json={"mode": "headings"},
+    )
+    assert preview.status_code == 200
+    assert all(c["name_conflict"] is True for c in preview.json()["children"])
+
+    # Applying with child matching parent title (case/spacing folded) or alias must fail before writing
+    for conflicting_title in ("halogens", "Group 17"):
+        res = client.post(
+            f"/api/knowledge/cards/{parent_id}/split/apply",
+            json={
+                "parent_summary": "Mutated summary",
+                "parent_items": [],
+                "children": [{"title": conflicting_title, "body": "Child body", "items": []}],
+            },
+        )
+        assert res.status_code == 409
+        assert store.get_card_body(db, parent_id) == original_body
+        assert store.list_versions(db, parent_id) == []
+        graph = store.get_graph(db)
+        assert len(graph["cards"]) == 1
+        assert graph["cards"][0]["branches"] == []
+
+
+def test_split_apply_rejects_existing_card_without_attaching(env) -> None:
+    client, db, _, _ = env
+    existing_id = store.create_card(db, "Chlorine")
+    store.rename_card(db, existing_id, "Chlorine", ["Cl2"])
+    store.save_card_body(db, existing_id, "Original chlorine text")
+
+    parent_id = store.create_card(db, "Halogens")
+    store.save_card_body(db, parent_id, "Original parent text")
+
+    for conflicting_title in ("Chlorine", "cl2"):
+        res = client.post(
+            f"/api/knowledge/cards/{parent_id}/split/apply",
+            json={
+                "parent_summary": "Should not overwrite",
+                "parent_items": [],
+                "children": [{"title": conflicting_title, "body": "New body", "items": []}],
+            },
+        )
+        assert res.status_code == 409
+        assert store.get_card_body(db, parent_id) == "Original parent text"
+        assert store.get_card_body(db, existing_id) == "Original chlorine text"
+        assert store.list_versions(db, parent_id) == []
+        parent_graph = next(c for c in store.get_graph(db)["cards"] if c["id"] == parent_id)
+        assert parent_graph["branches"] == []
+
+
+def test_split_apply_rolls_back_atomically_on_midway_failure(env) -> None:
+    client, db, _, tmp_path = env
+    parent_id, ws_id, _, _ = _seed_mapped_parent(db, tmp_path, title="Atomic Parent")
+    original_body = "Original atomic body"
+    store.save_card_body(db, parent_id, original_body)
+
+    # Case A: simulated failure on child 2 after parent write + child 1 create/place/write/mapping transfer
+    real_write_text_conn = store.write_text_conn
+    calls = 0
+
+    def fail_on_third(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise RuntimeError("boom on child 2")
+        return real_write_text_conn(*args, **kwargs)
+
+    with patch("backend.modules.knowledge.store.write_text_conn", side_effect=fail_on_third):
+        with pytest.raises(RuntimeError, match="boom on child 2"):
+            kg_split.split_apply(
+                db,
+                parent_id,
+                {
+                    "parent_summary": "New summary [#1]",
+                    "parent_items": [],
+                    "children": [
+                        {"title": "Child One", "body": "Body 1 [#1]", "items": [1]},
+                        {"title": "Child Two", "body": "Body 2 [#2]", "items": [2]},
+                    ],
+                },
+            )
+
+    assert store.get_card_body(db, parent_id) == original_body
+    assert store.list_versions(db, parent_id) == []
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM kg_cards").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM kg_card_names").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM kg_branches").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM kg_branch_items").fetchone()[0] == 0
+    mappings = mapping_store.list_by_target(db, target_type="kg_entry")
+    assert len(mappings) == 2
+    assert all(m["target_id"] == parent_id and m["source_workspace_id"] == ws_id for m in mappings)
+
+    # Case B: real validation error when branch_title already exists as 'related'
+    store.create_branch(db, parent_id, "相关", kind="related")
+    res = client.post(
+        f"/api/knowledge/cards/{parent_id}/split/apply",
+        json={
+            "branch_title": "相关",
+            "parent_summary": "Should roll back",
+            "parent_items": [],
+            "children": [{"title": "Child X", "body": "Body X", "items": [1]}],
+        },
+    )
+    assert res.status_code == 400
+    assert store.get_card_body(db, parent_id) == original_body
+    assert store.list_versions(db, parent_id) == []
+    assert len(store.get_graph(db)["cards"]) == 1
+
+
+def test_split_apply_preserves_hand_locked_paragraphs_on_parent_and_children(env) -> None:
+    _, db, _, tmp_path = env
+    parent_id, _, _, _ = _seed_mapped_parent(db, tmp_path, title="Hand Lock Parent")
+    ai_parent = "AI intro paragraph."
+    hand_parent = "User handwritten parent note."
+    hand_child = "User handwritten child note."
+    ai_child = "AI generated child paragraph."
+    single_newline_hand = "Single newline user note."
+
+    store.write_text(
+        db,
+        parent_id,
+        f"{ai_parent}\n\n{hand_parent}\n\n{hand_child}\n\n## Topic\n{single_newline_hand}",
+        {"items": [], "hand": []},
+        before={},
+    )
+    # Simulate user adding/editing paragraphs manually (no version update, so they differ from AI version)
+    store.save_card_body(
+        db,
+        parent_id,
+        f"{ai_parent}\n\n{hand_parent}\n\n{hand_child}\n\n## Topic\n{single_newline_hand}",
+    )
+    # Rewrite AI baseline without the hand paragraphs so Material.text marks them as hand
+    store.write_text(db, parent_id, ai_parent, {"items": [], "hand": []}, before={})
+    store.save_card_body(
+        db,
+        parent_id,
+        f"{ai_parent}\n\n{hand_parent}\n\n{hand_child}\n\n## Topic\n{single_newline_hand}",
+    )
+
+    result = kg_split.split_apply(
+        db,
+        parent_id,
+        {
+            "parent_summary": f"{ai_parent}\n\n{hand_parent}",
+            "parent_items": [],
+            "children": [
+                {"title": "Child One", "body": f"{hand_child}\n\n{ai_child}", "items": []},
+                {"title": "Topic", "body": single_newline_hand, "items": []},
+            ],
+        },
+    )
+    child_one_id = result["children"][0]["id"]
+    topic_id = result["children"][1]["id"]
+
+    mat = kg_runs.material_of(db)
+    parent_blocks = {b.markdown.strip(): b.locked for b in updates.split(mat.text(parent_id))}
+    assert parent_blocks[ai_parent] is False
+    assert parent_blocks[hand_parent] is True
+
+    child_one_blocks = {b.markdown.strip(): b.locked for b in updates.split(mat.text(child_one_id))}
+    assert child_one_blocks[hand_child] is True
+    assert child_one_blocks[ai_child] is False
+
+    topic_blocks = {b.markdown.strip(): b.locked for b in updates.split(mat.text(topic_id))}
+    assert topic_blocks[single_newline_hand] is True
+
+
+def test_split_apply_renders_citations_and_records_valid_source_entries(env) -> None:
+    _, db, _, tmp_path = env
+    parent_id, ws_id, unit_key, items = _seed_mapped_parent(db, tmp_path, title="Cited Parent")
+    store.save_card_body(db, parent_id, "Original text with facts.")
+
+    result = kg_split.split_apply(
+        db,
+        parent_id,
+        {
+            "parent_summary": "Overview boiling point [#1].",
+            "parent_items": [1],
+            "children": [
+                {"title": "Basicity", "body": "Weak base behavior [#2].", "items": [2]},
+            ],
+        },
+    )
+    child_id = result["children"][0]["id"]
+
+    parent_body = store.get_card_body(db, parent_id) or ""
+    child_body = store.get_card_body(db, child_id) or ""
+    assert "[#1]" not in parent_body and f"(#src/{ws_id}/513/" in parent_body
+    assert "[#2]" not in child_body and f"(#src/{ws_id}/513/" in child_body
+
+    latest = store.latest_versions(db)
+    for cid, expected_item_id in ((parent_id, items[0]["id"]), (child_id, items[1]["id"])):
+        src_items = latest[cid]["sources"]["items"]
+        assert len(src_items) == 1
+        entry = src_items[0]
+        assert entry["key"] == f"{ws_id}/{expected_item_id}"
+        assert entry["module"] == "textbook"
+        assert entry["kind"] == "text_item"
+        assert entry["unit"] == unit_key
+        assert entry["book"] == "Greenwood"
+        assert entry["item_kind"] == "fact"
+        assert entry["page"] == 513
+        assert entry["cited"] is True
+
+    mat = kg_runs.material_of(db)
+    parent_mat = mat.card(parent_id)
+    child_mat = mat.card(child_id)
+    assert [i["id"] for i in parent_mat["items"]] == [items[0]["id"]]
+    assert [i["id"] for i in child_mat["items"]] == [items[1]["id"]]
+    assert all(i["state"] == "written" for i in parent_mat["items"] + child_mat["items"])
+    assert mat.changes() == {}
+
+    child_mappings = mapping_store.list_by_target(db, target_type="kg_entry", target_id=child_id)
+    parent_mappings = mapping_store.list_by_target(db, target_type="kg_entry", target_id=parent_id)
+    assert [m["source_id"] for m in parent_mappings] == [items[0]["id"]]
+    assert [m["source_id"] for m in child_mappings] == [items[1]["id"]]
+
+
+def test_split_apply_run_sync_failure_keeps_committed_graph_and_warns(env) -> None:
+    _, db, _, _ = env
+    parent_id = store.create_card(db, "Sync Warn Parent")
+    store.save_card_body(db, parent_id, "Original text")
+
+    with patch("backend.modules.knowledge.runs.list_runs", side_effect=RuntimeError("sync failed")):
+        res = kg_split.split_apply(
+            db,
+            parent_id,
+            {
+                "parent_summary": "Updated summary",
+                "parent_items": [],
+                "children": [{"title": "Synced Child", "body": "Child text", "items": []}],
+            },
+        )
+
+    assert res["ok"] is True
+    assert res.get("warnings")
+    assert "sync failed" in res["warnings"][0]
+    assert store.get_card_body(db, parent_id) == "Updated summary"
+    assert store.get_card(db, res["children"][0]["id"]) is not None
+
+
+def test_knowledge_conn_helpers_share_single_begin_immediate_transaction(env) -> None:
+    _, db, _, _ = env
+    ws1 = kg_workspaces.create_workspace(db, "WS One")["id"]
+    ws2 = kg_workspaces.create_workspace(db, "WS Two")["id"]
+    extra_id = store.create_card(db, "Extra Card", workspace_id=ws1)
+    store.save_card_body(db, extra_id, "Extra body")
+    review.add(db, store.REVIEW_ID, [extra_id])
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "bk-1",
+                "source_id": "kp-1",
+                "target_type": "kg_entry",
+                "target_id": extra_id,
+                "match_level": "refined",
+                "status": "confirmed",
+            }
+        ],
+    )
+
+    undo_before = len(store._DELETED_CARDS)
+    with pytest.raises(RuntimeError, match="rollback check"):
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            a_id = store.create_card_conn(conn, "Card A", workspace_id=ws1)
+            b_id = store.create_card_conn(conn, "Card B", workspace_id=ws1)
+            store.rename_card_conn(conn, b_id, "Card B2", ["Alias B"])
+            br1 = store.create_branch_conn(conn, a_id, "Branch 1", kind="child")
+            br2 = store.create_branch_conn(conn, a_id, "Branch 2", kind="related")
+            store.update_branch_conn(conn, br2, title="Branch 2R")
+            store.reorder_branches_conn(conn, a_id, [br2, br1])
+            store.place_card_conn(conn, a_id, card_id=b_id, branch_id=br1)
+            store.remove_from_branch_conn(conn, br1, b_id)
+            store.delete_branch_conn(conn, br2)
+            store.write_text_conn(conn, a_id, "Text A", {"items": [], "hand": []}, before={})
+            kg_workspaces.move_card_conn(conn, a_id, ws2)
+            mapping_store.transfer_mappings_conn(conn, "kg_entry", extra_id, a_id, ["kp-1"])
+            store.merge_cards_conn(conn, extra_id, a_id, db=db)
+            store.delete_card_conn(conn, b_id, db=db)
+            raise RuntimeError("rollback check")
+
+    # Rollback left original state intact and did not leak undo tokens
+    assert len(store._DELETED_CARDS) == undo_before
+    assert store.get_card(db, extra_id) is not None
+    assert [m["target_id"] for m in mapping_store.list_by_target(db, target_type="kg_entry")] == [extra_id]
+
+    # Commit path succeeds with zero locking and register_deleted_card enables undo
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        a_id = store.create_card_conn(conn, "Card A", workspace_id=ws1)
+        b_id = store.create_card_conn(conn, "Card B", workspace_id=ws1)
+        store.write_text_conn(conn, a_id, "Text A", {"items": [], "hand": []}, before={})
+        kg_workspaces.move_card_conn(conn, a_id, ws2)
+        store.merge_cards_conn(conn, extra_id, a_id, db=db)
+        saved = store.delete_card_conn(conn, b_id, db=db)
+
+    assert store.get_card(db, extra_id) is None
+    assert store.get_card(db, b_id) is None
+    assert kg_workspaces.get_card_workspace_id(db, a_id) == ws2
+    assert [m["target_id"] for m in mapping_store.list_by_target(db, target_type="kg_entry")] == [a_id]
+    assert a_id in review.statuses(db, store.REVIEW_ID, [a_id])
+
+    token = store.register_deleted_card(saved)
+    assert store.restore_card(db, token) == b_id
+    assert store.get_card(db, b_id) is not None

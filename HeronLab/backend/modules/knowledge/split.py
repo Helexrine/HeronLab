@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any, Iterable
 
@@ -13,7 +14,10 @@ from . import ai as kg_ai
 from . import citations
 from . import runs as kg_runs
 from . import store as knowledge_store
-from .material import key_of
+from . import workspaces as kg_workspaces
+from .material import CardText, key_of, source_entry
+
+logger = logging.getLogger(__name__)
 
 
 async def split_preview(
@@ -110,7 +114,7 @@ def _preview_by_headings(
             conflict_row = conn.execute(
                 "SELECT card_id FROM kg_card_names WHERE name_norm = ?", (norm,)
             ).fetchone()
-            name_conflict = conflict_row is not None and conflict_row["card_id"] != card_id
+            name_conflict = conflict_row is not None
 
             # Parse citations in content to assign items
             assigned_items: list[int] = []
@@ -206,7 +210,7 @@ async def _preview_by_ai(
             conflict_row = conn.execute(
                 "SELECT card_id FROM kg_card_names WHERE name_norm = ?", (norm,)
             ).fetchone()
-            name_conflict = conflict_row is not None and conflict_row["card_id"] != card_id
+            name_conflict = conflict_row is not None
 
             children.append(
                 {
@@ -235,6 +239,68 @@ async def _preview_by_ai(
     }
 
 
+def _parent_hand_sets(before_text: CardText) -> tuple[set[str], set[str]]:
+    """Collect exact and stripped handwritten block forms, including text after single-newline '## ' headings."""
+    exact = set(before_text.hand)
+    stripped = {h.strip() for h in before_text.hand if h.strip()}
+    for h in before_text.hand:
+        s = h.strip()
+        if re.match(r"^##\s+[^\n]+\n", s):
+            tail = re.sub(r"^##\s+[^\n]+\n+", "", s).strip()
+            if tail:
+                stripped.add(tail)
+    return exact, stripped
+
+
+def _kept_hand_blocks(rendered_md: str, exact: set[str], stripped: set[str]) -> list[str]:
+    """Return plain blocks of ``rendered_md`` that matched handwritten blocks on the parent card."""
+    kept: list[str] = []
+    for block in citations.split_blocks(rendered_md)[0]:
+        plain_block = citations.plain(block)
+        if plain_block.strip() and (plain_block in exact or plain_block.strip() in stripped):
+            kept.append(plain_block)
+    return list(dict.fromkeys(kept))
+
+
+def _build_split_sources(
+    rendered_md: str,
+    assigned_items: list[dict[str, Any]],
+    item_by_key: dict[str, dict[str, Any]],
+    before_known: dict[str, dict[str, Any]],
+    hand_blocks: list[str],
+) -> dict[str, Any]:
+    """Build valid ``sources`` dict using ``material.source_entry`` and ``key_of``."""
+    cited = citations.cited_keys(rendered_md)
+    entries: dict[str, dict[str, Any]] = {}
+
+    def record_key(k: str, item: dict[str, Any] | None) -> None:
+        if item is not None and item.get("state") != "gone" and "source" in item and "key" in item:
+            entries[k] = source_entry(item, k in cited)
+        elif k in before_known:
+            entries[k] = {**before_known[k], "cited": k in cited}
+        elif item is not None:
+            entries[k] = {
+                "key": k,
+                "book": item.get("book", ""),
+                "item_kind": item.get("kind", "other"),
+                "page": item.get("page", 0),
+                "text": item.get("text", ""),
+                "cited": k in cited,
+            }
+
+    for item in assigned_items:
+        record_key(key_of(item), item)
+    for k in sorted(cited):
+        if k not in entries:
+            record_key(k, item_by_key.get(k))
+
+    return {"items": list(entries.values()), "hand": hand_blocks}
+
+
+def _parse_item_nums(raw: Any) -> list[int]:
+    return [n for n in (raw or []) if isinstance(n, int) and not isinstance(n, bool)]
+
+
 def split_apply(
     db: HeronDB,
     card_id: str,
@@ -242,122 +308,178 @@ def split_apply(
     run_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute splitting card_id atomically: update parent, create children, transfer mappings, sync runs."""
-    card = knowledge_store.get_card(db, card_id)
-    if card is None:
-        raise knowledge_store.NotFoundError(f"Card {card_id} not found")
-
     parent_summary = str(payload.get("parent_summary") or "").strip()
     raw_children = payload.get("children") or []
     branch_title = str(payload.get("branch_title") or "下级").strip() or "下级"
+    parent_item_nums = _parse_item_nums(payload.get("parent_items"))
 
     if not raw_children:
         raise ValueError("At least one child card is required for splitting")
 
-    # Validate child titles
+    # 1. Validate inputs and check title uniqueness (read-only, before any write or materialization)
+    parsed_children: list[dict[str, Any]] = []
     normalized_titles: set[str] = set()
-    with db.connect() as conn:
-        for child in raw_children:
-            title = str(child.get("title") or "").strip()
-            if not title:
-                raise ValueError("Child card title cannot be empty")
-            norm = knowledge_store.normalize_name(title)
-            if norm in normalized_titles:
-                raise ValueError(f"Duplicate child card title: {title}")
-            normalized_titles.add(norm)
-
-            conflict = conn.execute(
-                "SELECT card_id FROM kg_card_names WHERE name_norm = ?", (norm,)
-            ).fetchone()
-            if conflict and conflict["card_id"] != card_id:
-                raise knowledge_store.NameTakenError(f"Card title '{title}' already exists in graph")
-
-    # Get card's material items to resolve source IDs for mappings
-    mat = kg_runs.material_of(db)
-    card_mat = mat.card(card_id)
-    items_list = card_mat.get("items", [])
-    # Map item number or key to item id
-    item_by_num: dict[int, dict[str, Any]] = {}
-    item_by_id: dict[str, dict[str, Any]] = {}
-    for idx, item in enumerate(items_list, start=1):
-        num = item.get("n") or idx
-        item_by_num[num] = item
-        item_by_id[item["id"]] = item
-
-    # 1. Update parent card summary and write version history
-    before_sources = mat.text(card_id).sources
-    parent_sources = {
-        "items": [item for num in (payload.get("parent_items") or []) if num in item_by_num for item in [item_by_num[num]]],
-        "hand": [],
-    }
-    knowledge_store.write_text(
-        db,
-        card_id,
-        parent_summary,
-        parent_sources,
-        before=before_sources,
-        kind="split",
-    )
-
-    created_children: list[dict[str, Any]] = []
-
-    # 2. Create child cards under child branch & transfer mappings
     for child in raw_children:
         title = str(child.get("title") or "").strip()
-        body = str(child.get("body") or child.get("body_md") or "").strip()
-        assigned_nums = [int(n) for n in (child.get("items") or []) if isinstance(n, int)]
-
-        # Place child card
-        child_id = knowledge_store.place_card(
-            db,
-            owner_id=card_id,
-            title=title,
-            branch_title=branch_title,
-            kind="child",
-        )
-
-        # Sources for child
-        child_items = [item_by_num[n] for n in assigned_nums if n in item_by_num]
-        child_sources = {
-            "items": child_items,
-            "hand": [],
-        }
-        knowledge_store.write_text(
-            db,
-            child_id,
-            body,
-            child_sources,
-            before={},
-            kind="split",
-        )
-
-        # Transfer mappings for child's assigned items
-        source_ids = [item["id"] for item in child_items]
-        if source_ids:
-            mapping_store.transfer_mappings(
-                db,
-                target_type="kg_entry",
-                from_target_id=card_id,
-                to_target_id=child_id,
-                source_ids=source_ids,
-            )
-
-        created_children.append(
+        norm = knowledge_store.normalize_name(title)
+        if not norm:
+            raise ValueError("Child card title cannot be empty")
+        if norm in normalized_titles:
+            raise ValueError(f"Duplicate child card title: {title}")
+        normalized_titles.add(norm)
+        parsed_children.append(
             {
-                "id": child_id,
                 "title": title,
-                "body": body,
-                "items": assigned_nums,
+                "norm": norm,
+                "raw_body": str(child.get("body") or child.get("body_md") or "").strip(),
+                "items": _parse_item_nums(child.get("items")),
             }
         )
 
-    # 3. Synchronize runs in kg_runs
-    _sync_runs_on_split(db, card_id, parent_summary, created_children, run_id)
+    card = knowledge_store.get_card(db, card_id)
+    if card is None:
+        raise knowledge_store.NotFoundError(f"Card {card_id} not found")
 
-    return {
+    with db.connect() as conn:
+        for child in parsed_children:
+            conflict = conn.execute(
+                "SELECT card_id FROM kg_card_names WHERE name_norm = ?", (child["norm"],)
+            ).fetchone()
+            if conflict is not None:
+                raise knowledge_store.NameTakenError(
+                    f"Card title '{child['title']}' already exists in graph"
+                )
+
+    # 2. Prepare material items, rendered citations, hand locks, and sources (read-only)
+    mat = kg_runs.material_of(db)
+    before_text = mat.text(card_id)
+    before_sources = before_text.sources
+    card_mat = mat.card(card_id)
+    items_list = card_mat.get("items", [])
+
+    item_by_num: dict[int, dict[str, Any]] = {}
+    item_by_key: dict[str, dict[str, Any]] = {}
+    for idx, item in enumerate(items_list, start=1):
+        num = item.get("n") or idx
+        item_by_num[num] = item
+        item_by_key[key_of(item)] = item
+
+    hand_exact, hand_stripped = _parent_hand_sets(before_text)
+
+    rendered_parent_summary = citations.render(parent_summary, item_by_num)
+    parent_assigned_items = [item_by_num[n] for n in parent_item_nums if n in item_by_num]
+    parent_sources = _build_split_sources(
+        rendered_parent_summary,
+        parent_assigned_items,
+        item_by_key,
+        before_text.known,
+        _kept_hand_blocks(rendered_parent_summary, hand_exact, hand_stripped),
+    )
+
+    prepared_children: list[dict[str, Any]] = []
+    for child in parsed_children:
+        rendered_body = citations.render(child["raw_body"], item_by_num)
+        assigned_items = [item_by_num[n] for n in child["items"] if n in item_by_num]
+        child_sources = _build_split_sources(
+            rendered_body,
+            assigned_items,
+            item_by_key,
+            before_text.known,
+            _kept_hand_blocks(rendered_body, hand_exact, hand_stripped),
+        )
+        prepared_children.append(
+            {
+                **child,
+                "rendered_body": rendered_body,
+                "assigned_items": assigned_items,
+                "sources": child_sources,
+            }
+        )
+
+    # 3. Materialize default workspace BEFORE starting the outer write transaction
+    kg_workspaces.ensure_default_workspace_materialized(db)
+
+    created_children: list[dict[str, Any]] = []
+
+    # 4. Execute all graph & mapping writes in a single BEGIN IMMEDIATE transaction
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        knowledge_store._get_row(conn, "kg_cards", card_id)
+        for child in prepared_children:
+            conflict = conn.execute(
+                "SELECT card_id FROM kg_card_names WHERE name_norm = ?", (child["norm"],)
+            ).fetchone()
+            if conflict is not None:
+                raise knowledge_store.NameTakenError(
+                    f"Card title '{child['title']}' already exists in graph"
+                )
+
+        owner_ws_row = conn.execute(
+            "SELECT workspace_id FROM kg_workspace_cards WHERE card_id = ?", (card_id,)
+        ).fetchone()
+        owner_ws_id = str(owner_ws_row["workspace_id"]) if owner_ws_row else None
+
+        knowledge_store.write_text_conn(
+            conn,
+            card_id,
+            rendered_parent_summary,
+            parent_sources,
+            before=before_sources,
+            kind="split",
+        )
+
+        for child in prepared_children:
+            child_id = knowledge_store.create_card_conn(
+                conn,
+                child["title"],
+                workspace_id=owner_ws_id,
+            )
+            knowledge_store.place_card_conn(
+                conn,
+                owner_id=card_id,
+                card_id=child_id,
+                branch_title=branch_title,
+                kind="child",
+            )
+            knowledge_store.write_text_conn(
+                conn,
+                child_id,
+                child["rendered_body"],
+                child["sources"],
+                before={},
+                kind="split",
+            )
+            source_ids = [item["id"] for item in child["assigned_items"]]
+            if source_ids:
+                mapping_store.transfer_mappings_conn(
+                    conn,
+                    target_type="kg_entry",
+                    from_target_id=card_id,
+                    to_target_id=child_id,
+                    source_ids=source_ids,
+                )
+            created_children.append(
+                {
+                    "id": child_id,
+                    "title": child["title"],
+                    "body": child["rendered_body"],
+                    "items": child["items"],
+                }
+            )
+
+    # 5. Post-commit sync of kg_runs; failures warn without rolling back committed graph
+    sync_warnings = _sync_runs_on_split(
+        db, card_id, rendered_parent_summary, created_children, run_id
+    )
+
+    result: dict[str, Any] = {
         "card_id": card_id,
         "children": [{"id": c["id"], "title": c["title"]} for c in created_children],
         "ok": True,
     }
+    if sync_warnings:
+        result["warnings"] = sync_warnings
+    return result
 
 
 def _sync_runs_on_split(
@@ -366,9 +488,15 @@ def _sync_runs_on_split(
     parent_summary: str,
     created_children: list[dict[str, Any]],
     current_run_id: str | None = None,
-) -> None:
-    """Sync kg_runs records when a card is split."""
-    runs = kg_runs.list_runs(db)
+) -> list[str]:
+    """Sync kg_runs records after split commits; returns warning messages on failure."""
+    warnings: list[str] = []
+    try:
+        runs = kg_runs.list_runs(db)
+    except Exception as exc:
+        logger.warning("Failed to list kg_runs while syncing split for %s: %s", parent_card_id, exc)
+        return [f"映射记录同步失败：{exc}"]
+
     for run_summary in runs:
         run_id = run_summary["id"]
 
@@ -428,5 +556,8 @@ def _sync_runs_on_split(
 
         try:
             kg_runs.update_run(db, run_id, change_run)
-        except Exception:
-            continue
+        except Exception as exc:
+            logger.warning("Failed to sync kg_run %s after splitting %s: %s", run_id, parent_card_id, exc)
+            warnings.append(f"映射记录 {run_id} 同步失败：{exc}")
+
+    return warnings
