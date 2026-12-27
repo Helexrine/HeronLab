@@ -70,7 +70,11 @@ def _tool_result(req_id: Any, data: dict[str, Any], *, is_error: bool) -> dict[s
 
 
 def handle_jsonrpc(
-    server: McpServer, request_obj: Any, call: Callable[[str, dict[str, Any]], dict[str, Any]]
+    server: McpServer,
+    request_obj: Any,
+    call: Callable[[str, dict[str, Any]], dict[str, Any]],
+    *,
+    is_tool_enabled: Callable[[str], bool] | None = None,
 ) -> dict[str, Any] | None:
     """Answer one message; ``None`` for notifications, which get no answer."""
     if not isinstance(request_obj, dict):
@@ -93,8 +97,15 @@ def handle_jsonrpc(
         })
     if method == "ping":
         return _result(req_id, {})
+
+    def _visible_tools() -> list[dict[str, Any]]:
+        raw_tools = server.tools()
+        if is_tool_enabled is None:
+            return raw_tools
+        return [tool for tool in raw_tools if is_tool_enabled(str(tool.get("name") or ""))]
+
     if method == "tools/list":
-        return _result(req_id, {"tools": server.tools()})
+        return _result(req_id, {"tools": _visible_tools()})
     if method != "tools/call":
         return error(req_id, METHOD_NOT_FOUND, f"Method not found: {method}")
 
@@ -105,11 +116,19 @@ def handle_jsonrpc(
     if not isinstance(name, str) or not name.strip():
         return error(req_id, INVALID_PARAMS, "Invalid params: tool 'name' must be a string")
     name = name.strip()
-    allowed = [tool["name"] for tool in server.tools()]
-    if name not in allowed:
+    all_names = [str(tool.get("name") or "") for tool in server.tools()]
+    if name not in all_names:
+        allowed = [str(tool.get("name") or "") for tool in _visible_tools()]
         return error(
             req_id, METHOD_NOT_FOUND, f"Tool '{name}' is not allowed or does not exist", {"allowed_tools": allowed}
         )
+    if is_tool_enabled is not None and not is_tool_enabled(name):
+        refusal = {
+            "error": "TOOL_DISABLED",
+            "message": f"Tool '{name}' is disabled.",
+            "details": {"tool": name},
+        }
+        return _tool_result(req_id, refusal, is_error=True)
     arguments = params.get("arguments")
     if arguments is None:
         arguments = {}
@@ -128,15 +147,49 @@ def handle_jsonrpc(
     return _tool_result(req_id, data, is_error=False)
 
 
+def handle_module_jsonrpc(
+    db: HeronDB,
+    module_id: str,
+    server: McpServer,
+    request_obj: Any,
+    call: Callable[[str, dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Handle one JSON-RPC message while honoring ``mcp_tools.<module_id>`` overrides."""
+    from .agent_tool_policy import is_mcp_tool_enabled
+
+    return handle_jsonrpc(
+        server,
+        request_obj,
+        call,
+        is_tool_enabled=lambda tool_name: is_mcp_tool_enabled(db, module_id, tool_name),
+    )
+
+
 def http_router(
-    prefix: str, tag: str, tools: Callable[[], list[dict[str, Any]]], handle: Callable[[Any], dict[str, Any] | None]
+    prefix: str,
+    tag: str,
+    tools: Callable[[], list[dict[str, Any]]],
+    handle: Callable[[Any], dict[str, Any] | None],
+    *,
+    module_id: str | None = None,
 ) -> APIRouter:
     """``GET <prefix>/tools`` lists the tools, ``POST <prefix>`` takes one message."""
     router = APIRouter(prefix=prefix, tags=[tag])
 
     @router.get("/tools")
     def list_tools() -> dict[str, Any]:
-        return {"tools": tools()}
+        raw_tools = tools()
+        if module_id:
+            from .agent_tool_policy import is_mcp_tool_enabled
+            from .db import get_db
+
+            db = get_db()
+            raw_tools = [
+                tool
+                for tool in raw_tools
+                if is_mcp_tool_enabled(db, module_id, str(tool.get("name") or ""))
+            ]
+        return {"tools": raw_tools}
 
     @router.post("")
     async def jsonrpc(request: Request) -> Response:

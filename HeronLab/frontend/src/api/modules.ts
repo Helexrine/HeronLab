@@ -36,8 +36,56 @@ export interface ManagedModuleSummary {
   supports_directory_sidebar: boolean;
   has_module_settings: boolean;
   togglable: boolean;
+  has_mcp: boolean;
+  has_ai_tools: boolean;
   active_count: number;
   archived_count: number;
+}
+
+export type ModuleToolGroup = "module" | "shared_file" | "shared_material";
+export type ModuleToolAccess = "read" | "write";
+export type ModuleToolPolicyMode = "auto" | "ask";
+
+export interface ModuleAgentToolItem {
+  name: string;
+  group: ModuleToolGroup;
+  access: ModuleToolAccess;
+  destructive: boolean;
+  enabled: boolean;
+  policy: ModuleToolPolicyMode;
+  default_enabled: boolean;
+  default_policy: ModuleToolPolicyMode;
+  min_policy: ModuleToolPolicyMode;
+  overridden: boolean;
+  label_zh: string;
+  label_en: string;
+  description_zh: string;
+  description_en: string;
+}
+
+export interface ModuleMcpToolItem {
+  name: string;
+  description: string;
+  enabled: boolean;
+  default_enabled: boolean;
+  overridden: boolean;
+}
+
+export interface ModuleAiToolsResponse {
+  module_id: string;
+  has_agent_tools: boolean;
+  has_mcp: boolean;
+  mcp_server_name: string;
+  effective_command_policy: "disabled" | "ask" | "auto" | null;
+  agent_tools: ModuleAgentToolItem[];
+  mcp_tools: ModuleMcpToolItem[];
+}
+
+export interface UpdateModuleAiToolRequest {
+  kind: "agent" | "mcp";
+  name: string;
+  enabled?: boolean;
+  policy?: ModuleToolPolicyMode;
 }
 
 export interface ModuleActiveItem {
@@ -202,4 +250,28 @@ export const modulesApi = {
       `/api/import-sources/${module}/${source}`,
       jsonBody("PUT", { enabled })
     ),
+  getModuleAiTools: (moduleId: string, commandPolicy?: string) => {
+    const qs = commandPolicy ? `?command_policy=${encodeURIComponent(commandPolicy)}` : "";
+    return req<ModuleAiToolsResponse>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/ai-tools${qs}`
+    );
+  },
+  updateModuleAiTool: (
+    moduleId: string,
+    body: UpdateModuleAiToolRequest,
+    commandPolicy?: string
+  ) => {
+    const qs = commandPolicy ? `?command_policy=${encodeURIComponent(commandPolicy)}` : "";
+    return req<ModuleAiToolsResponse>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/ai-tools${qs}`,
+      jsonBody("PATCH", body)
+    );
+  },
+  resetModuleAiTools: (moduleId: string, commandPolicy?: string) => {
+    const qs = commandPolicy ? `?command_policy=${encodeURIComponent(commandPolicy)}` : "";
+    return req<ModuleAiToolsResponse>(
+      `/api/modules-manager/modules/${encodeURIComponent(moduleId)}/ai-tools/reset${qs}`,
+      { method: "POST" }
+    );
+  },
 };

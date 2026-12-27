@@ -9,6 +9,7 @@ import {
   type ApprovalMeta,
   type UsageTotals,
 } from "./chatFormatters";
+import { ToolApprovalCard } from "./ToolApprovalCard";
 
 const ReasoningBlock: React.FC<{ reasoning: string; isStreaming: boolean }> = ({
   reasoning,
@@ -49,22 +50,12 @@ const ToolCallStrip: React.FC<{
   pairedResult?: ChatMessage;
   approvalId?: string;
   approvalMeta?: ApprovalMeta;
-  onApprove?: (approvalId: string, approved: boolean) => void;
+  onApprove?: (approvalId: string, approved: boolean, reason?: string) => void;
 }> = ({ toolCall, pairedResult, approvalId, approvalMeta, onApprove }) => {
-  const { t } = useI18n();
   const [expanded, setExpanded] = useState<boolean>(false);
   const status = toolCall.status || (pairedResult ? "done" : "pending");
   const output = toolCall.output ?? pairedResult?.content ?? "";
   const isAwaiting = status === "awaiting_approval";
-  const isCommand = (approvalMeta?.toolName || toolCall.name) === "run_command";
-  const approvalTitle =
-    approvalMeta?.title ||
-    (isCommand ? t("agent.awaitingApproval") : t("agent.awaitingToolApproval"));
-  const approvalSummary = approvalMeta?.summary || "";
-  const hasExtraDetails =
-    !isCommand &&
-    approvalMeta?.details &&
-    Object.keys(approvalMeta.details).length > 0;
 
   return (
     <div className={`chat-tool-block status-${status}`}>
@@ -79,35 +70,12 @@ const ToolCallStrip: React.FC<{
       </button>
 
       {isAwaiting && approvalId && onApprove && (
-        <div className="chat-approval-bar">
-          <div className="chat-approval-meta">
-            <span className="chat-approval-hint">{approvalTitle}</span>
-            {approvalSummary && (
-              <span className="chat-approval-summary">{approvalSummary}</span>
-            )}
-            {hasExtraDetails && (
-              <pre className="chat-approval-details">
-                {JSON.stringify(approvalMeta?.details, null, 2)}
-              </pre>
-            )}
-          </div>
-          <div className="chat-approval-actions">
-            <button
-              type="button"
-              className="primary"
-              onClick={() => onApprove(approvalId, true)}
-            >
-              {t("agent.approveCmd")}
-            </button>
-            <button
-              type="button"
-              className="danger"
-              onClick={() => onApprove(approvalId, false)}
-            >
-              {t("agent.denyCmd")}
-            </button>
-          </div>
-        </div>
+        <ToolApprovalCard
+          approvalId={approvalId}
+          toolName={toolCall.name}
+          approvalMeta={approvalMeta}
+          onApprove={onApprove}
+        />
       )}
 
       {expanded && (
@@ -148,7 +116,7 @@ export interface ChatMessageListProps {
   approvalMetaMap: Record<string, ApprovalMeta>;
   isStepLimitPaused: boolean;
   scrollSignal: number;
-  onApproveCommand: (approvalId: string, approved: boolean) => void;
+  onApproveCommand: (approvalId: string, approved: boolean, reason?: string) => void;
   onContinue: () => void;
 }
 

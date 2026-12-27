@@ -4,12 +4,15 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Literal
 
 from openai import AsyncOpenAI
 
+from .agent_tool_policy import resolve_agent_tool_policy
 from .agent_tools import (
+    MAX_TOOL_OUTPUT_CHARS,
     execute_tool,
     get_openai_tools,
     read_agents_md,
@@ -18,11 +21,33 @@ from .agent_tools import (
 )
 from .db import HeronDB
 from .llm_client import ThinkTagStreamParser
-from .module_registry import get_module, list_modules
+from .module_registry import (
+    AgentToolContext,
+    ToolApprovalSpec,
+    get_module,
+    list_modules,
+)
 from .reasoning_effort import effort_kwargs, needs_reasoning_history, resolve_effort
 
 MAX_AGENT_STEPS = 12
 MAX_HISTORY_TOOL_CHARS = 4000
+
+
+@dataclass(frozen=True)
+class ApprovalDecision:
+    """Result of waiting for a user approval decision."""
+
+    approved: bool
+    reason: str = ""
+
+
+@dataclass
+class ToolInvocationResult:
+    """Outcome of running one tool through policy, prepare, approval, and execution."""
+
+    output: str
+    status: Literal["done", "denied", "error"]
+    workspace_mutated: bool = False
 
 
 def get_configured_max_steps(
@@ -49,8 +74,8 @@ def get_configured_max_steps(
     return MAX_AGENT_STEPS
 
 
-# approval_id -> (session_id, asyncio.Future[bool])
-_pending_approvals: dict[str, tuple[str, asyncio.Future[bool]]] = {}
+# approval_id -> (session_id, asyncio.Future[ApprovalDecision])
+_pending_approvals: dict[str, tuple[str, asyncio.Future[ApprovalDecision]]] = {}
 
 
 def list_preset_goals(module_type: str) -> list[dict[str, Any]]:
@@ -70,7 +95,12 @@ def get_preset_goal(preset_goal_id: str | None) -> dict[str, Any] | None:
     return None
 
 
-def resolve_tool_approval(session_id: str, approval_id: str, approved: bool) -> bool:
+def resolve_tool_approval(
+    session_id: str,
+    approval_id: str,
+    approved: bool,
+    reason: str = "",
+) -> bool:
     """Resolve a pending approval Future for any tool belonging to `session_id`."""
     entry = _pending_approvals.get(approval_id)
     if not entry:
@@ -79,7 +109,9 @@ def resolve_tool_approval(session_id: str, approval_id: str, approved: bool) -> 
     if owner_session_id != session_id:
         return False
     if not fut.done():
-        fut.set_result(bool(approved))
+        fut.set_result(
+            ApprovalDecision(approved=bool(approved), reason=(reason or "").strip())
+        )
     try:
         from .agent_run_manager import agent_run_manager
 
@@ -89,9 +121,14 @@ def resolve_tool_approval(session_id: str, approval_id: str, approved: bool) -> 
     return True
 
 
-def resolve_command_approval(session_id: str, approval_id: str, approved: bool) -> bool:
+def resolve_command_approval(
+    session_id: str,
+    approval_id: str,
+    approved: bool,
+    reason: str = "",
+) -> bool:
     """Backward-compatible wrapper for command approval resolution."""
-    return resolve_tool_approval(session_id, approval_id, approved)
+    return resolve_tool_approval(session_id, approval_id, approved, reason=reason)
 
 
 def cancel_pending_approvals(session_id: str) -> int:
@@ -113,71 +150,42 @@ def cancel_pending_approvals(session_id: str) -> int:
     return cancelled
 
 
-async def request_tool_approval(
+def _register_pending_approval(
     session_id: str,
     approval_id: str,
-    tool_name: str,
-    title: str,
-    summary: str,
-    details: dict[str, Any] | None = None,
+    approval_event: dict[str, Any],
     *,
-    timeout_seconds: float | None = None,
-    emit_event: bool = True,
-    message_id: str | None = None,
-    tool_call: dict[str, Any] | None = None,
-) -> bool:
-    """Generic approval gate for any tool. Blocks until the user allows or denies it.
-
-    Stopping the chat or closing the app releases the wait (``cancel_pending_approvals``).
-    """
-    if emit_event and timeout_seconds is None:
-        from .agent_run_manager import agent_run_manager
-
-        if not agent_run_manager.has_active_run(session_id):
-            return False  # nobody would ever see the card, so this cannot wait
+    emit_event: bool,
+) -> asyncio.Future[ApprovalDecision]:
     loop = asyncio.get_running_loop()
-    fut: asyncio.Future[bool] = loop.create_future()
+    fut: asyncio.Future[ApprovalDecision] = loop.create_future()
     _pending_approvals[approval_id] = (session_id, fut)
-    safe_details = dict(details or {})
-
-    approval_event: dict[str, Any] = {
-        "type": "tool_approval_required",
-        "approval_id": approval_id,
-        "tool_name": tool_name,
-        "title": title,
-        "summary": summary,
-        "details": safe_details,
-    }
-    if message_id:
-        approval_event["message_id"] = message_id
-    if tool_call is not None:
-        approval_event["tool_call"] = dict(tool_call)
-
     try:
         from .agent_run_manager import agent_run_manager
 
         if emit_event:
             agent_run_manager.emit_external_event(session_id, approval_event)
         else:
-            agent_run_manager.set_waiting_approval(
-                session_id,
-                {
-                    "approval_id": approval_id,
-                    "tool_name": tool_name,
-                    "title": title,
-                    "summary": summary,
-                    "details": safe_details,
-                    "message_id": message_id or "",
-                    "tool_call": dict(tool_call) if tool_call is not None else None,
-                },
-            )
+            agent_run_manager.set_waiting_approval(session_id, approval_event)
     except Exception:
         pass
+    return fut
 
+
+async def _await_pending_approval(
+    session_id: str,
+    approval_id: str,
+    fut: asyncio.Future[ApprovalDecision],
+    *,
+    timeout_seconds: float | None = None,
+) -> ApprovalDecision:
     try:
-        return bool(await asyncio.wait_for(fut, timeout=timeout_seconds))
+        result = await asyncio.wait_for(fut, timeout=timeout_seconds)
+        if isinstance(result, ApprovalDecision):
+            return result
+        return ApprovalDecision(approved=bool(result))
     except asyncio.TimeoutError:
-        return False
+        return ApprovalDecision(approved=False)
     finally:
         _pending_approvals.pop(approval_id, None)
         try:
@@ -186,6 +194,101 @@ async def request_tool_approval(
             agent_run_manager.clear_waiting_approval(session_id, approval_id)
         except Exception:
             pass
+
+
+async def request_tool_approval_decision(
+    session_id: str,
+    approval_id: str,
+    tool_name: str,
+    title: str,
+    summary: str,
+    details: dict[str, Any] | None = None,
+    *,
+    risk_level: str = "normal",
+    warnings: list[str] | None = None,
+    operations: list[dict[str, Any]] | None = None,
+    diffs: list[dict[str, Any]] | None = None,
+    timeout_seconds: float | None = None,
+    emit_event: bool = True,
+    message_id: str | None = None,
+    tool_call: dict[str, Any] | None = None,
+) -> ApprovalDecision:
+    """Generic approval gate returning ``ApprovalDecision(approved, reason)``.
+
+    Stopping the chat or closing the app releases the wait (``cancel_pending_approvals``).
+    """
+    if emit_event and timeout_seconds is None:
+        from .agent_run_manager import agent_run_manager
+
+        if not agent_run_manager.has_active_run(session_id):
+            return ApprovalDecision(approved=False)  # nobody would ever see the card
+
+    approval_event: dict[str, Any] = {
+        "type": "tool_approval_required",
+        "approval_id": approval_id,
+        "tool_name": tool_name,
+        "title": title,
+        "summary": summary,
+        "details": dict(details or {}),
+        "risk_level": risk_level or "normal",
+        "warnings": list(warnings or []),
+        "operations": list(operations or []),
+        "diffs": list(diffs or []),
+    }
+    if message_id:
+        approval_event["message_id"] = message_id
+    if tool_call is not None:
+        approval_event["tool_call"] = dict(tool_call)
+
+    fut = _register_pending_approval(
+        session_id,
+        approval_id,
+        approval_event,
+        emit_event=emit_event,
+    )
+    return await _await_pending_approval(
+        session_id,
+        approval_id,
+        fut,
+        timeout_seconds=timeout_seconds,
+    )
+
+
+async def request_tool_approval(
+    session_id: str,
+    approval_id: str,
+    tool_name: str,
+    title: str,
+    summary: str,
+    details: dict[str, Any] | None = None,
+    *,
+    risk_level: str = "normal",
+    warnings: list[str] | None = None,
+    operations: list[dict[str, Any]] | None = None,
+    diffs: list[dict[str, Any]] | None = None,
+    timeout_seconds: float | None = None,
+    emit_event: bool = True,
+    message_id: str | None = None,
+    tool_call: dict[str, Any] | None = None,
+) -> bool:
+    """Backward-compatible boolean wrapper around ``request_tool_approval_decision``."""
+    decision = await request_tool_approval_decision(
+        session_id=session_id,
+        approval_id=approval_id,
+        tool_name=tool_name,
+        title=title,
+        summary=summary,
+        details=details,
+        risk_level=risk_level,
+        warnings=warnings,
+        operations=operations,
+        diffs=diffs,
+        timeout_seconds=timeout_seconds,
+        emit_event=emit_event,
+        message_id=message_id,
+        tool_call=tool_call,
+    )
+    return decision.approved
 
 
 def emit_workspace_mutated(
@@ -263,10 +366,15 @@ def build_llm_messages(
     folder_agents_content: str = "",
     model: str = "",
     include_reasoning: bool = False,
+    ui_context_text: str = "",
 ) -> list[dict[str, Any]]:
     """Build outbound OpenAI messages.
 
     Historical reasoning is left out unless the provider requires it (``include_reasoning``).
+    Transient ``ui_context_text`` is appended only to the last ``user`` message so
+    ``system_prompt`` (and prompt caching for earlier turns) stay intact.
+    Current-turn tool messages are kept up to ``MAX_TOOL_OUTPUT_CHARS`` (12000),
+    while tool messages from earlier turns stay capped at ``MAX_HISTORY_TOOL_CHARS`` (4000).
     """
     base_rules = [
         f"You are Heron Workspace Agent operating strictly inside the '{module_type}' workspace '{workspace_id}' (root: {ws_root}).",
@@ -287,10 +395,19 @@ def build_llm_messages(
 
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
 
-    for msg in history_messages:
+    last_user_idx = -1
+    for i, msg in enumerate(history_messages):
+        if msg.get("role", "") == "user":
+            last_user_idx = i
+    ctx_suffix = (ui_context_text or "").strip()
+
+    for idx, msg in enumerate(history_messages):
         role = msg.get("role", "")
         if role == "user":
-            messages.append({"role": "user", "content": str(msg.get("content") or "")})
+            content = str(msg.get("content") or "")
+            if idx == last_user_idx and ctx_suffix:
+                content = f"{content}\n\n{ctx_suffix}" if content else ctx_suffix
+            messages.append({"role": "user", "content": content})
         elif role == "assistant":
             entry: dict[str, Any] = {
                 "role": "assistant",
@@ -321,11 +438,13 @@ def build_llm_messages(
                 entry["tool_calls"] = oai_tcs
             messages.append(entry)
         elif role == "tool":
+            is_current_turn = last_user_idx != -1 and idx > last_user_idx
+            limit = MAX_TOOL_OUTPUT_CHARS if is_current_turn else MAX_HISTORY_TOOL_CHARS
             messages.append(
                 {
                     "role": "tool",
                     "tool_call_id": str(msg.get("tool_call_id") or ""),
-                    "content": _truncate_tool_content(str(msg.get("content") or "")),
+                    "content": _truncate_tool_content(str(msg.get("content") or ""), limit=limit),
                 }
             )
     return messages
@@ -511,6 +630,317 @@ async def _stream_chat_completion(
             raise
 
 
+def _default_approval_spec(
+    tool_name: str,
+    args: dict[str, Any],
+    ws_root: Path,
+) -> ToolApprovalSpec:
+    if tool_name == "run_command":
+        cmd_str = str(args.get("command") or "")
+        return ToolApprovalSpec(
+            title="确认执行命令",
+            summary=cmd_str,
+            risk_level="normal",
+            details={"command": cmd_str, "cwd": str(ws_root)},
+        )
+    return ToolApprovalSpec(
+        title=f"确认执行操作：{tool_name}",
+        summary=json.dumps(args, ensure_ascii=False)[:240],
+        risk_level="normal",
+        details=dict(args),
+    )
+
+
+def _format_denial_output(tool_name: str, reason: str) -> str:
+    clean_reason = (reason or "").strip()
+    if tool_name == "run_command":
+        base = "Command execution denied by user."
+    else:
+        base = f"Tool '{tool_name}' denied by user."
+    if clean_reason:
+        return f"{base} Reason: {clean_reason}"
+    return base
+
+
+def _did_mutate_workspace(status: str, output: str) -> bool:
+    if status != "done" or not output:
+        return False
+    try:
+        parsed_out = json.loads(output)
+        return isinstance(parsed_out, dict) and parsed_out.get("workspace_mutated") is True
+    except Exception:
+        return False
+
+
+async def run_tool_invocation_stream(
+    *,
+    db: HeronDB,
+    session_id: str,
+    module_type: str,
+    workspace_id: str,
+    ws_root: Path,
+    tool_name: str,
+    arguments: dict[str, Any],
+    command_policy: str = "ask",
+    ui_context: dict[str, Any] | None = None,
+    turn_state: dict[str, Any] | None = None,
+    message_id: str | None = None,
+    tool_call: dict[str, Any] | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Engine-agnostic tool pipeline: policy -> prepare -> approval -> re-check -> execute.
+
+    Yields approval events (if approval is required) and finishes with a single
+    internal ``{"type": "_invocation_result", "result": ToolInvocationResult}`` item.
+    """
+    enabled, policy = resolve_agent_tool_policy(
+        db,
+        module_type,
+        tool_name,
+        command_policy=command_policy,
+    )
+    if not enabled:
+        msg = (
+            "Command execution is disabled by policy."
+            if tool_name == "run_command"
+            else f"Tool '{tool_name}' is disabled by policy."
+        )
+        yield {
+            "type": "_invocation_result",
+            "result": ToolInvocationResult(output=msg, status="denied"),
+        }
+        return
+
+    manifest = get_module(module_type)
+    shared_turn_state = turn_state if turn_state is not None else {}
+    ctx = AgentToolContext(
+        db=db,
+        workspace_id=workspace_id,
+        ws_root=ws_root,
+        session_id=session_id,
+        truncate=lambda text: _truncate_tool_content(text, MAX_TOOL_OUTPUT_CHARS),
+        ui_context=dict(ui_context or {}),
+        turn_state=shared_turn_state,
+    )
+
+    plan = None
+    if manifest is not None and manifest.agent.prepare_tool_call is not None:
+        try:
+            plan = await asyncio.to_thread(
+                manifest.agent.prepare_tool_call,
+                ctx,
+                tool_name,
+                dict(arguments),
+                policy,
+            )
+        except Exception as exc:
+            yield {
+                "type": "_invocation_result",
+                "result": ToolInvocationResult(
+                    output=f"Tool prepare error ({type(exc).__name__}): {exc}",
+                    status="error",
+                ),
+            }
+            return
+        if plan is not None and plan.action == "error":
+            yield {
+                "type": "_invocation_result",
+                "result": ToolInvocationResult(
+                    output=plan.error or f"Validation failed for tool '{tool_name}'.",
+                    status="error",
+                ),
+            }
+            return
+
+    exec_args = (
+        dict(plan.prepared_args)
+        if (plan is not None and plan.prepared_args is not None)
+        else dict(arguments)
+    )
+    basis = plan.basis if plan is not None else None
+    needs_approval = (plan.action == "approve") if plan is not None else (policy == "ask")
+
+    if needs_approval:
+        spec = (
+            plan.approval
+            if (plan is not None and plan.approval is not None)
+            else _default_approval_spec(tool_name, exec_args, ws_root)
+        )
+        approval_id = f"apr-{uuid.uuid4().hex[:8]}"
+        tc_payload = dict(tool_call) if tool_call is not None else None
+        if tc_payload is not None:
+            tc_payload["status"] = "awaiting_approval"
+
+        is_default_cmd = tool_name == "run_command" and (
+            plan is None or plan.approval is None
+        )
+        cmd_str = str(exec_args.get("command") or "")
+        approval_event: dict[str, Any] = {
+            "type": "command_approval_required" if is_default_cmd else "tool_approval_required",
+            "approval_id": approval_id,
+            "tool_name": tool_name,
+            "title": spec.title,
+            "summary": spec.summary,
+            "details": dict(spec.details or {}),
+            "risk_level": spec.risk_level or "normal",
+            "warnings": list(spec.warnings or []),
+            "operations": list(spec.operations or []),
+            "diffs": list(spec.diffs or []),
+        }
+        if message_id:
+            approval_event["message_id"] = message_id
+        if tc_payload is not None:
+            approval_event["tool_call"] = tc_payload
+        if is_default_cmd:
+            approval_event["command"] = cmd_str
+            approval_event["cwd"] = str(ws_root)
+
+        fut = _register_pending_approval(
+            session_id,
+            approval_id,
+            approval_event,
+            emit_event=False,
+        )
+        yield approval_event
+        decision = await _await_pending_approval(session_id, approval_id, fut)
+        if not decision.approved:
+            yield {
+                "type": "_invocation_result",
+                "result": ToolInvocationResult(
+                    output=_format_denial_output(tool_name, decision.reason),
+                    status="denied",
+                ),
+            }
+            return
+
+        # Re-check policy after waiting: the user may have disabled the tool meanwhile.
+        re_enabled, _ = resolve_agent_tool_policy(
+            db,
+            module_type,
+            tool_name,
+            command_policy=command_policy,
+        )
+        if not re_enabled:
+            yield {
+                "type": "_invocation_result",
+                "result": ToolInvocationResult(
+                    output=(
+                        f"Tool '{tool_name}' was disabled while waiting for approval "
+                        "and was not executed."
+                    ),
+                    status="denied",
+                ),
+            }
+            return
+
+    try:
+        output = await asyncio.to_thread(
+            execute_tool,
+            tool_name,
+            exec_args,
+            db=db,
+            module_type=module_type,
+            workspace_id=workspace_id,
+            ws_root=ws_root,
+            session_id=session_id,
+            ui_context=ctx.ui_context,
+            turn_state=ctx.turn_state,
+            basis=basis,
+        )
+        tc_status: Literal["done", "denied", "error"] = "done"
+    except Exception as exc:
+        output = f"Tool error ({type(exc).__name__}): {exc}"
+        tc_status = "error"
+
+    yield {
+        "type": "_invocation_result",
+        "result": ToolInvocationResult(
+            output=output,
+            status=tc_status,
+            workspace_mutated=_did_mutate_workspace(tc_status, output),
+        ),
+    }
+
+
+async def invoke_agent_tool(
+    *,
+    db: HeronDB,
+    session_id: str,
+    module_type: str,
+    workspace_id: str,
+    ws_root: Path,
+    tool_name: str,
+    arguments: dict[str, Any],
+    command_policy: str = "ask",
+    ui_context: dict[str, Any] | None = None,
+    turn_state: dict[str, Any] | None = None,
+    message_id: str | None = None,
+    tool_call: dict[str, Any] | None = None,
+) -> ToolInvocationResult:
+    """Engine-agnostic helper for external/non-API engines (reused in PR 4b-3)."""
+    from .agent_run_manager import agent_run_manager
+
+    final_result = ToolInvocationResult(output="", status="error")
+    async for ev in run_tool_invocation_stream(
+        db=db,
+        session_id=session_id,
+        module_type=module_type,
+        workspace_id=workspace_id,
+        ws_root=ws_root,
+        tool_name=tool_name,
+        arguments=arguments,
+        command_policy=command_policy,
+        ui_context=ui_context,
+        turn_state=turn_state,
+        message_id=message_id,
+        tool_call=tool_call,
+    ):
+        if ev.get("type") == "_invocation_result":
+            final_result = ev["result"]
+        else:
+            agent_run_manager.emit_external_event(session_id, ev)
+    if final_result.workspace_mutated:
+        emit_workspace_mutated(
+            session_id,
+            module_type,
+            workspace_id,
+            tool_name=tool_name,
+        )
+    return final_result
+
+
+async def _format_ui_context_text(
+    *,
+    db: HeronDB,
+    module_type: str,
+    workspace_id: str,
+    ws_root: Path,
+    session_id: str,
+    ui_context: dict[str, Any] | None,
+    turn_state: dict[str, Any],
+) -> str:
+    if not isinstance(ui_context, dict) or not ui_context:
+        return ""
+    manifest = get_module(module_type)
+    if manifest is not None and manifest.agent.format_ui_context is not None:
+        ctx = AgentToolContext(
+            db=db,
+            workspace_id=workspace_id,
+            ws_root=ws_root,
+            session_id=session_id,
+            truncate=lambda text: _truncate_tool_content(text, MAX_TOOL_OUTPUT_CHARS),
+            ui_context=dict(ui_context),
+            turn_state=turn_state,
+        )
+        try:
+            formatted = await asyncio.to_thread(
+                manifest.agent.format_ui_context, ctx, dict(ui_context)
+            )
+            return str(formatted or "").strip()
+        except Exception:
+            return ""
+    return f"[UI Context] {json.dumps(ui_context, ensure_ascii=False)[:300]}"
+
+
 async def run_agent_turn_stream(
     db: HeronDB,
     session_id: str,
@@ -518,6 +948,7 @@ async def run_agent_turn_stream(
     model_profile_id: str,
     command_policy: str = "ask",
     preset_goal_id: str | None = None,
+    ui_context: dict[str, Any] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Run a streaming multi-step tool-calling agent turn and persist messages to SQLite."""
     session = db.get_chat_session(session_id)
@@ -552,12 +983,18 @@ async def run_agent_turn_stream(
         base_url=profile["base_url"],
         timeout=240.0,
     )
-    tools = get_openai_tools(
-        include_run_command=(command_policy != "disabled"),
-        module_type=session["module_type"],
-    )
 
     effort = resolve_effort(profile, str(session.get("reasoning_effort") or ""))
+    turn_state: dict[str, Any] = {}
+    ui_context_text = await _format_ui_context_text(
+        db=db,
+        module_type=session["module_type"],
+        workspace_id=session["workspace_id"],
+        ws_root=ws_root,
+        session_id=session_id,
+        ui_context=ui_context,
+        turn_state=turn_state,
+    )
 
     hit_step_limit = True
     last_finish_reason: str | None = None
@@ -566,6 +1003,11 @@ async def run_agent_turn_stream(
 
     while max_steps == 0 or step < max_steps:
         step += 1
+        tools = get_openai_tools(
+            module_type=session["module_type"],
+            db=db,
+            command_policy=command_policy,
+        )
         history = db.list_chat_messages(session_id)
         _, folder_agents_content = read_folder_agents_md_for_workspace(
             db, session["module_type"], session["workspace_id"]
@@ -579,6 +1021,7 @@ async def run_agent_turn_stream(
             folder_agents_content=folder_agents_content,
             model=profile["model"],
             include_reasoning=needs_reasoning_history(profile, effort),
+            ui_context_text=ui_context_text,
         )
 
         asst_msg = db.add_chat_message(session_id, role="assistant", status="streaming")
@@ -591,13 +1034,15 @@ async def run_agent_turn_stream(
         usage_acc: dict[str, int] = {}
         finish_reason: str | None = None
         think_parser = ThinkTagStreamParser()
-        request_kwargs = {
+        request_kwargs: dict[str, Any] = {
             "model": profile["model"],
             "messages": outbound_messages,
-            "tools": tools,
             "stream": True,
             **effort_kwargs(effort),
         }
+        # Omit `tools` completely when empty to prevent HTTP 400 from compatible gateways.
+        if tools:
+            request_kwargs["tools"] = tools
 
         try:
             async for chunk in _stream_chat_completion(client, request_kwargs):
@@ -722,6 +1167,7 @@ async def run_agent_turn_stream(
 
             output = ""
             tc_status = "done"
+            mutated = False
 
             parse_err = tc_parse_errors.get(tc["id"])
             if parse_err:
@@ -739,87 +1185,33 @@ async def run_agent_turn_stream(
                         f"Tool call arguments for '{tc['name']}' could not be parsed as valid JSON "
                         f"({parse_err}). Please retry with valid JSON arguments."
                     )
-            elif tc["name"] == "run_command":
-                cmd_str = str(tc["arguments"].get("command") or "")
-                if command_policy == "disabled":
-                    output = "Command execution is disabled by policy."
-                    tc_status = "denied"
-                elif command_policy == "ask":
-                    approval_id = f"apr-{uuid.uuid4().hex[:8]}"
-                    tc["status"] = "awaiting_approval"
-                    yield {
-                        "type": "command_approval_required",
-                        "message_id": msg_id,
-                        "approval_id": approval_id,
-                        "tool_name": "run_command",
-                        "title": "确认执行命令",
-                        "summary": cmd_str,
-                        "details": {"command": cmd_str, "cwd": str(ws_root)},
-                        "command": cmd_str,
-                        "cwd": str(ws_root),
-                        "tool_call": dict(tc),
-                    }
-                    approved = await request_tool_approval(
-                        session_id=session_id,
-                        approval_id=approval_id,
-                        tool_name="run_command",
-                        title="确认执行命令",
-                        summary=cmd_str,
-                        details={"command": cmd_str, "cwd": str(ws_root)},
-                        emit_event=False,
-                        message_id=msg_id,
-                        tool_call=dict(tc),
-                    )
-
-                    if approved:
-                        try:
-                            output = await asyncio.to_thread(
-                                execute_tool,
-                                tc["name"],
-                                tc["arguments"],
-                                db=db,
-                                module_type=session["module_type"],
-                                workspace_id=session["workspace_id"],
-                                ws_root=ws_root,
-                                session_id=session_id,
-                            )
-                        except Exception as exc:
-                            output = f"Tool error ({type(exc).__name__}): {exc}"
-                            tc_status = "error"
-                    else:
-                        output = "Command execution denied by user."
-                        tc_status = "denied"
-                else:
-                    # command_policy == "auto"
-                    try:
-                        output = await asyncio.to_thread(
-                            execute_tool,
-                            tc["name"],
-                            tc["arguments"],
-                            db=db,
-                            module_type=session["module_type"],
-                            workspace_id=session["workspace_id"],
-                            ws_root=ws_root,
-                            session_id=session_id,
-                        )
-                    except Exception as exc:
-                        output = f"Tool error ({type(exc).__name__}): {exc}"
-                        tc_status = "error"
             else:
-                try:
-                    output = await asyncio.to_thread(
-                        execute_tool,
-                        tc["name"],
-                        tc["arguments"],
-                        db=db,
-                        module_type=session["module_type"],
-                        workspace_id=session["workspace_id"],
-                        ws_root=ws_root,
-                        session_id=session_id,
-                    )
-                except Exception as exc:
-                    output = f"Tool error ({type(exc).__name__}): {exc}"
-                    tc_status = "error"
+                async for ev in run_tool_invocation_stream(
+                    db=db,
+                    session_id=session_id,
+                    module_type=session["module_type"],
+                    workspace_id=session["workspace_id"],
+                    ws_root=ws_root,
+                    tool_name=tc["name"],
+                    arguments=tc["arguments"],
+                    command_policy=command_policy,
+                    ui_context=ui_context,
+                    turn_state=turn_state,
+                    message_id=msg_id,
+                    tool_call=dict(tc),
+                ):
+                    if ev.get("type") == "_invocation_result":
+                        result = ev["result"]
+                        output = result.output
+                        tc_status = result.status
+                        mutated = result.workspace_mutated
+                    else:
+                        if ev.get("type") in (
+                            "command_approval_required",
+                            "tool_approval_required",
+                        ):
+                            tc["status"] = "awaiting_approval"
+                        yield ev
 
             tc["status"] = tc_status
             tc["output"] = output
@@ -833,18 +1225,13 @@ async def run_agent_turn_stream(
                 status=tc_status,
             )
             yield {"type": "tool_result", "message_id": msg_id, "tool_call": dict(tc)}
-            if tc_status == "done" and output:
-                try:
-                    parsed_out = json.loads(output)
-                    if isinstance(parsed_out, dict) and parsed_out.get("workspace_mutated") is True:
-                        yield {
-                            "type": "workspace_mutated",
-                            "module_type": session["module_type"],
-                            "workspace_id": session["workspace_id"],
-                            "tool_name": tc["name"],
-                        }
-                except Exception:
-                    pass
+            if mutated:
+                yield {
+                    "type": "workspace_mutated",
+                    "module_type": session["module_type"],
+                    "workspace_id": session["workspace_id"],
+                    "tool_name": tc["name"],
+                }
 
     if hit_step_limit and max_steps > 0:
         limit_notice = (

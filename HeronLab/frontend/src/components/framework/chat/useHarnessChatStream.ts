@@ -25,6 +25,7 @@ interface UseHarnessChatStreamOptions {
   engineId: string;
   chatEffort: ChatSession["reasoning_effort"];
   commandPolicy: AgentCommandPolicy;
+  uiContext?: Record<string, unknown>;
   onSessionCreated?: (s: ChatSession) => void;
   onSessionUpdated?: () => void;
   onWorkspaceMutated?: (moduleType: string, workspaceId: string) => void;
@@ -42,6 +43,7 @@ export function useHarnessChatStream({
   engineId,
   chatEffort,
   commandPolicy,
+  uiContext,
   onSessionCreated,
   onSessionUpdated,
   onWorkspaceMutated,
@@ -209,6 +211,12 @@ export function useHarnessChatStream({
             title: ev.title,
             summary: ev.summary || ev.command,
             details: ev.details,
+            riskLevel: ev.risk_level || "normal",
+            warnings: ev.warnings || [],
+            operations: ev.operations || [],
+            diffs: ev.diffs || [],
+            command: ev.command,
+            cwd: ev.cwd,
           },
         }));
       }
@@ -334,6 +342,12 @@ export function useHarnessChatStream({
               title: pa.title,
               summary: pa.summary || pa.command,
               details: pa.details,
+              riskLevel: pa.risk_level || "normal",
+              warnings: pa.warnings || [],
+              operations: pa.operations || [],
+              diffs: pa.diffs || [],
+              command: pa.command,
+              cwd: pa.cwd,
             },
           });
         }
@@ -427,10 +441,14 @@ export function useHarnessChatStream({
     }
   };
 
-  const handleApproveCommand = async (approvalId: string, approved: boolean) => {
+  const handleApproveCommand = async (
+    approvalId: string,
+    approved: boolean,
+    reason?: string
+  ) => {
     if (!session?.id) return;
     try {
-      await api.approveAgentCommand(session.id, approvalId, approved);
+      await api.approveAgentCommand(session.id, approvalId, approved, reason);
       setMessages((prev) =>
         prev.map((m) => ({
           ...m,
@@ -516,6 +534,7 @@ export function useHarnessChatStream({
           model_profile_id: effectiveModelId,
           command_policy: commandPolicy,
           ...(options?.presetGoalId ? { preset_goal_id: options.presetGoalId } : {}),
+          ...(uiContext ? { ui_context: uiContext } : {}),
         },
         (ev) => applyStreamEvent(targetSessionId, ev, assistantMsgId),
         controller.signal

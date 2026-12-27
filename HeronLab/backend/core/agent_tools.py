@@ -290,6 +290,9 @@ def tool_run_command(ws_root: Path, command: str, timeout_s: int = 30) -> str:
 def get_openai_tools(
     include_run_command: bool = False,
     module_type: str = "",
+    *,
+    db: HeronDB | None = None,
+    command_policy: str | None = None,
 ) -> list[dict[str, Any]]:
     tools: list[dict[str, Any]] = [
         {
@@ -378,7 +381,8 @@ def get_openai_tools(
             },
         },
     ]
-    if include_run_command:
+    manifest = get_module(module_type)
+    if include_run_command or db is not None:
         tools.append(
             {
                 "type": "function",
@@ -395,9 +399,25 @@ def get_openai_tools(
                 },
             }
         )
-    manifest = get_module(module_type)
+    if manifest is not None and manifest.mapping_target is not None:
+        from .material_agent_tools import get_material_openai_tools
+
+        tools.extend(get_material_openai_tools())
     if manifest is not None and manifest.agent.list_tools is not None:
         tools.extend(manifest.agent.list_tools())
+    if db is not None and manifest is not None:
+        from .agent_tool_policy import resolve_agent_tool_policy
+
+        tools = [
+            tool
+            for tool in tools
+            if resolve_agent_tool_policy(
+                db,
+                module_type,
+                str(tool.get("function", {}).get("name") or ""),
+                command_policy=command_policy,
+            )[0]
+        ]
     return tools
 
 
@@ -410,6 +430,9 @@ def execute_tool(
     workspace_id: str,
     ws_root: Path,
     session_id: str | None = None,
+    ui_context: dict[str, Any] | None = None,
+    turn_state: dict[str, Any] | None = None,
+    basis: dict[str, Any] | None = None,
 ) -> str:
     """Execute a sandboxed workspace tool by name."""
     if name == "list_files":
@@ -441,15 +464,25 @@ def execute_tool(
         return tool_get_workspace_summary(db, module_type, workspace_id, ws_root)
     if name == "run_command":
         return tool_run_command(ws_root, command=str(args["command"]))
+
     manifest = get_module(module_type)
+    ctx = AgentToolContext(
+        db=db,
+        workspace_id=workspace_id,
+        ws_root=ws_root,
+        session_id=session_id,
+        truncate=lambda text: _truncate(text, MAX_TOOL_OUTPUT_CHARS),
+        ui_context=dict(ui_context or {}),
+        turn_state=turn_state if turn_state is not None else {},
+        basis=basis,
+    )
+    from .material_agent_tools import MATERIAL_TOOL_NAMES, execute_material_tool
+
+    if name in MATERIAL_TOOL_NAMES and (manifest is None or manifest.mapping_target is not None):
+        mat_output = execute_material_tool(ctx, name, args)
+        if mat_output is not None:
+            return mat_output
     if manifest is not None and manifest.agent.execute_tool is not None:
-        ctx = AgentToolContext(
-            db=db,
-            workspace_id=workspace_id,
-            ws_root=ws_root,
-            session_id=session_id,
-            truncate=lambda text: _truncate(text, MAX_TOOL_OUTPUT_CHARS),
-        )
         output = manifest.agent.execute_tool(ctx, name, args)
         if output is not None:
             return output

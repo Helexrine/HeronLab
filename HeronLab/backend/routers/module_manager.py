@@ -651,3 +651,78 @@ def api_delete_archive(
         "archive_name": meta["archive_name"],
         "deleted_sessions_count": deleted_sessions_count,
     }
+
+
+class UpdateAiToolPayload(BaseModel):
+    kind: Literal["agent", "mcp"]
+    name: str
+    enabled: bool | None = None
+    policy: Literal["auto", "ask"] | None = None
+
+
+@router.get("/modules/{module_id}/ai-tools")
+def api_get_module_ai_tools(
+    module_id: str,
+    command_policy: str | None = Query(default=None),
+) -> dict[str, Any]:
+    from backend.core.agent_tool_policy import list_module_ai_tools
+
+    db = get_db()
+    try:
+        return list_module_ai_tools(db, module_id, command_policy=command_policy)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.patch("/modules/{module_id}/ai-tools")
+def api_update_module_ai_tool(
+    module_id: str,
+    payload: UpdateAiToolPayload,
+    command_policy: str | None = Query(default=None),
+) -> dict[str, Any]:
+    from backend.core.agent_tool_policy import (
+        update_module_agent_tool,
+        update_module_mcp_tool,
+    )
+
+    db = get_db()
+    try:
+        if payload.kind == "agent":
+            return update_module_agent_tool(
+                db,
+                module_id,
+                payload.name,
+                enabled=payload.enabled,
+                policy=payload.policy,
+                command_policy=command_policy,
+            )
+        if payload.enabled is None:
+            raise HTTPException(
+                status_code=400, detail="Field 'enabled' is required for MCP tools"
+            )
+        return update_module_mcp_tool(
+            db,
+            module_id,
+            payload.name,
+            enabled=payload.enabled,
+            command_policy=command_policy,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/modules/{module_id}/ai-tools/reset")
+def api_reset_module_ai_tools(
+    module_id: str,
+    command_policy: str | None = Query(default=None),
+) -> dict[str, Any]:
+    from backend.core.agent_tool_policy import reset_module_ai_tools
+
+    db = get_db()
+    try:
+        return reset_module_ai_tools(db, module_id, command_policy=command_policy)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+

@@ -1,6 +1,12 @@
 import katex from "katex";
 import { marked } from "marked";
-import type { ChatMessage, ChatToolCall } from "../../../api";
+import type {
+  ApprovalDiff,
+  ApprovalOperation,
+  ApprovalRiskLevel,
+  ChatMessage,
+  ChatToolCall,
+} from "../../../api";
 import { renderChemFenceToHtml } from "../../../utils/chemRenderer";
 
 export interface ApprovalMeta {
@@ -9,6 +15,12 @@ export interface ApprovalMeta {
   title?: string;
   summary?: string;
   details?: Record<string, unknown>;
+  riskLevel?: ApprovalRiskLevel;
+  warnings?: string[];
+  operations?: Array<ApprovalOperation | string>;
+  diffs?: ApprovalDiff[];
+  command?: string;
+  cwd?: string;
 }
 
 export interface UsageTotals {

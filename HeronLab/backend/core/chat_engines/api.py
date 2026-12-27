@@ -26,4 +26,5 @@ class ApiEngine:
             model_profile_id=turn.model_profile_id,
             command_policy=turn.command_policy,
             preset_goal_id=turn.preset_goal_id,
+            ui_context=turn.ui_context,
         )
