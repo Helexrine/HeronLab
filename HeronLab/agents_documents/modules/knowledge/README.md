@@ -19,16 +19,16 @@
 | 出处链接、段落切分与新旧对比 | `citations.py` |
 | 往已有短文里补内容：段落编辑与检查 | `updates.py`；界面 `mapping/UpdateDraft.tsx` |
 | 短文留底与换回 | `store.write_text`、`restore_version`；界面 `CardVersions.tsx`、`CardMaterialView.tsx` |
-| 提示词、模型调用、映射设置（含自动确认的开关 `auto_confirm`） | `ai.py`；界面 `mapping/MappingSettings.tsx`，映射页弹窗与模块设置 `KnowledgeSettingsPanel.tsx` 共用 |
+| 提示词、模型调用、映射与导图设置（`auto_confirm`、`related_display_mode`、`related_collapse_threshold`、`reader_header_style`） | `ai.py`；界面 `mapping/MappingSettings.tsx`（含「导图与卡片」页签），映射页弹窗与模块设置 `KnowledgeSettingsPanel.tsx` 共用 |
 | 页面：当前卡片、展开状态、返回历史、导图与映射记录切换（记录页 `mapping/MappingRecords.tsx`） | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
 | 工作区切入式左侧栏（展开/切换不跳右侧画布，切入后复用真实层级大纲） | `KnowledgeSidebar.tsx`（复用 `SidebarFrame`/`SidebarRow` 与 `ItemOutline`） |
-| 导图和大纲（四向吸附与上级箭头 `A ← B`、方形连接点、触摸板双指平移/捏合、真实层级文件树、跨区灰色小字） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目与跨区 `eyebrow` 在 `cardItems.ts` |
-| 增删改与新建分支弹窗、同区连线三选一浮层（关联/下级/上级）、短文阅读与编辑 | `CardDialogs.tsx`、`ConnectPopover.tsx`、`CardReader.tsx` |
-| 原书页图侧挂卡片（锁定选区截图工具条、随展开方位外挂）、实心三角缩放角标与宽高复原 | `PageImageCard.tsx`、`ResizeCorner.tsx`、`CardReader.tsx`；尺寸通过 `onHeight(height, width)` 传给 `ItemMap.tsx` |
+| 导图和大纲（四向吸附与上级箭头 `A ← B`、对称虚线直连与阈值切换、展开卡仅连线悬停显目标点、方形连接点、触摸板双指平移/捏合、真实层级文件树、跨区灰色小字） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目与跨区 `eyebrow` 在 `cardItems.ts` |
+| 增删改与新建分支弹窗、同区连线三选一浮层（关联/下级/上级）、短文阅读与编辑（双行/单行表头、阅读态段落插入选择器、桌面端 `/api/` 图片地址解析） | `CardDialogs.tsx`、`ConnectPopover.tsx`、`CardReader.tsx`、`markdownBlocks.ts` |
+| 原书页图侧挂卡片（复用框架 `SidecarPageCard`/`ResizeCorner` 注入教材页与裁图） | `PageImageCard.tsx`、`CardReader.tsx`；框架组件在 `components/framework/` |
 | 短文插图上传、页图高清裁剪与持久化 | `router.py`（`/api/knowledge/cards/{card_id}/assets`，文件存 `<HERON_DATA_ROOT>/assets/knowledge/<card_id>/`） |
-| 短文拆分（双入口 × `headings`/`ai` 双模式） | `split.py`、`SplitCardDialog.tsx`；接口在 `router.py`（`/api/knowledge/cards/{card_id}/split/{preview,apply}`） |
+| 短文拆分（`…` 菜单入口，弹窗 Portal 到 `document.body`；前端 `manual` 段落切分线 + 人工编辑，AI 辅助拆分移交 Batch 4b；后端保留 `headings`/`ai` 兼容） | `split.py`、`SplitCardDialog.tsx`；接口在 `router.py`（`/api/knowledge/cards/{card_id}/split/{preview,apply}`） |
 | 「从材料映射」的各步界面（第 4 步支持行内卡片改名与没用上条目页码打开） | `mapping/`（`DraftStep.tsx`）；选材料和审核是共用部件，在 `frontend/src/components/framework/{materials,mapping}/` |
-| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`test_card_material.py`、`tests/test_knowledge_split_and_assets.py`、`tests/test_knowledge_workspaces.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs`、`card-material.test.mjs` |
+| 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`test_card_material.py`、`test_knowledge_split_and_assets.py`、`test_knowledge_workspaces.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs`、`card-material.test.mjs` |
 
 表结构见 `DATA_SCHEMA.md`。
 

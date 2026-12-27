@@ -9,16 +9,16 @@
 | 要改什么 | 从这里开始 |
 | --- | --- |
 | 模块声明与 Agent 预设目标 | `backend/modules/syllabus/manifest.py` |
-| 接口 | `router.py`、`schemas.py` |
+| 接口 | `router.py`（含 `GET /{syllabus_id}/pdf-page` 原 PDF 页面渲染）、`schemas.py` |
 | 考纲增删改、归档、路线、覆盖率、考点迁移 | `library.py` |
 | Part 识别与考点提取 | `parser.py`、`preprocessor.py`、`prompts.py` |
 | AI 配对、重算与大纲发布 | `mapper.py`（材料经材料接口读取，不认识来源模块；见 `frameworks/materials.md`） |
 | 映射审核 | `review.py`（归属以映射表为准，见 `frameworks/mapping_review.md`）、`records.py`（`syllabus_mapping_runs`）、`sources.py` |
 | 模块设置 | `settings.py` |
-| 页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx`；从材料映射 `SyllabusMappingStart.tsx`，审核 `SyllabusReviewView.tsx`，覆盖证据 `SyllabusCoverageEvidenceTable.tsx`、`PointEvidence.tsx` |
-| 考点导图和大纲（只能浏览） | `syllabusMap.ts`（考纲转条目与色条，纯函数）、`SyllabusMapView.tsx`、`useSyllabusMapPlace.ts`、`SyllabusPointPanel.tsx`；框架见 `frameworks/map.md` |
-| 点开一条映射看正文（导图并排卡片、覆盖表弹窗） | `MappingDetail.tsx`；内容来自 `/api/materials/item-detail`，考纲不认识来源模块 |
-| 测试 | `tests/test_syllabus_*.py` |
+| 页面 | `frontend/src/modules/syllabus/SyllabusToolPage.tsx`；从材料映射 `SyllabusMappingStart.tsx`，审核 `SyllabusReviewView.tsx`，覆盖证据 `SyllabusCoverageEvidenceTable.tsx`、`PointEvidence.tsx`，页图弹窗 `SyllabusPagePreviewModal.tsx`（默认「原页」PDF 并支持切换「提取文字」，无 PDF 自动回退） |
+| 考点导图和大纲（只能浏览） | `syllabusMap.ts`（考纲转条目与色条，纯函数）、`SyllabusMapView.tsx`、`useSyllabusMapPlace.ts`、`SyllabusPointPanel.tsx`（复用框架 `SidecarPageCard`/`ResizeCorner` 侧挂考纲与教材 PDF 原页）；框架见 `frameworks/map.md` |
+| 点开一条映射看正文（导图并排卡片与侧挂教材原页、覆盖表弹窗） | `MappingDetail.tsx`；内容来自 `/api/materials/item-detail`，考纲不认识来源模块 |
+| 测试 | `tests/test_syllabus_*.py`（含 `test_syllabus_pdf_page.py`）、`frontend/ui-tests/syllabus-map.test.mjs` |
 
 ## 数据流
 
