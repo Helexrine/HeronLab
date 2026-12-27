@@ -15,12 +15,12 @@
 
 | 工具 / 分支 | 负责范围 | 状态 |
 | --- | --- | --- |
-| Antigravity · `feat/m6-batch4a-r2` | M6 Batch 4a Round 2（桌面端插图渲染与段落插入、对称虚线关联与三向吸附、展开卡目标连接点、箭头灰圈修复、弹窗居中与人工切分、双行/单行表头、考纲 PDF 原页预览；PR #83 已合入 `master`） | 代码与自动化验证完成，待合入及本机打包核验 |
+| Antigravity · `feat/m6-batch4b-0` | M6 Batch 4b-0（修复 `split_apply` 单事务原子性、重名预检、手写段落锁定、`[#n]` 出处渲染与来源键，以及 `store.py`/`workspaces.py`/`mapping_store.py` 的 `*_conn` 共用连接写入；PR #84 已合入 `master`） | 代码与自动化验证完成，待开 PR 合入及本机打包核验 |
 | Claude Code | 空闲（Batch 1–3 已全部合入 `master`） | 待分配 |
 
 ## 3. 待本机打包验收清单（人话）
 
-> 以下功能已合入 `master`（Batch 1–2 已随 `v0.8.0-rc2` 发布，Batch 3 与 Batch 4a Round 1 已合入，待本机打包验收）。
+> 以下功能已合入 `master`（Batch 1–2 已随 `v0.8.0-rc2` 发布，Batch 3 与 Batch 4a Round 1/2（PR #83/#84）已合入，待本机打包验收）。
 
 ### 消息通知与基础架构
 - [ ] 应用内右下角提醒气泡与 Windows 系统原生通知（后台任务完成/失败、AI 申请权限/回复完成），设置页可独立开关并点「发送测试通知」（不耗额度）。

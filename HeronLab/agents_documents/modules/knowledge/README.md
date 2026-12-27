@@ -10,7 +10,7 @@
 | --- | --- |
 | 模块声明 | `backend/modules/knowledge/manifest.py`（`supports_workspaces=True`、归档恢复与 `.heron_archive_state.json`） |
 | 工作区 CRUD、默认区迁移、移卡、归档恢复（409 重名保全归档） | `backend/modules/knowledge/workspaces.py`；目录 `<HERON_DATA_ROOT>/workspaces/knowledge/<slug>/` |
-| 卡片、分支（含建空分支、改名、`child` ↔ `related` 切换防环、调序）、名称查重、短文、格子位置（`keep_sides` 自动整理保方位） | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
+| 卡片、分支（含建空分支、改名、`child` ↔ `related` 切换防环、调序）、名称查重、短文、格子位置（`keep_sides` 自动整理保方位）；共用连接写入版本 `*_conn` | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
 | 示例卡片 | `sample.py` |
 | 加入复习、复习时怎么显示 | `store.py`；分支菜单「整支加入复习」在 `branch_review.py` 与 `useBranchReview.ts`（下级分支连同更下层一起，相关分支只算列出的卡片）；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
 | 删除卡片与撤销 | `store.delete_card`、`restore_card`；前端 `knowledgeUndo.ts` |
@@ -26,7 +26,7 @@
 | 增删改与新建分支弹窗、同区连线三选一浮层（关联/下级/上级）、短文阅读与编辑（双行/单行表头、阅读态段落插入选择器、桌面端 `/api/` 图片地址解析） | `CardDialogs.tsx`、`ConnectPopover.tsx`、`CardReader.tsx`、`markdownBlocks.ts` |
 | 原书页图侧挂卡片（复用框架 `SidecarPageCard`/`ResizeCorner` 注入教材页与裁图） | `PageImageCard.tsx`、`CardReader.tsx`；框架组件在 `components/framework/` |
 | 短文插图上传、页图高清裁剪与持久化 | `router.py`（`/api/knowledge/cards/{card_id}/assets`，文件存 `<HERON_DATA_ROOT>/assets/knowledge/<card_id>/`） |
-| 短文拆分（`…` 菜单入口，弹窗 Portal 到 `document.body`；前端 `manual` 段落切分线 + 人工编辑，AI 辅助拆分移交 Batch 4b；后端保留 `headings`/`ai` 兼容） | `split.py`、`SplitCardDialog.tsx`；接口在 `router.py`（`/api/knowledge/cards/{card_id}/split/{preview,apply}`） |
+| 短文拆分（`…` 菜单入口，弹窗 Portal 到 `document.body`；前端 `manual` 段落切分线 + 人工编辑，AI 辅助拆分移交 Batch 4b；后端保留 `headings`/`ai` 兼容，`split_apply` 单事务执行并保留手写锁定、渲染 `[#n]`、提交后同步 `kg_runs`） | `split.py`、`SplitCardDialog.tsx`；接口在 `router.py`（`/api/knowledge/cards/{card_id}/split/{preview,apply}`） |
 | 「从材料映射」的各步界面（第 4 步支持行内卡片改名与没用上条目页码打开） | `mapping/`（`DraftStep.tsx`）；选材料和审核是共用部件，在 `frontend/src/components/framework/{materials,mapping}/` |
 | 测试 | `tests/test_knowledge_*.py`、`test_textbook_to_cards.py`、`test_card_material.py`、`test_knowledge_split_and_assets.py`、`test_knowledge_workspaces.py`、`frontend/ui-tests/knowledge-*.test.mjs`、`textbook-mapping.test.mjs`、`mapping-review.test.mjs`、`card-material.test.mjs` |
 
