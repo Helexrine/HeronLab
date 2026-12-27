@@ -25,6 +25,13 @@ _BOOL_DEFAULTS = {
     "review_unsure_duplicates": False,
     "prompt_write_all_after_review": True,
 }
+_ENUM_DEFAULTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "related_display_mode": ("auto", ("auto", "direct", "branch")),
+    "reader_header_style": ("two-row", ("two-row", "single-row")),
+}
+_INT_DEFAULTS: dict[str, tuple[int, int, int]] = {
+    "related_collapse_threshold": (6, 1, 50),
+}
 
 DEFAULT_PROMPTS = {
     "card": """You plan knowledge cards for the items below, which come from one or more textbooks.
@@ -116,6 +123,8 @@ def get_settings(db: HeronDB) -> dict[str, Any]:
     defaults: dict[str, Any] = {f"{step}_{key}": "" for step in STEPS for key in ("profile_id", "prompt")}
     defaults["auto_confirm"] = "on"
     defaults.update(_BOOL_DEFAULTS)
+    defaults.update({k: v[0] for k, v in _ENUM_DEFAULTS.items()})
+    defaults.update({k: v[0] for k, v in _INT_DEFAULTS.items()})
     settings = db.get_tool_settings(MODULE_ID, defaults)
     for key in _BOOL_DEFAULTS:
         raw = settings.get(key)
@@ -123,6 +132,15 @@ def get_settings(db: HeronDB) -> dict[str, Any]:
             settings[key] = raw.strip().lower() in ("on", "true", "1")
         else:
             settings[key] = bool(raw)
+    for key, (default, allowed) in _ENUM_DEFAULTS.items():
+        val = str(settings.get(key) or "").strip()
+        settings[key] = val if val in allowed else default
+    for key, (default, lo, hi) in _INT_DEFAULTS.items():
+        try:
+            num = int(settings.get(key))
+        except (TypeError, ValueError):
+            num = default
+        settings[key] = max(lo, min(hi, num))
     settings["book_names"] = book_names(db)
     return settings
 
@@ -140,6 +158,20 @@ def save_settings(db: HeronDB, patch: dict[str, Any]) -> dict[str, Any]:
                 current[key] = value
             elif isinstance(value, str) and value.strip().lower() in ("on", "off", "true", "false"):
                 current[key] = value.strip().lower() in ("on", "true")
+            continue
+        if key in _ENUM_DEFAULTS:
+            default, allowed = _ENUM_DEFAULTS[key]
+            val = str(value).strip() if value is not None else default
+            if val in allowed:
+                current[key] = val
+            continue
+        if key in _INT_DEFAULTS:
+            _, lo, hi = _INT_DEFAULTS[key]
+            try:
+                num = int(value)
+            except (TypeError, ValueError):
+                continue
+            current[key] = max(lo, min(hi, num))
             continue
         if isinstance(value, str):
             step, _, field = key.partition("_")

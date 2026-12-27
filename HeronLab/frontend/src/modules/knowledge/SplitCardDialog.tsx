@@ -1,7 +1,13 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { api, type SplitChildPreview, type SplitPreviewResult } from "../../api";
+import { MarkdownBody } from "../../components/MarkdownReader";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
+import {
+  deriveSectionsFromCuts,
+  splitMarkdownBlocks,
+  suggestHeadingCuts,
+} from "./markdownBlocks";
 
 interface SplitCardDialogProps {
   cardId: string;
@@ -9,7 +15,11 @@ interface SplitCardDialogProps {
   runId?: string;
   open: boolean;
   onClose: () => void;
-  onApplied?: (result: { card_id: string; children: { id: string; title: string }[] }) => void;
+  onApplied?: (result: {
+    card_id: string;
+    children: { id: string; title: string }[];
+    parent_summary: string;
+  }) => void;
 }
 
 export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
@@ -21,14 +31,35 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
   onApplied,
 }) => {
   const { t } = useI18n();
-  const [mode, setMode] = useState<"headings" | "ai">("headings");
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
+  const [sourceBody, setSourceBody] = useState("");
+  const [cuts, setCuts] = useState<number[]>([]);
   const [parentSummary, setParentSummary] = useState("");
   const [parentItems, setParentItems] = useState<number[]>([]);
   const [children, setChildren] = useState<SplitChildPreview[]>([]);
-  const [allItems, setAllItems] = useState<{ n: number; text: string; short: string; page: number }[]>([]);
+  const [allItems, setAllItems] = useState<
+    { n: number; text: string; short: string; page: number }[]
+  >([]);
+
+  const blocks = useMemo(() => splitMarkdownBlocks(sourceBody), [sourceBody]);
+  const headingCuts = useMemo(() => suggestHeadingCuts(blocks), [blocks]);
+
+  const applyCuts = (
+    nextCuts: number[],
+    nextBlocks: string[],
+    nextItems: { n: number }[]
+  ) => {
+    const clean = [...new Set(nextCuts.filter((c) => c >= 0 && c < nextBlocks.length))].sort(
+      (a, b) => a - b
+    );
+    setCuts(clean);
+    const derived = deriveSectionsFromCuts(nextBlocks, clean, nextItems);
+    setParentSummary(derived.parentSummary);
+    setParentItems(derived.parentItems);
+    setChildren(derived.children);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -37,13 +68,27 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
     setError("");
 
     api
-      .splitCardPreview(cardId, mode, runId)
+      .splitCardPreview(cardId, "manual", runId)
       .then((res: SplitPreviewResult) => {
         if (cancelled) return;
-        setParentSummary(res.parent_summary || "");
-        setParentItems(res.parent_items || []);
-        setChildren(res.children || []);
-        setAllItems(res.all_items || []);
+        const body = res.source_body ?? "";
+        const items = res.all_items || [];
+        const parsedBlocks = splitMarkdownBlocks(body);
+        const suggested = suggestHeadingCuts(parsedBlocks);
+        setSourceBody(body);
+        setAllItems(items);
+        if (res.children && res.children.length > 0) {
+          setCuts(suggested);
+          setParentSummary(res.parent_summary || "");
+          setParentItems(res.parent_items || []);
+          setChildren(res.children);
+        } else {
+          setCuts(suggested);
+          const derived = deriveSectionsFromCuts(parsedBlocks, suggested, items);
+          setParentSummary(derived.parentSummary || res.parent_summary || "");
+          setParentItems(derived.parentItems);
+          setChildren(derived.children);
+        }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -56,9 +101,16 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [cardId, mode, runId, open]);
+  }, [cardId, runId, open]);
 
   if (!open) return null;
+
+  const handleToggleCut = (blockIdx: number) => {
+    const next = cuts.includes(blockIdx)
+      ? cuts.filter((c) => c !== blockIdx)
+      : [...cuts, blockIdx];
+    applyCuts(next, blocks, allItems);
+  };
 
   const handleAddChild = () => {
     const nextIdx = children.length + 1;
@@ -74,7 +126,6 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
   };
 
   const handleDeleteChild = (tempId: string) => {
-    if (children.length <= 1) return;
     setChildren(children.filter((c) => c.temp_id !== tempId));
   };
 
@@ -126,11 +177,16 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
     setApplying(true);
     setError("");
     try {
+      const assigned = new Set(children.flatMap((c) => c.items));
+      const finalParentItems =
+        allItems.length > 0
+          ? allItems.map((it) => it.n).filter((n) => !assigned.has(n))
+          : parentItems;
       const res = await api.splitCardApply(
         cardId,
         {
           parent_summary: parentSummary,
-          parent_items: parentItems,
+          parent_items: finalParentItems,
           children: children.map((c) => ({
             title: c.title.trim(),
             body: c.body,
@@ -139,7 +195,7 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
         },
         runId
       );
-      onApplied?.(res);
+      onApplied?.({ ...res, parent_summary: parentSummary });
       onClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
@@ -152,43 +208,80 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
     <ModalDialog
       open={open}
       title={t("knowledge.splitTitle", { title: cardTitle })}
+      className="kg-split-modal"
+      busy={applying}
       onClose={onClose}
     >
       <div className="kg-split-dialog">
-        <div className="kg-split-mode-bar">
-          <div className="md-mode-group" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "headings"}
-              className={`md-mode-btn ${mode === "headings" ? "active" : ""}`}
-              onClick={() => setMode("headings")}
-              disabled={loading || applying}
-            >
-              {t("knowledge.splitModeHeadings")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "ai"}
-              className={`md-mode-btn ${mode === "ai" ? "active" : ""}`}
-              onClick={() => setMode("ai")}
-              disabled={loading || applying}
-            >
-              {t("knowledge.splitModeAi")}
-            </button>
-          </div>
-          {loading && <span className="muted">…</span>}
-        </div>
-
         {error && <div className="kg-split-error">{error}</div>}
+        {loading && <div className="muted">{t("common.loading")}</div>}
+
+        {blocks.length > 0 && (
+          <div className="kg-split-section">
+            <div className="kg-split-header-row">
+              <div>
+                <strong>{t("knowledge.splitSource")}</strong>
+                <span className="muted kg-split-hint">{t("knowledge.splitCutHint")}</span>
+              </div>
+              <div className="kg-split-mode-bar">
+                {headingCuts.length > 0 && (
+                  <button
+                    type="button"
+                    className="kg-reader-btn"
+                    disabled={loading || applying}
+                    onClick={() => applyCuts(headingCuts, blocks, allItems)}
+                  >
+                    {t("knowledge.splitByHeadings")}
+                  </button>
+                )}
+                {cuts.length > 0 && (
+                  <button
+                    type="button"
+                    className="kg-reader-btn"
+                    disabled={loading || applying}
+                    onClick={() => applyCuts([], blocks, allItems)}
+                  >
+                    {t("knowledge.clearCuts")}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="kg-split-source-blocks">
+              {blocks.map((block, idx) => {
+                const isCut = cuts.includes(idx);
+                return (
+                  <React.Fragment key={`${idx}-${block.slice(0, 12)}`}>
+                    {idx > 0 && (
+                      <button
+                        type="button"
+                        className={`kg-split-cut-btn ${isCut ? "is-active" : ""}`}
+                        data-split-cut={idx}
+                        aria-pressed={isCut}
+                        disabled={loading || applying}
+                        onClick={() => handleToggleCut(idx)}
+                      >
+                        <span>{isCut ? "—" : "+"}</span>
+                      </button>
+                    )}
+                    <div className="kg-split-block">
+                      <MarkdownBody className="kg-split-block-md" markdown={block} />
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="kg-split-section">
+          <div className="kg-split-header-row">
+            <strong>{t("knowledge.splitResult")}</strong>
+          </div>
           <label className="kg-split-label">
-            <strong>{t("knowledge.parentOverview")}</strong>
+            <span>{t("knowledge.splitParentOverview")}</span>
             <textarea
               className="kg-split-textarea"
-              rows={4}
+              rows={3}
               value={parentSummary}
               disabled={loading || applying}
               onChange={(e) => setParentSummary(e.target.value)}
@@ -198,7 +291,9 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
 
         <div className="kg-split-section">
           <div className="kg-split-header-row">
-            <strong>{t("knowledge.childCards")} ({children.length})</strong>
+            <strong>
+              {t("knowledge.childCards")} ({children.length})
+            </strong>
             <button
               type="button"
               className="kg-reader-btn"
@@ -219,20 +314,24 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
                     className="kg-split-title-input"
                     value={child.title}
                     disabled={loading || applying}
-                    onChange={(e) => handleUpdateChild(child.temp_id, { title: e.target.value, name_conflict: false })}
+                    onChange={(e) =>
+                      handleUpdateChild(child.temp_id, {
+                        title: e.target.value,
+                        name_conflict: false,
+                      })
+                    }
                     placeholder={t("knowledge.cardName")}
                   />
-                  {children.length > 1 && (
-                    <button
-                      type="button"
-                      className="kg-reader-btn"
-                      onClick={() => handleDeleteChild(child.temp_id)}
-                      disabled={loading || applying}
-                      title={t("knowledge.deleteChild")}
-                    >
-                      ×
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="kg-reader-btn"
+                    onClick={() => handleDeleteChild(child.temp_id)}
+                    disabled={loading || applying}
+                    title={t("knowledge.deleteChild")}
+                    aria-label={t("knowledge.deleteChild")}
+                  >
+                    ×
+                  </button>
                 </div>
 
                 <textarea
@@ -240,13 +339,17 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
                   rows={4}
                   value={child.body}
                   disabled={loading || applying}
-                  onChange={(e) => handleUpdateChild(child.temp_id, { body: e.target.value })}
+                  onChange={(e) =>
+                    handleUpdateChild(child.temp_id, { body: e.target.value })
+                  }
                   placeholder={t("knowledge.emptyCard")}
                 />
 
                 {allItems.length > 0 && (
                   <div className="kg-split-items-row">
-                    <span className="muted" style={{ fontSize: 12 }}>{t("knowledge.material")}:</span>
+                    <span className="muted kg-split-items-label">
+                      {t("knowledge.material")}:
+                    </span>
                     {allItems.map((item) => {
                       const assigned = child.items.includes(item.n);
                       return (
@@ -254,7 +357,9 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
                           key={item.n}
                           type="button"
                           className={`kg-split-item-pill ${assigned ? "active" : ""}`}
-                          onClick={() => handleToggleItemAssignment(child.temp_id, item.n)}
+                          onClick={() =>
+                            handleToggleItemAssignment(child.temp_id, item.n)
+                          }
                           disabled={loading || applying}
                           title={item.text}
                         >
@@ -270,9 +375,7 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
         </div>
 
         {validationErrors.length > 0 && (
-          <div className="kg-split-validation-msg">
-            {validationErrors[0]}
-          </div>
+          <div className="kg-split-validation-msg">{validationErrors[0]}</div>
         )}
 
         <div className="kg-split-footer">
@@ -282,7 +385,7 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
           <button
             type="button"
             className="primary"
-            onClick={handleApply}
+            onClick={() => void handleApply()}
             disabled={loading || applying || validationErrors.length > 0}
           >
             {applying ? t("knowledge.splitApplying") : t("knowledge.confirmSplit")}

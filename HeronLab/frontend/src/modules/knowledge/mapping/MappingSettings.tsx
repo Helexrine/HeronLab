@@ -5,9 +5,11 @@ import { type IsTabVisible, useModuleName } from "../../../components/framework/
 import { useMaterialSources } from "../../../components/framework/materials/useMaterialSources";
 import { ModalDialog } from "../../../components/ModalDialog";
 import { useNoteModels } from "../../../components/textModels";
+import { useI18n } from "../../../i18n";
 import { useCardText } from "./cardText";
 
 const CARD_STEPS = ["card", "assign", "draft"] as const;
+const DISPLAY_TAB = "display";
 
 /** A model call with its own model and prompt. */
 interface Step {
@@ -26,8 +28,9 @@ interface Props {
   onClose?: () => void;
 }
 
-/** The model and prompt of preparing material and of each step after it. */
+/** The model and prompt of preparing material and of each step after it, plus map/card display settings. */
 export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
+  const { t } = useI18n();
   const mt = useCardText();
   const nameOf = useModuleName();
   const sources = useMaterialSources("knowledge", isTabVisible);
@@ -37,6 +40,9 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const [autoConfirm, setAutoConfirm] = useState(true);
   const [reviewUnsureDuplicates, setReviewUnsureDuplicates] = useState(false);
   const [promptWriteAllAfterReview, setPromptWriteAllAfterReview] = useState(true);
+  const [relatedDisplayMode, setRelatedDisplayMode] = useState<"auto" | "direct" | "branch">("auto");
+  const [relatedCollapseThreshold, setRelatedCollapseThreshold] = useState(6);
+  const [readerHeaderStyle, setReaderHeaderStyle] = useState<"two-row" | "single-row">("two-row");
   const [books, setBooks] = useState<Saved["books"]>([]);
   const [bookNames, setBookNames] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
@@ -58,6 +64,11 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
         setBooks(graph.books);
         setBookNames(graph.settings.book_names ?? {});
         setPromptWriteAllAfterReview(graph.settings.prompt_write_all_after_review !== false);
+        const relMode = graph.settings.related_display_mode;
+        setRelatedDisplayMode(relMode === "direct" || relMode === "branch" ? relMode : "auto");
+        const thresh = Number(graph.settings.related_collapse_threshold);
+        setRelatedCollapseThreshold(Number.isFinite(thresh) ? Math.max(1, Math.min(50, Math.round(thresh))) : 6);
+        setReaderHeaderStyle(graph.settings.reader_header_style === "single-row" ? "single-row" : "two-row");
         setSteps([
           ...own.map((source, i) => ({
             id: `${source.module}/${source.kind}`,
@@ -79,7 +90,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [sources]);
 
-  const step = steps?.find((s) => s.id === active) ?? steps?.[0];
+  const step = active === DISPLAY_TAB ? undefined : (steps?.find((s) => s.id === active) ?? steps?.[0]);
   const set = (patch: Partial<Step>) => {
     setSaved(false);
     setSteps((all) => all && all.map((s) => (s.id === step?.id ? { ...s, ...patch } : s)));
@@ -88,17 +99,30 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
   const save = async () => {
     if (!steps) return;
     try {
-      const patch: Parameters<typeof api.saveMappingSettings>[0] = {
+      const clampedThreshold = Math.max(1, Math.min(50, Math.round(Number(relatedCollapseThreshold) || 6)));
+      const patch: Record<string, string | boolean | number | Record<string, string>> = {
         book_names: bookNames,
         auto_confirm: autoConfirm ? "on" : "off",
         review_unsure_duplicates: reviewUnsureDuplicates,
         prompt_write_all_after_review: promptWriteAllAfterReview,
+        related_display_mode: relatedDisplayMode,
+        related_collapse_threshold: clampedThreshold,
+        reader_header_style: readerHeaderStyle,
       };
       for (const { id, source, model, prompt } of steps) {
         if (source) await api.saveMaterialSettings(source, { model, prompt });
         else Object.assign(patch, { [`${id}_profile_id`]: model, [`${id}_prompt`]: prompt });
       }
       await api.saveMappingSettings(patch);
+      window.dispatchEvent(
+        new CustomEvent("heron:knowledge-settings-updated", {
+          detail: {
+            related_display_mode: relatedDisplayMode,
+            related_collapse_threshold: clampedThreshold,
+            reader_header_style: readerHeaderStyle,
+          },
+        })
+      );
       setError("");
       if (onClose) onClose();
       else setSaved(true);
@@ -109,17 +133,29 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
 
   const modelName = (id: string) => models.find((m) => m.value === id)?.label ?? mt("firstModel");
 
+  const relatedModeLabel =
+    relatedDisplayMode === "direct"
+      ? t("knowledge.settings.relatedMode.direct")
+      : relatedDisplayMode === "branch"
+        ? t("knowledge.settings.relatedMode.branch")
+        : `${t("knowledge.settings.relatedMode.auto")} (${relatedCollapseThreshold})`;
+
+  const headerStyleLabel =
+    readerHeaderStyle === "single-row"
+      ? t("knowledge.settings.headerStyle.singleRow")
+      : t("knowledge.settings.headerStyle.twoRow");
+
   const content = (
     <div onChange={() => setSaved(false)}>
       {error && <div className="status-inline status-inline--error">{error}</div>}
-      {steps && step && (
+      {steps && (
         <div className="map-settings">
           <div>
             {steps.map((s, i) => (
               <button
                 key={s.id}
                 type="button"
-                className={`map-settings-step ${step.id === s.id ? "primary" : ""}`}
+                className={`map-settings-step ${step?.id === s.id ? "primary" : ""}`}
                 onClick={() => setActive(s.id)}
               >
                 <strong>
@@ -131,79 +167,145 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
                 </small>
               </button>
             ))}
+            <button
+              type="button"
+              className={`map-settings-step ${active === DISPLAY_TAB ? "primary" : ""}`}
+              onClick={() => setActive(DISPLAY_TAB)}
+            >
+              <strong>{t("knowledge.settings.mapDisplay")}</strong>
+              <small>
+                {relatedModeLabel} · {headerStyleLabel}
+              </small>
+            </button>
           </div>
           <div>
-            <label className="field">
-              {mt("model")}
-              <CustomSelect
-                value={step.model}
-                options={[{ value: "", label: mt("firstModel") }, ...models]}
-                onChange={(model) => set({ model })}
-              />
-            </label>
-            <div className="map-spread">
-              <span>{mt("prompt")}</span>
-              <button type="button" onClick={() => set({ prompt: step.builtin })}>
-                {mt("restoreDefault")}
-              </button>
-            </div>
-            <textarea
-              rows={14}
-              aria-label={mt("prompt")}
-              value={step.prompt}
-              onChange={(e) => set({ prompt: e.target.value })}
-            />
-            <div className="muted">{mt("promptNote")}</div>
-            {step.id === "assign" && (
-              <>
-                <label className="map-row">
-                  <input type="checkbox" data-tick="single" checked={autoConfirm} onChange={(e) => setAutoConfirm(e.target.checked)} />
-                  {mt("autoSetting")}
-                </label>
-                <div className="muted">{mt("autoSettingHint")}</div>
-                <label className="map-row" style={{ marginTop: 8 }}>
-                  <input
-                    type="checkbox"
-                    data-tick="single"
-                    checked={reviewUnsureDuplicates}
-                    onChange={(e) => setReviewUnsureDuplicates(e.target.checked)}
+            {active === DISPLAY_TAB ? (
+              <div className="kg-form">
+                <label className="field">
+                  {t("knowledge.settings.relatedMode")}
+                  <CustomSelect
+                    value={relatedDisplayMode}
+                    options={[
+                      { value: "auto", label: t("knowledge.settings.relatedMode.auto") },
+                      { value: "direct", label: t("knowledge.settings.relatedMode.direct") },
+                      { value: "branch", label: t("knowledge.settings.relatedMode.branch") },
+                    ]}
+                    onChange={(val) => {
+                      setSaved(false);
+                      setRelatedDisplayMode(val === "direct" || val === "branch" ? val : "auto");
+                    }}
                   />
-                  {mt("reviewUnsureDupsSetting")}
                 </label>
-                <div className="muted">{mt("reviewUnsureDupsHint")}</div>
-              </>
-            )}
-            {step.id === "draft" && (
-              <>
-                <label className="map-row" style={{ marginTop: 8 }}>
-                  <input
-                    type="checkbox"
-                    data-tick="single"
-                    checked={promptWriteAllAfterReview}
-                    onChange={(e) => setPromptWriteAllAfterReview(e.target.checked)}
-                  />
-                  {mt("promptWriteAllSetting")}
-                </label>
-                <div className="muted">{mt("promptWriteAllHint")}</div>
-                {books.length > 0 && (
-                  <fieldset className="map-book-names">
-                    <legend>{mt("bookNames")}</legend>
-                    {books.map((book) => (
-                      <label key={book.id}>
-                        <span>{book.title}</span>
-                        <input
-                          type="text"
-                          maxLength={24}
-                          placeholder={bookNames[book.id] === undefined ? book.short : ""}
-                          value={bookNames[book.id] ?? ""}
-                          onChange={(e) => setBookNames((old) => ({ ...old, [book.id]: e.target.value }))}
-                        />
-                      </label>
-                    ))}
-                    <div className="muted">{mt("bookNamesHint")}</div>
-                  </fieldset>
+                {relatedDisplayMode === "auto" && (
+                  <>
+                    <label className="field">
+                      {t("knowledge.settings.relatedThreshold")}
+                      <input
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={relatedCollapseThreshold}
+                        onChange={(e) => {
+                          setSaved(false);
+                          setRelatedCollapseThreshold(Number(e.target.value));
+                        }}
+                      />
+                    </label>
+                    <div className="muted">{t("knowledge.settings.relatedThresholdHint")}</div>
+                  </>
                 )}
-              </>
+                <label className="field">
+                  {t("knowledge.settings.headerStyle")}
+                  <CustomSelect
+                    value={readerHeaderStyle}
+                    options={[
+                      { value: "two-row", label: t("knowledge.settings.headerStyle.twoRow") },
+                      { value: "single-row", label: t("knowledge.settings.headerStyle.singleRow") },
+                    ]}
+                    onChange={(val) => {
+                      setSaved(false);
+                      setReaderHeaderStyle(val === "single-row" ? "single-row" : "two-row");
+                    }}
+                  />
+                </label>
+              </div>
+            ) : (
+              step && (
+                <>
+                  <label className="field">
+                    {mt("model")}
+                    <CustomSelect
+                      value={step.model}
+                      options={[{ value: "", label: mt("firstModel") }, ...models]}
+                      onChange={(model) => set({ model })}
+                    />
+                  </label>
+                  <div className="map-spread">
+                    <span>{mt("prompt")}</span>
+                    <button type="button" onClick={() => set({ prompt: step.builtin })}>
+                      {mt("restoreDefault")}
+                    </button>
+                  </div>
+                  <textarea
+                    rows={14}
+                    aria-label={mt("prompt")}
+                    value={step.prompt}
+                    onChange={(e) => set({ prompt: e.target.value })}
+                  />
+                  <div className="muted">{mt("promptNote")}</div>
+                  {step.id === "assign" && (
+                    <>
+                      <label className="map-row">
+                        <input type="checkbox" data-tick="single" checked={autoConfirm} onChange={(e) => setAutoConfirm(e.target.checked)} />
+                        {mt("autoSetting")}
+                      </label>
+                      <div className="muted">{mt("autoSettingHint")}</div>
+                      <label className="map-row" style={{ marginTop: 8 }}>
+                        <input
+                          type="checkbox"
+                          data-tick="single"
+                          checked={reviewUnsureDuplicates}
+                          onChange={(e) => setReviewUnsureDuplicates(e.target.checked)}
+                        />
+                        {mt("reviewUnsureDupsSetting")}
+                      </label>
+                      <div className="muted">{mt("reviewUnsureDupsHint")}</div>
+                    </>
+                  )}
+                  {step.id === "draft" && (
+                    <>
+                      <label className="map-row" style={{ marginTop: 8 }}>
+                        <input
+                          type="checkbox"
+                          data-tick="single"
+                          checked={promptWriteAllAfterReview}
+                          onChange={(e) => setPromptWriteAllAfterReview(e.target.checked)}
+                        />
+                        {mt("promptWriteAllSetting")}
+                      </label>
+                      <div className="muted">{mt("promptWriteAllHint")}</div>
+                      {books.length > 0 && (
+                        <fieldset className="map-book-names">
+                          <legend>{mt("bookNames")}</legend>
+                          {books.map((book) => (
+                            <label key={book.id}>
+                              <span>{book.title}</span>
+                              <input
+                                type="text"
+                                maxLength={24}
+                                placeholder={bookNames[book.id] === undefined ? book.short : ""}
+                                value={bookNames[book.id] ?? ""}
+                                onChange={(e) => setBookNames((old) => ({ ...old, [book.id]: e.target.value }))}
+                              />
+                            </label>
+                          ))}
+                          <div className="muted">{mt("bookNamesHint")}</div>
+                        </fieldset>
+                      )}
+                    </>
+                  )}
+                </>
+              )
             )}
           </div>
         </div>

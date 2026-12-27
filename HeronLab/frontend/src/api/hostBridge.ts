@@ -2,6 +2,7 @@
 
 export interface DesktopHostApi {
   getBackendUrl(): Promise<string>;
+  getCachedBackendUrl(): string;
   listSystemFonts(): Promise<string[]>;
   pickFolder(initialDir?: string): Promise<string | null>;
   isDesktop(): boolean;
@@ -34,6 +35,10 @@ let cachedSystemFonts: string[] | null = null;
 export const hostBridge: DesktopHostApi = {
   isDesktop(): boolean {
     return getTauriInvoke() !== null;
+  },
+
+  getCachedBackendUrl(): string {
+    return cachedBackendUrl ?? "";
   },
 
   async getBackendUrl(): Promise<string> {

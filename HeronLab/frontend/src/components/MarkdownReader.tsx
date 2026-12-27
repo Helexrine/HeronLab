@@ -3,6 +3,7 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { marked } from "marked";
 import { useI18n } from "../i18n";
+import { hostBridge } from "../api/hostBridge";
 import { renderChemFenceToHtml } from "../utils/chemRenderer";
 
 interface MarkdownReaderProps {
@@ -21,7 +22,7 @@ function stripFrontmatter(md: string): string {
   return md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, "");
 }
 
-function renderMarkdownWithKatex(raw: string): string {
+function renderMarkdownWithKatex(raw: string, backendUrl = ""): string {
   const body = stripFrontmatter(raw);
   const placeholders: string[] = [];
   const stash = (html: string) => {
@@ -87,7 +88,31 @@ function renderMarkdownWithKatex(raw: string): string {
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
 
+  if (backendUrl) {
+    html = html.replace(
+      /(<img\b[^>]*?\bsrc=)(["'])(\/api\/[^"']+)\2/gi,
+      `$1$2${backendUrl}$3$2`
+    );
+  }
+
   return html;
+}
+
+function useDesktopBackendUrl(): string {
+  const [backendUrl, setBackendUrl] = useState(() => hostBridge.getCachedBackendUrl());
+  useEffect(() => {
+    if (hostBridge.isDesktop() && !backendUrl) {
+      let active = true;
+      void hostBridge.getBackendUrl().then((url) => {
+        if (active && url) setBackendUrl(url);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    return undefined;
+  }, [backendUrl]);
+  return backendUrl;
 }
 
 /** Rendered Markdown without the reader's toolbar. */
@@ -95,7 +120,8 @@ export const MarkdownBody: React.FC<{ markdown: string; className?: string }> = 
   markdown,
   className = "",
 }) => {
-  const html = useMemo(() => renderMarkdownWithKatex(markdown), [markdown]);
+  const backendUrl = useDesktopBackendUrl();
+  const html = useMemo(() => renderMarkdownWithKatex(markdown, backendUrl), [markdown, backendUrl]);
   return <div className={`md-prose ${className}`} dangerouslySetInnerHTML={{ __html: html }} />;
 };
 
@@ -111,6 +137,7 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
   defaultCollapsed = false,
 }) => {
   const { t, lang } = useI18n();
+  const backendUrl = useDesktopBackendUrl();
   const [mode, setMode] = useState<"rendered" | "raw">("rendered");
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -129,8 +156,8 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
   }, [menuOpen]);
 
   const renderedHtml = useMemo(
-    () => (markdown && mode === "rendered" ? renderMarkdownWithKatex(markdown) : ""),
-    [markdown, mode]
+    () => (markdown && mode === "rendered" ? renderMarkdownWithKatex(markdown, backendUrl) : ""),
+    [markdown, mode, backendUrl]
   );
 
   const handleCopyPath = async () => {

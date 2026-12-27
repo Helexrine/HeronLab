@@ -324,25 +324,116 @@ test("the same cards work for calculus, at night and in a narrow window", async 
   await shot("8-night-reader");
 });
 
-test("card reader resize corner and split dialog entrance", async () => {
+test("card reader resize corner, portaled manual split dialog without AI tab, and menu entrance", async () => {
+  const created = await app.post("/api/knowledge/cards", { title: "可拆分卡" });
+  const cid = created.cards.find((c) => c.title === "可拆分卡").id;
+  await app.put(`/api/knowledge/cards/${cid}/body`, {
+    body: "导语段落。\n\n## 子主题甲\n第一段内容。\n\n## 子主题乙\n第二段内容。",
+  });
+  await openAt("可拆分卡");
+  await name("可拆分卡").click();
+  const frame = reader("可拆分卡");
+  await frame.waitFor();
+
+  // Resize corner is present on expanded reader
+  await frame.locator(".kg-resize-corner").waitFor();
+
+  // Split button is inside the card `…` menu, NOT a standalone button in the header bar
+  assert.equal(await frame.locator(".kg-reader-bar").getByRole("button", { name: "拆分短文" }).count(), 0);
+  await frame.locator(".kg-reader-menu-btn").click();
+  await page.getByRole("menuitem", { name: "拆分短文" }).click();
+
+  const dialog = page.getByRole("dialog", { name: /拆分「可拆分卡」/ });
+  await dialog.waitFor();
+  // Portaled directly under document.body (outside .kg-node--open)
+  const inBody = await dialog.evaluate((el) => el.parentElement === document.body);
+  assert.equal(inBody, true);
+  // No AI tab in dialog
+  assert.equal(await dialog.getByText("AI 辅助拆分").count(), 0);
+  // Toggle cut line & apply edited split
+  await dialog.locator('[data-split-cut="1"]').waitFor();
+  await dialog.getByRole("button", { name: "确认拆分" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await settle();
+
+  assert.equal(await cardBody("可拆分卡"), "导语段落。");
+  const graph = await app.get("/api/knowledge/graph");
+  assert.ok(graph.cards.some((c) => c.title === "子主题甲"));
+  assert.ok(graph.cards.some((c) => c.title === "子主题乙"));
+});
+
+test("read-mode image upload opens paragraph slot picker and renders uploaded image", async () => {
+  const created = await app.post("/api/knowledge/cards", { title: "插图测试卡" });
+  const cid = created.cards.find((c) => c.title === "插图测试卡").id;
+  await app.put(`/api/knowledge/cards/${cid}/body`, {
+    body: "第一段文字。\n\n第二段文字。",
+  });
+  await openAt("插图测试卡");
+  await name("插图测试卡").click();
+  const frame = reader("插图测试卡");
+  await frame.waitFor();
+
+  const tinyPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64"
+  );
+  await frame.locator('input[type="file"]').setInputFiles({
+    name: "dot.png",
+    mimeType: "image/png",
+    buffer: tinyPng,
+  });
+
+  // Slot picker appears with 3 slots (before p1, between p1/p2, after p2)
+  await frame.locator(".kg-insert-bar").waitFor();
+  assert.equal(await frame.locator(".kg-insert-slot").count(), 3);
+  await frame.locator('[data-insert-slot="1"]').click();
+  await frame.locator(".kg-insert-bar").waitFor({ state: "detached" });
+
+  // Uploaded image renders cleanly between paragraph 1 and paragraph 2
+  const img = frame.locator(".kg-reader-body img").first();
+  await img.waitFor();
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".kg-reader-body img");
+    return Boolean(el && el.complete && el.naturalWidth > 0);
+  });
+  const saved = await cardBody("插图测试卡");
+  assert.match(saved, /第一段文字。\n\n!\[\]\(\/api\/knowledge\/cards\/.+\)\n\n第二段文字。/);
+});
+
+test("expanded card header never overflows in two-row or single-row layout", async () => {
   await openAt("磷");
   await name("特性").click();
   await name("磷的同素异形体").click();
   const frame = reader("磷的同素异形体");
   await frame.waitFor();
 
-  // Resize corner is present on expanded reader
-  const corner = frame.locator(".kg-resize-corner");
-  await corner.waitFor();
+  const assertHeaderFits = async (label) => {
+    const barBox = await frame.locator(".kg-reader-bar").boundingBox();
+    const buttons = frame.locator(".kg-reader-bar button:visible");
+    const count = await buttons.count();
+    for (let i = 0; i < count; i += 1) {
+      const b = await buttons.nth(i).boundingBox();
+      assert.ok(
+        b && b.x + b.width <= barBox.x + barBox.width + 2,
+        `${label}: header button ${i} overflows (${b?.x + b?.width} > ${barBox.x + barBox.width})`
+      );
+    }
+  };
 
-  // Split dialog entrance opens and closes
-  const splitBtn = frame.getByRole("button", { name: "拆分短文" });
-  if (await splitBtn.isVisible()) {
-    await splitBtn.click();
-    await page.locator(".kg-split-dialog").waitFor();
-    await page.getByRole("button", { name: "取消" }).click();
-    await page.locator(".kg-split-dialog").waitFor({ state: "detached" });
-  }
+  await assertHeaderFits("two-row default");
+
+  // Switch to single-row header layout
+  await app.put("/api/knowledge/mapping/settings", { reader_header_style: "single-row" });
+  await page.reload();
+  await page.locator('[data-rail-tab-id="knowledge"]').click();
+  await heading("磷").waitFor();
+  await name("特性").click();
+  await name("磷的同素异形体").click();
+  await frame.locator(".kg-reader-bar--single").waitFor();
+  await assertHeaderFits("single-row");
+
+  // Restore default two-row layout
+  await app.put("/api/knowledge/mapping/settings", { reader_header_style: "two-row" });
 });
 
 test("resizing reader expands content area, reset restores width and height, and center card leaves left branches unoccluded", async () => {

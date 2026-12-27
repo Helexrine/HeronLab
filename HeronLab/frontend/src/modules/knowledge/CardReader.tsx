@@ -2,12 +2,15 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { api, type CardMaterial, type CardVersion } from "../../api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { citationAt, type PageRef } from "../../components/PageImage";
+import { ItemMenu } from "../../components/framework/map/ItemMenu";
+import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
 import { CardMaterialView, changesOf } from "./CardMaterialView";
 import { CardVersions } from "./CardVersions";
 import { ChangeMark } from "./ChangeMark";
+import { insertMarkdownAtBlock, splitMarkdownBlocks } from "./markdownBlocks";
 import { PageImageCard } from "./PageImageCard";
-import { ResizeCorner } from "./ResizeCorner";
+import { ResizeCorner } from "../../components/framework/ResizeCorner";
 import { SplitCardDialog } from "./SplitCardDialog";
 
 const AUTOSAVE_MS = 800;
@@ -25,8 +28,9 @@ interface CardReaderProps {
   savedBody: string;
   /** Text that could not be saved earlier; it is shown and saved again. */
   draft?: string;
-  /** Extra buttons in the bar, given by the page. */
-  tools?: React.ReactNode;
+  /** Optional review action rendered as a button in two-row mode or inside `…` in single-row mode. */
+  reviewAction?: PageHeaderMenuItem;
+  headerStyle?: "two-row" | "single-row";
   /** Missing when the card is already the centre of the map. */
   onEnter?: () => void;
   onClose: () => void;
@@ -39,6 +43,7 @@ interface CardReaderProps {
   onUpdateStarted: (runId: string) => void;
   /** The text caught up with its material, or fell behind it. */
   onMaterialSettled: () => void;
+  onSplitApplied?: (parentSummary: string) => void;
   /** The side towards which this reader and its sidecars expand. */
   expandSide?: "left" | "right";
   onError: (message: string) => void;
@@ -50,7 +55,8 @@ export const CardReader: React.FC<CardReaderProps> = ({
   title,
   savedBody,
   draft,
-  tools,
+  reviewAction,
+  headerStyle = "two-row",
   onEnter,
   onClose,
   onHeightChange,
@@ -59,6 +65,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
   onSaveFailed,
   onUpdateStarted,
   onMaterialSettled,
+  onSplitApplied,
   expandSide = "right",
   onError,
 }) => {
@@ -69,6 +76,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
   const [busy, setBusy] = useState(false);
   const [body, setBody] = useState(draft ?? savedBody);
   const [splitOpen, setSplitOpen] = useState(false);
+  const [pendingInsert, setPendingInsert] = useState<string | null>(null);
 
   // Layout & Size
   const [mainSize, setMainSize] = useState<{ width: number; height: number } | null>(null);
@@ -86,6 +94,14 @@ export const CardReader: React.FC<CardReaderProps> = ({
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const callbacksRef = useRef({ onSaving, onSaved, onSaveFailed, onHeightChange });
   callbacksRef.current = { onSaving, onSaved, onSaveFailed, onHeightChange };
+
+  useEffect(() => {
+    if (savedBody !== savedRef.current && latestRef.current === savedRef.current) {
+      savedRef.current = savedBody;
+      latestRef.current = savedBody;
+      setBody(savedBody);
+    }
+  }, [savedBody]);
 
   // Saves run one after another, so an older text never overwrites a newer one.
   const save = useRef(() => {
@@ -124,7 +140,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
     const observer = new ResizeObserver(report);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [sidecarPages.length, isTextClosed, mainSize, view]);
+  }, [sidecarPages.length, isTextClosed, mainSize, view, headerStyle, pendingInsert]);
 
   const loadMaterial = useRef(() => {
     void api.getCardMaterial(cardId).then(setMaterial, () => undefined);
@@ -144,8 +160,12 @@ export const CardReader: React.FC<CardReaderProps> = ({
     return map;
   }, [material]);
 
+  const bodyBlocks = useMemo(() => splitMarkdownBlocks(body), [body]);
+  const hasMaterialChanges = Boolean(material && changesOf(material.counts) > 0);
+
   const show = async (next: typeof view) => {
     if (next !== "edit") save();
+    if (next !== "read") setPendingInsert(null);
     setView(next);
     await queueRef.current;
     loadMaterial();
@@ -176,6 +196,15 @@ export const CardReader: React.FC<CardReaderProps> = ({
       loadMaterial();
     });
 
+  const commitInsertAtBlock = (slotIndex: number) => {
+    if (pendingInsert === null) return;
+    const next = insertMarkdownAtBlock(body, slotIndex, pendingInsert);
+    latestRef.current = next;
+    setBody(next);
+    setPendingInsert(null);
+    save();
+  };
+
   const insertText = (chunk: string) => {
     const ta = textareaRef.current;
     if (view === "edit" && ta) {
@@ -184,18 +213,23 @@ export const CardReader: React.FC<CardReaderProps> = ({
       const next = body.slice(0, start) + chunk + body.slice(end);
       latestRef.current = next;
       setBody(next);
+      save();
+      window.requestAnimationFrame(() => {
+        ta.focus();
+        const caret = start + chunk.length;
+        ta.setSelectionRange(caret, caret);
+      });
     } else {
-      const next = body.trim() ? `${body.trimEnd()}\n\n${chunk}` : chunk;
-      latestRef.current = next;
-      setBody(next);
+      setIsTextClosed(false);
+      setView("read");
+      setPendingInsert(chunk.trim());
     }
-    save();
   };
 
   const uploadAndInsert = async (file: File) => {
     try {
       const res = await api.uploadCardAsset(cardId, file);
-      insertText(`\n![](${res.url})\n`);
+      insertText(`![](${res.url})`);
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
     }
@@ -286,6 +320,97 @@ export const CardReader: React.FC<CardReaderProps> = ({
     }
   };
 
+  const uploadBtn = (
+    <button
+      type="button"
+      className="kg-reader-btn"
+      title={t("knowledge.uploadImage")}
+      aria-label={t("knowledge.uploadImage")}
+      onClick={() => fileInputRef.current?.click()}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+        <rect x="2" y="3" width="12" height="10" />
+        <path d="M4 11l3-3 2 2 3-3 2 2" />
+        <circle cx="5.5" cy="6" r="1" />
+      </svg>
+    </button>
+  );
+
+  const resetSizeBtn = (
+    <button
+      type="button"
+      className="kg-reader-btn"
+      title={t("knowledge.resetSize")}
+      aria-label={t("knowledge.resetSize")}
+      onClick={() => setMainSize(null)}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+        <path d="M3 8a5 5 0 1 1 1.5 3.6M3 4v4h4" />
+      </svg>
+    </button>
+  );
+
+  const closeBtn = (
+    <button
+      type="button"
+      className="kg-reader-btn"
+      autoFocus
+      aria-label={t("common.close")}
+      title={t("common.close")}
+      onClick={handleCloseTextCard}
+    >
+      ×
+    </button>
+  );
+
+  const splitMenuItem: PageHeaderMenuItem = {
+    id: "split",
+    label: t("knowledge.split"),
+    disabled: !body.trim(),
+    onSelect: () => setSplitOpen(true),
+  };
+
+  const twoRowMenuItems: PageHeaderMenuItem[] = [
+    splitMenuItem,
+    {
+      id: "upload-image",
+      label: t("knowledge.uploadImage"),
+      onSelect: () => fileInputRef.current?.click(),
+    },
+  ];
+
+  const singleRowMenuItems: PageHeaderMenuItem[] = [
+    ...(material?.items.length
+      ? [
+          {
+            id: "material",
+            label: `${t("knowledge.material")} ${material.items.length}`,
+            onSelect: () => void show("material"),
+          },
+        ]
+      : []),
+    ...(versions.length
+      ? [
+          {
+            id: "versions",
+            label: `${t("knowledge.versions")} ${versions.length}`,
+            onSelect: () => void show("versions"),
+          },
+        ]
+      : []),
+    ...(reviewAction ? [reviewAction] : []),
+    ...(onEnter
+      ? [
+          {
+            id: "enter",
+            label: t("knowledge.enter"),
+            onSelect: onEnter,
+          },
+        ]
+      : []),
+    splitMenuItem,
+  ];
+
   const mainStyle: React.CSSProperties | undefined = mainSize
     ? { width: `${mainSize.width}px`, height: `${mainSize.height}px` }
     : undefined;
@@ -299,7 +424,15 @@ export const CardReader: React.FC<CardReaderProps> = ({
         if (cited) handleCitationClick(cited);
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
+        if (splitOpen) return;
+        if (e.key === "Escape") {
+          if (pendingInsert !== null) {
+            e.stopPropagation();
+            setPendingInsert(null);
+            return;
+          }
+          onClose();
+        }
       }}
     >
       {!isTextClosed && (
@@ -310,15 +443,26 @@ export const CardReader: React.FC<CardReaderProps> = ({
           aria-label={title}
           style={mainStyle}
         >
-          <div className="kg-reader-bar">
-            <strong className="kg-reader-title" title={title}>
-              {title}
-            </strong>
-            <div className="md-mode-group" role="tablist">
-              {(["read", "edit", "material", "versions"] as const).map((mode) => {
-                const count = mode === "material" ? material?.items.length : mode === "versions" ? versions.length : null;
-                if (count !== null && !count) return null;
-                return (
+          <input
+            type="file"
+            ref={fileInputRef}
+            accept="image/*"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) {
+                void uploadAndInsert(f);
+                e.target.value = "";
+              }
+            }}
+          />
+          {headerStyle === "single-row" ? (
+            <div className="kg-reader-bar kg-reader-bar--single">
+              <strong className="kg-reader-title" title={title}>
+                {title}
+              </strong>
+              <div className="md-mode-group" role="tablist">
+                {(["read", "edit"] as const).map((mode) => (
                   <button
                     key={mode}
                     type="button"
@@ -328,79 +472,83 @@ export const CardReader: React.FC<CardReaderProps> = ({
                     onClick={() => void show(mode)}
                   >
                     {t(`knowledge.${mode}`)}
-                    {count ? ` ${count}` : ""}
-                    {mode === "material" && material && changesOf(material.counts) > 0 && <ChangeMark />}
                   </button>
-                );
-              })}
-            </div>
-            {view === "edit" && (
-              <>
-                <button
-                  type="button"
-                  className="kg-reader-btn"
-                  title={t("knowledge.uploadImage")}
-                  aria-label={t("knowledge.uploadImage")}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                    <rect x="2" y="3" width="12" height="10" />
-                    <path d="M4 11l3-3 2 2 3-3 2 2" />
-                    <circle cx="5.5" cy="6" r="1" />
-                  </svg>
-                </button>
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  accept="image/*"
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      void uploadAndInsert(f);
-                      e.target.value = "";
-                    }
-                  }}
+                ))}
+              </div>
+              {view === "edit" && uploadBtn}
+              {resetSizeBtn}
+              <span className="kg-reader-menu-wrap">
+                <ItemMenu
+                  className="kg-reader-btn kg-reader-menu-btn"
+                  label={t("map.manage", { title })}
+                  items={singleRowMenuItems}
                 />
-              </>
-            )}
-            <button
-              type="button"
-              className="kg-reader-btn"
-              title={t("knowledge.split")}
-              aria-label={t("knowledge.split")}
-              onClick={() => setSplitOpen(true)}
-            >
-              {t("knowledge.split")}
-            </button>
-            <button
-              type="button"
-              className="kg-reader-btn"
-              title={t("knowledge.resetSize")}
-              aria-label={t("knowledge.resetSize")}
-              onClick={() => setMainSize(null)}
-            >
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                <path d="M3 8a5 5 0 1 1 1.5 3.6M3 4v4h4" />
-              </svg>
-            </button>
-            {tools}
-            {onEnter && (
-              <button type="button" className="kg-reader-btn" onClick={onEnter}>
-                {t("knowledge.enter")}
-              </button>
-            )}
-            <button
-              type="button"
-              className="kg-reader-btn"
-              autoFocus
-              aria-label={t("common.close")}
-              title={t("common.close")}
-              onClick={handleCloseTextCard}
-            >
-              ×
-            </button>
-          </div>
+                {hasMaterialChanges && <ChangeMark />}
+              </span>
+              {closeBtn}
+            </div>
+          ) : (
+            <div className="kg-reader-bar kg-reader-bar--two-row">
+              <div className="kg-reader-bar-top">
+                <strong className="kg-reader-title" title={title}>
+                  {title}
+                </strong>
+                {onEnter && (
+                  <button type="button" className="kg-reader-btn" onClick={onEnter}>
+                    {t("knowledge.enter")}
+                  </button>
+                )}
+                {resetSizeBtn}
+                <ItemMenu
+                  className="kg-reader-btn kg-reader-menu-btn"
+                  label={t("map.manage", { title })}
+                  items={twoRowMenuItems}
+                />
+                {closeBtn}
+              </div>
+              <div className="kg-reader-bar-sub">
+                <div className="md-mode-group kg-reader-modes" role="tablist">
+                  {(["read", "edit", "material", "versions"] as const).map((mode) => {
+                    const count =
+                      mode === "material"
+                        ? material?.items.length
+                        : mode === "versions"
+                          ? versions.length
+                          : null;
+                    if (count !== null && !count) return null;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="tab"
+                        aria-selected={view === mode}
+                        className={`md-mode-btn ${view === mode ? "active" : ""}`}
+                        onClick={() => void show(mode)}
+                      >
+                        {t(`knowledge.${mode}`)}
+                        {count ? ` ${count}` : ""}
+                        {mode === "material" && hasMaterialChanges && <ChangeMark />}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="kg-reader-bar-sub-actions">
+                  {view === "edit" && uploadBtn}
+                  {reviewAction && (
+                    <button
+                      type="button"
+                      className="kg-reader-btn"
+                      disabled={reviewAction.disabled}
+                      title={reviewAction.title}
+                      onClick={reviewAction.onSelect}
+                    >
+                      {reviewAction.label}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           {view === "edit" ? (
             <textarea
@@ -438,6 +586,49 @@ export const CardReader: React.FC<CardReaderProps> = ({
             />
           ) : view === "versions" ? (
             <CardVersions versions={versions} busy={busy} onRestore={(id) => void restore(id)} />
+          ) : pendingInsert !== null ? (
+            <div className="kg-reader-body kg-insert-picker">
+              <div className="kg-insert-bar" role="toolbar" aria-label={t("knowledge.insertPosition")}>
+                <span>{t("knowledge.insertPosition")}</span>
+                <div className="kg-insert-actions">
+                  <button
+                    type="button"
+                    className="kg-reader-btn"
+                    onClick={() => commitInsertAtBlock(bodyBlocks.length)}
+                  >
+                    {t("knowledge.insertAtEnd")}
+                  </button>
+                  <button
+                    type="button"
+                    className="kg-reader-btn"
+                    onClick={() => setPendingInsert(null)}
+                  >
+                    {t("knowledge.cancel")}
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="kg-insert-slot"
+                data-insert-slot={0}
+                onClick={() => commitInsertAtBlock(0)}
+              >
+                {t("knowledge.insertHere")}
+              </button>
+              {bodyBlocks.map((block, idx) => (
+                <React.Fragment key={`${idx}-${block.slice(0, 12)}`}>
+                  <MarkdownBody className="kg-insert-block" markdown={block} />
+                  <button
+                    type="button"
+                    className="kg-insert-slot"
+                    data-insert-slot={idx + 1}
+                    onClick={() => commitInsertAtBlock(idx + 1)}
+                  >
+                    {t("knowledge.insertHere")}
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
           ) : body.trim() ? (
             <MarkdownBody className="kg-reader-body" markdown={body} />
           ) : (
@@ -480,10 +671,11 @@ export const CardReader: React.FC<CardReaderProps> = ({
           cardTitle={title}
           open={splitOpen}
           onClose={() => setSplitOpen(false)}
-          onApplied={() => {
-            void api.getKnowledgeGraph().then(() => {
-              loadMaterial();
-            });
+          onApplied={(res) => {
+            savedRef.current = latestRef.current = res.parent_summary;
+            setBody(res.parent_summary);
+            loadMaterial();
+            onSplitApplied?.(res.parent_summary);
           }}
         />
       )}

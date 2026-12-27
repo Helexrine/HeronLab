@@ -253,6 +253,14 @@
   background: var(--bg-surface-alt);
 }
 
+.md-prose img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 8px 0;
+  border: 1px solid var(--color-border);
+}
+
 .md-math-block {
   margin: 10px 0;
   overflow-x: auto;

@@ -224,7 +224,7 @@ export interface MappingRunSummary {
 }
 
 export interface MappingSettings {
-  settings: Record<string, string | boolean> & { book_names?: Record<string, string> };
+  settings: Record<string, string | boolean | number> & { book_names?: Record<string, string> };
   defaults: Record<"card" | "assign" | "draft", string>;
   /** The books on the cards; `short` is what citations call them. */
   books: { id: string; title: string; short: string }[];
@@ -235,7 +235,7 @@ const runUrl = (id: string) => `${MAPPING_API}/runs/${encodeURIComponent(id)}`;
 
 export const knowledgeApi = {
   getMappingSettings: () => req<MappingSettings>(`${MAPPING_API}/settings`),
-  saveMappingSettings: (patch: Record<string, string | boolean | Record<string, string>>) =>
+  saveMappingSettings: (patch: Record<string, string | boolean | number | Record<string, string>>) =>
     req<MappingSettings>(`${MAPPING_API}/settings`, jsonBody("PUT", patch)),
   listMappingRuns: () => req<MappingRunSummary[]>(`${MAPPING_API}/runs`),
   createMappingRun: (sections: MaterialUnitRef[]) =>
@@ -441,7 +441,7 @@ export const knowledgeApi = {
       `/api/knowledge/cards/${encodeURIComponent(cardId)}/assets`,
       jsonBody("POST", crop)
     ),
-  splitCardPreview: (cardId: string, mode: "headings" | "ai", runId?: string) =>
+  splitCardPreview: (cardId: string, mode: "headings" | "ai" | "manual", runId?: string) =>
     req<SplitPreviewResult>(
       `/api/knowledge/cards/${encodeURIComponent(cardId)}/split/preview`,
       jsonBody("POST", { mode, run_id: runId })
@@ -469,6 +469,7 @@ export interface SplitChildPreview {
 export interface SplitPreviewResult {
   card_id: string;
   card_title: string;
+  source_body?: string;
   parent_summary: string;
   parent_items: number[];
   children: SplitChildPreview[];
