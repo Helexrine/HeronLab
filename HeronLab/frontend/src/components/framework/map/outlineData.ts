@@ -29,14 +29,21 @@ export interface OutlineGroup extends OutlineEntry {
 
 const childBranches = (item: MapItem) => item.branches.filter((b) => b.kind === "child");
 
+/** Child branches first, related branches collected at the end, preserving relative order. */
+export const orderedBranches = (item: MapItem) => [
+  ...item.branches.filter((b) => b.kind === "child"),
+  ...item.branches.filter((b) => b.kind === "related"),
+];
+
+export const hasBranches = (item: MapItem) => item.branches.length > 0;
+
 export const childIds = (item: MapItem) => [...new Set(childBranches(item).flatMap((b) => b.itemIds))];
 
 export const hasBelow = (item: MapItem) => childBranches(item).some((b) => b.itemIds.length > 0);
 
 /**
- * The whole graph with a fixed depth, like module, folder and workspace in the list of chats:
- * a topic (no item above it), the items below it, and every deeper item with items below it.
- * Deeper groups stand side by side instead of being nested ever further.
+ * Top-level items that have branches (including empty or related branches).
+ * Used for topic filtering, collapsed dots, and rendering the real `卡片 › 分支 › 子卡片` tree.
  */
 export function outlineOf(items: MapItem[], byId: Map<string, MapItem>): OutlineGroup[] {
   const upper = listedBy(items, "child");
@@ -49,48 +56,17 @@ export function outlineOf(items: MapItem[], byId: Map<string, MapItem>): Outline
     return below;
   };
 
-  const childrenOf = (item: MapItem): OutlineEntry[] =>
-    childBranches(item).flatMap((b) =>
-      b.itemIds.flatMap((id) => {
-        const child = byId.get(id);
-        return child
-          ? [{ item: child, place: { id: b.id, ownerId: item.id }, branchTitle: b.title }]
-          : [];
-      })
-    );
-
-  const groupOf = (entry: OutlineEntry, key: string, trail: string[] = []): OutlineGroup => ({
-    ...entry,
-    key,
-    trail,
-    count: countBelow(entry.item),
-    entries: childrenOf(entry.item).filter((e) => !hasBelow(e.item)),
-    groups: [],
-  });
-
   return items
-    .filter((c) => !upper.has(c.id) && hasBelow(c))
-    .map((top) => {
-      const topic = groupOf({ item: top, branchTitle: "" }, top.id);
-      const folders = new Set<string>();
-      for (const entry of childrenOf(top)) {
-        if (!hasBelow(entry.item) || folders.has(entry.item.id)) continue;
-        folders.add(entry.item.id);
-        const folder = groupOf(entry, `${topic.key}/${entry.item.id}`);
-        const listed = new Set<string>();
-        const collect = (owner: MapItem, trail: string[]) => {
-          for (const below of childrenOf(owner)) {
-            if (!hasBelow(below.item) || listed.has(below.item.id)) continue;
-            listed.add(below.item.id);
-            folder.groups.push(groupOf(below, `${folder.key}/${below.item.id}`, trail));
-            collect(below.item, [...trail, below.item.title]);
-          }
-        };
-        collect(entry.item, []);
-        topic.groups.push(folder);
-      }
-      return topic;
-    });
+    .filter((c) => !upper.has(c.id) && hasBranches(c))
+    .map((top) => ({
+      item: top,
+      branchTitle: "",
+      key: top.id,
+      trail: [],
+      count: countBelow(top),
+      entries: [],
+      groups: [],
+    }));
 }
 
 /** Ids of all items below an item, on any level. */
@@ -123,16 +99,26 @@ export function pathTo(
   }
 }
 
-/** Keys of the groups to open so that the last item of a path is in view. */
+/** Keys of the cards and branches to open so that the last item of a path is in view. */
 export function keysAlong(path: string[], byId: Map<string, MapItem>): string[] {
-  const withBelow = path.filter((id) => {
-    const item = byId.get(id);
-    return item && hasBelow(item);
-  });
-  const [topic, folder, ...deeper] = withBelow;
-  if (!topic) return [];
-  const keys = [topic];
-  if (folder) keys.push(`${topic}/${folder}`);
-  if (deeper.length > 0) keys.push(`${topic}/${folder}/${deeper[deeper.length - 1]}`);
+  if (path.length === 0) return [];
+  const keys: string[] = [];
+  let currentKey = path[0];
+  for (let i = 0; i < path.length; i += 1) {
+    const item = byId.get(path[i]);
+    if (!item) break;
+    const nextId = path[i + 1];
+    if (i < path.length - 1 || hasBranches(item)) {
+      keys.push(currentKey);
+    }
+    if (!nextId) break;
+    const branch = orderedBranches(item).find(
+      (b) => b.kind === "child" && b.itemIds.includes(nextId)
+    );
+    if (!branch) break;
+    const branchKey = `${currentKey}/br/${branch.id}`;
+    keys.push(branchKey);
+    currentKey = `${branchKey}/${nextId}`;
+  }
   return keys;
 }

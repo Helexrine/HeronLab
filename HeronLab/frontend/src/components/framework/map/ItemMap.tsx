@@ -29,7 +29,7 @@ import {
   type Side,
   subtreeOf,
 } from "./mapLayout";
-import { MAP_DRAG_EVENT, type MapDragDetail } from "./useItemDrag";
+import { MAP_DRAG_EVENT, isInTopSnapZone, type MapDragDetail } from "./useItemDrag";
 import type { MapItem, MapLabels } from "./types";
 import { centerRect, fitRect, keepInPlace, reveal, type Viewport, zoomAt } from "./viewport";
 import "./map.css";
@@ -39,6 +39,30 @@ const OVERVIEW_SCALE = 1.1;
 const READING_SCALE = 1.3;
 const BUTTON_ZOOM = 1.25;
 const BADGED_HEIGHT = 58;
+const TOP_ZONE_MAX_PX = 72;
+const TOP_ZONE_RATIO = 0.14;
+
+type BranchSnapSide = "left" | "right" | "down";
+
+function topZoneHeight(rectHeight: number): number {
+  return Math.min(TOP_ZONE_MAX_PX, rectHeight * TOP_ZONE_RATIO);
+}
+
+function branchSnapSide(rect: DOMRect, clientX: number, clientY: number): BranchSnapSide {
+  const topH = topZoneHeight(rect.height);
+  const w = Math.max(1, rect.width);
+  const lowerH = Math.max(1, rect.height - topH);
+  const midX = w / 2;
+  const midY = topH + lowerH / 2;
+  const nx = (clientX - rect.left - midX) / (w / 2);
+  const ny = (clientY - rect.top - midY) / (lowerH / 2);
+  if (ny > 0 && ny >= Math.abs(nx)) return "down";
+  return nx < 0 ? "left" : "right";
+}
+
+type SnapOverlayState =
+  | { kind: "branch"; activeSide: BranchSnapSide; width: number; height: number }
+  | { kind: "parent"; active: boolean; valid: boolean; reason?: string; width: number; height: number };
 
 const CARETS: Record<Side, string> = {
   right: "8,4 19,12 8,20",
@@ -154,6 +178,12 @@ export interface OpenItem {
   id: string;
 }
 
+export interface InitialFloatingRequest {
+  centerId: string;
+  itemId: string;
+  token: number;
+}
+
 interface ItemMapProps {
   items: Map<string, MapItem>;
   centerId: string;
@@ -181,12 +211,19 @@ interface ItemMapProps {
   onResetPins?: () => void;
   onTrash?: (node: MapNode) => void;
   onDropToBranch?: (drop: CanvasBranchDrop) => void;
+  onSetParent?: (parentId: string) => void;
+  initialFloating?: InitialFloatingRequest | null;
   onConnect?: (event: ItemConnectEvent) => void;
   isCrossGroup?: (sourceId: string, targetId: string) => boolean;
 }
 
 /** What the view should do once the next layout is known. */
-type NextMove = { kind: "start" } | { kind: "fit" } | { kind: "back"; view: Viewport } | { kind: "keep"; key: string };
+type NextMove =
+  | { kind: "start" }
+  | { kind: "fit" }
+  | { kind: "back"; view: Viewport }
+  | { kind: "keep"; key: string }
+  | { kind: "focus-temp"; key: string; x: number; y: number };
 
 function readAutoZoom(key: string): boolean {
   try {
@@ -215,6 +252,8 @@ export const ItemMap: React.FC<ItemMapProps> = ({
   onResetPins,
   onTrash,
   onDropToBranch,
+  onSetParent,
+  initialFloating,
   onConnect,
   isCrossGroup,
 }) => {
@@ -225,6 +264,8 @@ export const ItemMap: React.FC<ItemMapProps> = ({
   viewRef.current = view;
   const onDropToBranchRef = useRef(onDropToBranch);
   onDropToBranchRef.current = onDropToBranch;
+  const onSetParentRef = useRef(onSetParent);
+  onSetParentRef.current = onSetParent;
   const onConnectRef = useRef(onConnect);
   onConnectRef.current = onConnect;
   const isCrossGroupRef = useRef(isCrossGroup);
@@ -236,7 +277,11 @@ export const ItemMap: React.FC<ItemMapProps> = ({
   const [dragHoverBranch, setDragHoverBranch] = useState<{ key: string; valid: boolean } | null>(null);
   const [blankDropOver, setBlankDropOver] = useState(false);
   const [connecting, setConnecting] = useState<ConnectingWire | null>(null);
+  const [snapOverlay, setSnapOverlay] = useState<SnapOverlayState | null>(null);
+  const [gentleTransition, setGentleTransition] = useState(false);
   const tempDraggedRef = useRef(false);
+  const handledFloatingTokenRef = useRef<number | null>(null);
+  const gentleTimerRef = useRef<number | null>(null);
 
   const autoZoomKey = `${storageKey}.autoZoom.v1`;
   const [autoZoom, setAutoZoom] = useState(() => readAutoZoom(autoZoomKey));
@@ -302,14 +347,65 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     height: canvasRef.current?.clientHeight || 1,
   });
 
+  const canBeParent = useCallback(
+    (itemId: string): { valid: boolean; reason?: string } => {
+      if (!onSetParentRef.current) return { valid: false };
+      if (itemId === centerId) return { valid: false };
+      if (isCrossGroupRef.current?.(itemId, centerId)) {
+        return { valid: false, reason: t("map.snapParentCrossWorkspace") };
+      }
+      if ((parents.get(centerId) || []).some((p) => p.id === itemId)) {
+        return { valid: false, reason: t("map.snapParentAlready") };
+      }
+      if (isAbove(items, centerId, itemId)) {
+        return { valid: false, reason: t("map.snapParentCycle") };
+      }
+      return { valid: true };
+    },
+    [centerId, items, parents, t]
+  );
+  const canBeParentRef = useRef(canBeParent);
+  canBeParentRef.current = canBeParent;
+
+  const triggerGentleTransition = useCallback(() => {
+    setGentleTransition(true);
+    if (gentleTimerRef.current !== null) window.clearTimeout(gentleTimerRef.current);
+    gentleTimerRef.current = window.setTimeout(() => {
+      gentleTimerRef.current = null;
+      setGentleTransition(false);
+    }, 450);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (gentleTimerRef.current !== null) window.clearTimeout(gentleTimerRef.current);
+    };
+  }, []);
+
   useLayoutEffect(() => {
-    nextMoveRef.current = { kind: "start" };
     beforeOpenRef.current = null;
-    setFloating([]);
+    setReaderSizes(new Map());
     setDragHoverBranch(null);
     setBlankDropOver(false);
     setConnecting(null);
-  }, [centerId]);
+    setSnapOverlay(null);
+    if (
+      initialFloating &&
+      initialFloating.centerId === centerId &&
+      handledFloatingTokenRef.current !== initialFloating.token
+    ) {
+      handledFloatingTokenRef.current = initialFloating.token;
+      const tempX = NODE_WIDTH / 2 + 80;
+      const tempY = -NODE_HEIGHT / 2;
+      const key = `temp/${initialFloating.itemId}`;
+      setFloating([{ key, itemId: initialFloating.itemId, x: tempX, y: tempY }]);
+      nextMoveRef.current = { kind: "focus-temp", key, x: tempX, y: tempY };
+      triggerGentleTransition();
+      return;
+    }
+    nextMoveRef.current = { kind: "start" };
+    setFloating([]);
+  }, [centerId, initialFloating, triggerGentleTransition]);
 
   useEffect(() => {
     const el = canvasRef.current;
@@ -325,21 +421,45 @@ export const ItemMap: React.FC<ItemMapProps> = ({
               : null
         );
         setBlankDropOver(detail.overBlank);
+        if (onSetParentRef.current) {
+          const rect = el.getBoundingClientRect();
+          const check = canBeParentRef.current(detail.itemId);
+          setSnapOverlay({
+            kind: "parent",
+            active: Boolean(detail.overTopZone),
+            valid: check.valid,
+            reason: check.reason,
+            width: rect.width,
+            height: rect.height,
+          });
+        } else {
+          setSnapOverlay(null);
+        }
       } else if (detail.phase === "end") {
         setDragHoverBranch(null);
         setBlankDropOver(false);
+        setSnapOverlay(null);
       } else if (detail.phase === "drop-branch") {
         setDragHoverBranch(null);
         setBlankDropOver(false);
+        setSnapOverlay(null);
         onDropToBranchRef.current?.({
           itemId: detail.itemId,
           ownerId: detail.ownerId,
           branchId: detail.branchId,
           branchKey: detail.branchKey,
         });
+      } else if (detail.phase === "drop-top-zone") {
+        setDragHoverBranch(null);
+        setBlankDropOver(false);
+        setSnapOverlay(null);
+        if (canBeParentRef.current(detail.itemId).valid) {
+          onSetParentRef.current?.(detail.itemId);
+        }
       } else if (detail.phase === "drop-blank") {
         setDragHoverBranch(null);
         setBlankDropOver(false);
+        setSnapOverlay(null);
         const box = el.getBoundingClientRect();
         const v = viewRef.current;
         const x = (detail.clientX - box.left - v.x) / v.scale - NODE_WIDTH / 2;
@@ -365,6 +485,16 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     const autoZoom = autoZoomRef.current;
     const size = canvasSize();
 
+    if (move?.kind === "focus-temp") {
+      const tempNode = floatingNodesRef.current.get(move.key) ?? {
+        x: move.x,
+        y: move.y,
+        width: NODE_WIDTH,
+        height: NODE_HEIGHT,
+      };
+      setView(centerRect(tempNode, size, 1));
+      return;
+    }
     if (move?.kind === "fit" || (move?.kind === "start" && autoZoom)) {
       setView(fitRect(boundsOf([...layout.nodes.values(), ...floatingNodesRef.current.values()]), size, OVERVIEW_SCALE));
       return;
@@ -423,6 +553,12 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     nextMoveRef.current =
       earlier?.key === key ? { kind: "back", view: earlier.view } : { kind: "keep", key };
     beforeOpenRef.current = null;
+    setReaderSizes((all) => {
+      if (!all.has(key)) return all;
+      const next = new Map(all);
+      next.delete(key);
+      return next;
+    });
     onClose?.(key);
   };
 
@@ -464,11 +600,26 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     const el = canvasRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      const scroller = (e.target as Element).closest(".kg-reader-body, .kg-reader-editor");
+      const target = e.target as Element;
+      const scroller = target.closest(".kg-reader-body, .kg-reader-editor");
       if (scroller && scroller.scrollHeight > scroller.clientHeight) return;
+      if (target.closest(".page-image-scroll")) return;
       e.preventDefault();
       const box = el.getBoundingClientRect();
       const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY;
+      if (e.ctrlKey || e.metaKey) {
+        // Trackpad pinch gesture: calibrated sensitivity around cursor.
+        const factor = Math.exp(-Math.max(-80, Math.min(80, pixels)) * 0.01);
+        moveView((v) => zoomAt(v, factor, e.clientX - box.left, e.clientY - box.top));
+        return;
+      }
+      const isTrackpadPan =
+        e.deltaMode === WheelEvent.DOM_DELTA_PIXEL &&
+        (Math.abs(e.deltaX) > 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 48);
+      if (isTrackpadPan) {
+        moveView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+        return;
+      }
       const factor = Math.exp(-Math.max(-120, Math.min(120, pixels)) * 0.0015);
       moveView((v) => zoomAt(v, factor, e.clientX - box.left, e.clientY - box.top));
     };
@@ -513,6 +664,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     start: { pointerId: number; clientX: number; clientY: number }
   ) => {
     if (!node.parent) return;
+    const isRootBranch = node.parent.key === ROOT_KEY && !node.isParent && !node.item;
     const from = node.pin ?? pinOf(node, node.parent);
     const scale = view.scale;
     let current = { key: node.key, pin: from, overTrash: false };
@@ -520,17 +672,39 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     nextMoveRef.current = null;
     beforeOpenRef.current = null;
     setHeld(current);
+    if (isRootBranch && canvasRef.current) {
+      const box = canvasRef.current.getBoundingClientRect();
+      setSnapOverlay({
+        kind: "branch",
+        activeSide: branchSnapSide(box, start.clientX, start.clientY),
+        width: box.width,
+        height: box.height,
+      });
+    }
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== start.pointerId) return;
       moved = true;
       const bin = trashRef.current?.getBoundingClientRect();
+      let nextPin = movePin(
+        from,
+        (ev.clientX - start.clientX) / scale,
+        (ev.clientY - start.clientY) / scale,
+        !isRootBranch
+      );
+      if (isRootBranch && canvasRef.current) {
+        const box = canvasRef.current.getBoundingClientRect();
+        const snapped = branchSnapSide(box, ev.clientX, ev.clientY);
+        nextPin = [nextPin[0], nextPin[1], snapped];
+        setSnapOverlay({
+          kind: "branch",
+          activeSide: snapped,
+          width: box.width,
+          height: box.height,
+        });
+      }
       current = {
         key: node.key,
-        pin: movePin(
-          from,
-          (ev.clientX - start.clientX) / scale,
-          (ev.clientY - start.clientY) / scale
-        ),
+        pin: nextPin,
         overTrash: Boolean(
           bin &&
             ev.clientX >= bin.left &&
@@ -547,6 +721,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
       window.removeEventListener("pointercancel", finish);
       window.removeEventListener("keydown", onKey);
       setHeld(null);
+      setSnapOverlay(null);
     };
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== start.pointerId) return;
@@ -573,6 +748,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     const origY = f.y;
     let moved = false;
     let hoverTarget: CanvasBranchDrop | null = null;
+    let overTop = false;
     nextMoveRef.current = null;
     beforeOpenRef.current = null;
 
@@ -587,6 +763,29 @@ export const ItemMap: React.FC<ItemMapProps> = ({
       const nx = origX + (ev.clientX - startX) / scale;
       const ny = origY + (ev.clientY - startY) / scale;
       setFloating((list) => list.map((item) => (item.key === f.key ? { ...item, x: nx, y: ny } : item)));
+
+      const canvasEl = canvasRef.current;
+      if (canvasEl && onSetParentRef.current) {
+        const box = canvasEl.getBoundingClientRect();
+        overTop = isInTopSnapZone(box, ev.clientY);
+        const check = canBeParentRef.current(f.itemId);
+        setSnapOverlay({
+          kind: "parent",
+          active: overTop,
+          valid: check.valid,
+          reason: check.reason,
+          width: box.width,
+          height: box.height,
+        });
+      } else {
+        overTop = false;
+      }
+
+      if (overTop) {
+        hoverTarget = null;
+        setDragHoverBranch(null);
+        return;
+      }
 
       const hitList = document.elementsFromPoint(ev.clientX, ev.clientY);
       const branchEl = hitList
@@ -616,17 +815,22 @@ export const ItemMap: React.FC<ItemMapProps> = ({
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKey);
       setDragHoverBranch(null);
+      setSnapOverlay(null);
     };
 
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       const target = hoverTarget;
+      const droppedTop = overTop;
       finish();
       if (moved) {
         window.setTimeout(() => {
           tempDraggedRef.current = false;
         }, 0);
-        if (target) {
+        if (droppedTop && canBeParentRef.current(f.itemId).valid) {
+          setFloating((list) => list.filter((item) => item.key !== f.key));
+          onSetParentRef.current?.(f.itemId);
+        } else if (target) {
           setFloating((list) => list.filter((item) => item.key !== f.key));
           onDropToBranchRef.current?.(target);
         }
@@ -801,7 +1005,10 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     const owners = (node.item && parents.get(node.item.id)) || [];
     const badge = node.item?.badge;
     // Only where the item is listed as one below; a related one is not at home here anyway.
-    const elsewhere = owners.some((c) => c.id === ownerId) ? owners.filter((c) => c.id !== ownerId) : [];
+    const sharedParents =
+      owners.length > 1 && owners.some((c) => c.id === ownerId)
+        ? owners.map((c) => c.title).join("、")
+        : "";
     const isBranchRelated = !node.item && (node.branch?.kind === "related" || node.linkKind === "related");
     const hoverState = !node.item && dragHoverBranch?.key === node.key ? dragHoverBranch : null;
     const caret = (
@@ -863,12 +1070,11 @@ export const ItemMap: React.FC<ItemMapProps> = ({
           <span className="kg-node-text">
             {node.item?.eyebrow && <small className="kg-node-eyebrow">{node.item.eyebrow}</small>}
             <span className="kg-node-title">{node.title}</span>
-            {(badge || elsewhere.length > 0) && (
+            {(badge || sharedParents) && (
               <small>
                 {badge && <span className="kg-node-badge">{badge.text}</span>}
-                {badge && elsewhere.length > 0 && " · "}
-                {elsewhere.length > 0 &&
-                  t("map.alsoIn", { places: elsewhere.map((c) => c.title).join("、") })}
+                {badge && sharedParents && " · "}
+                {sharedParents}
               </small>
             )}
           </span>
@@ -1003,12 +1209,69 @@ export const ItemMap: React.FC<ItemMapProps> = ({
     );
   };
 
+  const hasMovedPins = Object.values(pins).some(([dx, dy]) => dx !== 0 || dy !== 0);
+
+  const renderSnapOverlay = () => {
+    if (!snapOverlay) return null;
+    const { width: w, height: h } = snapOverlay;
+    const topH = topZoneHeight(h);
+    if (snapOverlay.kind === "parent") {
+      const cls = `kg-snap-zone--up ${snapOverlay.active ? (snapOverlay.valid ? "is-active" : "is-blocked") : ""}`;
+      return (
+        <div className="kg-snap-overlay" aria-hidden="true" data-snap-kind="parent">
+          <svg className="kg-snap-svg" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
+            <rect x="1" y="1" width={Math.max(0, w - 2)} height={Math.max(0, topH - 1)} className={cls} />
+          </svg>
+          <span
+            className={`kg-snap-label kg-snap-label--up ${snapOverlay.active && !snapOverlay.valid ? "is-blocked" : ""}`}
+            style={{ left: w / 2, top: topH / 2 }}
+          >
+            {snapOverlay.valid ? t("map.snapParentZone") : snapOverlay.reason || t("map.snapParentBlocked")}
+          </span>
+        </div>
+      );
+    }
+    const lowerH = Math.max(1, h - topH);
+    const midX = w / 2;
+    const midY = topH + lowerH / 2;
+    const active = snapOverlay.activeSide;
+    const labelPos: Record<BranchSnapSide, { x: number; y: number }> = {
+      left: { x: w * 0.22, y: topH + lowerH * 0.48 },
+      right: { x: w * 0.78, y: topH + lowerH * 0.48 },
+      down: { x: midX, y: h - Math.max(28, lowerH * 0.16) },
+    };
+    return (
+      <div className="kg-snap-overlay" aria-hidden="true" data-snap-kind="branch" data-snap-active={active}>
+        <svg className="kg-snap-svg" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
+          <polygon
+            points={`0,${topH} ${midX},${topH} ${midX},${midY} 0,${h}`}
+            className={`kg-snap-zone--branch ${active === "left" ? "is-active" : ""}`}
+          />
+          <polygon
+            points={`${midX},${topH} ${w},${topH} ${w},${h} ${midX},${midY}`}
+            className={`kg-snap-zone--branch ${active === "right" ? "is-active" : ""}`}
+          />
+          <polygon
+            points={`0,${h} ${midX},${midY} ${w},${h}`}
+            className={`kg-snap-zone--branch ${active === "down" ? "is-active" : ""}`}
+          />
+        </svg>
+        <span
+          className="kg-snap-label kg-snap-label--branch"
+          style={{ left: labelPos[active].x, top: labelPos[active].y }}
+        >
+          {t(`map.snapBranch.${active}`)}
+        </span>
+      </div>
+    );
+  };
+
   return (
     <div
       ref={canvasRef}
       className={`kg-canvas ${dragging ? "is-dragging" : ""} ${held ? "is-arranging" : ""} ${
         connecting ? "is-connecting" : ""
-      } ${blankDropOver ? "is-blank-drop-over" : ""}`}
+      } ${blankDropOver ? "is-blank-drop-over" : ""} ${gentleTransition ? "kg-canvas--transition" : ""}`}
       data-map-canvas={onDropToBranch ? "true" : undefined}
       onPointerDown={startPan}
       // Tabbing to an item outside the canvas must not scroll it; the view moves instead.
@@ -1029,15 +1292,35 @@ export const ItemMap: React.FC<ItemMapProps> = ({
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
       >
         <svg className="kg-links" width="1" height="1" aria-hidden="true">
+          <defs>
+            <marker
+              id="kg-parent-arrow"
+              viewBox="0 0 8 8"
+              refX="7"
+              refY="4"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto"
+            >
+              <path d="M 0 0 L 8 4 L 0 8 Z" />
+            </marker>
+          </defs>
           {nodes.flatMap((parent) =>
             parent.children.map((child) => {
               const d = linkPath(parent, child);
+              const linkKind = child.isParent ? "parent" : child.linkKind;
+              const linkClass = child.isParent
+                ? "kg-link--parent"
+                : child.linkKind === "related"
+                  ? "kg-link--related"
+                  : "kg-link--child";
               // `d` as a CSS property lets the line move together with its nodes.
               return (
                 <path
                   key={child.key}
-                  className={child.linkKind === "related" ? "kg-link--related" : "kg-link--child"}
-                  data-link-kind={child.linkKind}
+                  className={linkClass}
+                  data-link-kind={linkKind}
+                  markerEnd={child.isParent ? "url(#kg-parent-arrow)" : undefined}
                   d={d}
                   style={{ d: `path("${d}")` } as React.CSSProperties}
                 />
@@ -1063,6 +1346,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
           </svg>
         )}
       </div>
+      {renderSnapOverlay()}
       <div className="kg-zoom">
         <button
           type="button"
@@ -1083,7 +1367,7 @@ export const ItemMap: React.FC<ItemMapProps> = ({
         <button type="button" onClick={fitAll}>
           {t("map.fitAll")}
         </button>
-        {onResetPins && Object.keys(pins).length > 0 && (
+        {onResetPins && hasMovedPins && (
           <button type="button" onClick={onResetPins}>
             {t("map.resetPins")}
           </button>

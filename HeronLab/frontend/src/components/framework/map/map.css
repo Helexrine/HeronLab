@@ -248,6 +248,8 @@
 }
 
 .kg-reader {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   box-sizing: border-box;
   cursor: auto;
@@ -258,9 +260,10 @@
 }
 
 .kg-reader-bar {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 8px 10px 8px 16px;
   background: var(--bg-surface-alt);
   border-bottom: 2px solid var(--color-border);
@@ -276,7 +279,42 @@
   font-size: 17px;
 }
 
-.kg-reader button.kg-reader-btn,
+.kg-reader button.kg-reader-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 2px solid var(--color-border);
+  border-radius: 0;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: none;
+  transform: none;
+  line-height: 1;
+  flex: none;
+}
+
+.kg-reader button.kg-reader-btn:hover:not(:disabled) {
+  background: var(--bg-select-selected);
+  border-color: var(--color-select-border);
+  box-shadow: none;
+  transform: none;
+}
+
+.kg-reader button.kg-reader-btn.active {
+  background: var(--color-accent);
+  color: var(--text-on-accent);
+  border-color: var(--color-border);
+}
+
+.kg-reader button.kg-reader-btn.active:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+  border-color: var(--color-border);
+}
+
 .kg-zoom button {
   box-shadow: none;
   transform: none;
@@ -289,6 +327,15 @@
   overscroll-behavior: contain;
   padding: 14px 18px;
   border: none;
+}
+
+.kg-reader.is-resized .kg-reader-body,
+.kg-reader.is-resized .kg-reader-editor {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  height: auto;
+  overflow: auto;
 }
 
 .kg-canvas.is-arranging {
@@ -540,7 +587,7 @@
   width: 10px;
   height: 10px;
   box-sizing: border-box;
-  border-radius: 50%;
+  border-radius: 0;
   border: 2px solid var(--color-accent);
   background: var(--bg-surface);
   opacity: 0;
@@ -620,3 +667,116 @@
   box-shadow: none;
   transform: none;
 }
+
+/* Batch 4a: Parent arrow link, four-way snap zones, gentle transition, and outline branch states */
+.kg-links path.kg-link--parent {
+  stroke: var(--color-accent);
+}
+
+#kg-parent-arrow path {
+  fill: var(--color-accent);
+}
+
+.kg-snap-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.kg-snap-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.kg-snap-zone--up {
+  fill: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  stroke: color-mix(in srgb, var(--color-accent) 55%, transparent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.kg-snap-zone--up.is-active {
+  fill: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  stroke: var(--color-accent);
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+
+.kg-snap-zone--up.is-blocked {
+  fill: color-mix(in srgb, var(--color-danger-text) 14%, transparent);
+  stroke: var(--color-danger-text);
+  stroke-width: 2;
+}
+
+.kg-snap-zone--branch {
+  fill: color-mix(in srgb, var(--color-success) 7%, transparent);
+  stroke: color-mix(in srgb, var(--color-success) 38%, transparent);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+.kg-snap-zone--branch.is-active {
+  fill: color-mix(in srgb, var(--color-success) 24%, transparent);
+  stroke: var(--color-success);
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+
+.kg-snap-label {
+  position: absolute;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 2px solid var(--color-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+}
+
+.kg-snap-label--up {
+  border-color: var(--color-accent);
+}
+
+.kg-snap-label--up.is-blocked {
+  border-color: var(--color-danger-text);
+  color: var(--color-danger-text);
+}
+
+.kg-snap-label--branch {
+  border-color: var(--color-success);
+}
+
+@keyframes kg-gentle-enter {
+  from {
+    opacity: 0.72;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.kg-canvas--transition .kg-world {
+  animation: kg-gentle-enter 0.36s ease;
+  transition-duration: 0.42s;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kg-outline-branch--related .side-group-title,
+.kg-outline-branch--related .side-group-count {
+  color: var(--text-muted);
+}
+
+.kg-outline-branch--empty .side-group-title {
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kg-canvas--transition .kg-world {
+    animation: none;
+    transition: none;
+  }
+}
+

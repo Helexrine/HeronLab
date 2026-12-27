@@ -8,7 +8,12 @@ import type { StartMapping } from "../../components/framework/types";
 import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { type CardDialog, CardDialogs, type CardLink, removeLink } from "./CardDialogs";
-import { ItemMap, type CanvasBranchDrop, type ItemConnectEvent } from "../../components/framework/map/ItemMap";
+import {
+  ItemMap,
+  type CanvasBranchDrop,
+  type InitialFloatingRequest,
+  type ItemConnectEvent,
+} from "../../components/framework/map/ItemMap";
 import { KnowledgeSidebar } from "./KnowledgeSidebar";
 import { type MapNode, type Pin, ROOT_KEY } from "../../components/framework/map/mapLayout";
 import type { MapLabels } from "../../components/framework/map/types";
@@ -95,6 +100,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [dialog, setDialog] = useState<CardDialog | null>(null);
   const [connectEvent, setConnectEvent] = useState<ItemConnectEvent | null>(null);
+  const [pendingFloating, setPendingFloating] = useState<InitialFloatingRequest | null>(null);
   const [msg, setMsg] = useState("");
   const openRequestRef = useRef(0);
   const savingRef = useRef(new Map<string, Promise<void>>());
@@ -275,14 +281,23 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
 
   const enter = (cardId: string) => {
     if (!place || cardId === place.cardId) return;
+    setPendingFloating(null);
     setHistory((h) => [...h, place]);
     goTo({ cardId, expanded: new Set() });
+  };
+
+  const enterAsParentTarget = (parentCardId: string, childCardId: string) => {
+    if (!parentCardId || parentCardId === childCardId) return;
+    setHistory((h) => (place ? [...h, place] : h));
+    setPendingFloating({ centerId: parentCardId, itemId: childCardId, token: Date.now() });
+    goTo({ cardId: parentCardId, expanded: new Set() });
   };
 
   const goBack = () => {
     const previous = [...history];
     let target = previous.pop();
     while (target && !byId.has(target.cardId)) target = previous.pop();
+    setPendingFloating(null);
     setHistory(previous);
     if (target) goTo(target);
   };
@@ -729,6 +744,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           showRun(id, 4);
         }}
         onMaterialSettled={loadChanges}
+        expandSide={node.side === "left" ? "left" : "right"}
         onError={showError}
       />
     );
@@ -862,6 +878,10 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               onClose={(key) => setOpenCards((open) => open.filter((c) => c.key !== key))}
               onCloseAll={closeAll}
               onDropToBranch={(d) => void dropToCanvasBranch(d)}
+              onSetParent={(parentId) => {
+                if (place) enterAsParentTarget(parentId, place.cardId);
+              }}
+              initialFloating={pendingFloating}
               onConnect={(ev) => void handleConnect(ev)}
               isCrossGroup={(sourceId, targetId) => {
                 const s = byId.get(sourceId);
@@ -914,12 +934,16 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           const childBlockedReason = isAbove(byId, target.id, source.id)
             ? t("knowledge.alreadyAbove", { upper: target.title, lower: source.title })
             : "";
+          const parentBlockedReason = isAbove(byId, source.id, target.id)
+            ? t("knowledge.alreadyAbove", { upper: source.title, lower: target.title })
+            : "";
           return (
             <ConnectPopover
               source={source}
               target={target}
               at={connectEvent.at}
               childBlockedReason={childBlockedReason}
+              parentBlockedReason={parentBlockedReason}
               onClose={() => setConnectEvent(null)}
               onLinkRelated={async () => {
                 await linkRelated(source, target, connectEvent.sourceKey);
@@ -943,6 +967,9 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
                 ) {
                   connectEvent.dismissTemp(connectEvent.sourceKey);
                 }
+              }}
+              onSetParent={() => {
+                enterAsParentTarget(target.id, source.id);
               }}
             />
           );

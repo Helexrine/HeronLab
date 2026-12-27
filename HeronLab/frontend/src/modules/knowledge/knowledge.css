@@ -164,11 +164,20 @@
 /* Sidecar Page Image Cards & Connectors */
 .kg-reader-group {
   position: relative;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0;
+  width: max-content;
 }
 
-.kg-reader--main {
+.kg-reader-group--left {
+  flex-direction: row-reverse;
+}
+
+.kg-reader-group .kg-reader--main {
   position: relative;
-  flex: none;
+  flex: 0 0 auto;
+  width: 560px;
 }
 
 .kg-sidecar-connector {
@@ -210,11 +219,64 @@
   padding: 0 4px;
 }
 
+.kg-crop-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-select-selected);
+  border-bottom: 2px solid var(--color-accent);
+  z-index: 35;
+}
+
+.kg-crop-hint {
+  font-size: 12px;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kg-crop-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.kg-crop-toolbar-actions button {
+  padding: 3px 8px;
+  font-size: 12px;
+  box-shadow: none;
+  transform: none;
+  white-space: nowrap;
+}
+
 .kg-page-card-content {
   flex: 1 1 0;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   position: relative;
+}
+
+.kg-page-card-content .zoom-pane {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  box-sizing: border-box;
+}
+
+.kg-page-card-content .page-image-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
 }
 
 .kg-page-card-error {
@@ -233,26 +295,20 @@
   user-select: none;
 }
 
+.kg-crop-overlay.is-locked {
+  cursor: default;
+}
+
 .kg-crop-box {
   position: absolute;
   box-sizing: border-box;
   border: 2px dashed var(--color-accent);
   background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  pointer-events: none;
 }
 
-.kg-crop-actions {
-  position: absolute;
-  bottom: -36px;
-  right: 0;
-  display: flex;
-  gap: 6px;
-  z-index: 30;
-}
-
-.kg-crop-actions button {
-  padding: 3px 8px;
-  font-size: 12px;
-  white-space: nowrap;
+.kg-crop-box.is-locked {
+  border-style: solid;
 }
 
 /* Corner Resize */
@@ -260,18 +316,23 @@
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 14px;
-  height: 14px;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
   cursor: nwse-resize;
   user-select: none;
-  z-index: 10;
+  z-index: 15;
   color: var(--color-accent);
-  opacity: 0.7;
-  transition: opacity 0.15s ease;
+  opacity: 0.85;
+  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
 .kg-resize-corner:hover {
   opacity: 1;
+  color: var(--color-accent-hover);
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
 }
 
 /* Split Card Dialog */

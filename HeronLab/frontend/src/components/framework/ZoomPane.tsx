@@ -54,20 +54,39 @@ export const ZoomPane: React.FC<{
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const resizeDrag = useRef<{ startY: number; startH: number } | null>(null);
 
+  const fitRafRef = useRef<number | null>(null);
+
+  const cancelFitRaf = () => {
+    if (fitRafRef.current !== null) {
+      window.cancelAnimationFrame(fitRafRef.current);
+      fitRafRef.current = null;
+    }
+  };
+
   const applyFitPage = () => {
     const view = scroller.current;
     const img = view?.querySelector("img");
-    if (!view || !img || !img.naturalWidth || !img.naturalHeight) return;
-    if (view.clientWidth <= 0 || view.clientHeight <= 0) return;
+    if (!view || !img || !img.naturalWidth || !img.naturalHeight) return false;
+    if (view.clientWidth < 80 || view.clientHeight < 80) {
+      if (fitRafRef.current === null) {
+        fitRafRef.current = window.requestAnimationFrame(() => {
+          fitRafRef.current = null;
+          applyFitPage();
+        });
+      }
+      return false;
+    }
     const availH = Math.max(40, view.clientHeight - 4);
     const targetW = availH * (img.naturalWidth / img.naturalHeight);
     const next = limit(targetW / view.clientWidth);
     zoomWanted.current = next;
     anchor.current = null;
     setZoom(next);
+    return true;
   };
 
   const zoomTo = (next: number, at?: { x: number; y: number }, mode: "width" | "manual" = "manual") => {
+    cancelFitRaf();
     const view = scroller.current;
     const clamped = limit(next);
     setFitMode(mode);
@@ -89,10 +108,15 @@ export const ZoomPane: React.FC<{
   }, [zoom]);
 
   useEffect(() => {
-    if (fitMode !== "page") return;
+    if (fitMode !== "page") {
+      cancelFitRaf();
+      return;
+    }
     const view = scroller.current;
     if (!view) return;
-    const fit = () => applyFitPage();
+    const fit = () => {
+      applyFitPage();
+    };
     const img = view.querySelector("img");
     if (img) {
       if (img.complete) fit();
@@ -108,6 +132,7 @@ export const ZoomPane: React.FC<{
     });
     mo.observe(view, { childList: true, subtree: true });
     return () => {
+      cancelFitRaf();
       img?.removeEventListener("load", fit);
       ro.disconnect();
       mo.disconnect();
@@ -170,9 +195,26 @@ export const ZoomPane: React.FC<{
   return (
     <div className={`zoom-pane ${className}`}>
       <div className="zoom-bar">
-        <button type="button" aria-label={t("zoom.out")} disabled={zoom <= MIN} onClick={() => zoomTo(zoom - STEP)}>
-          −
-        </button>
+        <div className="zoom-step-group">
+          <button
+            type="button"
+            className="zoom-step-btn"
+            aria-label={t("zoom.out")}
+            disabled={zoom <= MIN}
+            onClick={() => zoomTo(zoom - STEP)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="zoom-step-btn"
+            aria-label={t("zoom.in")}
+            disabled={zoom >= MAX}
+            onClick={() => zoomTo(zoom + STEP)}
+          >
+            +
+          </button>
+        </div>
         <input
           type="range"
           min={MIN}
@@ -182,15 +224,13 @@ export const ZoomPane: React.FC<{
           value={zoom}
           onChange={(e) => zoomTo(Number(e.target.value))}
         />
-        <button type="button" aria-label={t("zoom.in")} disabled={zoom >= MAX} onClick={() => zoomTo(zoom + STEP)}>
-          +
-        </button>
         <button type="button" className="zoom-value" title={t("zoom.reset")} onClick={() => zoomTo(1, undefined, "width")}>
           {Math.round(zoom * 100)}%
         </button>
         <button
           type="button"
-          className="zoom-fit-btn"
+          className={`zoom-fit-btn ${fitMode === "page" ? "is-active" : ""}`}
+          aria-pressed={fitMode === "page"}
           onClick={() => {
             if (fitMode === "page") zoomTo(1, undefined, "width");
             else {

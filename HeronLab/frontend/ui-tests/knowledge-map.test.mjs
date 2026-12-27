@@ -164,7 +164,7 @@ test("cards are added, moved, taken out and deleted in the map", async () => {
   // Undo puts the card back where it was.
   await page.getByText("已删除 1 张卡片").waitFor();
   await page.getByRole("button", { name: "撤销" }).click();
-  await row("砹").waitFor();
+  await node("砹").waitFor();
   const after = (await app.get("/api/knowledge/graph")).cards;
   const halogens = after.find((c) => c.title === "卤素");
   const restored = after.find((c) => c.title === "砹");
@@ -204,22 +204,31 @@ test("the outline of all cards follows the map and tells places of a shared card
   await showAll();
   const current = page.locator(".kg-outline .is-selected");
   assert.match(await current.innerText(), /^磷/);
+  // Real hierarchy: unfold 磷's branch 经典化合物 to reach PCl₃
+  await page.locator('.kg-outline [data-outline-branch="经典化合物"]').first().click();
   await row("PCl₃").locator(".side-row-main").click();
   await heading("PCl₃").waitFor();
-  assert.match(await current.innerText(), /PCl₃[\s\S]*经典化合物 · 也在：氯/);
+  const selectedText = await current.innerText();
+  assert.match(selectedText, /PCl₃[\s\S]*(磷、氯|氯、磷)/);
+  assert.doesNotMatch(selectedText, /也在/);
 
-  // The row under chlorine is another place of the same card.
+  // The row under chlorine is another place of the same card in the real hierarchy.
   await unfold("卤素");
+  await page.locator('.kg-outline [data-outline-branch="元素"]').last().click();
   await unfold("氯");
+  await page.locator('.kg-outline [data-outline-branch="经典化合物"]').last().click();
   assert.equal(await row("PCl₃").count(), 2);
   assert.equal(await page.locator(".kg-outline .is-same").count(), 1);
   await row("PCl₃").last().locator(".side-row-main").click();
-  assert.match(await current.innerText(), /也在：磷/);
+  const secondText = await current.innerText();
+  assert.match(secondText, /磷、氯|氯、磷/);
+  assert.doesNotMatch(secondText, /也在/);
   await shot("19-outline-all");
 
   // What the user opened, and the view, are kept.
   await page.reload();
   await page.locator('[data-rail-tab-id="knowledge"]').click();
+  await page.locator('.kg-outline [data-outline-branch="特性"]').last().click();
   await row("氯气的性质").waitFor();
 
   // Folded groups open when the map moves there.
@@ -227,6 +236,14 @@ test("the outline of all cards follows the map and tells places of a shared card
   await row("磷").waitFor({ state: "detached" });
   await goTo("磷");
   await row("磷").waitFor();
+
+  // Empty branches appear inside their owning card in the real hierarchy.
+  const { cards } = await app.get("/api/knowledge/graph");
+  const pId = cards.find((c) => c.title === "磷").id;
+  await app.post(`/api/knowledge/cards/${pId}/branches`, { title: "待补实验", kind: "child" });
+  await page.reload();
+  await page.locator('[data-rail-tab-id="knowledge"]').click();
+  await page.locator('.kg-outline [data-outline-branch="待补实验"]').waitFor();
 
   await page.getByRole("button", { name: "主题", exact: true }).click();
   await page.getByRole("option", { name: "微积分" }).click();

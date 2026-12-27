@@ -2,7 +2,7 @@
 
 > 把多本教材的内容整合成可共用的知识卡片，用可缩放的导图浏览，并可从材料条目映射、写成短文。设计原因见 `decisions/ADR-011`、`ADR-012`、`ADR-014`、`ADR-016`，后续计划见 `roadmap/M4-*`。
 
-**现状**：导图、大纲、卡片管理、工作区与双模式侧栏、从材料映射已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
+**现状**：导图、大纲（真实「卡片 › 分支 › 子卡片」树）、卡片管理、工作区切入式侧栏、四向吸附与上级箭头连线、从材料映射已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
 
 ## 从哪里看代码
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 模块声明 | `backend/modules/knowledge/manifest.py`（`supports_workspaces=True`、归档恢复与 `.heron_archive_state.json`） |
 | 工作区 CRUD、默认区迁移、移卡、归档恢复（409 重名保全归档） | `backend/modules/knowledge/workspaces.py`；目录 `<HERON_DATA_ROOT>/workspaces/knowledge/<slug>/` |
-| 卡片、分支（含建空分支、改名、`child` ↔ `related` 切换防环、调序）、名称查重、短文、格子位置 | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
+| 卡片、分支（含建空分支、改名、`child` ↔ `related` 切换防环、调序）、名称查重、短文、格子位置（`keep_sides` 自动整理保方位） | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
 | 示例卡片 | `sample.py` |
 | 加入复习、复习时怎么显示 | `store.py`；分支菜单「整支加入复习」在 `branch_review.py` 与 `useBranchReview.ts`（下级分支连同更下层一起，相关分支只算列出的卡片）；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
 | 删除卡片与撤销 | `store.delete_card`、`restore_card`；前端 `knowledgeUndo.ts` |
@@ -21,10 +21,10 @@
 | 短文留底与换回 | `store.write_text`、`restore_version`；界面 `CardVersions.tsx`、`CardMaterialView.tsx` |
 | 提示词、模型调用、映射设置（含自动确认的开关 `auto_confirm`） | `ai.py`；界面 `mapping/MappingSettings.tsx`，映射页弹窗与模块设置 `KnowledgeSettingsPanel.tsx` 共用 |
 | 页面：当前卡片、展开状态、返回历史、导图与映射记录切换（记录页 `mapping/MappingRecords.tsx`） | `frontend/src/modules/knowledge/KnowledgePage.tsx` |
-| 双模式左侧栏（工作区切入式 / 单树嵌套式，展开/切换不跳右侧画布） | `KnowledgeSidebar.tsx`（复用 `SidebarFrame`/`SidebarGroup`/`SidebarRow` 与 `ItemOutline`） |
-| 导图和大纲（画布、布局、分组、拖动、拖入分支、临时游离卡、四边连接点、跨区灰色小字） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目与跨区 `eyebrow` 在 `cardItems.ts` |
-| 增删改与新建分支弹窗、同区连线二选一浮层、短文阅读与编辑 | `CardDialogs.tsx`、`ConnectPopover.tsx`、`CardReader.tsx` |
-| 原书页图侧挂卡片、卡片尺寸拖拽缩放与复原 | `PageImageCard.tsx`、`ResizeCorner.tsx`、`CardReader.tsx`；尺寸通过 `onHeight(height, width)` 传给 `ItemMap.tsx` |
+| 工作区切入式左侧栏（展开/切换不跳右侧画布，切入后复用真实层级大纲） | `KnowledgeSidebar.tsx`（复用 `SidebarFrame`/`SidebarRow` 与 `ItemOutline`） |
+| 导图和大纲（四向吸附与上级箭头 `A ← B`、方形连接点、触摸板双指平移/捏合、真实层级文件树、跨区灰色小字） | 框架 `components/framework/map/`，见 `frameworks/map.md`；卡片转条目与跨区 `eyebrow` 在 `cardItems.ts` |
+| 增删改与新建分支弹窗、同区连线三选一浮层（关联/下级/上级）、短文阅读与编辑 | `CardDialogs.tsx`、`ConnectPopover.tsx`、`CardReader.tsx` |
+| 原书页图侧挂卡片（锁定选区截图工具条、随展开方位外挂）、实心三角缩放角标与宽高复原 | `PageImageCard.tsx`、`ResizeCorner.tsx`、`CardReader.tsx`；尺寸通过 `onHeight(height, width)` 传给 `ItemMap.tsx` |
 | 短文插图上传、页图高清裁剪与持久化 | `router.py`（`/api/knowledge/cards/{card_id}/assets`，文件存 `<HERON_DATA_ROOT>/assets/knowledge/<card_id>/`） |
 | 短文拆分（双入口 × `headings`/`ai` 双模式） | `split.py`、`SplitCardDialog.tsx`；接口在 `router.py`（`/api/knowledge/cards/{card_id}/split/{preview,apply}`） |
 | 「从材料映射」的各步界面（第 4 步支持行内卡片改名与没用上条目页码打开） | `mapping/`（`DraftStep.tsx`）；选材料和审核是共用部件，在 `frontend/src/components/framework/{materials,mapping}/` |

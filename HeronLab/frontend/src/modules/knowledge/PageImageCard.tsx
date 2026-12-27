@@ -42,10 +42,14 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
   const [isCropping, setIsCropping] = useState(false);
   const [croppingBusy, setCroppingBusy] = useState(false);
   const [selection, setSelection] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const [cropLocked, setCropLocked] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     setPage(refData.page);
+    setSelection(null);
+    setCropLocked(false);
+    dragStartRef.current = null;
   }, [refData.page]);
 
   useEffect(() => {
@@ -68,12 +72,18 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
   const handlePrevPage = () => {
     const next = Math.max(1, page - 1);
     setPage(next);
+    setSelection(null);
+    setCropLocked(false);
+    dragStartRef.current = null;
     onPageChange(next);
   };
 
   const handleNextPage = () => {
     const next = page + 1;
     setPage(next);
+    setSelection(null);
+    setCropLocked(false);
+    dragStartRef.current = null;
     onPageChange(next);
   };
 
@@ -82,6 +92,7 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
     if (!isCropping) return;
     e.preventDefault();
     e.stopPropagation();
+    if (cropLocked) return;
     const container = imageContainerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -112,6 +123,14 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
     e.preventDefault();
     e.stopPropagation();
     dragStartRef.current = null;
+    setSelection((cur) => {
+      if (cur && Math.abs(cur.x1 - cur.x0) >= 0.02 && Math.abs(cur.y1 - cur.y0) >= 0.02) {
+        setCropLocked(true);
+        return cur;
+      }
+      setCropLocked(false);
+      return null;
+    });
   };
 
   const handleConfirmCrop = async () => {
@@ -119,6 +138,7 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
     const { x0, y0, x1, y1 } = selection;
     if (Math.abs(x1 - x0) < 0.02 || Math.abs(y1 - y0) < 0.02) {
       setSelection(null);
+      setCropLocked(false);
       return;
     }
     setCroppingBusy(true);
@@ -133,6 +153,7 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
       onInsertCrop?.(md);
       setIsCropping(false);
       setSelection(null);
+      setCropLocked(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -140,9 +161,16 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
     }
   };
 
+  const handleReselectCrop = () => {
+    setSelection(null);
+    setCropLocked(false);
+    dragStartRef.current = null;
+  };
+
   const handleCancelCrop = () => {
     setIsCropping(false);
     setSelection(null);
+    setCropLocked(false);
     dragStartRef.current = null;
   };
 
@@ -183,14 +211,21 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
         <button
           type="button"
           className={`kg-reader-btn ${isCropping ? "active" : ""}`}
+          aria-pressed={isCropping}
           onClick={() => {
             if (isCropping) handleCancelCrop();
-            else setIsCropping(true);
+            else {
+              setIsCropping(true);
+              setSelection(null);
+              setCropLocked(false);
+            }
           }}
           title={isCropping ? t("knowledge.cancelCrop") : t("knowledge.cropImage")}
           aria-label={t("knowledge.cropImage")}
         >
-          📷
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path d="M4 1v11h11M1 4h11v11" />
+          </svg>
         </button>
         <button
           type="button"
@@ -199,16 +234,21 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
           title={t("knowledge.resetSize")}
           aria-label={t("knowledge.resetSize")}
         >
-          ↺
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path d="M3 8a5 5 0 1 1 1.5 3.6M3 4v4h4" />
+          </svg>
         </button>
         <button
           type="button"
           className={`kg-reader-btn ${pinned ? "active" : ""}`}
+          aria-pressed={pinned}
           onClick={onTogglePin}
           title={pinned ? t("knowledge.unpin") : t("knowledge.pin")}
           aria-label={pinned ? t("knowledge.unpin") : t("knowledge.pin")}
         >
-          📌
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path d="M5 2h6l-1 4 2 2v1H4V8l2-2-1-4ZM8 9v5" />
+          </svg>
         </button>
         <button
           type="button"
@@ -220,6 +260,48 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
           ×
         </button>
       </div>
+
+      {isCropping && (
+        <div
+          className="kg-crop-toolbar"
+          role="toolbar"
+          aria-label={t("knowledge.cropImage")}
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <span className="kg-crop-hint">
+            {cropLocked && selection ? t("knowledge.cropLockedPrompt") : t("knowledge.cropPrompt")}
+          </span>
+          <div className="kg-crop-toolbar-actions">
+            {cropLocked && selection && (
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={croppingBusy}
+                  onClick={() => void handleConfirmCrop()}
+                >
+                  {croppingBusy ? "…" : t("knowledge.insertCard")}
+                </button>
+                <button
+                  type="button"
+                  disabled={croppingBusy}
+                  onClick={handleReselectCrop}
+                >
+                  {t("knowledge.reselect")}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              disabled={croppingBusy}
+              onClick={handleCancelCrop}
+            >
+              {t("knowledge.cancelCrop")}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="kg-page-card-content">
         {error && <div className="muted kg-page-card-error">{error}</div>}
@@ -246,40 +328,25 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
 
               {isCropping && (
                 <div
-                  className="kg-crop-overlay"
+                  className={`kg-crop-overlay ${cropLocked ? "is-locked" : ""}`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                  }}
                   onMouseDown={handleOverlayMouseDown}
                   onMouseMove={handleOverlayMouseMove}
                   onMouseUp={handleOverlayMouseUp}
-                  title={t("knowledge.cropPrompt")}
+                  title={cropLocked ? t("knowledge.cropLockedPrompt") : t("knowledge.cropPrompt")}
                 >
                   {selection && (
                     <div
-                      className="kg-crop-box"
+                      className={`kg-crop-box ${cropLocked ? "is-locked" : ""}`}
                       style={{
                         left: `${selection.x0 * 100}%`,
                         top: `${selection.y0 * 100}%`,
                         width: `${(selection.x1 - selection.x0) * 100}%`,
                         height: `${(selection.y1 - selection.y0) * 100}%`,
                       }}
-                    >
-                      <div className="kg-crop-actions" onMouseDown={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="primary"
-                          disabled={croppingBusy}
-                          onClick={handleConfirmCrop}
-                        >
-                          {croppingBusy ? "…" : t("knowledge.insertCard")}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={croppingBusy}
-                          onClick={handleCancelCrop}
-                        >
-                          {t("knowledge.cancelCrop")}
-                        </button>
-                      </div>
-                    </div>
+                    />
                   )}
                 </div>
               )}

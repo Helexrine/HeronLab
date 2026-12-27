@@ -25,10 +25,28 @@ interface Drag {
 export const MAP_DRAG_EVENT = "heron-map-drag";
 
 export type MapDragDetail =
-  | { phase: "move"; itemId: string; branchKey?: string; blockedBranchKey?: string; overBlank: boolean }
+  | {
+      phase: "move";
+      itemId: string;
+      branchKey?: string;
+      blockedBranchKey?: string;
+      overBlank: boolean;
+      overTopZone?: boolean;
+      clientX?: number;
+      clientY?: number;
+    }
   | { phase: "end" }
   | { phase: "drop-branch"; itemId: string; ownerId: string; branchId: string; branchKey: string }
+  | { phase: "drop-top-zone"; itemId: string }
   | { phase: "drop-blank"; itemId: string; clientX: number; clientY: number };
+
+const TOP_ZONE_MAX_PX = 72;
+const TOP_ZONE_RATIO = 0.14;
+
+export function isInTopSnapZone(rect: DOMRect, clientY: number): boolean {
+  const topH = Math.min(TOP_ZONE_MAX_PX, rect.height * TOP_ZONE_RATIO);
+  return clientY - rect.top <= topH;
+}
 
 function sendMapDrag(el: HTMLElement | null, detail: MapDragDetail) {
   el?.dispatchEvent(new CustomEvent<MapDragDetail>(MAP_DRAG_EVENT, { detail }));
@@ -64,6 +82,7 @@ export function useItemDrag(
     let drop: ItemDrop | null = null;
     let lastCanvasEl: HTMLElement | null = null;
     let canvasBranchDrop: { canvasEl: HTMLElement; ownerId: string; branchId: string; branchKey: string } | null = null;
+    let canvasTopDrop: { canvasEl: HTMLElement } | null = null;
     let canvasBlankDrop: { canvasEl: HTMLElement; x: number; y: number } | null = null;
 
     const clearCanvas = (nextCanvas: HTMLElement | null) => {
@@ -82,6 +101,7 @@ export function useItemDrag(
       const over = hit?.closest<HTMLElement>("[data-key][data-owner]");
       drop = null;
       canvasBranchDrop = null;
+      canvasTopDrop = null;
       canvasBlankDrop = null;
 
       if (over) {
@@ -121,6 +141,9 @@ export function useItemDrag(
           branchKey: valid ? branchKey : undefined,
           blockedBranchKey: !valid ? branchKey : undefined,
           overBlank: false,
+          overTopZone: false,
+          clientX: x,
+          clientY: y,
         });
         setDrag({ item, x, y, targetKey: undefined });
         return;
@@ -129,9 +152,12 @@ export function useItemDrag(
       const canvasEl = hit?.closest<HTMLElement>("[data-map-canvas]");
       if (canvasEl) {
         clearCanvas(canvasEl);
-        const overBlank = !hit?.closest(".kg-node, .kg-zoom, .kg-trash");
-        if (overBlank) canvasBlankDrop = { canvasEl, x, y };
-        sendMapDrag(canvasEl, { phase: "move", itemId: item.id, overBlank });
+        const box = canvasEl.getBoundingClientRect();
+        const overTopZone = !hit?.closest(".kg-zoom, .kg-trash") && isInTopSnapZone(box, y);
+        const overBlank = !overTopZone && !hit?.closest(".kg-node, .kg-zoom, .kg-trash");
+        if (overTopZone) canvasTopDrop = { canvasEl };
+        else if (overBlank) canvasBlankDrop = { canvasEl, x, y };
+        sendMapDrag(canvasEl, { phase: "move", itemId: item.id, overBlank, overTopZone, clientX: x, clientY: y });
         setDrag({ item, x, y, targetKey: undefined });
         return;
       }
@@ -152,6 +178,7 @@ export function useItemDrag(
       if (ev.pointerId !== pointerId) return;
       const outlineDrop = drop;
       const branchDrop = canvasBranchDrop;
+      const topDrop = canvasTopDrop;
       const blankDrop = canvasBlankDrop;
       finish();
       if (outlineDrop) {
@@ -163,6 +190,11 @@ export function useItemDrag(
           ownerId: branchDrop.ownerId,
           branchId: branchDrop.branchId,
           branchKey: branchDrop.branchKey,
+        });
+      } else if (topDrop) {
+        sendMapDrag(topDrop.canvasEl, {
+          phase: "drop-top-zone",
+          itemId: item.id,
         });
       } else if (blankDrop) {
         sendMapDrag(blankDrop.canvasEl, {

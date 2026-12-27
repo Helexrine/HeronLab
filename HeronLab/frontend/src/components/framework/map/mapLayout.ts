@@ -95,6 +95,10 @@ export function isAbove(items: Map<string, MapItem>, upperId: string, lowerId: s
 
 const isAcross = (side: Side) => side === "right" || side === "left";
 
+export function isSideOnlyPin(pin?: Pin): boolean {
+  return Boolean(pin && pin[0] === 0 && pin[1] === 0);
+}
+
 /** Places the centre item, its parents above it and its branches around it. */
 export function layoutMap(
   items: Map<string, MapItem>,
@@ -116,16 +120,18 @@ export function layoutMap(
     autoSide: Side,
     expandable: boolean,
     item?: MapItem,
-    isParent = false
+    isParent = false,
+    allowUp = true
   ): MapNode => {
     const reader = readers.get(key);
-    const pin = pins[key];
+    const rawPin = pins[key];
     // What hangs on a dragged node grows away from the centre on its new side.
-    const side = pin ? pin[2] : autoSide;
+    const pinSide = rawPin ? (!allowUp && rawPin[2] === "up" ? autoSide : rawPin[2]) : autoSide;
+    const pin = isSideOnlyPin(rawPin) ? undefined : rawPin && pinSide !== rawPin[2] ? ([rawPin[0], rawPin[1], pinSide] as Pin) : rawPin;
     const node: MapNode = {
       key,
       title,
-      side,
+      side: pinSide,
       item,
       linkKind: "child",
       isParent,
@@ -146,9 +152,10 @@ export function layoutMap(
     parentKey: string,
     ownerId: string,
     { id, title, kind, itemIds }: ShownBranch,
-    side: Side
+    side: Side,
+    isRootBranch = false
   ) => {
-    const node = makeNode(`${parentKey}/${id}`, title, side, true);
+    const node = makeNode(`${parentKey}/${id}`, title, side, true, undefined, false, !isRootBranch);
     node.linkKind = kind;
     if (id !== LINKED_FROM) {
       node.branch = { id, ownerId, kind };
@@ -192,10 +199,10 @@ export function layoutMap(
   if (linkedFrom) {
     branches.push({ id: LINKED_FROM, title: linkedFromTitle, kind: "related", itemIds: linkedFrom.map((c) => c.id) });
   }
-  // The side depends only on the order, so expanding never moves a branch to another side.
-  const sides: Side[] = parents.length > 0 ? ["right", "left", "down"] : ["right", "left", "down", "up"];
+  // Top side is reserved for parent cards; branches only live on right, left, and down.
+  const sides: Side[] = ["right", "left", "down"];
   branches.forEach((b, i) => {
-    root.children.push(makeBranch(ROOT_KEY, centerId, b, sides[i % sides.length]));
+    root.children.push(makeBranch(ROOT_KEY, centerId, b, sides[i % sides.length], true));
   });
 
   placeAround(root);
@@ -203,20 +210,22 @@ export function layoutMap(
 }
 
 /** Moves a pin. The node changes sides only when it no longer is on the side it was on. */
-export function movePin([x, y, side]: Pin, byX: number, byY: number): Pin {
+export function movePin([x, y, side]: Pin, byX: number, byY: number, allowUp = true): Pin {
   const dx = x + byX;
   const dy = y + byY;
   const stays = {
     right: dx >= NODE_WIDTH,
     left: dx <= -NODE_WIDTH,
     down: dy >= NODE_HEIGHT,
-    up: dy <= -NODE_HEIGHT,
+    up: allowUp && dy <= -NODE_HEIGHT,
   };
-  return [dx, dy, stays[side] ? side : sideOf(dx, dy)];
+  const nextSide = stays[side] ? side : sideOf(dx, dy, allowUp);
+  return [dx, dy, nextSide];
 }
 
-function sideOf(dx: number, dy: number): Side {
+function sideOf(dx: number, dy: number, allowUp = true): Side {
   if (Math.abs(dx) >= NODE_WIDTH) return dx > 0 ? "right" : "left";
+  if (!allowUp && dy <= 0) return dx >= 0 ? "right" : "left";
   return dy > 0 ? "down" : "up";
 }
 
@@ -298,7 +307,7 @@ function placeAround(root: MapNode) {
     return side === "down" ? node.y + node.height + LEVEL_GAP.down : node.y - LEVEL_GAP.down;
   };
 
-  root.x = -root.width / 2;
+  root.x = -NODE_WIDTH / 2;
   root.y = -root.height / 2;
   const on = (side: Side) => root.children.filter((n) => n.side === side && !n.pin);
   for (const side of ["right", "left", "down", "up"] as const) {
