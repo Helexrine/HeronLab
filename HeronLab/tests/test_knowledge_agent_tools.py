@@ -441,18 +441,19 @@ def test_format_ui_context_cap_and_no_id_truncation(env) -> None:
     assert "另有" in text
 
 
-def test_knowledge_sessions_reject_claude_code_and_body_conflict_409(env) -> None:
+def test_knowledge_sessions_accept_claude_code_and_body_conflict_409(env) -> None:
     client, db, _, _ = env
     ws_id = kg_workspaces.DEFAULT_WORKSPACE_ID
 
-    # Reject claude_code on create
-    r_bad = client.post(
+    # Accept claude_code on create
+    r_cc = client.post(
         "/api/agent/sessions",
         json={"module_type": "knowledge", "workspace_id": ws_id, "engine_id": "claude_code"},
     )
-    assert r_bad.status_code == 400
+    assert r_cc.status_code == 200
+    assert r_cc.json()["engine_id"] == "claude_code"
 
-    # Allow api on create, reject switching to claude_code on PATCH
+    # Allow api on create and switching to claude_code on PATCH before any messages
     r_ok = client.post(
         "/api/agent/sessions",
         json={"module_type": "knowledge", "workspace_id": ws_id, "engine_id": "api"},
@@ -460,7 +461,8 @@ def test_knowledge_sessions_reject_claude_code_and_body_conflict_409(env) -> Non
     assert r_ok.status_code == 200
     sid = r_ok.json()["id"]
     r_patch = client.patch(f"/api/agent/sessions/{sid}", json={"engine_id": "claude_code"})
-    assert r_patch.status_code == 400
+    assert r_patch.status_code == 200
+    assert r_patch.json()["engine_id"] == "claude_code"
 
     # PUT /cards/{card_id}/body expected_body conflict returns 409 BODY_CONFLICT
     card_id = kg_store.create_card(db, "Conflict Card")

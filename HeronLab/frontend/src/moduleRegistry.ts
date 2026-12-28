@@ -233,7 +233,6 @@ export const HERON_TABS: HeronTabModule[] = [
     role: "target",
     navigationMode: "none",
     usesAgentDock: true,
-    supportedEngines: ["api"],
     togglable: true,
     hasArchive: true,
     workspaceContainerClass: "container--knowledge",

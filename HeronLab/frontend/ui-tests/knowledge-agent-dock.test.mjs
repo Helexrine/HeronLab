@@ -58,13 +58,13 @@ async function del(url) {
   return res.json();
 }
 
-async function openKnowledgeDock(settings = {}, sseHandler) {
+async function openKnowledgeDock(settings = {}, sseHandler, engines = fakeEngines) {
   page = await app.openTab("knowledge", {
     viewport: { width: 1440, height: 900 },
     settings: { agentDockOpen: true, ...settings },
   });
   await page.route("**/api/agent/engines*", (route) =>
-    route.fulfill({ json: fakeEngines })
+    route.fulfill({ json: engines })
   );
   await page.route("**/api/agent/sessions/*/stream", async (route) => {
     if (sseHandler) {
@@ -83,30 +83,32 @@ async function openKnowledgeDock(settings = {}, sseHandler) {
 const sessions = () =>
   app.get(`/api/agent/sessions?module_type=knowledge&workspace_id=${encodeURIComponent(defaultWsId)}`);
 
-test("dock restricts Claude Code to API engine and falls back from claude_code default", async () => {
-  await openKnowledgeDock({ agentDefaultEngineId: "claude_code" });
+test("dock supports Claude Code on knowledge workspace and creates claude_code session when ready", async () => {
+  const readyEngines = fakeEngines.map((e) =>
+    e.id === "claude_code" ? { ...e, state: "ready" } : e
+  );
+  await openKnowledgeDock({ agentDefaultEngineId: "claude_code" }, undefined, readyEngines);
   const toolbar = page.locator(".harness-composer-toolbar");
   await toolbar.waitFor();
 
-  // Engine picker falls back to API model (not Claude Code)
+  // Engine picker keeps Claude Code enabled (no unsupported-module hint)
   await toolbar.locator(".harness-compact-trigger").first().click();
   const claudeItem = page.getByRole("menuitem", { name: /Claude Code/ });
   await claudeItem.waitFor();
-  assert.equal(await claudeItem.isDisabled(), true);
-  assert.match(await claudeItem.innerText(), /当前模块暂不支持该引擎/);
-  assert.equal(await page.locator(".harness-engine-signin").count(), 0);
+  assert.equal(await claudeItem.isDisabled(), false);
+  assert.doesNotMatch(await claudeItem.innerText(), /当前模块暂不支持该引擎/);
   await page.keyboard.press("Escape");
 
-  // Creating/sending a message uses the api engine, never claude_code
+  // Creating/sending a message uses claude_code when it is the ready default
   await page.locator(".harness-input").fill("你好知识图谱");
   await page.locator(".harness-send-btn").click();
   await page.locator(".session-card", { hasText: "你好知识图谱" }).waitFor();
   const list = await sessions();
   const created = list.find((s) => s.title.includes("你好知识图谱")) || list[0];
-  assert.equal(created.engine_id, "api");
+  assert.equal(created.engine_id, "claude_code");
 
-  // Direct backend API also rejects claude_code for knowledge sessions
-  const rejectRes = await fetch(`${app.base}/api/agent/sessions`, {
+  // Direct backend API also accepts claude_code for knowledge sessions
+  const acceptRes = await fetch(`${app.base}/api/agent/sessions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -115,7 +117,7 @@ test("dock restricts Claude Code to API engine and falls back from claude_code d
       engine_id: "claude_code",
     }),
   });
-  assert.equal(rejectRes.status, 400);
+  assert.equal(acceptRes.status, 200);
 });
 
 test("typing in CardReader does not reload sessions and sending sends transient ui_context", async () => {

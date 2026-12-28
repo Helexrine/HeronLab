@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.core import process_tree
+from backend.core.agent_mcp_bridge import router as agent_mcp_router
 from backend.core.agent_run_manager import agent_run_manager
 from backend.core.db import get_db
 from backend.core.local_access import ALLOWED_ORIGINS, LocalAccessMiddleware
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
     app.include_router(jobs_router)
     app.include_router(folders_router)
     app.include_router(agent_chat_router)
+    app.include_router(agent_mcp_router)
     for manifest in list_modules():
         if manifest.get_routers is not None:
             for module_router in manifest.get_routers():
