@@ -49,8 +49,8 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
       : "is-collapsed";
 
   useEffect(() => {
-    if (!collapsed) setHovered(false);
-  }, [collapsed]);
+    if (!collapsed || !hoverExpand) setHovered(false);
+  }, [collapsed, hoverExpand]);
 
   useLayoutEffect(() => {
     if (prevCollapsedRef.current === collapsed) return;

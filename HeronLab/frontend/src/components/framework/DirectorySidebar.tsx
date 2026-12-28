@@ -13,6 +13,7 @@ export interface DirectorySidebarProps {
   config: DirectorySidebarRegistration | null;
   collapsed: boolean;
   width: number;
+  hoverExpand?: boolean;
   onToggleCollapsed: () => void;
   onWidthChange: (w: number) => void;
   /** Shows a link to the module's archived items under the list. */
@@ -36,6 +37,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
   config,
   collapsed,
   width,
+  hoverExpand = true,
   onToggleCollapsed,
   onWidthChange,
   onOpenArchive,
@@ -328,7 +330,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
         title={config.title}
         collapsed={collapsed}
         width={width}
-        hoverExpand={!config.disableHoverExpand}
+        hoverExpand={hoverExpand && !config.disableHoverExpand}
         onToggleCollapsed={onToggleCollapsed}
         onWidthChange={onWidthChange}
         collapsedList={

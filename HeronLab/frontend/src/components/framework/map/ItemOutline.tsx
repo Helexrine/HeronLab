@@ -55,6 +55,7 @@ interface ItemOutlineProps {
   searchTexts?: (query: string) => Promise<TextHit[]>;
   collapsed: boolean;
   width: number;
+  hoverExpand?: boolean;
   onToggleCollapsed: () => void;
   onWidthChange: (width: number) => void;
   footer?: React.ReactNode;
@@ -83,6 +84,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
   searchTexts,
   collapsed,
   width,
+  hoverExpand = true,
   onToggleCollapsed,
   onWidthChange,
   footer,
@@ -553,6 +555,7 @@ export const ItemOutline: React.FC<ItemOutlineProps> = ({
         title={t("map.outline")}
         collapsed={collapsed}
         width={width}
+        hoverExpand={hoverExpand}
         onToggleCollapsed={onToggleCollapsed}
         onWidthChange={onWidthChange}
         actions={

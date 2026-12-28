@@ -45,6 +45,7 @@ export interface KnowledgeSidebarProps {
   searchTexts?: (query: string) => Promise<TextHit[]>;
   collapsed: boolean;
   width: number;
+  hoverExpand?: boolean;
   onToggleCollapsed: () => void;
   onWidthChange: (width: number) => void;
   onOpenArchive?: () => void;
@@ -73,6 +74,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
   searchTexts,
   collapsed,
   width,
+  hoverExpand = true,
   onToggleCollapsed,
   onWidthChange,
   onOpenArchive,
@@ -646,6 +648,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
           searchTexts={searchTexts}
           collapsed={collapsed}
           width={width}
+          hoverExpand={hoverExpand}
           onToggleCollapsed={onToggleCollapsed}
           onWidthChange={onWidthChange}
           footer={archiveFooter}
@@ -662,6 +665,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
         title={t("knowledge.workspaces")}
         collapsed={collapsed}
         width={width}
+        hoverExpand={hoverExpand}
         onToggleCollapsed={onToggleCollapsed}
         onWidthChange={onWidthChange}
         actions={

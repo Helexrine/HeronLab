@@ -38,6 +38,7 @@ export const TargetSidebar: React.FC<Props> = ({ title, targets, activeId, onSel
       title={title}
       collapsed={settings.directorySidebarCollapsed}
       width={settings.sidebarWidth}
+      hoverExpand={settings.directorySidebarHoverExpand}
       onToggleCollapsed={() => onUpdateSettings({ directorySidebarCollapsed: !settings.directorySidebarCollapsed })}
       onWidthChange={(sidebarWidth) => onUpdateSettings({ sidebarWidth })}
       collapsedList={null}

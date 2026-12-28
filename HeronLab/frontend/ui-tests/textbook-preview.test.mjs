@@ -291,6 +291,51 @@ test("textbook directory sidebar hover-expands over workspace without reflow and
       `expected ZoomPane not to thrash during 200ms animation, saw ${[...earlyZooms].join(", ")}`
     );
     assert.equal(Math.round((await sidebar.boundingBox()).width), 300);
+
+    // 6. Global setting in Settings -> General controls hover-expand and persists.
+    await page.locator("button.settings-trigger-btn").click();
+    const dialog = page.getByRole("dialog", { name: "设置" });
+    const hoverToggle = dialog.getByRole("checkbox", { name: "目录栏折叠时鼠标悬停自动展开" });
+    assert.equal(await hoverToggle.isChecked(), true);
+    await hoverToggle.uncheck();
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await dialog.waitFor({ state: "detached" });
+
+    assert.equal(
+      await page.evaluate(() => JSON.parse(localStorage.getItem("heron.appSettings.v1") || "{}").directorySidebarHoverExpand),
+      false
+    );
+
+    await expandedView.getByRole("button", { name: "折叠目录栏" }).click();
+    await page.mouse.move(900, 450);
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".dir-sidebar");
+      return (
+        el &&
+        el.classList.contains("is-collapsed") &&
+        !el.classList.contains("is-animating") &&
+        Math.round(el.getBoundingClientRect().width) === 48
+      );
+    });
+
+    await sidebar.hover();
+    await page.waitForTimeout(250);
+    assert.equal(await page.locator(".dir-sidebar.is-collapsed").count(), 1);
+    assert.equal(Math.round((await sidebar.boundingBox()).width), 48);
+    assert.equal(await expandedView.getAttribute("aria-hidden"), "true");
+
+    // Re-enable setting and verify hover-expand works again.
+    await page.locator("button.settings-trigger-btn").click();
+    await hoverToggle.check();
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(
+      await page.evaluate(() => JSON.parse(localStorage.getItem("heron.appSettings.v1") || "{}").directorySidebarHoverExpand),
+      true
+    );
+
+    await sidebar.hover();
+    await page.locator(".dir-sidebar.is-hover-expanded").waitFor();
   } finally {
     await page.context().close();
   }

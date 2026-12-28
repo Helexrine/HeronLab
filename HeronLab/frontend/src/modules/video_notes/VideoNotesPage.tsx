@@ -230,7 +230,6 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
     registerDirectory?.({
       moduleType: "video_notes",
       title: t("video.list"),
-      disableHoverExpand: true,
       items: (videos ?? []).map((v) => ({
         id: v.id,
         title: v.title,
