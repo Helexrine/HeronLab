@@ -219,7 +219,7 @@ def get_graph(db: HeronDB, workspace_id: str | None = None) -> dict[str, Any]:
                 "workspace_id": ws_by_card.get(row["id"]) or workspaces.DEFAULT_WORKSPACE_ID,
             }
             for row in conn.execute(
-                "SELECT id, title, origin, TRIM(body_md) <> '' AS has_body"
+                "SELECT id, title, origin, TRIM(body_md, char(9, 10, 13, 32)) <> '' AS has_body"
                 " FROM kg_cards ORDER BY created_at, rowid"
             )
         ]
@@ -288,7 +288,9 @@ def get_card_body(db: HeronDB, card_id: str) -> str | None:
 def list_bodies(db: HeronDB) -> dict[str, str]:
     """The texts of all cards that have one."""
     with db.connect() as conn:
-        rows = conn.execute("SELECT id, body_md FROM kg_cards WHERE TRIM(body_md) <> ''").fetchall()
+        rows = conn.execute(
+            "SELECT id, body_md FROM kg_cards WHERE TRIM(body_md, char(9, 10, 13, 32)) <> ''"
+        ).fetchall()
     return {row["id"]: row["body_md"] for row in rows}
 
 
@@ -380,6 +382,45 @@ def list_versions(db: HeronDB, card_id: str) -> list[dict[str, Any]]:
             versions.append(version)
         seen.add(version["body"])
     return versions
+
+
+def get_version(db: HeronDB, card_id: str, version_id: str) -> dict[str, Any] | None:
+    """Return one historical version row for ``(card_id, version_id)``, or None if missing."""
+    cid = str(card_id or "").strip()
+    vid = str(version_id or "").strip()
+    if not cid or not vid:
+        return None
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM kg_card_versions WHERE id = ? AND card_id = ?",
+            (vid, cid),
+        ).fetchone()
+    return _version(row) if row else None
+
+
+def list_card_snapshots(db: HeronDB, card_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Fetch lightweight card snapshots in chunks of 500 for stats and external-change tracking."""
+    unique_ids = list(dict.fromkeys(str(cid or "").strip() for cid in card_ids if str(cid or "").strip()))
+    if not unique_ids:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    with db.connect() as conn:
+        for i in range(0, len(unique_ids), 500):
+            chunk = unique_ids[i : i + 500]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"SELECT id, title, body_md, updated_at FROM kg_cards WHERE id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            for r in rows:
+                cid = str(r["id"])
+                out[cid] = {
+                    "id": cid,
+                    "title": str(r["title"]),
+                    "body_md": str(r["body_md"]),
+                    "updated_at": str(r["updated_at"]),
+                }
+    return out
 
 
 def write_text_conn(
@@ -482,7 +523,7 @@ def describe_for_review(db: HeronDB, card_ids: list[str]) -> dict[str, ReviewIte
         cards = {
             r["id"]: (r["title"], bool(r["has_body"]))
             for r in conn.execute(
-                "SELECT id, title, TRIM(body_md) <> '' AS has_body FROM kg_cards"
+                "SELECT id, title, TRIM(body_md, char(9, 10, 13, 32)) <> '' AS has_body FROM kg_cards"
             )
         }
         above: dict[str, list[str]] = {}

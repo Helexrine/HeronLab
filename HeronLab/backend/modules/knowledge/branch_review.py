@@ -43,7 +43,7 @@ def add(db: HeronDB, branch_id: str) -> dict[str, object]:
         without_text = 0
         for card_id in _cards_under(conn, branch_id):
             row = conn.execute(
-                "SELECT TRIM(body_md) <> '' AS has_body FROM kg_cards WHERE id = ?", (card_id,)
+                "SELECT TRIM(body_md, char(9, 10, 13, 32)) <> '' AS has_body FROM kg_cards WHERE id = ?", (card_id,)
             ).fetchone()
             if row is None:
                 continue

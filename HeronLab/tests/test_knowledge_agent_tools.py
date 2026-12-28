@@ -23,11 +23,13 @@ from backend.modules.knowledge import (
 
 @pytest.fixture
 def env(tmp_path: Path):
+    kg_agent_tools.clear_session_tracking()
     db = HeronDB(db_path=tmp_path / "heron.db")
     data_root = tmp_path / "data"
     db.set_global_setting("data_root", str(data_root))
     reset_db_singleton(db)
     yield TestClient(create_app(), base_url="http://127.0.0.1"), db, data_root, tmp_path
+    kg_agent_tools.clear_session_tracking()
     reset_db_singleton(None)
 
 
@@ -166,8 +168,9 @@ def test_read_tools_pagination_and_unread_overwrite_blocked(env) -> None:
     assert res1["next_from_block"] is not None
 
     # Full overwrite rejected because card has unread blocks
+    rev1 = res1["rev"]
     plan = kg_agent_tools.prepare_tool_call(
-        ctx, "kg_write_card_body", {"card_id": card_id, "body_md": "Short replacement."}, "ask"
+        ctx, "kg_write_card_body", {"card_id": card_id, "rev": rev1, "body_md": "Short replacement."}, "ask"
     )
     assert plan is not None and plan.action == "error"
     assert "UNREAD_CARD_OVERWRITE" in plan.error
@@ -183,7 +186,7 @@ def test_read_tools_pagination_and_unread_overwrite_blocked(env) -> None:
 
     # Now full overwrite passes validation and asks approval
     plan2 = kg_agent_tools.prepare_tool_call(
-        ctx, "kg_write_card_body", {"card_id": card_id, "body_md": "Clean summary."}, "ask"
+        ctx, "kg_write_card_body", {"card_id": card_id, "rev": rev1, "body_md": "Clean summary."}, "ask"
     )
     assert plan2 is not None and plan2.action == "approve"
     assert plan2.approval is not None and len(plan2.approval.diffs) == 1
@@ -247,13 +250,14 @@ def test_citations_drop_citations_and_preresolved_marks(env) -> None:
     assert "it-1" in saved_body and "it-2" in saved_body
 
     # Read all blocks so full overwrite is allowed
-    kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id})
+    read_after = json.loads(kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id}))
+    rev_after = read_after["rev"]
 
     # Dropping citation without drop_citations rejected
     drop_fail = kg_agent_tools.prepare_tool_call(
         ctx,
         "kg_write_card_body",
-        {"card_id": card_id, "body_md": "Only boilers [#1].\n\nNo base note."},
+        {"card_id": card_id, "rev": rev_after, "body_md": "Only boilers [#1].\n\nNo base note."},
         "ask",
     )
     assert drop_fail is not None and drop_fail.action == "error"
@@ -264,6 +268,7 @@ def test_citations_drop_citations_and_preresolved_marks(env) -> None:
         "kg_write_card_body",
         {
             "card_id": card_id,
+            "rev": rev_after,
             "body_md": "Only boilers [#1].\n\nNo base note.",
             "drop_citations": [second_key],
         },
@@ -285,13 +290,14 @@ def test_locked_block_override_stays_locked_and_new_blocks_stay_unlocked(env) ->
         before={},
     )
     ctx = _make_ctx(db, data_root)
-    kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id})
+    read_res = json.loads(kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id}))
 
     plan = kg_agent_tools.prepare_tool_call(
         ctx,
         "kg_write_card_body",
         {
             "card_id": card_id,
+            "rev": read_res["rev"],
             "edits": [
                 {"replace": 1, "markdown": "Refined handwritten note."},
                 {"after": 2, "markdown": "Brand new AI paragraph."},
@@ -318,11 +324,11 @@ def test_plan_stale_on_concurrent_edit_for_ask_and_auto(env) -> None:
     card_id = kg_store.create_card(db, "Stale Target")
     kg_store.write_text(db, card_id, "Original text.", {"items": [], "hand": []}, before={})
     ctx = _make_ctx(db, data_root)
-    kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id})
+    read_res = json.loads(kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id}))
 
     # 1. ask tool (kg_write_card_body)
     plan = kg_agent_tools.prepare_tool_call(
-        ctx, "kg_write_card_body", {"card_id": card_id, "body_md": "AI update."}, "ask"
+        ctx, "kg_write_card_body", {"card_id": card_id, "rev": read_res["rev"], "body_md": "AI update."}, "ask"
     )
     assert plan is not None and plan.action == "approve"
     # Concurrent human edit
@@ -481,3 +487,598 @@ def test_knowledge_sessions_accept_claude_code_and_body_conflict_409(env) -> Non
     )
     assert r_save.status_code == 200
     assert kg_store.get_card_body(db, card_id) == "Clean save"
+
+
+def test_whitespace_only_bodies_and_store_snapshot_helpers(env) -> None:
+    from backend.modules.knowledge import branch_review
+
+    _, db, data_root, _ = env
+    ws_card = kg_store.create_card(db, "Whitespace Only")
+    kg_store.save_card_body(db, ws_card, " \t\r\n ")
+    real_card = kg_store.create_card(db, "Real Body")
+    kg_store.write_text(db, real_card, "Real paragraph.", {"items": [], "hand": []}, before={})
+    br_id = kg_store.create_branch(db, real_card, "Sub", "child")
+    kg_store.place_card(db, real_card, card_id=ws_card, branch_id=br_id)
+
+    graph = kg_store.get_graph(db)
+    by_id = {c["id"]: c for c in graph["cards"]}
+    assert by_id[ws_card]["has_body"] is False
+    assert by_id[real_card]["has_body"] is True
+    assert ws_card not in kg_store.list_bodies(db)
+    assert real_card in kg_store.list_bodies(db)
+    described = kg_store.describe_for_review(db, [ws_card, real_card])
+    assert ws_card not in described and real_card in described
+    br_res = branch_review.add(db, br_id)
+    assert ws_card not in br_res["added"] and br_res["without_text"] == 1
+
+    # get_version and list_card_snapshots
+    kg_store.write_text(db, real_card, "Second body.", {"items": [], "hand": []}, before={})
+    versions = kg_store.list_versions(db, real_card)
+    assert versions
+    ver = kg_store.get_version(db, real_card, versions[0]["id"])
+    assert ver is not None and ver["body"] == "Real paragraph."
+    assert kg_store.get_version(db, ws_card, versions[0]["id"]) is None
+    snaps = kg_store.list_card_snapshots(db, [real_card, ws_card, "missing-id", real_card])
+    assert set(snaps.keys()) == {real_card, ws_card}
+
+
+def test_read_card_hard_budget_char_offset_continuity_and_mid_rev_change(env) -> None:
+    _, db, data_root, _ = env
+    card_id = kg_store.create_card(db, "Giant Block")
+    giant_block = "X" * 20_000
+    kg_store.write_text(db, card_id, f"{giant_block}\n\nTail block.", {"items": [], "hand": []}, before={})
+    ctx = _make_ctx(db, data_root, turn_state={})
+
+    # char_offset without from_block rejected
+    bad_no_from = json.loads(
+        kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id, "char_offset": 100})
+    )
+    assert bad_no_from["ok"] is False and bad_no_from["error"] == "VALIDATION_ERROR"
+
+    # Negative / out-of-bounds char_offset rejected
+    bad_oob = json.loads(
+        kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id, "from_block": 1, "char_offset": 99999})
+    )
+    assert bad_oob["ok"] is False and bad_oob["error"] == "VALIDATION_ERROR"
+
+    # First chunk fits SAFE_TOOL_JSON_CHARS and has no formatted_text
+    raw1 = kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id, "from_block": 1})
+    assert len(raw1) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+    p1 = json.loads(raw1)
+    assert "formatted_text" not in p1
+    assert p1["block_truncated"] is True and p1["truncated"] is True
+    assert p1["next_from_block"] == 1 and p1["next_char_offset"] > 0
+    rev = p1["rev"]
+
+    # Skipping straight to the end does NOT mark block 1 read
+    p_skip = json.loads(
+        kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id, "from_block": 1, "char_offset": 19_900})
+    )
+    assert p_skip["ok"] is True
+    reject_skip = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": rev, "edits": [{"replace": 1, "markdown": "Replaced."}]},
+        "ask",
+    )
+    assert reject_skip is not None and reject_skip.action == "error"
+    err_skip = json.loads(reject_skip.error)
+    assert err_skip["error"] == "UNREAD_CARD_OVERWRITE" and 1 in err_skip["missing_blocks"]
+
+    # Contiguous read from next_char_offset finishes block 1 and marks it read
+    offset = p1["next_char_offset"]
+    while offset is not None:
+        raw_n = kg_agent_tools.execute_tool(
+            ctx, "kg_read_card", {"card_id": card_id, "from_block": 1, "char_offset": offset}
+        )
+        assert len(raw_n) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+        pn = json.loads(raw_n)
+        offset = pn.get("next_char_offset")
+    ok_edit = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": rev, "edits": [{"replace": 1, "markdown": "Short block."}]},
+        "ask",
+    )
+    assert ok_edit is not None and ok_edit.action == "approve"
+
+    # Mid-pagination rev change clears read set and returns rev_changed + notice
+    kg_store.save_card_body(db, card_id, "Changed block 1.\n\nChanged block 2.")
+    p_mid = json.loads(
+        kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id, "from_block": 2})
+    )
+    assert p_mid["rev_changed"] is True
+    assert p_mid["notice"]
+    assert p_mid["rev"] != rev
+
+
+def test_read_historical_merged_version_preserves_separator_and_locks(env) -> None:
+    _, db, data_root, tmp_path = env
+    card_a, ws_id, _, _ = _seed_mapped_card(db, tmp_path, title="MergeHistA", book_title="BookA")
+    card_b = kg_store.create_card(db, "MergeHistB")
+    legacy_link = f"[A p. 513](#src/{ws_id}/513)"
+    marked_link = f"[A p. 513](#src/{ws_id}/513/it-1)"
+    kg_store.write_text(
+        db,
+        card_a,
+        f"Handwritten locked A. {legacy_link}",
+        {"items": [], "hand": [f"Handwritten locked A. {legacy_link}"], "marked": f"Handwritten locked A. {marked_link}"},
+        before={},
+    )
+    kg_store.write_text(db, card_b, "Body B paragraph.", {"items": [], "hand": []}, before={})
+    kg_store.merge_cards(db, card_b, card_a)
+    merged_body = kg_store.get_card_body(db, card_a) or ""
+    assert "\n\n---\n\n" in merged_body
+    live_blocks = updates.split(kg_runs.material_of(db).text(card_a))
+    assert len(live_blocks) == 3
+
+    # Mutate current body so the merged version appears in kg_list_card_versions
+    kg_store.write_text(db, card_a, "Latest rewritten body.", {"items": [], "hand": []}, before={})
+    ctx = _make_ctx(db, data_root, turn_state={})
+    cur_read = json.loads(kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_a}))
+    cur_rev = cur_read["rev"]
+
+    ver_list = json.loads(kg_agent_tools.execute_tool(ctx, "kg_list_card_versions", {"card_id": card_a}))
+    assert ver_list["ok"] is True and ver_list["total_versions"] >= 1
+    merged_ver_meta = next(v for v in ver_list["versions"] if v["kind"] == "merged")
+    assert merged_ver_meta["block_count"] == 3  # block A, '---', block B
+    assert merged_ver_meta["locked_block_count"] == sum(1 for b in live_blocks if b.locked and b.markdown.strip())
+    assert merged_ver_meta["char_count"] == len(merged_body)
+
+    # Read historical merged version: preserves '---', patches legacy link id from marked, keeps lock, omits rev
+    raw_hist = kg_agent_tools.execute_tool(
+        ctx, "kg_read_card", {"card_id": card_a, "version_id": merged_ver_meta["version_id"]}
+    )
+    assert len(raw_hist) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+    hist = json.loads(raw_hist)
+    assert hist["is_historical_version"] is True
+    assert "rev" not in hist
+    assert hist["total_blocks"] == 3
+    assert [b["markdown"] for b in hist["blocks"]][1] == "---"
+    assert [b["locked"] for b in hist["blocks"]] == [b.locked for b in live_blocks]
+    assert hist["blocks"][0]["locked"] is True
+    assert "[#1]" in hist["blocks"][0]["markdown"] or "it-1" in hist["blocks"][0]["markdown"]
+    assert hist["blocks"][2]["locked"] is False
+    assert hist["blocks"][2]["markdown"] == "Body B paragraph."
+
+    # Paginate versions list with from_index (before external edit adds another earlier text)
+    page2 = json.loads(kg_agent_tools.execute_tool(ctx, "kg_list_card_versions", {"card_id": card_a, "from_index": 2}))
+    assert page2["ok"] is True and page2["from_index"] == 2
+    assert page2["total_versions"] == ver_list["total_versions"]
+
+    # Reading historical version did not overwrite current snapshot or read set
+    kg_store.save_card_body(db, card_a, "External edit after hist read.")
+    focus = kg_agent_tools.format_ui_context(ctx, {})
+    assert "外部变更" in focus and card_a in focus
+    assert cur_rev != ""
+
+
+def test_materials_pagination_compact_state_and_oversized_item(env) -> None:
+    _, db, data_root, tmp_path = env
+    many_items = [
+        {
+            "id": f"it-{i}",
+            "kind": "fact",
+            "text": f"Line one of item {i}.\n" + ("detailed fact " * 18),
+            "page": 100 + i,
+        }
+        for i in range(1, 106)
+    ]
+    many_items[0]["text"] = "Huge head.\n" + ("Z" * 15_000)
+    card_id, _, _, _ = _seed_mapped_card(db, tmp_path, title="ManyMats", book_title="BigBook", items=many_items)
+    ctx = _make_ctx(db, data_root, turn_state={})
+
+    # Oversized first item in full mode is safely truncated inside valid JSON
+    raw_full = kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": card_id, "mode": "full"})
+    assert len(raw_full) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+    assert raw_full.index('"counts"') < raw_full.index('"items"')
+    full = json.loads(raw_full)
+    assert full["total_items"] == 105
+    assert full["truncated"] is True and full["next_from_item"] == 2
+    assert full["items"][0]["text_truncated"] is True
+    assert full["items"][0]["total_text_chars"] == len(many_items[0]["text"])
+    assert "materials_read_item" in full["items"][0]["hint"]
+
+    # Compact mode + limit + from_item + state filter
+    raw_cmp = kg_agent_tools.execute_tool(
+        ctx,
+        "kg_get_card_materials",
+        {"card_id": card_id, "mode": "compact", "from_item": 10, "limit": 5, "state": "unused"},
+    )
+    assert len(raw_cmp) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+    cmp_res = json.loads(raw_cmp)
+    assert cmp_res["matched_items"] == 105
+    assert cmp_res["from_item"] == 10 and cmp_res["to_item"] == 14
+    assert len(cmp_res["items"]) == 5
+    assert "preview" in cmp_res["items"][0] and "text" not in cmp_res["items"][0]
+    assert len(cmp_res["items"][0]["preview"]) <= 100
+    assert cmp_res["truncated"] is True and cmp_res["next_from_item"] == 15
+
+    # Filtering to empty state returns 0 matched items
+    none_res = json.loads(
+        kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": card_id, "state": "gone"})
+    )
+    assert none_res["matched_items"] == 0 and none_res["items"] == [] and none_res["truncated"] is False
+
+
+def test_search_and_neighborhood_hard_budget_and_live_stats(env) -> None:
+    _, db, data_root, tmp_path = env
+    center_id, _, _, _ = _seed_mapped_card(db, tmp_path, title="HubCard 0", book_title="StatBook")
+    kg_store.write_text(db, center_id, "Hub para one.\n\nHub para two.", {"items": [], "hand": []}, before={})
+
+    # Seed 55 matching cards with long aliases & bodies
+    child_ids: list[str] = []
+    for i in range(1, 56):
+        title = (f"HubCard {i:02d} " + ("NeighborhoodLongTitleSegment " * 4)).strip()
+        cid = kg_store.create_card(db, title)
+        kg_store.rename_card(db, cid, title, [f"HubAliasLongNameValue_{i}_" + ("A" * 160)])
+        kg_store.write_text(
+            db,
+            cid,
+            f"Paragraph alpha about HubCard {i} " + ("detail " * 25) + f"\n\nSecond paragraph {i}.",
+            {"items": [], "hand": []},
+            before={},
+        )
+        child_ids.append(cid)
+
+    br1 = kg_store.create_branch(db, center_id, "ChildrenOne", "child")
+    br2 = kg_store.create_branch(db, center_id, "RelatedOne", "related")
+    for cid in child_ids[:30]:
+        kg_store.place_card(db, center_id, card_id=cid, branch_id=br1)
+    for cid in child_ids[30:50]:
+        kg_store.place_card(db, center_id, card_id=cid, branch_id=br2)
+    for cid in child_ids[50:55]:
+        pbr = kg_store.create_branch(db, cid, "BackLink", "related")
+        kg_store.place_card(db, cid, card_id=center_id, branch_id=pbr)
+
+    ctx = _make_ctx(db, data_root, turn_state={})
+
+    # Search 50 results must stay strictly <= 11_200 and carry live stats
+    raw_search = kg_agent_tools.execute_tool(ctx, "kg_search_cards", {"query": "HubCard", "limit": 50})
+    assert len(raw_search) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+    sr = json.loads(raw_search)
+    assert sr["ok"] is True and sr["truncated"] is True and sr["budget_truncated"] is True
+    assert sr["returned_count"] == len(sr["items"]) < 50
+    first_item = sr["items"][0]
+    assert "block_count" in first_item and "material_count" in first_item and "updated_at" in first_item
+
+    # Neighborhood with 55 neighbors must stay strictly <= 11_200 with omitted counters
+    raw_nb = kg_agent_tools.execute_tool(ctx, "kg_get_card_neighborhood", {"card_id": center_id})
+    assert len(raw_nb) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+    nb = json.loads(raw_nb)
+    assert nb["ok"] is True and nb["truncated"] is True
+    assert nb["block_count"] == 2 and nb["material_count"] == 2 and nb["updated_at"]
+    assert (nb["omitted_branch_cards"] + nb["omitted_incoming_related"] + nb["omitted_branches"]) > 0
+
+
+def test_write_receipt_block_number_map_and_whole_body_post_write_check(env) -> None:
+    _, db, data_root, tmp_path = env
+    card_id, _, _, _ = _seed_mapped_card(db, tmp_path, title="ReceiptCard", book_title="RecBook")
+    kg_store.write_text(
+        db,
+        card_id,
+        "First locked.\n\nSecond normal.\n\nThird normal.",
+        {"items": [], "hand": ["First locked."]},
+        before={},
+    )
+    ctx = _make_ctx(db, data_root, turn_state={})
+    kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": card_id})
+    r0 = json.loads(kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id}))
+    old_rev = r0["rev"]
+
+    # Insert two paragraphs after block 1 -> blocks 2 and 3 shift by +2
+    plan = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {
+            "card_id": card_id,
+            "rev": old_rev,
+            "edits": [{"after": 1, "markdown": "Inserted A [#1].\n\nInserted B [#2]."}],
+        },
+        "ask",
+    )
+    assert plan is not None and plan.action == "approve"
+    out = json.loads(
+        kg_agent_tools.execute_tool(
+            _make_ctx(db, data_root, turn_state=ctx.turn_state, basis=plan.basis),
+            "kg_write_card_body",
+            plan.prepared_args,
+        )
+    )
+    assert out["ok"] is True and out["rev"] != old_rev
+    assert out["total_blocks"] == 5 and out["locked_blocks"] == [1]
+    assert out["version_saved"] is True
+    assert out["resolved_citation_count"] == 2
+    assert out["block_number_map"] == [{"old_n": 2, "new_n": 4}, {"old_n": 3, "new_n": 5}]
+
+    # Old rev rejected immediately
+    stale = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": old_rev, "edits": [{"replace": 4, "markdown": "Nope."}]},
+        "ask",
+    )
+    assert stale is not None and stale.action == "error"
+    assert json.loads(stale.error)["error"] == "STALE_BLOCK_NUMBERS"
+
+    # Replacing one block with two paragraphs preserves block_number_map for shifted blocks and keeps read state
+    plan_split = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": out["rev"], "edits": [{"replace": 4, "markdown": "SplitA.\n\nSplitB."}]},
+        "ask",
+    )
+    assert plan_split is not None and plan_split.action == "approve"
+    out_split = json.loads(
+        kg_agent_tools.execute_tool(
+            _make_ctx(db, data_root, turn_state=ctx.turn_state, basis=plan_split.basis),
+            "kg_write_card_body",
+            plan_split.prepared_args,
+        )
+    )
+    assert out_split["ok"] is True and out_split["total_blocks"] == 6
+    assert out_split["block_number_map"] == [{"old_n": 5, "new_n": 6}]
+    keep_read = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": out_split["rev"], "edits": [{"replace": 6, "markdown": "Check read."}]},
+        "ask",
+    )
+    assert keep_read is not None and keep_read.action == "approve"
+
+    # Adjustment #7: simulate concurrent external edit with EXACT SAME block count right after commit (edits mode)
+    new_rev = out_split["rev"]
+    plan2 = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": new_rev, "edits": [{"replace": 4, "markdown": "Updated 4."}]},
+        "ask",
+    )
+    assert plan2 is not None and plan2.action == "approve"
+    real_apply = kg_store.apply_batch_changes
+
+    def _race_apply(*a, **kw):
+        res = real_apply(*a, **kw)
+        # External user edits block 6 simultaneously (same 6 total blocks!)
+        cur = kg_store.get_card_body(db, card_id) or ""
+        kg_store.save_card_body(db, card_id, cur.replace("Third normal.", "EXTERNAL EDIT SAME COUNT."))
+        return res
+
+    from unittest.mock import patch
+
+    with patch.object(kg_store, "apply_batch_changes", side_effect=_race_apply):
+        out2 = json.loads(
+            kg_agent_tools.execute_tool(
+                _make_ctx(db, data_root, turn_state=ctx.turn_state, basis=plan2.basis),
+                "kg_write_card_body",
+                plan2.prepared_args,
+            )
+        )
+    assert out2["ok"] is True
+    # Read set MUST have been cleared despite identical total_blocks (6 == 6)
+    after_race = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": out2["rev"], "edits": [{"replace": 6, "markdown": "Blind overwrite."}]},
+        "ask",
+    )
+    assert after_race is not None and after_race.action == "error"
+    assert json.loads(after_race.error)["error"] == "UNREAD_CARD_OVERWRITE"
+    # And Focus must report the external change next turn
+    focus = kg_agent_tools.format_ui_context(ctx, {})
+    assert "外部变更" in focus and card_id in focus
+
+    # Same whole-body post-write check applies to body_md mode with identical block count
+    r_bm = json.loads(kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id}))
+    bm_body = "First locked.\n\nInserted A [#1].\n\nInserted B [#2].\n\nBM 4.\n\nBM 5.\n\nBM 6."
+    plan_bm = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": r_bm["rev"], "body_md": bm_body},
+        "ask",
+    )
+    assert plan_bm is not None and plan_bm.action == "approve"
+
+    def _race_apply_bm(*a, **kw):
+        res = real_apply(*a, **kw)
+        cur = kg_store.get_card_body(db, card_id) or ""
+        kg_store.save_card_body(db, card_id, cur.replace("BM 6.", "BM 6 EXTERNAL SAME COUNT."))
+        return res
+
+    with patch.object(kg_store, "apply_batch_changes", side_effect=_race_apply_bm):
+        out_bm = json.loads(
+            kg_agent_tools.execute_tool(
+                _make_ctx(db, data_root, turn_state=ctx.turn_state, basis=plan_bm.basis),
+                "kg_write_card_body",
+                plan_bm.prepared_args,
+            )
+        )
+    assert out_bm["ok"] is True
+    after_bm_race = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": out_bm["rev"], "edits": [{"replace": 6, "markdown": "Blind overwrite BM."}]},
+        "ask",
+    )
+    assert after_bm_race is not None and after_bm_race.action == "error"
+    assert json.loads(after_bm_race.error)["error"] == "UNREAD_CARD_OVERWRITE"
+    focus_bm = kg_agent_tools.format_ui_context(ctx, {})
+    assert "外部变更" in focus_bm and card_id in focus_bm
+
+
+def test_external_change_not_swallowed_by_metadata_reads_and_focus_limits(env) -> None:
+    _, db, data_root, tmp_path = env
+    card_id, _, _, _ = _seed_mapped_card(db, tmp_path, title="TrackedCard", book_title="TrackBook")
+    kg_store.write_text(db, card_id, "Initial body.", {"items": [], "hand": []}, before={})
+    br_id = kg_store.create_branch(db, card_id, "TempBr", "related")
+    ctx = _make_ctx(db, data_root, turn_state={})
+
+    # 1. Read body -> snapshot initialized
+    kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id})
+    # Self delete_branch must NOT trigger false external-change warning
+    del_br_plan = kg_agent_tools.prepare_tool_call(ctx, "kg_delete_branch", {"branch_id": br_id}, "ask")
+    assert del_br_plan is not None and del_br_plan.action == "approve"
+    kg_agent_tools.execute_tool(
+        _make_ctx(db, data_root, basis=del_br_plan.basis), "kg_delete_branch", del_br_plan.prepared_args
+    )
+    assert kg_agent_tools.format_ui_context(ctx, {}) == ""
+
+    # 2. External body edit -> neighborhood/materials/versions MUST NOT swallow it!
+    kg_store.save_card_body(db, card_id, "Externally changed body.")
+    kg_agent_tools.execute_tool(ctx, "kg_get_card_neighborhood", {"card_id": card_id})
+    kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": card_id})
+    kg_agent_tools.execute_tool(ctx, "kg_list_card_versions", {"card_id": card_id})
+
+    # Empty ui_context still emits [Focus] 外部变更:...
+    focus = kg_agent_tools.format_ui_context(ctx, {})
+    assert focus.startswith("[Focus] 外部变更:") and card_id in focus
+    # Second call after emitting has cleared it
+    assert kg_agent_tools.format_ui_context(ctx, {}) == ""
+
+    # 3. Overflow leaves unemitted cards for next turn and never truncates IDs
+    extras = []
+    for i in range(12):
+        cid = kg_store.create_card(db, f"ExtraTrackedLongTitle_{i}")
+        kg_store.save_card_body(db, cid, f"Body {i}")
+        kg_agent_tools.execute_tool(ctx, "kg_get_card_neighborhood", {"card_id": cid})
+        kg_store.save_card_body(db, cid, f"Changed Body {i}")
+        extras.append(cid)
+
+    ui = {"center_card_id": card_id, "open_card_ids": [card_id]}
+    f1 = kg_agent_tools.format_ui_context(ctx, ui)
+    assert len(f1) <= 300 and "外部变更:" in f1 and "另有" in f1
+    assert card_id in f1
+    # Next turn emits remaining unemitted cards
+    f2 = kg_agent_tools.format_ui_context(ctx, {})
+    assert len(f2) <= 300 and "外部变更:" in f2
+
+
+def test_fixed_material_numbers_new_card_citations_and_structured_errors(env) -> None:
+    _, db, data_root, tmp_path = env
+    card_id, ws_id, section_key, items = _seed_mapped_card(db, tmp_path, title="FixNums", book_title="NumBook")
+    kg_store.write_text(db, card_id, "Intro paragraph.", {"items": [], "hand": []}, before={})
+    ctx = _make_ctx(db, data_root, turn_state={})
+
+    # Adjustment #6: creating a new card with [#1] returns CITATION_ERROR, not STALE_ITEM_NUMBERS
+    new_cite = kg_agent_tools.prepare_tool_call(
+        ctx, "kg_create_card", {"title": "BrandNewWithRef", "body_md": "Fact [#1]."}, "auto"
+    )
+    assert new_cite is not None and new_cite.action == "error"
+    err_new = json.loads(new_cite.error)
+    assert err_new["error"] == "CITATION_ERROR" and err_new["is_new_card"] is True
+
+    # Missing entity returns structured NOT_FOUND with entity_type/entity_id/hint
+    missing = json.loads(kg_agent_tools.execute_tool(ctx, "kg_get_card_neighborhood", {"card_id": "kg-nope"}))
+    assert missing["error"] == "NOT_FOUND" and missing["entity_type"] == "card" and missing["entity_id"] == "kg-nope"
+    assert missing["hint"]
+
+    # Calling write citing [#1] before reading material numbers returns STALE_ITEM_NUMBERS without mentioning item_keys
+    r_init = json.loads(kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id}))
+    kg_agent_tools.clear_session_tracking()
+    r_after_clear = json.loads(kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_id}))
+    # Simulate no material table (e.g. direct call without init)
+    with kg_agent_tools._SESSION_TRACK_LOCK:
+        kg_agent_tools._SESSION_TRACKED_CARDS["ses-kg-test"].cards[card_id].material_initialized = False
+    no_mat = kg_agent_tools.prepare_tool_call(
+        ctx, "kg_write_card_body", {"card_id": card_id, "rev": r_after_clear["rev"], "body_md": "Use [#1]."}, "ask"
+    )
+    assert no_mat is not None and no_mat.action == "error"
+    err_no_mat = json.loads(no_mat.error)
+    assert err_no_mat["error"] == "STALE_ITEM_NUMBERS"
+    assert "item_keys" not in err_no_mat["message"]
+
+    # Initialize numbering, remove it-1, add it-3: [#1] retired forever, it-3 gets #3
+    mats1 = json.loads(kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": card_id}))
+    assert [m["n"] for m in mats1["items"]] == [1, 2]
+    mapping_store.delete_by_source(db, source_workspace_id=ws_id, source_id="it-1", target_type="kg_entry")
+    ws_dir = tmp_path / "NumBook"
+    material_items.save(
+        ws_dir,
+        {
+            "key": section_key,
+            "rules": material_items.CHECK_RULES,
+            "items": [
+                {"id": "it-2", "kind": "fact", "text": "Ammonia is a weak base.", "page": 513},
+                {"id": "it-3", "kind": "fact", "text": "Third fact.", "page": 514},
+            ],
+            "corrections": [],
+        },
+    )
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws_id,
+                "source_id": "it-3",
+                "target_type": "kg_entry",
+                "target_id": card_id,
+                "match_level": "direct",
+                "status": "confirmed",
+                "evidence": {"unit": section_key},
+            }
+        ],
+    )
+    mats2 = json.loads(kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": card_id}))
+    nums_by_id = {m["id"]: m["n"] for m in mats2["items"]}
+    assert nums_by_id["it-2"] == 2 and nums_by_id["it-3"] == 3
+
+    retired = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": r_after_clear["rev"], "edits": [{"after": 1, "markdown": "Old [#1]."}]},
+        "ask",
+    )
+    assert retired is not None and retired.action == "error"
+    err_ret = json.loads(retired.error)
+    assert err_ret["error"] == "STALE_ITEM_NUMBERS"
+    assert "item_keys" not in err_ret["message"]
+
+    retired_drop = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_write_card_body",
+        {
+            "card_id": card_id,
+            "rev": r_after_clear["rev"],
+            "body_md": "Updated without old ref.",
+            "drop_citations": ["1"],
+        },
+        "ask",
+    )
+    assert retired_drop is not None and retired_drop.action == "error"
+    err_drop = json.loads(retired_drop.error)
+    assert err_drop["error"] == "STALE_ITEM_NUMBERS"
+    assert "item_keys" not in err_drop["message"]
+
+    retired_split = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_split_card",
+        {
+            "card_id": card_id,
+            "parent_summary": "Overview [#1].",
+            "children": [{"title": "RetiredSplitChild", "body": "Child body."}],
+        },
+        "ask",
+    )
+    assert retired_split is not None and retired_split.action == "error"
+    err_split = json.loads(retired_split.error)
+    assert err_split["error"] == "STALE_ITEM_NUMBERS"
+    assert "item_keys" not in err_split["message"]
+
+    # Cross-turn edits allowed with fresh turn_state, while full body_md overwrite requires current-turn read
+    new_turn_ctx = _make_ctx(db, data_root, turn_state={})
+    edit_ok = kg_agent_tools.prepare_tool_call(
+        new_turn_ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": r_after_clear["rev"], "edits": [{"after": 1, "markdown": "Cross-turn [#3]."}]},
+        "ask",
+    )
+    assert edit_ok is not None and edit_ok.action == "approve"
+    overwrite_fail = kg_agent_tools.prepare_tool_call(
+        new_turn_ctx,
+        "kg_write_card_body",
+        {"card_id": card_id, "rev": r_after_clear["rev"], "body_md": "Full overwrite."},
+        "ask",
+    )
+    assert overwrite_fail is not None and overwrite_fail.action == "error"
+    assert json.loads(overwrite_fail.error)["error"] == "UNREAD_CARD_OVERWRITE"

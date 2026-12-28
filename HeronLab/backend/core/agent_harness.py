@@ -320,6 +320,21 @@ def _truncate_tool_content(text: str, limit: int = MAX_HISTORY_TOOL_CHARS) -> st
     return text[:limit] + f"\n... [truncated {len(text) - limit} chars]"
 
 
+def _truncate_history_tool_content(text: str, limit: int = MAX_HISTORY_TOOL_CHARS) -> str:
+    """Truncate earlier-turn tool results with a leading warning so cut-off flags are never trusted."""
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    notice = (
+        f"[Earlier turn tool output truncated ({len(text)} chars -> <= {limit} chars; "
+        "往轮工具结果已截断，内容不完整，其中的 truncated / next_* 字段不再可信，需要时请重新读取)]\n"
+    )
+    if len(notice) >= limit:
+        return notice[:limit]
+    return notice + text[: limit - len(notice)]
+
+
 def build_workspace_rules(
     base_rules: list[str],
     *,
@@ -439,12 +454,17 @@ def build_llm_messages(
             messages.append(entry)
         elif role == "tool":
             is_current_turn = last_user_idx != -1 and idx > last_user_idx
-            limit = MAX_TOOL_OUTPUT_CHARS if is_current_turn else MAX_HISTORY_TOOL_CHARS
+            raw_content = str(msg.get("content") or "")
+            content = (
+                _truncate_tool_content(raw_content, limit=MAX_TOOL_OUTPUT_CHARS)
+                if is_current_turn
+                else _truncate_history_tool_content(raw_content, limit=MAX_HISTORY_TOOL_CHARS)
+            )
             messages.append(
                 {
                     "role": "tool",
                     "tool_call_id": str(msg.get("tool_call_id") or ""),
-                    "content": _truncate_tool_content(str(msg.get("content") or ""), limit=limit),
+                    "content": content,
                 }
             )
     return messages
@@ -940,8 +960,7 @@ async def _format_ui_context_text(
     ui_context: dict[str, Any] | None,
     turn_state: dict[str, Any],
 ) -> str:
-    if not isinstance(ui_context, dict) or not ui_context:
-        return ""
+    ctx_dict = dict(ui_context) if isinstance(ui_context, dict) else {}
     manifest = get_module(module_type)
     if manifest is not None and manifest.agent.format_ui_context is not None:
         ctx = AgentToolContext(
@@ -950,17 +969,19 @@ async def _format_ui_context_text(
             ws_root=ws_root,
             session_id=session_id,
             truncate=lambda text: _truncate_tool_content(text, MAX_TOOL_OUTPUT_CHARS),
-            ui_context=dict(ui_context),
+            ui_context=dict(ctx_dict),
             turn_state=turn_state,
         )
         try:
             formatted = await asyncio.to_thread(
-                manifest.agent.format_ui_context, ctx, dict(ui_context)
+                manifest.agent.format_ui_context, ctx, dict(ctx_dict)
             )
             return str(formatted or "").strip()
         except Exception:
             return ""
-    return f"[UI Context] {json.dumps(ui_context, ensure_ascii=False)[:300]}"
+    if not ctx_dict:
+        return ""
+    return f"[UI Context] {json.dumps(ctx_dict, ensure_ascii=False)[:300]}"
 
 
 format_ui_context_text = _format_ui_context_text

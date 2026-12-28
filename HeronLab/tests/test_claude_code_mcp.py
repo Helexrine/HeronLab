@@ -33,6 +33,7 @@ from backend.core.chat_engines import claude_code
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
 from backend.modules.knowledge import (
+    agent_tools as kg_agent_tools,
     ai as kg_ai,
     store as kg_store,
     workspaces as kg_workspaces,
@@ -136,6 +137,7 @@ FAKE_CLAUDE_MCP = textwrap.dedent(
     emit({"type": "system", "subtype": "init", "session_id": script.get("session_id", "cc-mcp-1"), "model": "claude-x"})
 
     rpc_counter = 0
+    last_rev = ""
     for step in script.get("steps", []):
         op = step["op"]
         if op == "initialize":
@@ -170,7 +172,9 @@ FAKE_CLAUDE_MCP = textwrap.dedent(
             call_id = step.get("id", f"tu-{rpc_counter}")
             tool_name = step["name"]
             wire_name = tool_name if step.get("raw_name") else f"mcp__heron__{tool_name}"
-            arguments = step.get("arguments") or {}
+            arguments = dict(step.get("arguments") or {})
+            if arguments.get("rev") == "$last_rev":
+                arguments["rev"] = last_rev
             emit_tu = step.get("emit_tool_use", True)
             if emit_tu:
                 emit({
@@ -202,6 +206,15 @@ FAKE_CLAUDE_MCP = textwrap.dedent(
                 "status": st, "keepalives": keepalives, "payload": payload,
             })
             save_record(record)
+            if isinstance(payload, dict) and "result" in payload:
+                for content_item in payload["result"].get("content", []):
+                    if content_item.get("type") == "text":
+                        try:
+                            parsed_txt = json.loads(content_item.get("text", ""))
+                            if isinstance(parsed_txt, dict) and isinstance(parsed_txt.get("rev"), str):
+                                last_rev = parsed_txt["rev"]
+                        except Exception:
+                            pass
             if emit_tu and isinstance(payload, dict) and "result" in payload:
                 res = payload["result"]
                 emit({
@@ -373,12 +386,14 @@ async def _read_sse(client: httpx.AsyncClient, url: str, json_body: dict[str, An
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     kg_store._DELETED_CARDS.clear()
+    kg_agent_tools.clear_session_tracking()
     mcp_env = McpEnv(tmp_path, monkeypatch)
     yield mcp_env
     mcp_bridge_registry.reset_for_tests()
     agent_run_manager.reset_for_tests()
     agent_harness._pending_approvals.clear()
     agent_mcp_bridge.set_server_base_url("", None)
+    kg_agent_tools.clear_session_tracking()
     kg_store._DELETED_CARDS.clear()
     reset_db_singleton(None)
 
@@ -484,7 +499,7 @@ def test_approval_flow_workspace_mutated_and_undo_actions(env: McpEnv) -> None:
             "op": "call_tool",
             "id": "tu-write",
             "name": "kg_write_card_body",
-            "arguments": {"card_id": card_id, "body_md": "Updated benzene text."},
+            "arguments": {"card_id": card_id, "rev": "$last_rev", "body_md": "Updated benzene text."},
         },
         {"op": "call_tool", "id": "tu-del", "name": "kg_delete_card", "arguments": {"card_id": card_id}},
         {"op": "reply", "text": "已执行"},
@@ -556,7 +571,7 @@ def test_denial_with_reason_marks_denied_status(env: McpEnv) -> None:
             "op": "call_tool",
             "id": "tu-deny",
             "name": "kg_write_card_body",
-            "arguments": {"card_id": card_id, "body_md": "Should not apply."},
+            "arguments": {"card_id": card_id, "rev": "$last_rev", "body_md": "Should not apply."},
         },
         {"op": "reply", "text": "已按意见保留"},
     )
@@ -611,7 +626,7 @@ def test_disabled_tool_before_run_and_while_awaiting_approval(env: McpEnv) -> No
             "op": "call_tool",
             "id": "tu-race",
             "name": "kg_write_card_body",
-            "arguments": {"card_id": card_id, "body_md": "Late write."},
+            "arguments": {"card_id": card_id, "rev": "$last_rev", "body_md": "Late write."},
         },
         {"op": "reply", "text": "完成"},
     )
@@ -668,7 +683,7 @@ def test_cross_workspace_guardrails_and_unauthorized_access(env: McpEnv) -> None
                     "op": "call_tool",
                     "id": "tu-cw-block",
                     "name": "kg_write_card_body",
-                    "arguments": {"card_id": c2_id, "body_md": "Blocked write."},
+                    "arguments": {"card_id": c2_id, "rev": "$last_rev", "body_md": "Blocked write."},
                 },
                 {
                     "op": "call_tool",
@@ -699,7 +714,7 @@ def test_cross_workspace_guardrails_and_unauthorized_access(env: McpEnv) -> None
                     "op": "call_tool",
                     "id": "tu-cw-ask",
                     "name": "kg_write_card_body",
-                    "arguments": {"card_id": c2_id, "body_md": "Needs approval."},
+                    "arguments": {"card_id": c2_id, "rev": "$last_rev", "body_md": "Needs approval."},
                 },
                 {"op": "reply", "text": "完成"},
             )
@@ -801,7 +816,7 @@ def test_cancel_while_awaiting_approval_cleans_up_everything(env: McpEnv) -> Non
             "op": "call_tool",
             "id": "tu-block",
             "name": "kg_write_card_body",
-            "arguments": {"card_id": card_id, "body_md": "Cancelled edit."},
+            "arguments": {"card_id": card_id, "rev": "$last_rev", "body_md": "Cancelled edit."},
         },
         {"op": "hang"},
     )
@@ -851,7 +866,7 @@ def test_sse_keepalive_and_approval_timeout(env: McpEnv) -> None:
                     "op": "call_tool",
                     "id": "tu-sse",
                     "name": "kg_write_card_body",
-                    "arguments": {"card_id": card_id, "body_md": "Approved after keepalive."},
+                    "arguments": {"card_id": card_id, "rev": "$last_rev", "body_md": "Approved after keepalive."},
                     "accept": "application/json, text/event-stream",
                 },
                 {"op": "reply", "text": "完成"},
@@ -882,7 +897,7 @@ def test_sse_keepalive_and_approval_timeout(env: McpEnv) -> None:
                     "op": "call_tool",
                     "id": "tu-to",
                     "name": "kg_write_card_body",
-                    "arguments": {"card_id": card_id, "body_md": "Should time out."},
+                    "arguments": {"card_id": card_id, "rev": "$last_rev", "body_md": "Should time out."},
                     "accept": "application/json, text/event-stream",
                 },
                 {"op": "reply", "text": "超时已处理"},
@@ -936,5 +951,58 @@ def test_resume_turn_rebinds_fresh_token_and_tools_still_work(env: McpEnv) -> No
             tr2 = next(e for e in events2 if e["type"] == "tool_result" and e["tool_call"]["id"] == "tu-2")
             assert tr2["tool_call"]["status"] == "done"
             assert "Toluene" in tr2["tool_call"]["output"]
+
+    asyncio.run(scenario())
+
+
+def test_resume_turn_preserves_rev_session_reads_and_material_numbers(env: McpEnv) -> None:
+    card_id = kg_store.create_card(env.db, "ResumedCard")
+    kg_store.write_text(env.db, card_id, "Block one.\n\nBlock two.", {"items": [], "hand": []}, before={})
+
+    async def scenario() -> None:
+        async with env.server_client() as client:
+            ses = await env.create_session(client)
+
+            # Turn 1 reads the card and captures its rev
+            env.script(
+                {"op": "initialize"},
+                {"op": "call_tool", "id": "tu-r1", "name": "kg_read_card", "arguments": {"card_id": card_id}},
+                {"op": "reply", "text": "已读"},
+                session_id="cc-resume-rev",
+            )
+            events1 = await _read_sse(client, f"/api/agent/sessions/{ses['id']}/stream", {"message": "读取"})
+            tr1 = next(e for e in events1 if e["type"] == "tool_result" and e["tool_call"]["id"] == "tu-r1")
+            rev1 = json.loads(tr1["tool_call"]["output"])["rev"]
+
+            # Turn 2 (--resume) submits block edits using rev1 WITHOUT re-reading -> succeeds!
+            env.script(
+                {"op": "initialize"},
+                {
+                    "op": "call_tool",
+                    "id": "tu-e2",
+                    "name": "kg_write_card_body",
+                    "arguments": {
+                        "card_id": card_id,
+                        "rev": rev1,
+                        "edits": [{"replace": 2, "markdown": "Block two updated on resume."}],
+                    },
+                },
+                {"op": "reply", "text": "已改"},
+                session_id="cc-resume-rev",
+            )
+            task2 = asyncio.create_task(
+                _read_sse(client, f"/api/agent/sessions/{ses['id']}/stream", {"message": "改第二段"})
+            )
+            apr = await _wait_for_approval(client, ses["id"])
+            assert apr["tool_name"] == "kg_write_card_body"
+            await client.post(
+                f"/api/agent/sessions/{ses['id']}/approve-tool",
+                json={"approval_id": apr["approval_id"], "approved": True},
+            )
+            events2 = await task2
+            tr2 = next(e for e in events2 if e["type"] == "tool_result" and e["tool_call"]["id"] == "tu-e2")
+            res2 = json.loads(tr2["tool_call"]["output"])
+            assert res2["ok"] is True and res2["rev"] != rev1
+            assert "Block two updated on resume." in (kg_store.get_card_body(env.db, card_id) or "")
 
     asyncio.run(scenario())

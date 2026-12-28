@@ -18,11 +18,13 @@ from backend.modules.knowledge import (
 @pytest.fixture
 def env(tmp_path: Path):
     kg_store._DELETED_CARDS.clear()
+    kg_agent_tools.clear_session_tracking()
     db = HeronDB(db_path=tmp_path / "heron.db")
     data_root = tmp_path / "data"
     db.set_global_setting("data_root", str(data_root))
     reset_db_singleton(db)
     yield db, data_root
+    kg_agent_tools.clear_session_tracking()
     kg_store._DELETED_CARDS.clear()
     reset_db_singleton(None)
 
@@ -201,3 +203,247 @@ def test_batch_delete_returns_per_card_undo_actions(env) -> None:
         kg_store.restore_card(db, action["body"]["undo_token"])
     assert kg_store.get_card(db, c1) is not None
     assert kg_store.get_card(db, c2) is not None
+
+
+def test_consecutive_merges_allowed_and_duplicate_body_ops_blocked(env) -> None:
+    db, data_root = env
+    ws_a = kg_workspaces.create_workspace(db, "MergeArea")
+    card_a = kg_store.create_card(db, "Card A", workspace_id=ws_a["id"])
+    card_b = kg_store.create_card(db, "Card B", workspace_id=ws_a["id"])
+    card_c = kg_store.create_card(db, "Card C", workspace_id=ws_a["id"])
+    kg_store.write_text(db, card_a, "Body A.", {"items": [], "hand": []}, before={})
+    kg_store.write_text(db, card_b, "Body B.", {"items": [], "hand": []}, before={})
+    kg_store.write_text(db, card_c, "Body C.", {"items": [], "hand": []}, before={})
+    ctx = _ctx(db, data_root, ws_a["id"])
+    rev_c = json.loads(kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": card_c}))["rev"]
+
+    # write + write blocked
+    p_ww = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {
+            "summary": "WW",
+            "operations": [
+                {"op": "write_card_body", "card_id": card_c, "rev": rev_c, "body_md": "One."},
+                {"op": "write_card_body", "card_id": card_c, "rev": rev_c, "body_md": "Two."},
+            ],
+        },
+        "ask",
+    )
+    assert p_ww is not None and p_ww.action == "error"
+    assert json.loads(p_ww.error)["error"] == "DUPLICATE_BODY_OP"
+
+    # write + merge and merge + write blocked
+    p_wm = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {
+            "summary": "WM",
+            "operations": [
+                {"op": "write_card_body", "card_id": card_c, "rev": rev_c, "body_md": "One."},
+                {"op": "merge_cards", "source_id": card_a, "target_id": card_c},
+            ],
+        },
+        "ask",
+    )
+    assert p_wm is not None and p_wm.action == "error"
+    assert json.loads(p_wm.error)["error"] == "DUPLICATE_BODY_OP"
+
+    p_mw = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {
+            "summary": "MW",
+            "operations": [
+                {"op": "merge_cards", "source_id": card_a, "target_id": card_c},
+                {"op": "write_card_body", "card_id": card_c, "rev": rev_c, "body_md": "Two."},
+            ],
+        },
+        "ask",
+    )
+    assert p_mw is not None and p_mw.action == "error"
+    assert json.loads(p_mw.error)["error"] == "DUPLICATE_BODY_OP"
+
+    # create(with body) + write blocked; create(empty) + write allowed
+    p_cw = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {
+            "summary": "CW",
+            "operations": [
+                {"op": "create_card", "temp_id": "t1", "title": "NewWithBody", "body_md": "Init."},
+                {"op": "write_card_body", "card_id": "t1", "body_md": "Second."},
+            ],
+        },
+        "ask",
+    )
+    assert p_cw is not None and p_cw.action == "error"
+    assert json.loads(p_cw.error)["error"] == "DUPLICATE_BODY_OP"
+
+    p_ew = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {
+            "summary": "EW",
+            "operations": [
+                {"op": "create_card", "temp_id": "t2", "title": "NewEmpty"},
+                {"op": "write_card_body", "card_id": "t2", "body_md": "First body."},
+            ],
+        },
+        "ask",
+    )
+    assert p_ew is not None and p_ew.action == "approve"
+
+    # Consecutive merges A -> C and B -> C succeed and keep ALL bodies!
+    p_mm = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {
+            "summary": "MM",
+            "operations": [
+                {"op": "merge_cards", "source_id": card_a, "target_id": card_c},
+                {"op": "merge_cards", "source_id": card_b, "target_id": card_c},
+            ],
+        },
+        "ask",
+    )
+    assert p_mm is not None and p_mm.action == "approve"
+    res_mm = json.loads(
+        kg_agent_tools.execute_tool(_ctx(db, data_root, ws_a["id"], basis=p_mm.basis), "kg_apply_changes", p_mm.prepared_args)
+    )
+    assert res_mm["ok"] is True
+    final_c = kg_store.get_card_body(db, card_c) or ""
+    assert "Body A." in final_c and "Body B." in final_c and "Body C." in final_c
+    assert kg_store.get_card(db, card_a) is None and kg_store.get_card(db, card_b) is None
+
+    # Chained merge X -> Y then Y -> Z succeeds and keeps all three bodies
+    card_x = kg_store.create_card(db, "Chain X", workspace_id=ws_a["id"])
+    card_y = kg_store.create_card(db, "Chain Y", workspace_id=ws_a["id"])
+    card_z = kg_store.create_card(db, "Chain Z", workspace_id=ws_a["id"])
+    kg_store.write_text(db, card_x, "Body X.", {"items": [], "hand": []}, before={})
+    kg_store.write_text(db, card_y, "Body Y.", {"items": [], "hand": []}, before={})
+    kg_store.write_text(db, card_z, "Body Z.", {"items": [], "hand": []}, before={})
+    p_chain = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {
+            "summary": "Chain merge",
+            "operations": [
+                {"op": "merge_cards", "source_id": card_x, "target_id": card_y},
+                {"op": "merge_cards", "source_id": card_y, "target_id": card_z},
+            ],
+        },
+        "ask",
+    )
+    assert p_chain is not None and p_chain.action == "approve"
+    res_chain = json.loads(
+        kg_agent_tools.execute_tool(
+            _ctx(db, data_root, ws_a["id"], basis=p_chain.basis),
+            "kg_apply_changes",
+            p_chain.prepared_args,
+        )
+    )
+    assert res_chain["ok"] is True
+    final_z = kg_store.get_card_body(db, card_z) or ""
+    assert "Body X." in final_z and "Body Y." in final_z and "Body Z." in final_z
+    assert kg_store.get_card(db, card_x) is None and kg_store.get_card(db, card_y) is None
+
+
+def test_batch_new_card_numeric_citation_returns_citation_error(env) -> None:
+    db, data_root = env
+    ws_a = kg_workspaces.create_workspace(db, "CiteArea")
+    ctx = _ctx(db, data_root, ws_a["id"])
+
+    p1 = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {"summary": "NewCite1", "operations": [{"op": "create_card", "title": "New1", "body_md": "Ref [#1]."}]},
+        "ask",
+    )
+    assert p1 is not None and p1.action == "error"
+    assert json.loads(p1.error)["error"] == "CITATION_ERROR"
+
+    p2 = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {
+            "summary": "NewCite2",
+            "operations": [
+                {"op": "create_card", "temp_id": "t_new", "title": "New2"},
+                {"op": "write_card_body", "card_id": "t_new", "body_md": "Ref [#1]."},
+            ],
+        },
+        "ask",
+    )
+    assert p2 is not None and p2.action == "error"
+    assert json.loads(p2.error)["error"] == "CITATION_ERROR"
+
+
+def test_batch_write_receipt_hard_budget(env, tmp_path: Path) -> None:
+    from backend.core import mapping_store, material_items
+
+    db, data_root = env
+    ws_a = kg_workspaces.create_workspace(db, "ReceiptArea")
+    ws_dir = tmp_path / "HugeBook"
+    (ws_dir / "parsed").mkdir(parents=True, exist_ok=True)
+    (ws_dir / "parsed" / "book_full.md").write_text(
+        '<a id="p0100"></a>\n<!-- pdf_page 1 printed_page 100 -->\n\n## 1 Ch\n\nBody.\n',
+        encoding="utf-8",
+    )
+    book = db.create_workspace(
+        module_type="textbook",
+        slug="hugebook",
+        title="HugeBookLongTitleForReceiptBudgetTest",
+        subject="Chem",
+        workspace_path=ws_dir,
+        output_path=ws_dir / "output",
+    )
+    section = material_items.read_sections(ws_dir)[0]
+    items = [
+        {"id": f"long_item_identifier_{i:03d}_payload", "kind": "fact", "text": f"Fact {i}.", "page": 100 + i}
+        for i in range(1, 51)
+    ]
+    material_items.save(
+        ws_dir, {"key": section["key"], "rules": material_items.CHECK_RULES, "items": items, "corrections": []}
+    )
+    ctx = _ctx(db, data_root, ws_a["id"])
+    cids = []
+    ops = []
+    for k in range(3):
+        cid = kg_store.create_card(db, f"BatchReceiptCard {k}", workspace_id=ws_a["id"])
+        mapping_store.upsert_mappings(
+            db,
+            [
+                {
+                    "source_type": "textbook_kp",
+                    "source_workspace_id": book["id"],
+                    "source_id": it["id"],
+                    "target_type": "kg_entry",
+                    "target_id": cid,
+                    "match_level": "direct",
+                    "status": "confirmed",
+                    "evidence": {"unit": section["key"]},
+                }
+                for it in items
+            ],
+        )
+        kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": cid})
+        cids.append(cid)
+        refs = " ".join(f"[#{i}]" for i in range(1, 51))
+        ops.append({"op": "write_card_body", "card_id": cid, "body_md": f"Summary {k}: {refs}"})
+
+    plan = kg_agent_tools.prepare_tool_call(
+        ctx, "kg_apply_changes", {"summary": "Write 3 cards x 50 cites", "operations": ops}, "ask"
+    )
+    assert plan is not None and plan.action == "approve"
+    raw_res = kg_agent_tools.execute_tool(
+        _ctx(db, data_root, ws_a["id"], basis=plan.basis), "kg_apply_changes", plan.prepared_args
+    )
+    assert len(raw_res) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+    res = json.loads(raw_res)
+    assert res["ok"] is True and res["truncated"] is True
+    assert len(res["results"]) == 3
+    for entry in res["results"]:
+        assert entry["rev"]
+        assert entry["resolved_citation_count"] == 50
+        assert entry["resolved_citations_truncated"] is True

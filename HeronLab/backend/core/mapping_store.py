@@ -374,6 +374,43 @@ def list_by_target(
     return [_mapping_row(r) for r in rows]
 
 
+def count_by_targets(
+    db: HeronDB,
+    target_type: str,
+    target_ids: Iterable[str],
+    *,
+    statuses: Iterable[str] | None = None,
+) -> dict[str, int]:
+    """Count mappings per target_id in chunks of 500 without exposing raw SQL outside mapping_store."""
+    valid_tt = _validate_enum(target_type, _target_types(), "target_type")
+    unique_ids = list(dict.fromkeys(str(tid or "").strip() for tid in target_ids if str(tid or "").strip()))
+    if not unique_ids:
+        return {}
+    st_list: list[str] | None = None
+    if statuses is not None:
+        st_list = [_validate_enum(s, VALID_STATUSES, "status") for s in statuses]
+        if not st_list:
+            return {}
+    counts: dict[str, int] = {}
+    with db.connect() as conn:
+        for i in range(0, len(unique_ids), 500):
+            chunk = unique_ids[i : i + 500]
+            placeholders = ", ".join("?" for _ in chunk)
+            clauses = ["target_type = ?", f"target_id IN ({placeholders})"]
+            params: list[Any] = [valid_tt, *chunk]
+            if st_list is not None:
+                st_placeholders = ", ".join("?" for _ in st_list)
+                clauses.append(f"status IN ({st_placeholders})")
+                params.extend(st_list)
+            sql = (
+                f"SELECT target_id, COUNT(*) AS cnt FROM knowledge_mappings "
+                f"WHERE {' AND '.join(clauses)} GROUP BY target_id"
+            )
+            for row in conn.execute(sql, params).fetchall():
+                counts[str(row["target_id"])] = int(row["cnt"])
+    return counts
+
+
 def list_by_source(
     db: HeronDB,
     *,
