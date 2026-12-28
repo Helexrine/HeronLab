@@ -17,11 +17,13 @@ from backend.modules.knowledge import (
 
 @pytest.fixture
 def env(tmp_path: Path):
+    kg_store._DELETED_CARDS.clear()
     db = HeronDB(db_path=tmp_path / "heron.db")
     data_root = tmp_path / "data"
     db.set_global_setting("data_root", str(data_root))
     reset_db_singleton(db)
     yield db, data_root
+    kg_store._DELETED_CARDS.clear()
     reset_db_singleton(None)
 
 

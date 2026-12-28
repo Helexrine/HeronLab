@@ -24,6 +24,10 @@ def serve() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("HERON_PORT", "8787")))
     args = parser.parse_args()
 
+    from backend.core.agent_mcp_bridge import set_server_base_url
+
+    set_server_base_url(args.host, args.port)
+
     uvicorn.run(
         app,
         host=args.host,

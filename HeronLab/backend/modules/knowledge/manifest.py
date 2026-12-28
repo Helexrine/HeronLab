@@ -253,7 +253,6 @@ MANIFEST = ModuleManifest(
         prepare_tool_call=_agent_prepare_tool_call,
         execute_tool=_agent_execute_tool,
         format_ui_context=_agent_format_ui_context,
-        supported_engines=("api",),
     ),
     mapping_target=MappingTarget("kg_entry", ("text_item",)),
     review=ReviewSource(mode="recall", describe=_review_items),
