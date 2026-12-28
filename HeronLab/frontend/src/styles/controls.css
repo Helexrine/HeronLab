@@ -404,7 +404,7 @@ button.dir-shape-circle:active:not(:disabled) {
 /* Collapsed directory rail: the expand triangle keeps its header surface and
    changes only its fill on hover. The selector must beat the collapsed-rail
    button color rule declared later in this file. */
-.dir-sidebar.is-collapsed .dir-collapse-btn:hover:not(:disabled) {
+.dir-sidebar-view--collapsed .dir-collapse-btn:hover:not(:disabled) {
   background: var(--bg-surface-alt);
   color: var(--color-accent);
   transform: none;

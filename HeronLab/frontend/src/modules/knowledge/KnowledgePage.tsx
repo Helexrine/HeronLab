@@ -1087,6 +1087,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           }
           collapsed={settings.directorySidebarCollapsed}
           width={settings.sidebarWidth}
+          hoverExpand={settings.directorySidebarHoverExpand}
           onToggleCollapsed={() =>
             onUpdateSettings({ directorySidebarCollapsed: !settings.directorySidebarCollapsed })
           }

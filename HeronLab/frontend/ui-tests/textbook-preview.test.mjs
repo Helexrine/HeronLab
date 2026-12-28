@@ -172,3 +172,171 @@ test("a chosen chapter shows its page by the offset, and a typed number goes the
     await page.screenshot({ path: path.join(SHOTS, "preview-1920.png") });
   }
 });
+
+test("textbook directory sidebar hover-expands over workspace without reflow and expands cleanly on click", async () => {
+  const pdf = path.join(app.dataRoot, "sidebar.pdf");
+  execFileSync(findPython(), ["-c", MAKE_PDF, pdf]);
+  const root = "/api/modules/textbook/workspaces";
+  const book = await app.post(root, { title: "SidebarBook", subject: "Physics" });
+  await app.post(`${root}/${book.id}/book/import-local`, { file_path: pdf, on_demand: true });
+  for (let i = 0; (await app.get(`${root}/${book.id}`)).state.book?.status !== "indexed"; i++) {
+    assert.ok(i < 100, "import did not finish");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const chapters = [1, 10, 20, 30].map((start, at) => ({
+    chapter_no: String(at + 1),
+    title: `Unit ${at + 1}`,
+    start_page: start,
+    end_page: start + 8,
+    sections: [],
+  }));
+  await app.post(`${root}/${book.id}/book/slice-toc`, { chapters, page_offset: 5 });
+
+  const page = await app.openTab("textbook", { settings: { directorySidebarCollapsed: true } });
+  try {
+    const sidebar = page.locator(".dir-sidebar");
+    const expandedView = page.locator(".dir-sidebar-view--expanded");
+    const resizer = page.locator(".dir-sidebar-resizer");
+    const main = page.locator("main");
+
+    await sidebar.waitFor();
+    assert.equal((await sidebar.boundingBox()).width, 48);
+    const mainBefore = (await main.boundingBox()).width;
+
+    // 1. Hover expands as an overlay without reflowing <main> or changing flex slot width.
+    await sidebar.hover();
+    await page.locator(".dir-sidebar.is-hover-expanded").waitFor();
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".dir-sidebar-view--expanded");
+      return el && getComputedStyle(el).opacity === "1";
+    });
+    assert.equal((await expandedView.boundingBox()).width, 300);
+    assert.equal((await sidebar.boundingBox()).width, 48);
+    assert.equal((await main.boundingBox()).width, mainBefore);
+
+    // Select the seeded book from the hover-expanded sidebar so ZoomPane is mounted.
+    await expandedView.getByText("SidebarBook", { exact: true }).click();
+    await page.getByRole("img", { name: "PDF 6", exact: true }).waitFor();
+
+    // 2. Moving pointer away collapses the overlay back.
+    await page.mouse.move(900, 450);
+    await page.locator(".dir-sidebar.is-collapsed").waitFor();
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".dir-sidebar-view--expanded");
+      return el && el.getAttribute("aria-hidden") === "true";
+    });
+    assert.equal((await sidebar.boundingBox()).width, 48);
+    assert.equal((await main.boundingBox()).width, mainBefore);
+
+    // 3. Pinning from hover-expanded docks smoothly to 300px with an 8px resizer.
+    await sidebar.hover();
+    await page.locator(".dir-sidebar.is-hover-expanded").waitFor();
+    await expandedView.getByRole("button", { name: "展开目录栏" }).click();
+    await page.mouse.move(900, 450);
+    await page.locator(".dir-sidebar.is-expanded").waitFor();
+    await page.waitForTimeout(300);
+    assert.equal((await sidebar.boundingBox()).width, 300);
+    assert.equal((await resizer.boundingBox()).width, 8);
+
+    // 4. Collapse back and settle to 48px.
+    await expandedView.getByRole("button", { name: "折叠目录栏" }).click();
+    await page.mouse.move(900, 450);
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".dir-sidebar");
+      return (
+        el &&
+        el.classList.contains("is-collapsed") &&
+        !el.classList.contains("is-animating") &&
+        Math.round(el.getBoundingClientRect().width) === 48
+      );
+    });
+
+    // 5. Direct click-expand (via keyboard to bypass pointer hover) keeps expanded view full width
+    //    and avoids ZoomPane thrashing mid-animation.
+    await page.locator(".dir-sidebar-view--collapsed .dir-collapse-btn").focus();
+    const probe = page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const sidebarEl = document.querySelector(".dir-sidebar");
+          const expEl = document.querySelector(".dir-sidebar-view--expanded");
+          const sheetEl = document.querySelector(".page-image-sheet");
+          const samples = [];
+          const t0 = performance.now();
+          function tick(now) {
+            const t = now - t0;
+            samples.push({
+              t,
+              sidebarW: sidebarEl.getBoundingClientRect().width,
+              expW: expEl.getBoundingClientRect().width,
+              sheetW: sheetEl ? sheetEl.style.width : null,
+            });
+            if (t < 360) requestAnimationFrame(tick);
+            else resolve(samples);
+          }
+          requestAnimationFrame(tick);
+        })
+    );
+    await page.keyboard.press("Enter");
+    const samples = await probe;
+    const minExpWidth = Math.min(...samples.map((s) => s.expW));
+    const earlyZooms = new Set(
+      samples.filter((s) => s.t <= 200 && s.sheetW !== null).map((s) => s.sheetW)
+    );
+    assert.ok(
+      minExpWidth >= 295,
+      `expected expanded sidebar view to stay un-squished (>=295px), got min=${minExpWidth}`
+    );
+    assert.ok(
+      earlyZooms.size <= 2,
+      `expected ZoomPane not to thrash during 200ms animation, saw ${[...earlyZooms].join(", ")}`
+    );
+    assert.equal(Math.round((await sidebar.boundingBox()).width), 300);
+
+    // 6. Global setting in Settings -> General controls hover-expand and persists.
+    await page.locator("button.settings-trigger-btn").click();
+    const dialog = page.getByRole("dialog", { name: "设置" });
+    const hoverToggle = dialog.getByRole("checkbox", { name: "目录栏折叠时鼠标悬停自动展开" });
+    assert.equal(await hoverToggle.isChecked(), true);
+    await hoverToggle.uncheck();
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await dialog.waitFor({ state: "detached" });
+
+    assert.equal(
+      await page.evaluate(() => JSON.parse(localStorage.getItem("heron.appSettings.v1") || "{}").directorySidebarHoverExpand),
+      false
+    );
+
+    await expandedView.getByRole("button", { name: "折叠目录栏" }).click();
+    await page.mouse.move(900, 450);
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".dir-sidebar");
+      return (
+        el &&
+        el.classList.contains("is-collapsed") &&
+        !el.classList.contains("is-animating") &&
+        Math.round(el.getBoundingClientRect().width) === 48
+      );
+    });
+
+    await sidebar.hover();
+    await page.waitForTimeout(250);
+    assert.equal(await page.locator(".dir-sidebar.is-collapsed").count(), 1);
+    assert.equal(Math.round((await sidebar.boundingBox()).width), 48);
+    assert.equal(await expandedView.getAttribute("aria-hidden"), "true");
+
+    // Re-enable setting and verify hover-expand works again.
+    await page.locator("button.settings-trigger-btn").click();
+    await hoverToggle.check();
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(
+      await page.evaluate(() => JSON.parse(localStorage.getItem("heron.appSettings.v1") || "{}").directorySidebarHoverExpand),
+      true
+    );
+
+    await sidebar.hover();
+    await page.locator(".dir-sidebar.is-hover-expanded").waitFor();
+  } finally {
+    await page.context().close();
+  }
+});

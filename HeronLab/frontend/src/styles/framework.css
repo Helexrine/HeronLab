@@ -288,6 +288,7 @@
    ============================================================================ */
 .dir-sidebar {
   --dir-collapsed-width: 48px;
+  --dir-expanded-width: 300px;
   --dir-collapsed-content-width: calc(
     var(--dir-collapsed-width) - var(--border-width-strong)
   );
@@ -302,15 +303,23 @@
   border-right: var(--border-width-strong) solid var(--color-border);
   z-index: 30;
   overflow: hidden;
-  transition: width 0.22s ease, min-width 0.22s ease;
+  transition: width 0.2s cubic-bezier(0.2, 0, 0, 1), min-width 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
 
-.dir-sidebar.is-collapsed {
+.dir-sidebar.is-collapsed,
+.dir-sidebar.is-hover-expanded {
   min-width: var(--dir-collapsed-width);
   width: var(--dir-collapsed-width);
+  overflow: visible;
+  z-index: 34;
 }
 
-.dir-sidebar.is-resizing {
+.dir-sidebar.is-animating {
+  overflow: hidden;
+}
+
+.dir-sidebar.is-resizing,
+.dir-sidebar.is-docking {
   transition: none;
 }
 
@@ -322,7 +331,7 @@
   top: 0;
   left: 0;
   bottom: 0;
-  transition: opacity 0.18s ease, visibility 0.18s ease;
+  transition: opacity 0.16s ease, visibility 0s linear 0.16s;
 }
 
 .dir-sidebar-view--collapsed {
@@ -330,6 +339,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  overflow: hidden;
+  z-index: 1;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -339,24 +350,53 @@
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  transition: opacity 0.16s ease, visibility 0s linear 0s;
 }
 
 .dir-sidebar-view--expanded {
   width: 100%;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+  transition: opacity 0.16s ease, visibility 0s linear 0.18s;
+}
+
+.dir-sidebar.is-collapsed .dir-sidebar-view--expanded,
+.dir-sidebar.is-hover-expanded .dir-sidebar-view--expanded {
+  width: var(--dir-expanded-width);
+  border-right: var(--border-width-strong) solid var(--color-border);
+  box-shadow: var(--shadow-md);
+  clip-path: inset(0 calc(100% - var(--dir-collapsed-width)) 0 0);
+  transition: clip-path 0.2s cubic-bezier(0.2, 0, 0, 1), opacity 0.16s ease, visibility 0s linear 0.2s;
+}
+
+.dir-sidebar.is-hover-expanded .dir-sidebar-view--expanded {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  clip-path: inset(0 -12px -12px 0);
+  transition: clip-path 0.2s cubic-bezier(0.2, 0, 0, 1), opacity 0.16s ease, visibility 0s linear 0s;
 }
 
 .dir-sidebar.is-expanded .dir-sidebar-view--expanded {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  transition: opacity 0.16s ease, visibility 0s linear 0s;
 }
 
-.dir-sidebar.is-collapsed .dir-collapse-btn {
+.dir-sidebar.is-animating .dir-sidebar-view--expanded {
+  width: calc(var(--dir-expanded-width) - var(--border-width-strong));
+  min-width: calc(var(--dir-expanded-width) - var(--border-width-strong));
+  clip-path: none;
+  border-right: none;
+  box-shadow: none;
+}
+
+.dir-sidebar-view--collapsed .dir-collapse-btn {
   width: 100%;
   height: 44px;
   border: none;
@@ -702,6 +742,27 @@
   width: 8px;
   align-self: stretch;
   z-index: 29;
+  overflow: hidden;
+  transition: width 0.2s cubic-bezier(0.2, 0, 0, 1), opacity 0.16s ease;
+}
+
+.dir-sidebar-resizer.is-collapsed {
+  width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dir-sidebar-resizer.is-dragging,
+.dir-sidebar-resizer.is-docking {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dir-sidebar,
+  .dir-sidebar-view,
+  .dir-sidebar-resizer {
+    transition: none;
+  }
 }
 
 

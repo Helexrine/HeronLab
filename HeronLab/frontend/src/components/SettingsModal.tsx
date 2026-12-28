@@ -277,6 +277,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 ))}
               </div>
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  data-tick="single"
+                  checked={settings.directorySidebarHoverExpand}
+                  onChange={(e) =>
+                    onUpdateSettings({ directorySidebarHoverExpand: e.target.checked })
+                  }
+                />
+                <span>{t("settings.nav.directoryHoverExpand")}</span>
+              </label>
 
               <hr className="panel-divider" />
 

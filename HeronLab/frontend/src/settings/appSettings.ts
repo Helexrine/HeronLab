@@ -63,6 +63,7 @@ export interface AppSettings {
   leftNavPinned: boolean;
   topBarExpandedAll: boolean;
   directorySidebarCollapsed: boolean;
+  directorySidebarHoverExpand: boolean;
   reasoningPanelOpen: boolean;
   reasoningPanelWidth: number;
   agentDockOpen: boolean;
@@ -140,6 +141,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   leftNavPinned: false,
   topBarExpandedAll: false,
   directorySidebarCollapsed: false,
+  directorySidebarHoverExpand: true,
   reasoningPanelOpen: false,
   reasoningPanelWidth: 340,
   agentDockOpen: false,
@@ -275,6 +277,10 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     typeof obj.directorySidebarCollapsed === "boolean"
       ? obj.directorySidebarCollapsed
       : DEFAULT_APP_SETTINGS.directorySidebarCollapsed;
+  const directorySidebarHoverExpand =
+    typeof obj.directorySidebarHoverExpand === "boolean"
+      ? obj.directorySidebarHoverExpand
+      : DEFAULT_APP_SETTINGS.directorySidebarHoverExpand;
   const reasoningPanelOpen =
     typeof obj.reasoningPanelOpen === "boolean" ? obj.reasoningPanelOpen : DEFAULT_APP_SETTINGS.reasoningPanelOpen;
   const agentDockOpen =
@@ -327,6 +333,7 @@ export function normalizeAppSettings(raw: unknown): AppSettings {
     leftNavPinned,
     topBarExpandedAll,
     directorySidebarCollapsed,
+    directorySidebarHoverExpand,
     reasoningPanelOpen,
     reasoningPanelWidth: clampReasoningPanelWidth(Number(obj.reasoningPanelWidth)),
     agentDockOpen,

@@ -213,10 +213,14 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     if (activeId) loadDetail(activeId);
   }, [activeId]);
 
-  const chooseMode = (next: ViewMode, id = activeId) => {
-    setMode(next);
-    if (id) place.write("mode", next, id);
-  };
+  const chooseMode = useCallback(
+    (next: ViewMode, id = activeId) => {
+      setMode(next);
+      if (id) place.write("mode", next, id);
+    },
+    [activeId, place]
+  );
+  const handleEnterMaintain = useCallback(() => chooseMode("maintain"), [chooseMode]);
 
   const handleCreateWorkspace = async (title: string) => {
     try {
@@ -353,32 +357,50 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     }
   };
 
-  const handleActivateVersion = async (chNo: string, chTitle: string, version: number) => {
-    if (!activeId || activatingVersion !== null) return;
-    setActivatingVersion(version);
-    try {
-      const res = await api.activateChapterVersion(activeId, chNo, version);
-      await loadDetail(activeId);
-      setVersionModalChapter(null);
-      if (previewMd && previewTitle.startsWith(`Chapter ${chNo}:`)) {
-        void handlePreviewChapter(chNo, undefined, chTitle);
-      }
-      const baseMsg = t("textbook.version.activated")
-        .replace("{ch}", chNo)
-        .replace("{ver}", String(res.active_version));
-      const staleMsg =
-        res.stale_mappings_count > 0
-          ? ` ${t("textbook.version.staleNotice").replace("{count}", String(res.stale_mappings_count))}`
-          : "";
-      setMsg(`${baseMsg}${staleMsg}`);
-    } catch (err: unknown) {
-      setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setActivatingVersion(null);
-    }
+  const latestRef = useRef({
+    loadDetail,
+    handlePreviewChapter,
+    previewMd,
+    previewTitle,
+    activatingVersion,
+  });
+  latestRef.current = {
+    loadDetail,
+    handlePreviewChapter,
+    previewMd,
+    previewTitle,
+    activatingVersion,
   };
 
-  const handlePublish = async () => {
+  const handleActivateVersion = useCallback(
+    async (chNo: string, chTitle: string, version: number) => {
+      if (!activeId || latestRef.current.activatingVersion !== null) return;
+      setActivatingVersion(version);
+      try {
+        const res = await api.activateChapterVersion(activeId, chNo, version);
+        await latestRef.current.loadDetail(activeId);
+        setVersionModalChapter(null);
+        if (latestRef.current.previewMd && latestRef.current.previewTitle.startsWith(`Chapter ${chNo}:`)) {
+          void latestRef.current.handlePreviewChapter(chNo, undefined, chTitle);
+        }
+        const baseMsg = t("textbook.version.activated")
+          .replace("{ch}", chNo)
+          .replace("{ver}", String(res.active_version));
+        const staleMsg =
+          res.stale_mappings_count > 0
+            ? ` ${t("textbook.version.staleNotice").replace("{count}", String(res.stale_mappings_count))}`
+            : "";
+        setMsg(`${baseMsg}${staleMsg}`);
+      } catch (err: unknown) {
+        setMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setActivatingVersion(null);
+      }
+    },
+    [activeId, t]
+  );
+
+  const handlePublish = useCallback(async () => {
     if (!activeId) return;
     const res = await api.publishToObsidian(activeId);
     setMsg(
@@ -386,8 +408,11 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         ? `Published ${res.publish.synced_count} file(s) to Obsidian.`
         : `Publish skipped: ${res.publish?.reason || "unknown"}`
     );
-    await loadDetail(activeId);
-  };
+    await latestRef.current.loadDetail(activeId);
+  }, [activeId]);
+  const handlePublishVoid = useCallback(() => {
+    void handlePublish();
+  }, [handlePublish]);
 
   const handleDeleteWorkspace = async () => {
     if (!activeId) return;
@@ -430,7 +455,6 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     registerDirectory({
       moduleType: "textbook",
       title: t("textbook.workspaces"),
-      disableHoverExpand: true,
       items: workspaces.map((w) => {
         const chaptersObj = (w.state?.chapters || {}) as Record<string, any>;
         const chapterList = Object.values(chaptersObj);
@@ -678,10 +702,9 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
             )}
             {!tocListCollapsed && (
               <div
-                ref={onDemand ? tocPick : undefined}
                 className={onDemand && tocDraft.length ? "map-split map-split--contents" : ""}
               >
-              <div className="chapter-table-scroll">
+              <div className="chapter-table-scroll" ref={onDemand ? tocPick : undefined}>
               <table>
                 <thead>
                   <tr>
@@ -1102,8 +1125,8 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           refinedChapters={refinedChapters}
           onNavigateTab={onNavigateTab}
           isTabVisible={isTabVisible}
-          onPublishObsidian={() => void handlePublish()}
-          onEnterMaintain={() => chooseMode("maintain")}
+          onPublishObsidian={handlePublishVoid}
+          onEnterMaintain={handleEnterMaintain}
           onActivateVersion={handleActivateVersion}
         />
       ) : (

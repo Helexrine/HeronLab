@@ -212,6 +212,7 @@ export const SessionManagerPage: React.FC<HeronModuleProps> = ({
         title={t("sessions.title")}
         collapsed={settings.directorySidebarCollapsed}
         width={settings.sidebarWidth}
+        hoverExpand={settings.directorySidebarHoverExpand}
         onToggleCollapsed={() =>
           onUpdateSettings({ directorySidebarCollapsed: !settings.directorySidebarCollapsed })
         }

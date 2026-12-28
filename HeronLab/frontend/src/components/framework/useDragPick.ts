@@ -235,19 +235,35 @@ export function useDragPick(
   const latest = useRef(onPick);
   latest.current = onPick;
   const boxRef = useRef<HTMLElement | null>(null);
+  const lastSyncedRef = useRef<{ rows: HTMLElement[]; flags: boolean[] } | null>(null);
 
   useLayoutEffect(() => {
-    if (boxRef.current) syncPicked(boxRef.current);
+    const box = boxRef.current;
+    if (!box) return;
+    const rows = Array.from(box.querySelectorAll<HTMLElement>("[data-pick-id]"));
+    const flags = rows.map(isRowPicked);
+    const prev = lastSyncedRef.current;
+    if (
+      prev &&
+      prev.rows.length === rows.length &&
+      rows.every((row, i) => row === prev.rows[i] && flags[i] === prev.flags[i])
+    ) {
+      return;
+    }
+    syncPicked(box);
+    lastSyncedRef.current = { rows, flags };
   });
 
   return useCallback((box: HTMLElement | null) => {
     boxRef.current = box;
+    lastSyncedRef.current = null;
     if (!box) return;
     let frame = 0;
     const schedule = () => {
       if (frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
+        lastSyncedRef.current = null;
         syncPicked(box);
       });
     };
@@ -271,7 +287,10 @@ export function useDragPick(
       observer.disconnect();
       box.removeEventListener("pointerdown", down);
       box.removeEventListener("change", schedule);
-      if (boxRef.current === box) boxRef.current = null;
+      if (boxRef.current === box) {
+        boxRef.current = null;
+        lastSyncedRef.current = null;
+      }
     };
   }, []);
 }

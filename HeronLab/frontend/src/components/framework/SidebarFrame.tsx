@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import { clampSidebarWidth } from "../../settings/appSettings";
 import { CaretIcon } from "./icons";
@@ -35,14 +35,51 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
   const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
   const [draggingSplit, setDraggingSplit] = useState(false);
+  const [transitioning, setTransitioning] = useState(false);
+  const [instantDock, setInstantDock] = useState(false);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const stopResizeRef = useRef<(() => void) | null>(null);
+  const prevCollapsedRef = useRef(collapsed);
   const hoverExpanded = collapsed && hoverExpand && hovered;
   const effectiveCollapsed = collapsed && !hoverExpanded;
+  const modeClass = !collapsed
+    ? "is-expanded"
+    : hoverExpanded
+      ? "is-hover-expanded"
+      : "is-collapsed";
 
   useEffect(() => {
-    if (!collapsed) setHovered(false);
-  }, [collapsed]);
+    if (!collapsed || !hoverExpand) setHovered(false);
+  }, [collapsed, hoverExpand]);
+
+  useLayoutEffect(() => {
+    if (prevCollapsedRef.current === collapsed) return;
+    prevCollapsedRef.current = collapsed;
+    if (instantDock) {
+      setTransitioning(false);
+      return;
+    }
+    setTransitioning(true);
+    const timer = window.setTimeout(() => setTransitioning(false), 260);
+    return () => window.clearTimeout(timer);
+  }, [collapsed, instantDock]);
+
+  useEffect(() => {
+    if (hoverExpanded || draggingSplit) setTransitioning(false);
+  }, [hoverExpanded, draggingSplit]);
+
+  useEffect(() => {
+    if (!instantDock) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => setInstantDock(false));
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [instantDock]);
 
   // Switching views hides one subtree (inert + visibility), so release focus
   // instead of keeping it trapped inside the invisible view.
@@ -84,11 +121,21 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
   return (
     <>
       <aside
-        className={`dir-sidebar ${effectiveCollapsed ? "is-collapsed" : "is-expanded"} ${
-          draggingSplit ? "is-resizing" : ""
-        }`.trim()}
+        className={`dir-sidebar ${modeClass} ${draggingSplit ? "is-resizing" : ""} ${
+          instantDock ? "is-docking" : ""
+        } ${transitioning && !hoverExpanded && !draggingSplit ? "is-animating" : ""}`.trim()}
         ref={sidebarRef}
-        style={{ width: effectiveCollapsed ? COLLAPSED_SIDEBAR_WIDTH : width }}
+        style={
+          {
+            width: collapsed ? COLLAPSED_SIDEBAR_WIDTH : width,
+            "--dir-expanded-width": `${width}px`,
+          } as React.CSSProperties
+        }
+        onTransitionEnd={(e) => {
+          if (e.target === sidebarRef.current && e.propertyName === "width") {
+            setTransitioning(false);
+          }
+        }}
         onMouseEnter={() => {
           if (hoverExpand) setHovered(true);
         }}
@@ -129,6 +176,9 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
                 aria-label={hoverExpanded ? t("dir.expand") : t("dir.collapse")}
                 aria-expanded={!hoverExpanded}
                 onClick={() => {
+                  if (hoverExpanded) {
+                    setInstantDock(true);
+                  }
                   setHovered(false);
                   onToggleCollapsed();
                 }}
@@ -143,14 +193,15 @@ export const SidebarFrame: React.FC<SidebarFrameProps> = ({
         </div>
       </aside>
 
-      {!effectiveCollapsed && (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          className={`split-resizer dir-sidebar-resizer ${draggingSplit ? "is-dragging" : ""}`}
-          onMouseDown={startResize}
-        />
-      )}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-hidden={collapsed}
+        className={`split-resizer dir-sidebar-resizer ${
+          collapsed ? "is-collapsed" : ""
+        } ${draggingSplit ? "is-dragging" : ""} ${instantDock ? "is-docking" : ""}`.trim()}
+        onMouseDown={collapsed ? undefined : startResize}
+      />
     </>
   );
 };
