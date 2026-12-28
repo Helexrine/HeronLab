@@ -34,6 +34,7 @@
 - 修复桌面端（Tauri）短文 `/api/...` 相对路径图片无法渲染的问题（渲染层按 `hostBridge` 解析后端地址，入库仍保持相对路径）；修复 `ModalDialog` 嵌在 `.kg-world` 变换层内弹出到卡片内部的问题（改为 `createPortal(..., document.body)`）；修复上级箭头三角形旁灰色描边圆环（`.kg-links > path` + `markerUnits="userSpaceOnUse"` + `stroke: none`）（2026-12-27）。
 - 修复 Tauri 打包改写主目录文件的问题：补齐 `src-tauri/Cargo.lock` 缺失的 `tauri-plugin-notification` 依赖条目、取消追踪并忽略自动生成的 `src-tauri/gen/schemas/`，并在 Windows CI 中启用 `cargo check --locked` 与干净工作区检查。
 - 修复知识图谱短文拆分 `split_apply` 非原子写入与数据丢失问题：改为单 `BEGIN IMMEDIATE` 事务（中途失败整批回滚）、写入前拒绝与母卡（含别名）或已有卡重名、保留母卡与子卡手写段落锁定（含 `## 标题` 单换行后段落）、经 `citations.render` 渲染 `[#n]` 出处链接、改用 `material.source_entry`/`key_of` 记录来源，并将 `kg_runs` 同步移至提交后（失败记日志并返回 `warnings`）；同步在 `store.py`/`workspaces.py`/`mapping_store.py` 拆出共用连接的 `*_conn` 写入版本（2026-12-27）。
+- 修复教材解构目录栏悬停不自动展开与点击展开动画卡顿：移除 `TextbookToolPage` 的 `disableHoverExpand`，将 `SidebarFrame` 悬停展开改为不挤压工作区的浮层抽屉、展开/折叠过渡期间固定内容宽度并平滑过渡分隔条与支持减少动态效果，同时优化 `ZoomPane`（防抖 `ResizeObserver` 与跳过重复缩放）、`SnapBoard` / `TextbookBrowseView`（`React.memo`）与 `useDragPick`（限定 `tocPick` 作用域并跳过无变化布局测量）（2026-12-28）。
 
 ### Removed
 - 移除知识图谱侧栏「单树嵌套式」模式及切换开关（2026-12-26）。

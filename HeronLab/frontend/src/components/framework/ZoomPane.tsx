@@ -81,7 +81,7 @@ export const ZoomPane: React.FC<{
     const next = limit(targetW / view.clientWidth);
     zoomWanted.current = next;
     anchor.current = null;
-    setZoom(next);
+    setZoom((prev) => (prev === next ? prev : next));
     return true;
   };
 
@@ -114,30 +114,56 @@ export const ZoomPane: React.FC<{
     }
     const view = scroller.current;
     if (!view) return;
+    let watchedImg: HTMLImageElement | null = null;
+    let resizeTimer: number | null = null;
     const fit = () => {
       applyFitPage();
     };
-    const img = view.querySelector("img");
-    if (img) {
-      if (img.complete) fit();
-      else img.addEventListener("load", fit, { once: true });
-    }
-    const ro = new ResizeObserver(fit);
-    ro.observe(view);
-    const mo = new MutationObserver(() => {
-      const nextImg = view.querySelector("img");
-      if (!nextImg) return;
-      if (nextImg.complete) fit();
-      else nextImg.addEventListener("load", fit, { once: true });
+    const watchImg = (nextImg: HTMLImageElement | null, forceAttach = false) => {
+      if (nextImg !== watchedImg) {
+        watchedImg?.removeEventListener("load", fit);
+        watchedImg = nextImg;
+      } else if (!forceAttach) {
+        if (nextImg?.complete) fit();
+        return;
+      } else {
+        watchedImg?.removeEventListener("load", fit);
+      }
+      if (!watchedImg) return;
+      if (watchedImg.complete) fit();
+      else watchedImg.addEventListener("load", fit, { once: true });
+    };
+    watchImg(view.querySelector("img"));
+    const ro = new ResizeObserver(() => {
+      if (resizeDrag.current) {
+        if (fitRafRef.current === null) {
+          fitRafRef.current = window.requestAnimationFrame(() => {
+            fitRafRef.current = null;
+            applyFitPage();
+          });
+        }
+        return;
+      }
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        applyFitPage();
+      }, 100);
     });
-    mo.observe(view, { childList: true, subtree: true });
+    ro.observe(view);
+    const mo = new MutationObserver((mutations) => {
+      const srcChanged = mutations.some((m) => m.type === "attributes");
+      watchImg(view.querySelector("img"), srcChanged);
+    });
+    mo.observe(view, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
     return () => {
       cancelFitRaf();
-      img?.removeEventListener("load", fit);
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      watchedImg?.removeEventListener("load", fit);
       ro.disconnect();
       mo.disconnect();
     };
-  }, [fitMode, children]);
+  }, [fitMode]);
 
   // React's own wheel listener cannot stop the browser from zooming the whole window.
   useEffect(() => {

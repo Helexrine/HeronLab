@@ -83,7 +83,7 @@ function buildChapterEntries(detail: any): ChapterEntry[] {
   });
 }
 
-export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
+export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = React.memo(({
   place,
   workspaceId,
   detail,
@@ -433,4 +433,4 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = ({
       </div>
     </div>
   );
-};
+});

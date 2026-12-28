@@ -81,7 +81,7 @@ function savePersistedRows(boardId: string, rows: SnapLayoutRow[]): void {
   }
 }
 
-export const SnapBoard: React.FC<SnapBoardProps> = ({
+export const SnapBoard: React.FC<SnapBoardProps> = React.memo(({
   boardId,
   blocks,
   defaultRows,
@@ -516,6 +516,6 @@ export const SnapBoard: React.FC<SnapBoardProps> = ({
       )}
     </div>
   );
-};
+});
 
 export default SnapBoard;
