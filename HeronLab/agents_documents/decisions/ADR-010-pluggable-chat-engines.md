@@ -13,7 +13,7 @@
 1. **引擎层**：`ChatEngine` 只有 `probe()`（状态）与 `run_turn()`（把一轮对话翻译成现有 SSE 事件并写入 SQLite）。`AgentRunManager` 的后台运行、断线续接与取消对所有引擎通用；原执行循环即 `api` 引擎。
 2. **一个会话固定一个引擎**：`chat_sessions.engine_id` 在首条消息后不可更改，因为各引擎各自保存上下文。外部引擎的会话 ID 存 `engine_session_id`，SQLite 始终保留完整的显示记录。
 3. **直接运行官方 Claude Code**：每轮启动一次 `claude -p`，提示词走 stdin，规则（基础约束 → 文件夹 `Agents.md` → 工作区 `Agents.md` → preset）走临时文件，`--resume` 续接。
-4. **只读且限于工作区**：`--restricted` + `--tools Read,Glob,Grep` + `--permission-mode dontAsk`，工作目录为当前工作区。
+4. **文件只读，模块工具走受控 HTTP MCP 桥**：文件系统仍为只读（`--restricted` + `--strict-mcp-config` + `--tools Read,Glob,Grep` + `--permission-mode dontAsk`，工作目录为当前工作区）；当前模块已启用的非文件 HeronLab 工具经主进程临时回环 HTTP MCP 桥（`/api/agent/mcp`，一次性 Bearer 令牌绑定会话/模块/工作区、临时 `--mcp-config`、`--allowedTools mcp__heron__*`，`timeout: 86400000` + `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0` + SSE keepalive）挂载，复用统一策略、干跑、审批卡与 `workspace_mutated`。`MIN_VERSION` 维持 `(2, 1, 355)`。
 5. **设置**：启用与默认模型存于 `global_settings`（键 `engine.<id>.*`），模型只用别名（`opus` 等），由 Claude Code 解析为当前版本；留空则不传 `--model`。
 6. **独立配置目录**：固定使用 `~/.claude-heronlab`，并清除继承的 `CLAUDE*` / `ANTHROPIC*` 环境变量，避免请求被终端里的第三方 API 配置改道。
 
@@ -29,4 +29,4 @@
 - **不得**读取、保存或转发 Claude 凭证，不提供登录入口，只显示 `claude auth status` 的状态与登录命令。
 - 参数以 `MIN_VERSION` 为准，低于该版本时提示更新；升级参数时同步修改它。
 - 工作区被移动或 Claude Code 清理记录后无法续接，会话会提示并从头开始。
-- 开放写入或模块工具前，必须先接入 HeronLab 的审批流程。
+- 模块与共享材料工具已接入 HeronLab 统一审批流程并仅在单轮运行期间授权；直接写文件与执行命令工具仍不对 Claude Code 开放。

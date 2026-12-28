@@ -227,6 +227,7 @@ class AgentRunManager:
         command_policy: str = "ask",
         preset_goal_id: str | None = None,
         ui_context: dict[str, Any] | None = None,
+        server_base_url: str = "",
     ) -> AgentRunState:
         self._prune_finished()
         existing = self._runs.get(session_id)
@@ -270,6 +271,7 @@ class AgentRunManager:
                     command_policy=command_policy,
                     preset_goal_id=preset_goal_id,
                     ui_context=dict(ui_context) if isinstance(ui_context, dict) else None,
+                    server_base_url=server_base_url,
                 ),
             ),
             name=f"agent-run-{session_id}",
@@ -291,6 +293,9 @@ class AgentRunManager:
                 self._apply_event_state(run, ev)
                 self._emit(run, ev)
         except asyncio.CancelledError:
+            from .agent_mcp_bridge import mcp_bridge_registry
+
+            mcp_bridge_registry.revoke_session(run.session_id)
             agent_harness.cancel_pending_approvals(run.session_id)
             self._finalize_streaming_messages(db, run.session_id, status="done")
             run.status = "cancelled"
@@ -304,7 +309,10 @@ class AgentRunManager:
                 pass
             self._emit(run, {"type": "done", "cancelled": True, "session": final_session})
         except Exception as exc:
+            from .agent_mcp_bridge import mcp_bridge_registry
+
             err_str = f"{type(exc).__name__}: {exc}"
+            mcp_bridge_registry.revoke_session(run.session_id)
             agent_harness.cancel_pending_approvals(run.session_id)
             self._finalize_streaming_messages(db, run.session_id, status="error", error=err_str)
             run.status = "error"
@@ -314,6 +322,9 @@ class AgentRunManager:
             run.finished_monotonic = time.monotonic()
             self._emit(run, {"type": "error", "error": err_str})
         else:
+            from .agent_mcp_bridge import mcp_bridge_registry
+
+            mcp_bridge_registry.revoke_session(run.session_id)
             agent_harness.cancel_pending_approvals(run.session_id)
             self._finalize_streaming_messages(db, run.session_id, status="done")
             run.pending_approval = None
@@ -356,12 +367,14 @@ class AgentRunManager:
     async def cancel_run(self, session_id: str) -> bool:
         """Explicitly cancel an active background run for `session_id`."""
         from . import agent_harness
+        from .agent_mcp_bridge import mcp_bridge_registry
 
         run = self._runs.get(session_id)
         if not run or not run.is_active():
             return False
         run.cancelled_by_user = True
         agent_harness.cancel_pending_approvals(session_id)
+        mcp_bridge_registry.revoke_session(session_id)
         task = run.task
         if task is not None and not task.done():
             task.cancel()

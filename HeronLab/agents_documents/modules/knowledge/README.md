@@ -2,13 +2,13 @@
 
 > 把多本教材的内容整合成可共用的知识卡片，用可缩放的导图浏览，并可从材料条目映射、写成短文。设计原因见 `decisions/ADR-011`、`ADR-012`、`ADR-014`、`ADR-016`、`ADR-017`，后续计划见 `roadmap/M4-*`、`roadmap/M6-*`。
 
-**现状**：导图、大纲（真实「卡片 › 分支 › 子卡片」树）、卡片管理、工作区切入式侧栏、四向吸附与上级箭头连线、从材料映射、右侧栏 AI 对话窗（仅 API 引擎，16 个图谱工具、批量变更单与跨区护栏）已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
+**现状**：导图、大纲（真实「卡片 › 分支 › 子卡片」树）、卡片管理、工作区切入式侧栏、四向吸附与上级箭头连线、从材料映射、右侧栏 AI 对话窗（支持 API 与 Claude Code 引擎，16 个图谱工具、批量变更单与跨区护栏）已完成；尚未用真实教材和模型试用。可在模块管理里关闭，内容会保留。
 
 ## 从哪里看代码
 
 | 要改什么 | 从这里开始 |
 | --- | --- |
-| 模块声明 | `backend/modules/knowledge/manifest.py`（`supports_workspaces=True`、`supports_agent_dock=True`、`supported_engines=("api",)`、默认禁用 `write_file`/`edit_file`/`run_command`、归档恢复与 `.heron_archive_state.json`） |
+| 模块声明 | `backend/modules/knowledge/manifest.py`（`supports_workspaces=True`、`supports_agent_dock=True`、默认禁用 `write_file`/`edit_file`/`run_command`、归档恢复与 `.heron_archive_state.json`） |
 | 工作区 CRUD、默认区迁移、移卡、归档恢复（409 重名保全归档） | `backend/modules/knowledge/workspaces.py`；目录 `<HERON_DATA_ROOT>/workspaces/knowledge/<slug>/` |
 | 卡片、分支（含建空分支、改名、`child` ↔ `related` 切换防环、调序）、名称查重、短文（含 `expected_body` 409 `BODY_CONFLICT` 并发保护）、格子位置（`keep_sides` 自动整理保方位）；共用连接写入 `*_conn` 与单事务批量落库 `apply_batch_changes` | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
 | 图谱 AI 对话工具、干跑校验、`PLAN_STALE` 核对、出处预处理、`locked_override` 审批、跨区护栏与 `format_ui_context` | `agent_tools.py`（16 个 `kg_*` 工具，含 `kg_apply_changes` 与 `kg_split_card`；并拦截共享材料检索工具上限） |
@@ -57,7 +57,7 @@
 - 只有写了短文的卡片能加入复习。
 - 删除卡片的撤销数据只存在后端内存里，重启后无法撤销。
 - 其他页面经 `MapToButtons` 打开映射窗口，图谱用 `startMapping` 接收所选的书和小节。
-- 4b-3 之前图谱对话仅限 `api` 引擎，Claude Code 会被前后端双端拦截。
+- 图谱对话在 Claude Code 引擎下经 `agent_mcp_bridge`（`/api/agent/mcp`）挂载非文件工具，共用同一套策略、护栏与审批流；真实 Claude Code 联调验证（`M6-batch4b-plan` 第 7 节第 1 条）待在 Windows 本机执行。
 
 ## Pending
 

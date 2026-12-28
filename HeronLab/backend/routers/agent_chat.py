@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -13,6 +13,7 @@ from backend.core.agent_harness import (
     resolve_command_approval,
     resolve_tool_approval,
 )
+from backend.core.agent_mcp_bridge import format_loopback_base_url
 from backend.core.agent_run_manager import agent_run_manager
 from backend.core.agent_tools import (
     get_agents_md_path,
@@ -402,7 +403,11 @@ def put_folder_agents_md(payload: SaveFolderAgentsMdPayload) -> dict[str, Any]:
 
 
 @router.post("/sessions/{session_id}/stream")
-async def stream_agent_chat(session_id: str, payload: StreamChatPayload) -> StreamingResponse:
+async def stream_agent_chat(
+    session_id: str,
+    payload: StreamChatPayload,
+    request: Request,
+) -> StreamingResponse:
     db = get_db()
     session = db.get_chat_session(session_id)
     if not session:
@@ -411,6 +416,12 @@ async def stream_agent_chat(session_id: str, payload: StreamChatPayload) -> Stre
         raise HTTPException(status_code=400, detail="Pipeline trace sessions are read-only")
 
     policy = payload.command_policy if payload.command_policy in ("ask", "auto", "disabled") else "ask"
+    server = request.scope.get("server")
+    server_base_url = (
+        format_loopback_base_url(server[0], server[1])
+        if isinstance(server, (tuple, list)) and len(server) >= 2
+        else ""
+    )
 
     try:
         agent_run_manager.start_run(
@@ -421,6 +432,7 @@ async def stream_agent_chat(session_id: str, payload: StreamChatPayload) -> Stre
             command_policy=policy,
             preset_goal_id=payload.preset_goal_id,
             ui_context=payload.ui_context,
+            server_base_url=server_base_url,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))

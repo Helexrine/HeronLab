@@ -22,7 +22,16 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from .. import process_tree
-from ..agent_harness import build_workspace_rules, record_user_message
+from ..agent_harness import build_workspace_rules, format_ui_context_text, record_user_message
+from ..agent_mcp_bridge import (
+    MCP_BRIDGE_PATH,
+    MCP_SERVER_NAME,
+    MCP_TOOL_PREFIX,
+    MCP_TOOL_TIMEOUT_MS,
+    get_claude_code_mcp_tools,
+    get_server_base_url,
+    mcp_bridge_registry,
+)
 from ..agent_tools import (
     MAX_TOOL_OUTPUT_CHARS,
     read_folder_agents_md_for_workspace,
@@ -48,6 +57,20 @@ _BASE_RULES = [
     "files, run commands, or open anything outside it. When a change is needed, put the "
     "proposed content in your reply.",
 ]
+_MCP_BASE_RULES = [
+    "You are answering inside HeronLab, a local study toolbox. The current directory is the "
+    "user's '{module_type}' workspace '{workspace_id}'.",
+    "Direct filesystem access is read-only (Read, Glob, Grep inside this workspace); you "
+    "cannot edit files directly, run shell commands, or open paths outside this workspace. "
+    "To inspect or modify structured module data, use the HeronLab MCP tools provided in "
+    "this session (changes follow HeronLab's tool policy and user approval flow).",
+]
+
+
+def _strip_mcp_prefix(name: str) -> str:
+    if name.startswith(MCP_TOOL_PREFIX):
+        return name[len(MCP_TOOL_PREFIX) :]
+    return name
 
 
 class ClaudeCodeError(Exception):
@@ -77,7 +100,7 @@ def find_executable() -> Path | None:
     return None
 
 
-def build_env() -> dict[str, str]:
+def build_env(with_mcp: bool = False) -> dict[str, str]:
     """Drop inherited Claude settings, which could redirect requests to another account."""
     env = {
         key: value
@@ -86,11 +109,23 @@ def build_env() -> dict[str, str]:
         or key.upper() == "CLAUDE_CODE_GIT_BASH_PATH"
     }
     env["CLAUDE_CONFIG_DIR"] = str(config_dir())
+    if with_mcp:
+        env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] = "0"
+        env["MCP_TOOL_TIMEOUT"] = str(MCP_TOOL_TIMEOUT_MS)
+        env["MCP_DISCOVERY_CACHE"] = "0"
+        env["MCP_CONNECTION_NONBLOCKING"] = "0"
     return env
 
 
 def build_command(
-    executable: Path, rules_file: Path, resume_id: str, model: str = "", effort: str = ""
+    executable: Path,
+    rules_file: Path,
+    resume_id: str,
+    model: str = "",
+    effort: str = "",
+    *,
+    mcp_config_file: Path | None = None,
+    allowed_mcp_tools: tuple[str, ...] = (),
 ) -> list[str | Path]:
     cmd: list[str | Path] = [
         executable,
@@ -112,6 +147,13 @@ def build_command(
         "--verbose",
         "--include-partial-messages",
     ]
+    if mcp_config_file is not None and allowed_mcp_tools:
+        cmd += [
+            "--mcp-config",
+            mcp_config_file,
+            "--allowedTools",
+            ",".join(f"{MCP_TOOL_PREFIX}{name}" for name in allowed_mcp_tools),
+        ]
     if model:
         cmd += ["--model", model]
     if effort:
@@ -200,8 +242,64 @@ class _Translator:
         self._limited = False
         self._streamed: set[str] = set()
         self._denied: set[str] = set()
+        self._claimed_calls: set[str] = set()
+        self._live_call_event: asyncio.Event | None = None
         self._calls: dict[str, tuple[_Message, dict[str, Any]]] = {}
         self.message = self._add_message()
+
+    def notify_live_calls(self) -> None:
+        if self._live_call_event is not None:
+            self._live_call_event.set()
+
+    def mark_denied(self, call_id: str) -> None:
+        if call_id:
+            self._denied.add(call_id)
+
+    def _find_and_claim(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]] | None:
+        fallback: tuple[_Message, dict[str, Any]] | None = None
+        for message, call in self._calls.values():
+            if call["id"] in self._claimed_calls or call["status"] != "running":
+                continue
+            if call["name"] != tool_name:
+                continue
+            if call.get("arguments") == arguments:
+                self._claimed_calls.add(call["id"])
+                return message.id, call
+            if fallback is None:
+                fallback = (message, call)
+        if fallback is not None:
+            message, call = fallback
+            self._claimed_calls.add(call["id"])
+            return message.id, call
+        return None
+
+    async def claim_live_call(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any],
+        timeout: float = 0.35,
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        found = self._find_and_claim(tool_name, arguments)
+        if found is not None:
+            return found
+        deadline = time.monotonic() + max(0.0, timeout)
+        if self._live_call_event is None:
+            self._live_call_event = asyncio.Event()
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None, None
+            self._live_call_event.clear()
+            found = self._find_and_claim(tool_name, arguments)
+            if found is not None:
+                return found
+            try:
+                await asyncio.wait_for(self._live_call_event.wait(), timeout=remaining)
+            except asyncio.TimeoutError:
+                found = self._find_and_claim(tool_name, arguments)
+                return found if found is not None else (None, None)
 
     def _add_message(self) -> _Message:
         row = self.db.add_chat_message(self.session_id, role="assistant", status="streaming")
@@ -224,7 +322,7 @@ class _Translator:
     def close(self) -> None:
         """Store what arrived, also when the turn was cancelled halfway."""
         for message, call in self._calls.values():
-            if call["status"] == "running":
+            if call["status"] in ("running", "awaiting_approval"):
                 call["status"] = "error"
                 self.save(message)
         self.save(self.message, status="error" if self.error else "done", error=self.error)
@@ -324,7 +422,7 @@ class _Translator:
             if block.get("type") == "tool_use":
                 call = {
                     "id": str(block.get("id") or ""),
-                    "name": str(block.get("name") or ""),
+                    "name": _strip_mcp_prefix(str(block.get("name") or "")),
                     "arguments": block.get("input") or {},
                     "status": "running",
                 }
@@ -351,8 +449,12 @@ class _Translator:
             if not found:
                 continue
             message, call = found
-            failed = "denied" if call["id"] in self._denied else "error"
-            call["status"] = failed if block.get("is_error") else "done"
+            if call["id"] in self._denied:
+                call["status"] = "denied"
+            elif block.get("is_error"):
+                call["status"] = "error"
+            else:
+                call["status"] = "done"
             call["output"] = _tool_output(block.get("content"))
             self.db.update_chat_message(message.id, tool_calls=message.tool_calls)
             self.db.add_chat_message(
@@ -476,9 +578,13 @@ class ClaudeCodeEngine:
         try:
             yield translator.start_event()
             try:
-                async for event in self._stream(turn):
-                    for out in translator.feed(event):
+                async for kind, payload in self._stream(turn, translator=translator):
+                    if kind == "side":
+                        yield payload
+                        continue
+                    for out in translator.feed(payload):
                         yield out
+                    translator.notify_live_calls()
             except (ClaudeCodeError, OSError, subprocess.SubprocessError) as exc:
                 translator.error = str(exc)
             if translator.error:
@@ -491,8 +597,13 @@ class ClaudeCodeEngine:
             translator.close()
         yield {"type": "done", "session": db.get_chat_session(session["id"])}
 
-    async def _stream(self, turn: EngineTurn) -> AsyncIterator[dict[str, Any]]:
-        """Run Claude Code once and yield its JSON events."""
+    async def _stream(
+        self,
+        turn: EngineTurn,
+        *,
+        translator: _Translator | None = None,
+    ) -> AsyncIterator[tuple[str, Any]]:
+        """Run Claude Code once and yield ``("cc", event)`` or fallback ``("side", event)``."""
         db, session = turn.db, turn.session
         settings = EngineSettings.load(db, self.id)
         if not settings.enabled:
@@ -503,39 +614,121 @@ class ClaudeCodeEngine:
             ws_root = resolve_workspace_root(db, module_type, workspace_id)
         except ValueError as exc:
             raise ClaudeCodeError(str(exc)) from exc
+
+        turn_state: dict[str, Any] = {}
+        ui_context_text = await format_ui_context_text(
+            db=db,
+            module_type=module_type,
+            workspace_id=workspace_id,
+            ws_root=ws_root,
+            session_id=session["id"],
+            ui_context=turn.ui_context,
+            turn_state=turn_state,
+        )
+        mcp_tools = get_claude_code_mcp_tools(
+            db,
+            module_type,
+            command_policy=turn.command_policy,
+        )
+        base_rules = _MCP_BASE_RULES if mcp_tools else _BASE_RULES
         _, folder_rules = read_folder_agents_md_for_workspace(db, module_type, workspace_id)
         rules = build_workspace_rules(
-            [r.format(module_type=module_type, workspace_id=workspace_id) for r in _BASE_RULES],
+            [r.format(module_type=module_type, workspace_id=workspace_id) for r in base_rules],
             ws_root=ws_root,
             preset_goal_id=turn.preset_goal_id,
             folder_agents_content=folder_rules,
         )
-        # A leading "/" would run a Claude Code command instead of reaching the model.
+        # Transient ui_context is appended only to this turn's prompt, not persisted or in rules.
         prompt = turn.user_message
+        if ui_context_text:
+            prompt = f"{prompt}\n\n{ui_context_text}" if prompt else ui_context_text
+        # A leading "/" would run a Claude Code command instead of reaching the model.
         if prompt.lstrip().startswith("/"):
             prompt = f"\n{prompt.lstrip()}"
 
+        loop = asyncio.get_running_loop()
+        event_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+        def enqueue_side_event(ev: dict[str, Any]) -> None:
+            try:
+                loop.call_soon_threadsafe(event_queue.put_nowait, ("side", ev))
+            except RuntimeError:
+                pass
+
         fd, rules_name = tempfile.mkstemp(prefix="heron-rules-", suffix=".md")
+        mcp_config_name: str | None = None
+        binding_token: str | None = None
         proc: subprocess.Popen[bytes] | None = None
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(rules)
+
+            mcp_config_file: Path | None = None
+            allowed_mcp_tools: tuple[str, ...] = ()
+            if mcp_tools:
+                base_url = get_server_base_url() or turn.server_base_url
+                if not base_url:
+                    raise ClaudeCodeError(
+                        "当前运行环境未监听本机端口，无法为 Claude Code 挂载 HeronLab 工具。"
+                    )
+                allowed_mcp_tools = tuple(t["name"] for t in mcp_tools)
+                binding = mcp_bridge_registry.register(
+                    db=db,
+                    session_id=session["id"],
+                    module_type=module_type,
+                    workspace_id=workspace_id,
+                    ws_root=ws_root,
+                    allowed_tool_names=frozenset(allowed_mcp_tools),
+                    command_policy=turn.command_policy,
+                    ui_context=turn.ui_context,
+                    turn_state=turn_state,
+                    translator=translator,
+                    on_event=enqueue_side_event,
+                )
+                binding_token = binding.token
+                mcp_fd, mcp_config_name = tempfile.mkstemp(prefix="heron-mcp-", suffix=".json")
+                mcp_payload = {
+                    "mcpServers": {
+                        MCP_SERVER_NAME: {
+                            "type": "http",
+                            "url": f"{base_url}{MCP_BRIDGE_PATH}",
+                            "headers": {"Authorization": f"Bearer {binding.token}"},
+                            "timeout": MCP_TOOL_TIMEOUT_MS,
+                            "alwaysLoad": True,
+                            "discoveryCache": False,
+                        }
+                    }
+                }
+                with os.fdopen(mcp_fd, "w", encoding="utf-8") as fh:
+                    json.dump(mcp_payload, fh, ensure_ascii=False)
+                mcp_config_file = Path(mcp_config_name)
+
             cmd = build_command(
                 executable,
                 Path(rules_name),
                 str(session.get("engine_session_id") or ""),
                 settings.model,
                 next((e for e in (session.get("reasoning_effort"), settings.effort) if e in EFFORTS), ""),
+                mcp_config_file=mcp_config_file,
+                allowed_mcp_tools=allowed_mcp_tools,
             )
-            proc = process_tree.spawn(cmd, build_env(), cwd=ws_root, stdin=subprocess.PIPE)
+            proc = process_tree.spawn(
+                cmd,
+                build_env(with_mcp=bool(mcp_tools)),
+                cwd=ws_root,
+                stdin=subprocess.PIPE,
+            )
             stderr_tail: deque[str] = deque(maxlen=20)
-            async for line in _pipe_lines(proc, prompt, stderr_tail):
+            async for kind, item in _pipe_events(proc, prompt, stderr_tail, event_queue):
+                if kind == "side":
+                    yield ("side", item)
+                    continue
                 try:
-                    event = json.loads(line)
+                    event = json.loads(item)
                 except json.JSONDecodeError:
                     continue
                 if isinstance(event, dict):
-                    yield event
+                    yield ("cc", event)
                     if event.get("type") == "result":
                         # Let it finish saving the conversation before it is stopped below.
                         try:
@@ -550,22 +743,28 @@ class ClaudeCodeEngine:
             if proc is not None:
                 process_tree.kill_tree(proc)
                 process_tree.release(proc)
+            if binding_token is not None:
+                mcp_bridge_registry.revoke(binding_token)
             Path(rules_name).unlink(missing_ok=True)
+            if mcp_config_name is not None:
+                Path(mcp_config_name).unlink(missing_ok=True)
 
 
-async def _pipe_lines(
-    proc: subprocess.Popen[bytes], prompt: str, stderr_tail: deque[str]
-) -> AsyncIterator[bytes]:
-    """Send the prompt and yield stdout lines.
+async def _pipe_events(
+    proc: subprocess.Popen[bytes],
+    prompt: str,
+    stderr_tail: deque[str],
+    queue: asyncio.Queue[tuple[str, Any]],
+) -> AsyncIterator[tuple[str, Any]]:
+    """Send the prompt and yield stdout lines interleaved with fallback side events.
 
     Threads rather than asyncio subprocesses, which some Windows event loops lack.
     """
     loop = asyncio.get_running_loop()
-    lines: asyncio.Queue[bytes | None] = asyncio.Queue()
 
-    def put(line: bytes | None) -> None:
+    def put(kind: str, item: Any) -> None:
         try:
-            loop.call_soon_threadsafe(lines.put_nowait, line)
+            loop.call_soon_threadsafe(queue.put_nowait, (kind, item))
         except RuntimeError:  # loop already closed on shutdown
             pass
 
@@ -578,9 +777,9 @@ async def _pipe_lines(
 
     def read_stdout() -> None:
         for line in proc.stdout:
-            put(line)
+            put("line", line)
         err_thread.join(timeout=5)
-        put(None)
+        put("eof", None)
 
     def read_stderr() -> None:
         for line in proc.stderr:
@@ -591,5 +790,8 @@ async def _pipe_lines(
     err_thread.start()
     for target in (write_prompt, read_stdout):
         threading.Thread(target=target, daemon=True).start()
-    while (line := await lines.get()) is not None:
-        yield line
+    while True:
+        kind, item = await queue.get()
+        if kind == "eof":
+            break
+        yield kind, item

@@ -34,7 +34,8 @@
 | `text_models.py` | 用同一个接口向 API 模型或本机 Claude Code 要一段文字或 JSON；Claude Code 不带工具、不保存会话，取消时结束进程。 |
 | `speech.py` & `speech_api.py` | 各模块共用的语音识别设置：本机 Whisper（定位运行环境、列出模型、检测显卡），或任何 OpenAI 格式的 `/audio/transcriptions` 接口（模型不返回时间时按约 30 秒切段）；设置存于 `global_settings.speech`，优先于运行环境自带的 `config.json`，且不改写该文件。 |
 | `agent_harness.py` & `agent_run_manager.py` & `agent_tools.py` | 工作区级后台多轮流式 SSE Agent（`agent_max_steps` 默认 12 可配置、0 不限）：独立 `asyncio.Task` + 有序事件缓冲支持切页不中断与断线续接、显式 `/cancel`；将工具调用严格沙箱化在单个工作区目录内，按“文件夹 `Agents.md` → 工作区 `Agents.md`”顺序注入并附加所属模块声明的摘要、预设目标与工具，支持瞬态 `ui_context`（仅挂当轮最后一条 `user` 消息，不落库、不动 `system_prompt`）与当前轮工具输出 12000 字符保留（历史轮维持 4000）；空工具列表省略 `tools` 字段防 400；抽取引擎无关 `run_tool_invocation_stream` / `invoke_agent_tool` 串联「策略 → `prepare_tool_call` → 风险审批（含 `ApprovalDecision` 拒因与 `risk_level`/`warnings`/`operations`/`diffs` 持久化回放）→ 批准后策略复核 → 执行」与 `workspace_mutated` 实时刷新透传；出站历史剥离 CoT（DeepSeek 思考模式除外），每步 usage 经 SSE `usage` 事件推送并持久化。 |
-| `chat_engines/` | 对话引擎（`ChatEngine`：`probe` / `run_turn`）：`api` 为上述自有执行循环，`claude_code` 以只读方式运行用户本机的 Claude Code。会话的 `engine_id` 决定由谁回复，首条消息后不可更改（`ADR-010`）。 |
+| `agent_mcp_bridge.py` | 面向外部对话引擎的单轮临时回环 HTTP MCP 桥（`/api/agent/mcp`）：以一次性 Bearer 令牌绑定 `(session_id, module_type, workspace_id, ws_root)`，仅暴露已启用的非文件 HeronLab 工具（排除 `SHARED_FILE_TOOL_SPECS`），经 `invoke_agent_tool` 复用统一策略、审批、护栏与 `workspace_mutated`；`Accept: text/event-stream` 时推送 `: keepalive` 防长审批超时，结束/取消/异常即刻吊销。 |
+| `chat_engines/` | 对话引擎（`ChatEngine`：`probe` / `run_turn`）：`api` 为上述自有执行循环，`claude_code` 以只读文件权限（`--restricted`、`--strict-mcp-config`、`--tools Read,Glob,Grep`、`--permission-mode dontAsk`）运行用户本机的 Claude Code，并在有已启用非文件工具时通过 `agent_mcp_bridge` 按轮挂载 `--mcp-config` 与 `--allowedTools mcp__heron__*`（瞬态 `ui_context` 追加至当轮提示词末尾）。会话的 `engine_id` 决定由谁回复，首条消息后不可更改（`ADR-010`）。 |
 | `process_tree.py` | 启动外部程序并能结束整个进程树（取消、应用退出时），Windows 下不弹窗口。 |
 | `page_anchors.py` & `workspace_state.py` | 教材与考纲共用：Markdown 页码锚点切分；教材工作区 `state.json` 的原子读写。 |
 | `reasoning_effort.py` | API 模型的思考强度：按服务商文档列出各模型支持的档位（未列出的不显示、不发送），会话设置优先于模型配置。新增服务商在此登记；Claude Code 的档位由其引擎声明。 |
@@ -52,7 +53,7 @@
 - `/api/global/*`（`global_settings.py`）：存储路径与迁移、原生选文件夹、LLM Profile CRUD/测试、OCR Profile CRUD/测试与本地服务启停、语音识别设置与检测（`/speech`、`/speech/check`）。
 - `/api/jobs/*`（`jobs.py`）：后台任务查询与 Reasoning Trace 列表/清空。
 - `/api/folders/*`（`folders.py`）：各模块左侧目录文件夹 CRUD 与拖拽重排（`/reorder`）。
-- `/api/agent/*`（`agent_chat.py`）：跨工作区树 `/tree`（经 `module_registry` 只读解析目录与 `has_agents_md`）、会话 CRUD、引擎状态 `/engines`、消息查询、流式 `/sessions/{id}/stream`（支持可选 `ui_context`）、审批 `/approve-command` & `/approve-tool`（支持可选 `reason`）、预设目标 `/presets`、工作区与文件夹 `Agents.md` 读写（`/agents-md`、`/folder-agents-md`）。
+- `/api/agent/*`（`agent_chat.py`、`agent_mcp_bridge.py`）：跨工作区树 `/tree`（经 `module_registry` 只读解析目录与 `has_agents_md`）、会话 CRUD、引擎状态 `/engines`、消息查询、流式 `/sessions/{id}/stream`（支持可选 `ui_context`）、审批 `/approve-command` & `/approve-tool`（支持可选 `reason`）、临时回环 HTTP MCP 桥 `/mcp`（一次性 Bearer 令牌）、预设目标 `/presets`、工作区与文件夹 `Agents.md` 读写（`/agents-md`、`/folder-agents-md`）。
 - `/api/modules-manager/*`（`module_manager.py`）：各模块待办汇总 `/attention`、全泛化（零模块 ID 硬编码）的内置模块及活跃/归档工作区列表、通用归档（`DELETE /modules/{id}/items/{item_id}`）、恢复冲突校验（`check-restore`）、4 选 1 归档恢复（含安全先归档再覆盖与失败回滚）、关联 `chat_sessions` 预览与可选级联清理，以及 AI 工具与 MCP 策略管理接口（`GET/PATCH /modules/{id}/ai-tools`、`POST /modules/{id}/ai-tools/reset`）。
 
 ## 3. 前端框架壳层（`frontend/src/`）

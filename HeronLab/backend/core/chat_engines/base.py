@@ -18,6 +18,7 @@ class EngineTurn:
     command_policy: str = "ask"
     preset_goal_id: str | None = None
     ui_context: dict[str, Any] | None = None
+    server_base_url: str = ""
 
 
 @dataclass(frozen=True)

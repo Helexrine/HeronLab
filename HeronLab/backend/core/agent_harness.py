@@ -6,7 +6,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator, Literal
+from typing import Any, AsyncIterator, Callable, Literal
 
 from openai import AsyncOpenAI
 
@@ -686,6 +686,7 @@ async def run_tool_invocation_stream(
     turn_state: dict[str, Any] | None = None,
     message_id: str | None = None,
     tool_call: dict[str, Any] | None = None,
+    approval_timeout_seconds: float | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Engine-agnostic tool pipeline: policy -> prepare -> approval -> re-check -> execute.
 
@@ -794,6 +795,8 @@ async def run_tool_invocation_stream(
             approval_event["command"] = cmd_str
             approval_event["cwd"] = str(ws_root)
 
+        if tool_call is not None:
+            tool_call["status"] = "awaiting_approval"
         fut = _register_pending_approval(
             session_id,
             approval_id,
@@ -801,7 +804,12 @@ async def run_tool_invocation_stream(
             emit_event=False,
         )
         yield approval_event
-        decision = await _await_pending_approval(session_id, approval_id, fut)
+        decision = await _await_pending_approval(
+            session_id,
+            approval_id,
+            fut,
+            timeout_seconds=approval_timeout_seconds,
+        )
         if not decision.approved:
             yield {
                 "type": "_invocation_result",
@@ -875,6 +883,8 @@ async def invoke_agent_tool(
     turn_state: dict[str, Any] | None = None,
     message_id: str | None = None,
     tool_call: dict[str, Any] | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
+    approval_timeout_seconds: float | None = None,
 ) -> ToolInvocationResult:
     """Engine-agnostic helper for external/non-API engines (reused in PR 4b-3)."""
     from .agent_run_manager import agent_run_manager
@@ -893,18 +903,30 @@ async def invoke_agent_tool(
         turn_state=turn_state,
         message_id=message_id,
         tool_call=tool_call,
+        approval_timeout_seconds=approval_timeout_seconds,
     ):
         if ev.get("type") == "_invocation_result":
             final_result = ev["result"]
         else:
-            agent_run_manager.emit_external_event(session_id, ev)
+            emitted = agent_run_manager.emit_external_event(session_id, ev)
+            if not emitted and on_event is not None:
+                on_event(ev)
     if final_result.workspace_mutated:
-        emit_workspace_mutated(
+        emitted = emit_workspace_mutated(
             session_id,
             module_type,
             workspace_id,
             tool_name=tool_name,
         )
+        if not emitted and on_event is not None:
+            mutated_ev: dict[str, Any] = {
+                "type": "workspace_mutated",
+                "module_type": module_type,
+                "workspace_id": workspace_id,
+            }
+            if tool_name:
+                mutated_ev["tool_name"] = tool_name
+            on_event(mutated_ev)
     return final_result
 
 
@@ -939,6 +961,9 @@ async def _format_ui_context_text(
         except Exception:
             return ""
     return f"[UI Context] {json.dumps(ui_context, ensure_ascii=False)[:300]}"
+
+
+format_ui_context_text = _format_ui_context_text
 
 
 async def run_agent_turn_stream(
