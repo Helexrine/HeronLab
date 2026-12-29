@@ -11,7 +11,7 @@
 ## 决策（Decision）
 
 1. **默认仍保护锁定段落**：无人值守的映射补充流程（`updates.check`）与普通自动写入工具仍严禁触碰锁定段落，维持 `ADR-016` 原边界。
-2. **对话显式改写走强审放行（`locked_override`）**：当 Agent 通过 `kg_write_card_body`、`kg_apply_changes` 或 `kg_split_card` 提交的修改触碰锁定段落（或拆分后未原样保留手写段落）时，`prepare_tool_call` 将审批风险等级抬升至 `locked_override`，附带醒目警示与完整行级 diff。
+2. **对话显式改写走强审放行（`locked_override`）**：当 Agent 通过 `kg_write_card_body`、`kg_apply_changes`、`kg_split_card` 或 `kg_transfer_materials` 提交的修改触碰或迁出锁定段落（或拆分后未原样保留手写段落）时，`prepare_tool_call` 将审批风险等级抬升至 `locked_override`，附带醒目警示与完整行级 diff。
 3. **禁止快捷放行**：`MessageCenter` 对 `locked_override`（及其他非 `normal` 风险）隐藏「允许」按钮，用户必须进入对话查看 diff 后逐次决定批准或拒绝（可附修改意见）。
 4. **改写后仍然锁定并留底**：经批准改写后的对应段落继续写入 `sources.hand` 保持锁定；AI 新插入的段落不计入手写、保持可编辑。执行前核对 `basis`（变动即返回 `PLAN_STALE` 且零写入），写入统一经 `store.write_text_conn` 保存 `kg_card_versions` 快照。
 

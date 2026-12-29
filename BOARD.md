@@ -15,12 +15,12 @@
 
 | 工具 / 分支 | 负责范围 | 状态 |
 | --- | --- | --- |
-| Antigravity · `feat/m6-batch4b-3` | M6 Batch 4b-3（临时回环 HTTP MCP 桥接 Claude Code 引擎，放开知识图谱 Claude Code 限制，共用统一策略/审批/护栏与 `workspace_mutated`，更新 ADR-010） | 自动化测试全绿，PR 已发起，待 Windows 实机联调（7.1）与打包验收 |
+| Antigravity · `feat/kg-split-blocks-and-transfer-materials` | M6 Batch 4b-2 加固 PR 2（17 工具 `kg_transfer_materials`、无损按块拆分与 `drop_blocks`、合并去重/分支改名、`kg_runs` 搬运/合并同步、已读换算与手动合并提示） | 实施验证中，准备提交 PR |
 | Claude Code | 空闲（Batch 1–3 已全部合入 `master`） | 待分配 |
 
 ## 3. 待本机打包验收清单（人话）
 
-> 以下功能已合入 `master`（Batch 1–2 已随 `v0.8.0-rc2` 发布，Batch 3、Batch 4a（PR #83/#84）及 Batch 4b-0/4b-1/4b-2（PR #86/#87/#88）已合入，待本机打包验收）。
+> 以下功能已合入 `master`（Batch 1–2 已随 `v0.8.0-rc2` 发布，Batch 3、Batch 4a（PR #83/#84）及 Batch 4b-0/4b-1/4b-2/4b-3 与加固 PR 1 已合入，待本机打包验收）。
 
 ### 消息通知与基础架构
 - [ ] 应用内右下角提醒气泡与 Windows 系统原生通知（后台任务完成/失败、AI 申请权限/回复完成），设置页可独立开关并点「发送测试通知」（不耗额度）。
@@ -42,6 +42,7 @@
 - [ ] 分支菜单「整支加入复习」与撤销（不耗额度）。
 - [ ] 模块管理 › AI 工具（4b-1）：开关模块内置/共享/MCP 工具并刷新持久化，禁用工具不出现在模型 Schema/MCP `tools/list`，消息中心对高风险申请隐藏直接「允许」（不耗额度）。
 - [ ] 知识图谱右侧栏 AI 对话窗（4b-2）：对话修改卡片后画布无感刷新且未保存草稿弹出冲突条（可覆盖或重载）；批量变更单汇总审批、删卡后对话内「撤销删除」、跨区读写护栏与「AI 对话与跨区护栏」设置调参（实际发消息会耗所选模型额度）。
+- [ ] 知识图谱 4b-2 加固 PR 1 / PR 2（打包后验收）：模块管理显示 17 个 `kg_*` 工具且 `kg_transfer_materials` 锁定询问；长卡分页续读、`rev` 冲突拦写、按块无损拆分（保留表格/公式/缩进/锁块与 `drop_blocks` 提示）、搬运材料与段落（引用自动随行与撤销提示）、手动合并仅在去重或同名异类分支改名时弹简短提示、合并后映射记录继续指向目标卡（不耗额度；通过对话触发会耗额度）。
 - [ ] 知识图谱 Claude Code 引擎联调与 Windows 打包验收（4b-3，对应 `M6-batch4b-plan.md` 第 7 节第 1 条，会耗少量 Claude 订阅额度，执行前先确认）：确认 `--restricted` + `--strict-mcp-config` + `--mcp-config` + `dontAsk` + `--allowedTools` 仅放行 HeronLab 工具；等待审批 30 分钟以上再批准不超时；`--resume` 续接后工具仍可用；取消对话同时结束等待中的审批。
 
 ### 考纲

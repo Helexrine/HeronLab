@@ -149,7 +149,12 @@ _PRESET_GOALS = [
         "id": "kg-split-long-card",
         "label_zh": "拆分当前长卡片",
         "label_en": "Split Current Long Card",
-        "prompt": "Inspect the currently focused card and its mapped materials, plan a clean split into a parent overview and focused child cards, and submit kg_split_card for approval.",
+        "prompt": (
+            "Read all pages of the currently focused card with kg_read_card (noting its `rev` and any locked blocks) "
+            "and review its mapped materials. Plan a lossless split into a parent overview and focused child cards, "
+            "preferring `children[].blocks` (and optional `parent_blocks` / `drop_blocks`) to move blocks verbatim with "
+            "their citations and locks intact, then submit kg_split_card for approval."
+        ),
         "target_hint": "split plan",
     },
     {

@@ -741,3 +741,182 @@ def test_knowledge_conn_helpers_share_single_begin_immediate_transaction(env) ->
     token = store.register_deleted_card(saved)
     assert store.restore_card(db, token) == b_id
     assert store.get_card(db, b_id) is not None
+
+
+def test_split_apply_blocks_byte_exact_shared_mappings_and_receipt(env) -> None:
+    _, db, _, tmp_path = env
+    parent_id, ws_id, unit_key, items = _seed_mapped_parent(db, tmp_path, title="Lossless Parent")
+    # Seed a 3rd confirmed item
+    mapping_store.upsert_mappings(
+        db,
+        [
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": ws_id,
+                "source_id": "it-extra-3",
+                "target_type": "kg_entry",
+                "target_id": parent_id,
+                "match_level": "direct",
+                "status": "confirmed",
+                "evidence": {"unit": unit_key},
+            }
+        ],
+    )
+    k1 = f"{ws_id}/{items[0]['id']}"
+    k2 = f"{ws_id}/{items[1]['id']}"
+    intro = "Parent intro paragraph (handwritten)."
+    tbl = "| Col A | Col B |\n| --- | --- |\n| 1 | 2 |"
+    eq = f"$$\nE = mc^2\n$$\nRef [G p. 513](#src/{ws_id}/513/{items[0]['id']})"
+    fact2 = f"Detail fact [G p. 513](#src/{ws_id}/513/{items[1]['id']})"
+    body = f"{intro}\n\n{tbl}\n\n{eq}\n\n{fact2}"
+    # Mark intro as handwritten by setting baseline without intro, then saving full body
+    store.write_text(db, parent_id, f"{tbl}\n\n{eq}\n\n{fact2}", {"items": [], "hand": []}, before={})
+    store.save_card_body(db, parent_id, body)
+
+    res = kg_split.split_apply(
+        db,
+        parent_id,
+        {
+            "parent_summary": "Overview line.",
+            "parent_blocks": [1],
+            "parent_item_keys": [k1],
+            "children": [
+                {"title": "Table & Eq", "blocks": [2, 3], "item_keys": [k1, k2]},
+                {"title": "Fact Two", "blocks": [4], "item_keys": [k2]},
+            ],
+        },
+    )
+    assert res["ok"] is True
+    assert res["parent"]["block_count"] == 2
+    assert res["parent"]["locked_blocks"] == [2]
+    assert k1 in res["parent"]["item_keys"]
+    assert res["mapping_stats"]["copied"] >= 2
+
+    c1_id, c2_id = res["children"][0]["id"], res["children"][1]["id"]
+    c1_body = store.get_card_body(db, c1_id) or ""
+    assert tbl in c1_body and eq in c1_body
+    assert res["children"][0]["block_count"] == 2
+    assert res["children"][0]["material_count"] == 2
+    assert res["children"][1]["block_count"] == 1
+    assert set(res["children"][1]["item_keys"]) == {k2}
+    # Parent retains k1 (shared with c1) and unassigned it-extra-3; c1 & c2 share k2 (deleted from parent)
+    assert set(res["parent"]["item_keys"]) == {k1, f"{ws_id}/it-extra-3"}
+    assert set(res["children"][0]["item_keys"]) == {k1, k2}
+
+
+def test_sync_runs_on_split_uses_exact_item_key_when_run_n_differs(env) -> None:
+    _, db, _, tmp_path = env
+    parent_id, ws_id, unit_key, items = _seed_mapped_parent(db, tmp_path, title="RunSync Parent")
+    k1 = f"{ws_id}/{items[0]['id']}"
+    k2 = f"{ws_id}/{items[1]['id']}"
+    store.write_text(db, parent_id, "Block A\n\nBlock B", {"items": [], "hand": []}, before={})
+
+    # Create a run where item numbers are shifted (n=10, n=20) and k2 is in `others`
+    run = kg_runs.create_run(db, [{"module": "textbook", "workspace_id": ws_id, "key": unit_key}])
+    kg_runs.update_run(
+        db,
+        run["id"],
+        lambda r: r.update(
+            {
+                "items": [
+                    {"n": 10, "module": "textbook", "kind": "text_item", "workspace_id": ws_id, "key": unit_key, "item_id": items[0]["id"]},
+                    {"n": 1, "module": "textbook", "kind": "text_item", "workspace_id": ws_id, "key": unit_key, "item_id": "unrelated"},
+                ],
+                "others": [
+                    {"n": 20, "module": "textbook", "kind": "text_item", "workspace_id": ws_id, "key": unit_key, "item_id": items[1]["id"]},
+                ],
+                "cards": [
+                    {
+                        "cid": "c_parent",
+                        "title": "RunSync Parent",
+                        "aliases": [],
+                        "parent": "",
+                        "existing_id": parent_id,
+                        "existing_title": "RunSync Parent",
+                        "as_new": False,
+                        "covers": "",
+                        "ns": [10, 20, 1],
+                        "include": True,
+                        "card_id": parent_id,
+                    }
+                ],
+                "assignments": {
+                    "1": {"cids": ["c_parent"], "approved": True, "dropped": False},
+                    "10": {"cids": ["c_parent"], "approved": True, "dropped": False},
+                    "20": {"cids": ["c_parent"], "approved": True, "dropped": False},
+                },
+            }
+        ),
+    )
+
+    res = kg_split.split_apply(
+        db,
+        parent_id,
+        {
+            "parent_blocks": [1],
+            "parent_item_keys": [k1],  # shared with child 1
+            "children": [
+                {"title": "Split Child", "blocks": [2], "item_keys": [k1, k2]},
+            ],
+        },
+        run_id=run["id"],
+    )
+    assert res["ok"] is True
+    updated_run = kg_runs.get_run(db, run["id"])
+    p_card = next(c for c in updated_run["cards"] if c["cid"] == "c_parent")
+    c_card = next(c for c in updated_run["cards"] if c["card_id"] == res["children"][0]["id"])
+    # Unrelated n=1 untouched; shared k1 (n=10) kept on both; exclusive k2 (n=20) moved to child
+    assert updated_run["assignments"]["1"]["cids"] == ["c_parent"]
+    assert set(updated_run["assignments"]["10"]["cids"]) == {"c_parent", c_card["cid"]}
+    assert updated_run["assignments"]["20"]["cids"] == [c_card["cid"]]
+    assert 10 in p_card["ns"] and 20 not in p_card["ns"]
+    assert set(c_card["ns"]) == {10, 20}
+
+
+def test_r1_indent_preservation_and_broken_boundary_rejection(env) -> None:
+    _, db, _, _ = env
+    parent_id = store.create_card(db, "Indent Parent")
+    body = "- item one\n\n  continuation line\n\n    code_line = 1"
+    store.write_text(db, parent_id, body, {"items": [], "hand": ["continuation line", "code_line = 1"]}, before={})
+
+    # Moving indented list continuation (B2) and indented code block (B3) to position 0 keeps exact indent & lock
+    res = kg_split.split_apply(
+        db,
+        parent_id,
+        {
+            "parent_blocks": [1],
+            "children": [{"title": "Indented Child", "blocks": [2, 3]}],
+        },
+    )
+    child_id = res["children"][0]["id"]
+    child_body = store.get_card_body(db, child_id) or ""
+    assert child_body.startswith("  continuation line")
+    assert "\n\n    code_line = 1" in child_body
+    child_blocks = updates.split(kg_runs.material_of(db).text(child_id))
+    assert all(b.locked for b in child_blocks if b.markdown.strip())
+
+    # Unclosed code fence / unclosed $$ rejected with BlockBoundaryBrokenError and zero DB write
+    bad_fence_id = store.create_card(db, "Bad Fence")
+    bad_body = "```python\nx = 1\n\nsecond paragraph"
+    store.write_text(db, bad_fence_id, bad_body, {"items": [], "hand": []}, before={})
+    # Force two pieces with an unclosed fence directly on join_moved_blocks
+    p1 = kg_split.BlockPiece("```python\nx = 1", "", "\n\n", "source", 0, False, "B1")
+    p2 = kg_split.BlockPiece("after text", "", "", "source", 1, False, "B2")
+    with pytest.raises(kg_split.BlockBoundaryBrokenError) as exc_fence:
+        kg_split.join_moved_blocks([p1, p2])
+    assert "B1" in exc_fence.value.blocks
+
+    # Unclosed $$ tested via resolve_block_numbers: zero DB write
+    bad_math_id = store.create_card(db, "Bad Math")
+    store.write_text(db, bad_math_id, "para one\n\npara two", {"items": [], "hand": []}, before={})
+    vers_before = len(store.list_versions(db, bad_math_id))
+    broken_block = [
+        updates.Block("$$\nx = 1", "\n\n", False),
+        updates.Block("tail", "", False),
+    ]
+    with pytest.raises(kg_split.BlockBoundaryBrokenError) as exc_math:
+        kg_split.resolve_block_numbers(broken_block, [1, 2], label="test")
+    assert "B1" in exc_math.value.blocks
+    assert store.get_card_body(db, bad_math_id) == "para one\n\npara two"
+    assert len(store.list_versions(db, bad_math_id)) == vers_before
+

@@ -335,8 +335,15 @@ def merge_card(card_id: str, payload: MergeTarget) -> dict[str, Any]:
     for card in (card_id, payload.into):
         material.keep_sources(card, always=True)
     with _http_errors():
-        knowledge_store.merge_cards(db, card_id, payload.into)
-    return get_graph()
+        summary = knowledge_store.merge_cards(db, card_id, payload.into)
+    target_card = knowledge_store.get_card(db, payload.into)
+    target_title = target_card["title"] if target_card else payload.into
+    from . import runs as kg_runs
+
+    sync_warnings = kg_runs.sync_runs_on_merge(db, card_id, payload.into, target_title)
+    if sync_warnings:
+        summary = {**summary, "warnings": sync_warnings}
+    return {**get_graph(), "merge_summary": summary}
 
 
 @router.post("/placements")
