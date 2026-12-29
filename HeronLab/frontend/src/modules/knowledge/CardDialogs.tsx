@@ -58,6 +58,7 @@ interface CardDialogsProps {
   /** Runs a change and shows its result; rejects when the change failed. `closeText` is for changes to texts. */
   onChange: <T extends KnowledgeGraph>(change: () => Promise<T>, closeText?: boolean) => Promise<T>;
   onCreated: (cardId: string) => void;
+  onMessage?: (msg: string) => void;
 }
 
 type Kind = "child" | "related";
@@ -505,8 +506,9 @@ const MergeDialog: React.FC<CardDialogsProps & { dialog: CardDialog & { type: "m
   cards,
   onClose,
   onChange,
+  onMessage,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [name, setName] = useState("");
   const others = [...cards.values()].filter((c) => c.id !== card.id);
   const target = findByName(others, name);
@@ -517,7 +519,47 @@ const MergeDialog: React.FC<CardDialogsProps & { dialog: CardDialog & { type: "m
       canSubmit={Boolean(target)}
       onClose={onClose}
       onSubmit={async () => {
-        if (target) await onChange(() => api.mergeKnowledgeCard(card.id, target.id), true);
+        if (!target) return;
+        const res = await onChange(() => api.mergeKnowledgeCard(card.id, target.id), true);
+        const s = res.merge_summary;
+        if (!s || !onMessage) return;
+        const parts: string[] = [];
+        const sep = lang === "zh" ? "、" : ", ";
+        if (s.deduped_parent_branches.length > 0) {
+          parts.push(
+            t("knowledge.mergeDedupParents", {
+              items: s.deduped_parent_branches
+                .map((d) => `${d.parent_title}/${d.removed_branch_title}`)
+                .join(sep),
+            })
+          );
+        }
+        if (s.deduped_child_items.length > 0) {
+          parts.push(
+            t("knowledge.mergeDedupChildren", {
+              items: s.deduped_child_items
+                .map((d) =>
+                  lang === "zh"
+                    ? `${d.card_title}（${d.removed_branch_title}）`
+                    : `${d.card_title} (${d.removed_branch_title})`
+                )
+                .join(sep),
+            })
+          );
+        }
+        if (s.renamed_branches.length > 0) {
+          parts.push(
+            t("knowledge.mergeRenamedBranches", {
+              items: s.renamed_branches.map((r) => `${r.old_title} → ${r.new_title}`).join(sep),
+            })
+          );
+        }
+        if (s.warnings && s.warnings.length > 0) {
+          parts.push(...s.warnings);
+        }
+        if (parts.length > 0) {
+          onMessage(t("knowledge.mergeNotice", { details: parts.join(lang === "zh" ? "；" : "; ") }));
+        }
       }}
     >
       <CardField label={t("knowledge.mergeInto")} cards={others} value={name} onChange={setName} />

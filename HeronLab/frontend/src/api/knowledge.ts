@@ -63,6 +63,52 @@ export interface KnowledgeTextHit {
   count: number;
 }
 
+export interface KnowledgeMergeDedupParent {
+  parent_id: string;
+  parent_title: string;
+  removed_branch_id: string;
+  removed_branch_title: string;
+  removed_kind: "child" | "related";
+  removed_from: "source" | "target";
+  kept_branch_id: string;
+  kept_branch_title: string;
+  kept_kind: "child" | "related";
+}
+
+export interface KnowledgeMergeDedupChild {
+  card_id: string;
+  card_title: string;
+  removed_branch_id: string;
+  removed_branch_title: string;
+  removed_kind: "child" | "related";
+  removed_from: "source" | "target";
+  kept_branch_id: string;
+  kept_branch_title: string;
+  kept_kind: "child" | "related";
+}
+
+export interface KnowledgeMergeRenamedBranch {
+  branch_id: string;
+  old_title: string;
+  new_title: string;
+  kind: "child" | "related";
+  conflict_branch_id: string;
+  conflict_kind: string;
+}
+
+export interface KnowledgeMergeSummary {
+  text_action: "concatenated" | "kept_target" | "kept_source" | "both_empty";
+  merged_aliases: string[];
+  transferred_branches: number;
+  deduped_parent_branches: KnowledgeMergeDedupParent[];
+  deduped_child_items: KnowledgeMergeDedupChild[];
+  renamed_branches: KnowledgeMergeRenamedBranch[];
+  migrated_mappings: number;
+  deduplicated_mappings: number;
+  preserved_versions_count: number;
+  warnings?: string[];
+}
+
 /** What question sets belong to: one subject of an exam board, a workbook, a topic. */
 
 export interface RunItem extends MaterialItem {
@@ -409,7 +455,7 @@ export const knowledgeApi = {
   restoreKnowledgeCard: (undoToken: string) =>
     req<KnowledgeGraph>("/api/knowledge/cards/restore", jsonBody("POST", { undo_token: undoToken })),
   mergeKnowledgeCard: (cardId: string, into: string) =>
-    req<KnowledgeGraph>(
+    req<KnowledgeGraph & { merge_summary?: KnowledgeMergeSummary }>(
       `/api/knowledge/cards/${encodeURIComponent(cardId)}/merge`,
       jsonBody("POST", { into })
     ),

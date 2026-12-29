@@ -415,3 +415,57 @@ test("several texts stay open together until the whole map is shown", async () =
   assert.equal(await page.locator(".kg-reader").count(), 0);
   assert.equal(await cardBody("氮族的氧化态"), "还在写");
 });
+
+test("manual merge shows notice for dedup or rename and stays silent otherwise", async () => {
+  // 1. Setup cards with same parent (child vs related) and same-title different-kind branch
+  const mkCard = async (title) => (await app.post("/api/knowledge/cards", { title })).card_id;
+  const mkBranch = async (cid, title, kind) =>
+    (await app.post(`/api/knowledge/cards/${cid}/branches`, { title, kind })).branch_id;
+  const place = (body) => app.post("/api/knowledge/placements", body);
+
+  const parentId = await mkCard("合并测试父卡");
+  const srcId = await mkCard("合并源卡");
+  const dstId = await mkCard("合并目标卡");
+  const subId = await mkCard("合并子卡甲");
+
+  const pChildBr = await mkBranch(parentId, "父下级", "child");
+  const pRelBr = await mkBranch(parentId, "父关联", "related");
+  await place({ owner_id: parentId, branch_id: pChildBr, card_id: srcId });
+  await place({ owner_id: parentId, branch_id: pRelBr, card_id: dstId });
+
+  const sBr = await mkBranch(srcId, "混合分支", "child");
+  await mkBranch(dstId, "混合分支", "related");
+  await place({ owner_id: srcId, branch_id: sBr, card_id: subId });
+
+  // Clean pair with no dedup or rename
+  const cleanSrcId = await mkCard("干净源卡");
+  await mkCard("干净目标卡");
+  assert.ok(cleanSrcId);
+
+  await openAt("合并源卡");
+  await showAll();
+
+  await openRowMenu("合并源卡");
+  await page.getByRole("menuitem", { name: "合并到…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("合并到哪张卡片").fill("合并目标卡");
+  await dialog.getByRole("button", { name: "合并", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+
+  const notice = page.locator(".status-inline");
+  await notice.waitFor();
+  const text = await notice.textContent();
+  assert.ok(text.includes("已合并："), `expected merge notice, got: ${text}`);
+  assert.ok(text.includes("合并测试父卡") && text.includes("父关联"), `missing dedup parent info: ${text}`);
+  assert.ok(text.includes("混合分支（合并源卡）"), `missing renamed branch info: ${text}`);
+
+  // Clean merge with no dedup/rename stays silent
+  await openRowMenu("干净源卡");
+  await page.getByRole("menuitem", { name: "合并到…" }).click();
+  await dialog.getByLabel("合并到哪张卡片").fill("干净目标卡");
+  await dialog.getByRole("button", { name: "合并", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await settle();
+  assert.equal(await page.locator(".status-inline").count(), 0);
+});
+

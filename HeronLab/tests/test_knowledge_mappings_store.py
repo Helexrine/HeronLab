@@ -641,3 +641,138 @@ def test_count_by_targets_empty_status_filter_and_chunking() -> None:
     assert confirmed_counts["card-0"] == 2
     assert "card-1" not in confirmed_counts
     assert len(confirmed_counts) == 260
+
+
+def test_distribute_mappings_conn_exclusive_shared_status_and_priority() -> None:
+    db = _fresh_db("km_distribute_conn")
+    seeded = mapping_store.upsert_mappings(
+        db,
+        [
+            # Exclusive key -> moved in place (preserves id & created_at)
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "ws-b1",
+                "source_id": "it-excl",
+                "target_type": "kg_entry",
+                "target_id": "card-src",
+                "match_level": "direct",
+                "status": "confirmed",
+            },
+            # Parent-child shared -> copied with fresh km-* id, source kept
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "ws-b1",
+                "source_id": "it-pc",
+                "target_type": "kg_entry",
+                "target_id": "card-src",
+                "match_level": "direct",
+                "status": "confirmed",
+            },
+            # Multi-child shared (not kept on source) -> copied to c1 & c2, source deleted
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "ws-b1",
+                "source_id": "it-multi",
+                "target_type": "kg_entry",
+                "target_id": "card-src",
+                "match_level": "direct",
+                "status": "confirmed",
+            },
+            # Non-confirmed statuses -> skipped by default
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "ws-b1",
+                "source_id": "it-rej",
+                "target_type": "kg_entry",
+                "target_id": "card-src",
+                "match_level": "direct",
+                "status": "rejected",
+            },
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "ws-b1",
+                "source_id": "it-sug",
+                "target_type": "kg_entry",
+                "target_id": "card-src",
+                "match_level": "direct",
+                "status": "suggested",
+            },
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "ws-b1",
+                "source_id": "it-stale",
+                "target_type": "kg_entry",
+                "target_id": "card-src",
+                "match_level": "direct",
+                "status": "stale",
+            },
+            # Conflict priority upgrade: source is confirmed (human), target is confirmed (auto)
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "ws-b1",
+                "source_id": "it-prio",
+                "target_type": "kg_entry",
+                "target_id": "card-src",
+                "match_level": "direct",
+                "status": "confirmed",
+                "evidence": {},
+            },
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "ws-b1",
+                "source_id": "it-prio",
+                "target_type": "kg_entry",
+                "target_id": "card-c1",
+                "match_level": "direct",
+                "status": "confirmed",
+                "evidence": {"confirmed_by": mapping_store.AUTO},
+            },
+        ],
+    )
+    by_src_tgt = {(r["source_id"], r["target_id"]): r for r in seeded["items"]}
+    excl_orig = by_src_tgt[("it-excl", "card-src")]
+    pc_orig = by_src_tgt[("it-pc", "card-src")]
+
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        stats = mapping_store.distribute_mappings_conn(
+            conn,
+            "kg_entry",
+            "card-src",
+            keep_keys_on_source=["ws-b1/it-pc"],
+            assignments={
+                "card-c1": [
+                    "ws-b1/it-excl",
+                    "ws-b1/it-pc",
+                    "ws-b1/it-multi",
+                    "ws-b1/it-rej",
+                    "ws-b1/it-sug",
+                    "ws-b1/it-stale",
+                    "ws-b1/it-prio",
+                ],
+                "card-c2": ["ws-b1/it-multi"],
+            },
+        )
+
+    assert stats == {"migrated": 1, "copied": 3, "deduplicated": 1, "total": 5}
+
+    src_rows = {r["source_id"]: r for r in mapping_store.list_by_target(db, target_type="kg_entry", target_id="card-src")}
+    assert set(src_rows.keys()) == {"it-pc", "it-rej", "it-sug", "it-stale"}
+
+    c1_rows = {r["source_id"]: r for r in mapping_store.list_by_target(db, target_type="kg_entry", target_id="card-c1")}
+    c2_rows = {r["source_id"]: r for r in mapping_store.list_by_target(db, target_type="kg_entry", target_id="card-c2")}
+
+    # Exclusive key updated in place preserving id and created_at
+    assert c1_rows["it-excl"]["id"] == excl_orig["id"]
+    assert c1_rows["it-excl"]["created_at"] == excl_orig["created_at"]
+    # Parent-child shared copied with new id
+    assert c1_rows["it-pc"]["id"] != pc_orig["id"]
+    assert c1_rows["it-pc"]["id"].startswith("km-")
+    assert src_rows["it-pc"]["id"] == pc_orig["id"]
+    # Multi-child shared copied to both, source deleted
+    assert "it-multi" in c1_rows and "it-multi" in c2_rows and "it-multi" not in src_rows
+    # Conflict priority upgraded: human confirmed beat auto confirmed
+    assert "confirmed_by" not in c1_rows["it-prio"]["evidence"]
+    # Non-confirmed never migrated
+    assert not ({"it-rej", "it-sug", "it-stale"} & set(c1_rows.keys()))
+

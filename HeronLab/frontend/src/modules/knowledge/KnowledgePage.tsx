@@ -1189,6 +1189,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
             cards={byId}
             onClose={() => setDialog(null)}
             onChange={change}
+            onMessage={setMsg}
             onCreated={(cardId) => {
               setHistory((h) => (place ? [...h, place] : h));
               goTo({ cardId, expanded: new Set() });

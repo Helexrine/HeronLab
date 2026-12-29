@@ -329,7 +329,7 @@ test("in-chat undo_actions button restores a deleted card", async () => {
   );
 });
 
-test("Module Manager lists 16 kg tools and Knowledge guardrails settings persist and reset", async () => {
+test("Module Manager lists 17 kg tools and Knowledge guardrails settings persist and reset", async () => {
   page = await app.openTab("modules", { viewport: { width: 1280, height: 860 } });
   await page.locator(".mm-module-card", { hasText: "知识图谱" }).click();
   await page.getByRole("tab", { name: "AI 工具" }).click();
@@ -349,6 +349,7 @@ test("Module Manager lists 16 kg tools and Knowledge guardrails settings persist
     "kg_write_card_body",
     "kg_apply_changes",
     "kg_split_card",
+    "kg_transfer_materials",
     "kg_delete_card",
     "kg_delete_branch",
     "kg_merge_cards",

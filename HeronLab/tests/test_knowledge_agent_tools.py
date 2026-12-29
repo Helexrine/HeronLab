@@ -1,4 +1,4 @@
-"""Unit tests for the 16 knowledge graph Agent tools, citations, locked overrides, PLAN_STALE, and engine limits."""
+"""Unit tests for the 17 knowledge graph Agent tools, citations, locked overrides, PLAN_STALE, and engine limits."""
 from __future__ import annotations
 
 import json
@@ -115,8 +115,8 @@ def test_tool_registry_specs_and_defaults(env) -> None:
     _, db, _, _ = env
     specs = kg_agent_tools.get_tool_specs()
     schemas = kg_agent_tools.list_tools()
-    assert len(specs) == 16
-    assert len(schemas) == 16
+    assert len(specs) == 17
+    assert len(schemas) == 17
     assert {s.name for s in specs} == {t["function"]["name"] for t in schemas}
 
     # Shared file write/edit/run_command default disabled for knowledge
@@ -136,6 +136,7 @@ def test_tool_registry_specs_and_defaults(env) -> None:
         "kg_write_card_body",
         "kg_apply_changes",
         "kg_split_card",
+        "kg_transfer_materials",
         "kg_delete_card",
         "kg_delete_branch",
         "kg_merge_cards",
@@ -362,6 +363,7 @@ def test_kg_split_card_and_destructive_undo_wording(env) -> None:
     )
     ctx = _make_ctx(db, data_root)
     kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": parent_id})
+    kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": parent_id})
 
     # Split card
     split_plan = kg_agent_tools.prepare_tool_call(
@@ -1082,3 +1084,446 @@ def test_fixed_material_numbers_new_card_citations_and_structured_errors(env) ->
     )
     assert overwrite_fail is not None and overwrite_fail.action == "error"
     assert json.loads(overwrite_fail.error)["error"] == "UNREAD_CARD_OVERWRITE"
+
+
+def test_kg_split_card_blocks_matrix_unread_r4_r7_and_budget(env) -> None:
+    _, db, data_root, tmp_path = env
+    items = [
+        {"id": f"sp-{i:03d}", "kind": "fact", "text": f"Split fact {i}.", "page": 513}
+        for i in range(1, 35)
+    ]
+    parent_id, ws_id, _, _ = _seed_mapped_card(db, tmp_path, title="MatrixParent", items=items)
+    k1 = f"{ws_id}/sp-001"
+    k2 = f"{ws_id}/sp-002"
+    b1 = "Locked intro paragraph."
+    b2 = f"Table block.\n| A | B |\n| - | - |\n| 1 | 2 | [G p. 513](#src/{ws_id}/513/sp-001)"
+    b3 = f"Detail block. [G p. 513](#src/{ws_id}/513/sp-002)"
+    b4 = "Locked trailing note."
+    # b1 and b4 are handwritten/locked
+    kg_store.write_text(db, parent_id, f"{b2}\n\n{b3}", {"items": [], "hand": []}, before={})
+    kg_store.save_card_body(db, parent_id, f"{b1}\n\n{b2}\n\n{b3}\n\n{b4}")
+    kg_store.create_branch(db, parent_id, "RelatedConflict", kind="related")
+
+    ctx = _make_ctx(db, data_root, turn_state={})
+    kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": parent_id})
+
+    # Unread parent blocks rejected with UNREAD_CARD_SPLIT
+    r_raw = kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": parent_id, "from_block": 1, "max_chars": 40})
+    r_part = json.loads(r_raw)
+    rev = r_part["rev"]
+    unread_p = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_split_card",
+        {
+            "card_id": parent_id,
+            "rev": rev,
+            "parent_blocks": [1],
+            "children": [{"title": "ChildUnr", "blocks": [2, 3]}],
+            "drop_blocks": [4],
+        },
+        "ask",
+    )
+    assert unread_p is not None and unread_p.action == "error"
+    assert json.loads(unread_p.error)["error"] == "UNREAD_CARD_SPLIT"
+
+    # Read remaining blocks in session (simulates finishing reading in turn 1)
+    kg_agent_tools.execute_tool(ctx, "kg_read_card", {"card_id": parent_id, "from_block": 2})
+
+    # Missing/stale rev rejected with STALE_BLOCK_NUMBERS
+    stale_p = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_split_card",
+        {"card_id": parent_id, "parent_blocks": [1], "children": [{"title": "CRev", "blocks": [2, 3]}], "drop_blocks": [4]},
+        "ask",
+    )
+    assert stale_p is not None and stale_p.action == "error"
+    assert json.loads(stale_p.error)["error"] == "STALE_BLOCK_NUMBERS"
+
+    # branch_title conflict with existing related branch -> NAME_CONFLICT
+    br_conflict = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_split_card",
+        {
+            "card_id": parent_id,
+            "rev": rev,
+            "branch_title": "RelatedConflict",
+            "parent_blocks": [1],
+            "children": [{"title": "CBr", "blocks": [2, 3]}],
+            "drop_blocks": [4],
+        },
+        "ask",
+    )
+    assert br_conflict is not None and br_conflict.action == "error"
+    assert json.loads(br_conflict.error)["error"] == "NAME_CONFLICT"
+
+    # Reject empty child and reject both blocks + body / body_md
+    empty_child = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_split_card",
+        {"card_id": parent_id, "rev": rev, "parent_blocks": [1], "children": [{"title": "EmptyC"}], "drop_blocks": [2, 3, 4]},
+        "ask",
+    )
+    assert empty_child is not None and empty_child.action == "error"
+    assert json.loads(empty_child.error)["error"] == "VALIDATION_ERROR"
+
+    both_child = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_split_card",
+        {
+            "card_id": parent_id,
+            "rev": rev,
+            "parent_blocks": [1],
+            "children": [{"title": "BothC", "blocks": [2], "body_md": "conflict text"}],
+            "drop_blocks": [3, 4],
+        },
+        "ask",
+    )
+    assert both_child is not None and both_child.action == "error"
+    assert json.loads(both_child.error)["error"] == "VALIDATION_ERROR"
+
+    # R4: UNASSIGNED_BLOCKS when B4 omitted, and overlap error when B1 both kept and dropped
+    unassigned = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_split_card",
+        {"card_id": parent_id, "rev": rev, "parent_blocks": [1], "children": [{"title": "UnassC", "blocks": [2, 3]}]},
+        "ask",
+    )
+    assert unassigned is not None and unassigned.action == "error"
+    unass_err = json.loads(unassigned.error)
+    assert unass_err["error"] == "UNASSIGNED_BLOCKS"
+    assert unass_err["unassigned_blocks"] == [4]
+
+    overlap_p = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_split_card",
+        {
+            "card_id": parent_id,
+            "rev": rev,
+            "parent_blocks": [1],
+            "children": [{"title": "OverC", "blocks": [2, 3]}],
+            "drop_blocks": [1, 4],
+        },
+        "ask",
+    )
+    assert overlap_p is not None and overlap_p.action == "error"
+    assert json.loads(overlap_p.error)["error"] == "VALIDATION_ERROR"
+
+    # Two-tier UNREAD_CARD_SPLIT: fresh turn (session read complete, turn read empty)
+    ctx_turn2 = _make_ctx(db, data_root, turn_state={})
+    # parent_summary triggers turn-level requirement -> UNREAD_CARD_SPLIT
+    turn2_summary = kg_agent_tools.prepare_tool_call(
+        ctx_turn2,
+        "kg_split_card",
+        {
+            "card_id": parent_id,
+            "rev": rev,
+            "parent_summary": "Rewritten overview.",
+            "children": [{"title": "Turn2Body", "blocks": [2, 3]}],
+            "drop_blocks": [1, 4],
+        },
+        "ask",
+    )
+    assert turn2_summary is not None and turn2_summary.action == "error"
+    assert json.loads(turn2_summary.error)["error"] == "UNREAD_CARD_SPLIT"
+
+    # Pure block split succeeds in turn 2 using session read; dropping locked B4 triggers locked_override naming B4,
+    # approval warnings list drop_blocks text & R7 non-undoable wording
+    all_keys = [f"{ws_id}/sp-{i:03d}" for i in range(1, 35)]
+    pure_plan = kg_agent_tools.prepare_tool_call(
+        ctx_turn2,
+        "kg_split_card",
+        {
+            "card_id": parent_id,
+            "rev": rev,
+            "parent_blocks": [1],
+            "parent_item_keys": [k1],
+            "children": [
+                {"title": "SplitOne", "blocks": [2, 3], "item_keys": [k1, k2, *all_keys[2:]]},
+            ],
+            "drop_blocks": [4],
+        },
+        "ask",
+    )
+    assert pure_plan is not None and pure_plan.action == "approve"
+    assert pure_plan.approval is not None
+    assert pure_plan.approval.risk_level == "locked_override"
+    joined_warns = "\n".join(pure_plan.approval.warnings)
+    assert "B4" in joined_warns
+    assert "Locked trailing note." in joined_warns
+    assert "不能一键撤销" in joined_warns
+
+    raw_exec = kg_agent_tools.execute_tool(
+        _make_ctx(db, data_root, turn_state=ctx_turn2.turn_state, basis=pure_plan.basis),
+        "kg_split_card",
+        pure_plan.prepared_args,
+    )
+    assert len(raw_exec) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+    exec_res = json.loads(raw_exec)
+    assert exec_res["ok"] is True
+    assert exec_res["parent"]["locked_blocks"] == [1]
+    child_entry = exec_res["children"][0]
+    assert any(m["key"] == k1 and m["old_n"] == 1 and m["new_n"] >= 1 for m in child_entry["item_number_map"])
+
+    # R3: cross-turn block split did NOT mark parent/child read in turn 2 -> body_md overwrite returns UNREAD_CARD_OVERWRITE
+    ow_parent = kg_agent_tools.prepare_tool_call(
+        ctx_turn2,
+        "kg_write_card_body",
+        {"card_id": parent_id, "rev": exec_res["parent"]["rev"], "body_md": "Overwrite parent."},
+        "ask",
+    )
+    assert ow_parent is not None and ow_parent.action == "error"
+    assert json.loads(ow_parent.error)["error"] == "UNREAD_CARD_OVERWRITE"
+
+    ow_child = kg_agent_tools.prepare_tool_call(
+        ctx_turn2,
+        "kg_write_card_body",
+        {"card_id": child_entry["id"], "rev": child_entry["rev"], "body_md": "Overwrite child."},
+        "ask",
+    )
+    assert ow_child is not None and ow_child.action == "error"
+    assert json.loads(ow_child.error)["error"] == "UNREAD_CARD_OVERWRITE"
+
+
+def test_kg_transfer_materials_full_matrix_and_r3_read_remapping(env) -> None:
+    _, db, data_root, tmp_path = env
+    items = [
+        {"id": f"tm-{i:03d}", "kind": "fact", "text": f"Transfer fact {i}.", "page": 513}
+        for i in range(1, 5)
+    ]
+    src_id, ws_id, unit_key, _ = _seed_mapped_card(db, tmp_path, title="TransferSrc", items=items)
+    dst_id = kg_store.create_card(db, "TransferDst")
+
+    k1 = f"{ws_id}/tm-001"
+    k2 = f"{ws_id}/tm-002"
+    k3 = f"{ws_id}/tm-003"
+    k4 = f"{ws_id}/tm-004"
+    gone_key = f"{ws_id}/legacy-gone"
+
+    src_b1 = f"Source stays referencing k1 [G p. 513](#src/{ws_id}/513/tm-001)"
+    src_b2 = (
+        f"Moved locked block referencing k1, k2, gone and legacy "
+        f"[G p. 513](#src/{ws_id}/513/tm-001,tm-002,legacy-gone) [G p. 513](#src/{ws_id}/513)"
+    )
+    src_b3 = f"Source keeps k3 [G p. 513](#src/{ws_id}/513/tm-003)"
+    kg_store.write_text(
+        db,
+        src_id,
+        f"{src_b1}\n\n{src_b2}\n\n{src_b3}",
+        {
+            "items": [
+                {"key": gone_key, "book": "Greenwood", "item_kind": "fact", "page": 513, "text": "Old gone fact", "cited": True},
+                {"key": k4, "book": "Greenwood", "item_kind": "fact", "page": 513, "text": "Legacy page fact", "cited": True},
+            ],
+            "hand": [src_b2],
+        },
+        before={},
+    )
+    # Lock src_b2 properly as plain text
+    kg_store.write_text(
+        db,
+        src_id,
+        f"{src_b1}\n\n{src_b2}\n\n{src_b3}",
+        {
+            "items": [
+                {"key": gone_key, "book": "Greenwood", "item_kind": "fact", "page": 513, "text": "Old gone fact", "cited": True},
+                {"key": k4, "book": "Greenwood", "item_kind": "fact", "page": 513, "text": "Legacy page fact", "cited": True},
+            ],
+            "hand": [kg_agent_tools.citations.plain(src_b2)],
+        },
+        before={},
+    )
+    dst_b1 = "Unread target paragraph 1."
+    dst_b2 = "Unread target paragraph 2."
+    kg_store.write_text(db, dst_id, f"{dst_b1}\n\n{dst_b2}", {"items": [], "hand": []}, before={})
+
+    # Session turn 1 reads source only; target stays completely unread
+    ctx_t1 = _make_ctx(db, data_root, turn_state={})
+    kg_agent_tools.execute_tool(ctx_t1, "kg_get_card_materials", {"card_id": src_id})
+
+    # UNREAD_CARD_TRANSFER before reading source
+    src_rev = json.loads(kg_agent_tools.execute_tool(ctx_t1, "kg_read_card", {"card_id": src_id, "max_chars": 80}))["rev"]
+    unread_t = kg_agent_tools.prepare_tool_call(
+        ctx_t1,
+        "kg_transfer_materials",
+        {"from_card_id": src_id, "to_card_id": dst_id, "move_blocks": [2], "from_rev": src_rev},
+        "ask",
+    )
+    assert unread_t is not None and unread_t.action == "error"
+    assert json.loads(unread_t.error)["error"] == "UNREAD_CARD_TRANSFER"
+
+    # Finish reading source in turn 1
+    kg_agent_tools.execute_tool(ctx_t1, "kg_read_card", {"card_id": src_id, "from_block": 2})
+    # Peek target rev without reading body
+    dst_blocks = updates.split(kg_runs.material_of(db).text(dst_id))
+    dst_rev = kg_agent_tools._compute_card_rev(kg_runs.material_of(db).text(dst_id), dst_blocks)
+
+    # Stale from_rev / to_rev rejected
+    stale_from = kg_agent_tools.prepare_tool_call(
+        ctx_t1,
+        "kg_transfer_materials",
+        {"from_card_id": src_id, "to_card_id": dst_id, "move_blocks": [2], "from_rev": "bad"},
+        "ask",
+    )
+    assert stale_from is not None and json.loads(stale_from.error)["error"] == "STALE_BLOCK_NUMBERS"
+    stale_to = kg_agent_tools.prepare_tool_call(
+        ctx_t1,
+        "kg_transfer_materials",
+        {"from_card_id": src_id, "to_card_id": dst_id, "move_blocks": [2], "from_rev": src_rev, "insert_after": 1, "to_rev": "bad"},
+        "ask",
+    )
+    assert stale_to is not None and json.loads(stale_to.error)["error"] == "STALE_BLOCK_NUMBERS"
+
+    # Explicit mode="move" on k3 (still cited in remaining src_b3) emits warning;
+    # Issue 18 auto-includes k1 (copy, still in src_b1) and k2 (move, only in moved src_b2)
+    ctx_t2 = _make_ctx(db, data_root, turn_state={})
+    t_plan = kg_agent_tools.prepare_tool_call(
+        ctx_t2,
+        "kg_transfer_materials",
+        {
+            "from_card_id": src_id,
+            "to_card_id": dst_id,
+            "mode": "move",
+            "item_keys": [k3],
+            "move_blocks": [2],
+            "insert_after": 1,
+            "from_rev": src_rev,
+            "to_rev": dst_rev,
+        },
+        "ask",
+    )
+    assert t_plan is not None and t_plan.action == "approve"
+    assert t_plan.approval is not None
+    assert t_plan.approval.risk_level == "locked_override"
+    warn_text = "\n".join(t_plan.approval.warnings)
+    assert "B2" in warn_text
+    assert k3 in warn_text and "mode=\"copy\"" in warn_text
+    assert "不能一键撤销" in warn_text
+    assert "自动随行" in warn_text
+
+    raw_t = kg_agent_tools.execute_tool(
+        _make_ctx(db, data_root, turn_state=ctx_t2.turn_state, basis=t_plan.basis),
+        "kg_transfer_materials",
+        t_plan.prepared_args,
+    )
+    assert len(raw_t) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+    res_t = json.loads(raw_t)
+    assert res_t["ok"] is True
+    assert set(res_t["auto_included_keys"]) >= {k1, k2}
+    assert res_t["moved_blocks_count"] == 1
+    assert res_t["to_locked_blocks"] == [2]  # inserted after B1 -> B2
+
+    # Check kind="transfer" versions saved on both cards
+    latest_map = kg_store.latest_versions(db)
+    assert latest_map[src_id]["kind"] == "transfer"
+    assert latest_map[dst_id]["kind"] == "transfer"
+
+    # Check target kept gone & legacy page-only sources.items
+    dst_latest = kg_store.latest_versions(db)[dst_id]
+    dst_src_keys = {it["key"] for it in dst_latest["sources"]["items"]}
+    assert gone_key in dst_src_keys
+    assert k4 in dst_src_keys
+
+    # R3: target unread blocks (B1, B3) stay unread; moved block (B2) was read in turn 1 only, NOT turn 2
+    ow_dst = kg_agent_tools.prepare_tool_call(
+        ctx_t2,
+        "kg_write_card_body",
+        {"card_id": dst_id, "rev": res_t["to_rev"], "body_md": "Overwrite target."},
+        "ask",
+    )
+    assert ow_dst is not None and ow_dst.action == "error"
+    assert json.loads(ow_dst.error)["error"] == "UNREAD_CARD_OVERWRITE"
+    # Session read on dst has only block 2 (moved from read source), NOT 1 or 3
+    assert kg_agent_tools._get_session_read_blocks(ctx_t2, dst_id, res_t["to_rev"]) == {2}
+    assert kg_agent_tools._get_turn_read_blocks(ctx_t2, dst_id, res_t["to_rev"]) == set()
+
+    # Pure mode="copy" test & receipt budget check
+    copy_plan = kg_agent_tools.prepare_tool_call(
+        ctx_t2,
+        "kg_transfer_materials",
+        {"from_card_id": dst_id, "to_card_id": src_id, "mode": "copy", "item_keys": [k2]},
+        "ask",
+    )
+    assert copy_plan is not None and copy_plan.action == "approve"
+    copy_res = json.loads(
+        kg_agent_tools.execute_tool(_make_ctx(db, data_root, basis=copy_plan.basis), "kg_transfer_materials", copy_plan.prepared_args)
+    )
+    assert copy_res["ok"] is True and copy_res["copied_count"] == 1
+    assert len(json.dumps(copy_res, ensure_ascii=False)) <= kg_agent_tools.SAFE_TOOL_JSON_CHARS
+
+    # Post-commit body mismatch clears read state in _finalize_body_write
+    tampered_meta = {
+        "mode": "blocks",
+        "old_rev": res_t["to_rev"],
+        "expected_body": "WRONG BODY",
+        "expected_block_count": 99,
+        "block_provenance": [["self", 1]],
+    }
+    kg_agent_tools._finalize_body_write(ctx_t2, dst_id, tampered_meta)
+    dst_text_now = kg_runs.material_of(db).text(dst_id)
+    new_rev = kg_agent_tools._compute_card_rev(dst_text_now, updates.split(dst_text_now))
+    assert kg_agent_tools._get_session_read_blocks(ctx_t2, dst_id, new_rev) == set()
+    assert kg_agent_tools._get_turn_read_blocks(ctx_t2, dst_id, new_rev) == set()
+
+
+def test_kg_merge_cards_preview_matches_receipt_and_place_card_duplicate_warning(env) -> None:
+    _, db, data_root, tmp_path = env
+    parent_id = kg_store.create_card(db, "TopParent")
+    src_id, ws_id, _, _ = _seed_mapped_card(db, tmp_path, title="SrcMerge")
+    dst_id = kg_store.create_card(db, "DstMerge")
+    shared_child = kg_store.create_card(db, "SharedChild")
+    src_only_child = kg_store.create_card(db, "SrcOnlyChild")
+
+    p_child_br = kg_store.create_branch(db, parent_id, "Children", kind="child")
+    p_rel_br = kg_store.create_branch(db, parent_id, "Links", kind="related")
+    kg_store.place_card(db, parent_id, card_id=src_id, branch_id=p_child_br)
+    kg_store.place_card(db, parent_id, card_id=dst_id, branch_id=p_rel_br)
+
+    # Same-title different-kind branches ("Extra") + shared child
+    s_br = kg_store.create_branch(db, src_id, "Extra", kind="child")
+    d_br = kg_store.create_branch(db, dst_id, "Extra", kind="related")
+    kg_store.place_card(db, src_id, card_id=src_only_child, branch_id=s_br)
+    kg_store.place_card(db, src_id, card_id=shared_child, branch_id=s_br)
+    kg_store.place_card(db, dst_id, card_id=shared_child, branch_id=d_br)
+
+    ctx = _make_ctx(db, data_root)
+    kg_agent_tools.execute_tool(ctx, "kg_get_card_materials", {"card_id": src_id})
+
+    m_plan = kg_agent_tools.prepare_tool_call(
+        ctx, "kg_merge_cards", {"source_id": src_id, "target_id": dst_id}, "ask"
+    )
+    assert m_plan is not None and m_plan.action == "approve"
+    warns = "\n".join(m_plan.approval.warnings)
+    assert "TopParent" in warns and "Links" in warns
+    assert "SharedChild" in warns
+    assert "Extra（SrcMerge）" in warns
+
+    m_res = json.loads(
+        kg_agent_tools.execute_tool(_make_ctx(db, data_root, basis=m_plan.basis), "kg_merge_cards", m_plan.prepared_args)
+    )
+    assert m_res["ok"] is True
+    mr = m_res["results"][0]
+    assert len(mr["deduped_parent_branches"]) == 1
+    assert len(mr["deduped_child_items"]) == 1
+    assert mr["renamed_branches"][0]["new_title"] == "Extra（SrcMerge）"
+    assert mr["target_total_materials"] == 2
+    assert len(mr["item_number_map"]) == 2
+    assert all(m["old_n"] in (1, 2) and m["new_n"] in (1, 2) for m in mr["item_number_map"])
+
+    # place_card duplicate parent placement warning + receipt
+    second_br = kg_store.create_branch(db, parent_id, "Another", kind="related")
+    pl_plan = kg_agent_tools.prepare_tool_call(
+        ctx,
+        "kg_apply_changes",
+        {
+            "summary": "Dup place",
+            "operations": [{"op": "place_card", "owner_id": parent_id, "branch_id": second_br, "card_id": dst_id}],
+        },
+        "ask",
+    )
+    assert pl_plan is not None and pl_plan.action == "approve"
+    assert any("已在" in w or "另一分支" in w for w in pl_plan.approval.warnings)
+    pl_res = json.loads(
+        kg_agent_tools.execute_tool(_make_ctx(db, data_root, basis=pl_plan.basis), "kg_apply_changes", pl_plan.prepared_args)
+    )
+    assert pl_res["results"][0].get("duplicate_parent_placements")
+

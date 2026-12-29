@@ -846,45 +846,334 @@ def delete_branch(db: HeronDB, branch_id: str) -> None:
         delete_branch_conn(conn, branch_id)
 
 
+def plan_merge_dedup(
+    source_id: str,
+    target_id: str,
+    *,
+    card_titles: dict[str, str],
+    branches: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute merge deduplication, emptied-branch pruning, and same-title branch rename plan.
+
+    Shared by dry-run previews and ``merge_cards_conn``. Only resolves duplicates introduced
+    by folding ``source_id`` into ``target_id``; pre-existing duplicates are untouched.
+    Rule: ``child`` beats ``related``; same kind keeps ``target_id``'s placement.
+    """
+    source_title = card_titles.get(source_id, source_id)
+    source_branches = [b for b in branches if b["card_id"] == source_id]
+    target_branches = [b for b in branches if b["card_id"] == target_id]
+    other_branches = [b for b in branches if b["card_id"] not in (source_id, target_id)]
+
+    parent_remove_source: list[str] = []
+    parent_remove_target: list[str] = []
+    deduped_parent_branches: list[dict[str, Any]] = []
+
+    by_owner: dict[str, list[dict[str, Any]]] = {}
+    for br in other_branches:
+        by_owner.setdefault(br["card_id"], []).append(br)
+
+    for owner_id, owner_branches in by_owner.items():
+        src_brs = [b for b in owner_branches if source_id in b["card_ids"]]
+        dst_brs = [b for b in owner_branches if target_id in b["card_ids"]]
+        if not src_brs or not dst_brs:
+            continue
+        owner_title = card_titles.get(owner_id, owner_id)
+        src_child = [b for b in src_brs if b["kind"] == "child"]
+        dst_child = [b for b in dst_brs if b["kind"] == "child"]
+
+        if src_child and not dst_child:
+            kept_b = src_child[0]
+            for rb in src_brs:
+                if rb["kind"] != "child":
+                    parent_remove_source.append(rb["id"])
+                    if rb["id"] != kept_b["id"]:
+                        deduped_parent_branches.append(
+                            {
+                                "parent_id": owner_id,
+                                "parent_title": owner_title,
+                                "removed_branch_id": rb["id"],
+                                "removed_branch_title": rb["title"],
+                                "removed_kind": rb["kind"],
+                                "removed_from": "source",
+                                "kept_branch_id": kept_b["id"],
+                                "kept_branch_title": kept_b["title"],
+                                "kept_kind": kept_b["kind"],
+                            }
+                        )
+            for rb in dst_brs:
+                parent_remove_target.append(rb["id"])
+                if rb["id"] != kept_b["id"]:
+                    deduped_parent_branches.append(
+                        {
+                            "parent_id": owner_id,
+                            "parent_title": owner_title,
+                            "removed_branch_id": rb["id"],
+                            "removed_branch_title": rb["title"],
+                            "removed_kind": rb["kind"],
+                            "removed_from": "target",
+                            "kept_branch_id": kept_b["id"],
+                            "kept_branch_title": kept_b["title"],
+                            "kept_kind": kept_b["kind"],
+                        }
+                    )
+        else:
+            kept_b = dst_child[0] if dst_child else dst_brs[0]
+            for rb in src_brs:
+                parent_remove_source.append(rb["id"])
+                if rb["id"] != kept_b["id"]:
+                    deduped_parent_branches.append(
+                        {
+                            "parent_id": owner_id,
+                            "parent_title": owner_title,
+                            "removed_branch_id": rb["id"],
+                            "removed_branch_title": rb["title"],
+                            "removed_kind": rb["kind"],
+                            "removed_from": "source",
+                            "kept_branch_id": kept_b["id"],
+                            "kept_branch_title": kept_b["title"],
+                            "kept_kind": kept_b["kind"],
+                        }
+                    )
+
+    # Step 2: Shared children/related items between source and target (excluding self-loops)
+    src_item_set = {cid for b in source_branches for cid in b["card_ids"]}
+    dst_item_set = {cid for b in target_branches for cid in b["card_ids"]}
+    shared_items = sorted((src_item_set & dst_item_set) - {source_id, target_id})
+
+    child_item_removals: list[tuple[str, str]] = []
+    child_item_removals_set: set[tuple[str, str]] = set()
+    deduped_child_items: list[dict[str, Any]] = []
+
+    for child_cid in shared_items:
+        src_brs = [b for b in source_branches if child_cid in b["card_ids"]]
+        dst_brs = [b for b in target_branches if child_cid in b["card_ids"]]
+        src_child = [b for b in src_brs if b["kind"] == "child"]
+        dst_child = [b for b in dst_brs if b["kind"] == "child"]
+        child_title = card_titles.get(child_cid, child_cid)
+
+        if src_child and not dst_child:
+            kept_b = src_child[0]
+            for rb in src_brs:
+                if rb["kind"] != "child":
+                    pair = (rb["id"], child_cid)
+                    child_item_removals.append(pair)
+                    child_item_removals_set.add(pair)
+                    deduped_child_items.append(
+                        {
+                            "card_id": child_cid,
+                            "card_title": child_title,
+                            "removed_branch_id": rb["id"],
+                            "removed_branch_title": rb["title"],
+                            "removed_kind": rb["kind"],
+                            "removed_from": "source",
+                            "kept_branch_id": kept_b["id"],
+                            "kept_branch_title": kept_b["title"],
+                            "kept_kind": kept_b["kind"],
+                        }
+                    )
+            for rb in dst_brs:
+                pair = (rb["id"], child_cid)
+                child_item_removals.append(pair)
+                child_item_removals_set.add(pair)
+                deduped_child_items.append(
+                    {
+                        "card_id": child_cid,
+                        "card_title": child_title,
+                        "removed_branch_id": rb["id"],
+                        "removed_branch_title": rb["title"],
+                        "removed_kind": rb["kind"],
+                        "removed_from": "target",
+                        "kept_branch_id": kept_b["id"],
+                        "kept_branch_title": kept_b["title"],
+                        "kept_kind": kept_b["kind"],
+                    }
+                )
+        else:
+            kept_b = dst_child[0] if dst_child else dst_brs[0]
+            for rb in src_brs:
+                pair = (rb["id"], child_cid)
+                child_item_removals.append(pair)
+                child_item_removals_set.add(pair)
+                # Same-title + same-kind branches merge naturally; do not report as removed duplicate.
+                if rb["title"] == kept_b["title"] and rb["kind"] == kept_b["kind"]:
+                    continue
+                deduped_child_items.append(
+                    {
+                        "card_id": child_cid,
+                        "card_title": child_title,
+                        "removed_branch_id": rb["id"],
+                        "removed_branch_title": rb["title"],
+                        "removed_kind": rb["kind"],
+                        "removed_from": "source",
+                        "kept_branch_id": kept_b["id"],
+                        "kept_branch_title": kept_b["title"],
+                        "kept_kind": kept_b["kind"],
+                    }
+                )
+
+    # Step 3: Prune source branches that were non-empty and became empty due to dedup / self-loop removal
+    pruned_source_branch_ids: list[str] = []
+    remaining_by_branch: dict[str, list[str]] = {}
+    for sb in source_branches:
+        remaining = [
+            c
+            for c in sb["card_ids"]
+            if (sb["id"], c) not in child_item_removals_set and c not in (source_id, target_id)
+        ]
+        remaining_by_branch[sb["id"]] = remaining
+        if sb["card_ids"] and not remaining:
+            pruned_source_branch_ids.append(sb["id"])
+    pruned_set = set(pruned_source_branch_ids)
+
+    # Step 4: Same-title branch merge (same kind) or rename (different kind)
+    taken_titles = {tb["title"] for tb in target_branches}
+    target_by_title = {tb["title"]: tb for tb in target_branches}
+    branch_actions: list[dict[str, Any]] = []
+    renamed_branches: list[dict[str, Any]] = []
+
+    for sb in source_branches:
+        if sb["id"] in pruned_set:
+            continue
+        remaining = remaining_by_branch[sb["id"]]
+        same = target_by_title.get(sb["title"])
+        if same is not None and same["kind"] == sb["kind"]:
+            branch_actions.append(
+                {
+                    "action": "merge_into",
+                    "source_branch_id": sb["id"],
+                    "target_branch_id": same["id"],
+                    "remaining_card_ids": remaining,
+                }
+            )
+        elif (same is not None and same["kind"] != sb["kind"]) or sb["title"] in taken_titles:
+            base = f"{sb['title']}（{source_title}）"
+            new_title = base
+            seq = 2
+            while new_title in taken_titles:
+                new_title = f"{base} {seq}"
+                seq += 1
+            taken_titles.add(new_title)
+            branch_actions.append(
+                {
+                    "action": "transfer",
+                    "source_branch_id": sb["id"],
+                    "new_title": new_title,
+                    "remaining_card_ids": remaining,
+                }
+            )
+            renamed_branches.append(
+                {
+                    "branch_id": sb["id"],
+                    "old_title": sb["title"],
+                    "new_title": new_title,
+                    "kind": sb["kind"],
+                    "conflict_branch_id": same["id"] if same is not None else "",
+                    "conflict_kind": same["kind"] if same is not None else "",
+                }
+            )
+        else:
+            taken_titles.add(sb["title"])
+            branch_actions.append(
+                {
+                    "action": "transfer",
+                    "source_branch_id": sb["id"],
+                    "new_title": sb["title"],
+                    "remaining_card_ids": remaining,
+                }
+            )
+
+    return {
+        "parent_remove_source": parent_remove_source,
+        "parent_remove_target": parent_remove_target,
+        "child_item_removals": child_item_removals,
+        "pruned_source_branch_ids": pruned_source_branch_ids,
+        "branch_actions": branch_actions,
+        "deduped_parent_branches": deduped_parent_branches,
+        "deduped_child_items": deduped_child_items,
+        "renamed_branches": renamed_branches,
+        "transferred_branches": len(branch_actions),
+    }
+
+
 def merge_cards_conn(
     conn: sqlite3.Connection, source_id: str, target_id: str, *, db: HeronDB | None = None
-) -> None:
-    """Fold one card into another using an existing connection (including mappings and review)."""
+) -> dict[str, Any]:
+    """Fold one card into another using an existing connection and return a structured summary."""
     if source_id == target_id:
         raise ValueError("A card cannot be merged with itself")
     source = _get_row(conn, "kg_cards", source_id)
     target = _get_row(conn, "kg_cards", target_id)
-    # Places that listed the source now list the target, at the same position.
+
+    card_titles = {
+        str(r["id"]): str(r["title"])
+        for r in conn.execute("SELECT id, title FROM kg_cards").fetchall()
+    }
+    branch_rows = conn.execute(
+        "SELECT id, card_id, title, kind FROM kg_branches ORDER BY sort_order, rowid"
+    ).fetchall()
+    items_by_branch: dict[str, list[str]] = {}
+    for ir in conn.execute(
+        "SELECT branch_id, card_id FROM kg_branch_items ORDER BY sort_order, rowid"
+    ).fetchall():
+        items_by_branch.setdefault(str(ir["branch_id"]), []).append(str(ir["card_id"]))
+    branches_snapshot = [
+        {
+            "id": str(br["id"]),
+            "card_id": str(br["card_id"]),
+            "title": str(br["title"]),
+            "kind": str(br["kind"]),
+            "card_ids": items_by_branch.get(str(br["id"]), []),
+        }
+        for br in branch_rows
+    ]
+
+    plan = plan_merge_dedup(
+        source_id, target_id, card_titles=card_titles, branches=branches_snapshot
+    )
+
+    # 1. Deduplicate parent placements before retargeting remaining source placements
+    for bid in plan["parent_remove_source"]:
+        conn.execute("DELETE FROM kg_branch_items WHERE branch_id = ? AND card_id = ?", (bid, source_id))
+    for bid in plan["parent_remove_target"]:
+        conn.execute("DELETE FROM kg_branch_items WHERE branch_id = ? AND card_id = ?", (bid, target_id))
     conn.execute(
         "UPDATE OR IGNORE kg_branch_items SET card_id = ? WHERE card_id = ?",
         (target_id, source_id),
     )
-    for branch in conn.execute(
-        "SELECT id, title, kind FROM kg_branches WHERE card_id = ? ORDER BY sort_order",
-        (source_id,),
-    ).fetchall():
-        same = conn.execute(
-            "SELECT id FROM kg_branches WHERE card_id = ? AND title = ?",
-            (target_id, branch["title"]),
-        ).fetchone()
-        if same:
-            for item in conn.execute(
-                "SELECT card_id FROM kg_branch_items WHERE branch_id = ? ORDER BY sort_order",
-                (branch["id"],),
-            ).fetchall():
-                _append_item(conn, same["id"], item["card_id"])
+
+    # 2. Deduplicate shared child/related items and prune emptied source branches
+    for bid, cid in plan["child_item_removals"]:
+        conn.execute("DELETE FROM kg_branch_items WHERE branch_id = ? AND card_id = ?", (bid, cid))
+    for bid in plan["pruned_source_branch_ids"]:
+        conn.execute("DELETE FROM kg_branch_items WHERE branch_id = ?", (bid,))
+        conn.execute("DELETE FROM kg_branches WHERE id = ?", (bid,))
+        _forget_positions(conn, bid)
+
+    # 3. Merge same-title same-kind branches, rename conflicting-kind branches, transfer remaining
+    for act in plan["branch_actions"]:
+        sbid = act["source_branch_id"]
+        if act["action"] == "merge_into":
+            tbid = act["target_branch_id"]
+            for cid in act["remaining_card_ids"]:
+                _append_item(conn, tbid, cid)
+            conn.execute("DELETE FROM kg_branch_items WHERE branch_id = ?", (sbid,))
+            conn.execute("DELETE FROM kg_branches WHERE id = ?", (sbid,))
         else:
             conn.execute(
-                "UPDATE kg_branches SET card_id = ?, sort_order ="
+                "UPDATE kg_branches SET card_id = ?, title = ?, sort_order ="
                 " (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM kg_branches WHERE card_id = ?)"
                 " WHERE id = ?",
-                (target_id, target_id, branch["id"]),
+                (target_id, act["new_title"], target_id, sbid),
             )
+
+    # 4. Remove any self-loops
     conn.execute(
         "DELETE FROM kg_branch_items WHERE card_id = ? AND branch_id IN"
         " (SELECT id FROM kg_branches WHERE card_id = ?)",
         (target_id, target_id),
     )
+
+    # 5. Cycle check on final child edges
     for item in conn.execute(
         "SELECT i.card_id FROM kg_branch_items i JOIN kg_branches b ON b.id = i.branch_id"
         " WHERE b.card_id = ? AND b.kind = 'child'",
@@ -892,25 +1181,63 @@ def merge_cards_conn(
     ).fetchall():
         if _is_above(conn, item["card_id"], target_id):
             raise ValueError("These cards are on different levels of one line")
+
+    merged_aliases = [
+        str(r["name"])
+        for r in conn.execute("SELECT name FROM kg_card_names WHERE card_id = ? ORDER BY rowid", (source_id,)).fetchall()
+    ]
     bodies = [str(row["body_md"]).strip() for row in (target, source)]
+    if bodies[0] and bodies[1] and bodies[1] != bodies[0]:
+        text_action = "concatenated"
+    elif bodies[0]:
+        text_action = "kept_target"
+    elif bodies[1]:
+        text_action = "kept_source"
+    else:
+        text_action = "both_empty"
     merged = "\n\n---\n\n".join(b for b in bodies if b) if bodies[1] and bodies[1] != bodies[0] else ""
     _merge_versions(conn, source, target, merged)
     if merged:
         conn.execute("UPDATE kg_cards SET body_md = ? WHERE id = ?", (merged, target_id))
+    final_body = merged if merged else str(target["body_md"])
+    ver_rows = conn.execute(
+        "SELECT body_md FROM kg_card_versions WHERE card_id = ? ORDER BY rowid DESC", (target_id,)
+    ).fetchall()
+    seen_bodies = {final_body}
+    preserved_versions_count = 0
+    for vr in ver_rows:
+        vb = str(vr["body_md"])
+        if vb not in seen_bodies and vb.strip():
+            preserved_versions_count += 1
+        seen_bodies.add(vb)
+
     conn.execute("UPDATE kg_card_names SET card_id = ? WHERE card_id = ?", (target_id, source_id))
     review.transfer(db, REVIEW_ID, source_id, target_id, conn=conn)  # type: ignore[arg-type]
     _mark_edited(conn, target_id)
     _delete_rows(conn, source_id)
-    mapping_store.migrate_target_conn(conn, "kg_entry", source_id, target_id)
+    mig_stats = mapping_store.migrate_target_conn(conn, "kg_entry", source_id, target_id)
+
+    return {
+        "text_action": text_action,
+        "merged_aliases": merged_aliases,
+        "transferred_branches": plan["transferred_branches"],
+        "deduped_parent_branches": plan["deduped_parent_branches"],
+        "deduped_child_items": plan["deduped_child_items"],
+        "renamed_branches": plan["renamed_branches"],
+        "migrated_mappings": mig_stats["migrated"],
+        "deduplicated_mappings": mig_stats["deduplicated"],
+        "preserved_versions_count": preserved_versions_count,
+    }
 
 
-def merge_cards(db: HeronDB, source_id: str, target_id: str) -> None:
+def merge_cards(db: HeronDB, source_id: str, target_id: str) -> dict[str, Any]:
     """Fold one card into another: names, text, branches, places and mappings are all kept."""
     if source_id == target_id:
         raise ValueError("A card cannot be merged with itself")
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        merge_cards_conn(conn, source_id, target_id, db=db)
+        return merge_cards_conn(conn, source_id, target_id, db=db)
+
 
 
 def _merge_versions(conn: sqlite3.Connection, source: sqlite3.Row, target: sqlite3.Row, merged: str) -> None:
@@ -1263,8 +1590,47 @@ def apply_batch_changes(
                         latest = _latest(conn, mid)
                         if cur_body.strip() and (latest is None or latest["body"] != cur_body):
                             write_text_conn(conn, mid, cur_body, kept, before=kept)
-                merge_cards_conn(conn, source_id, target_id, db=db)
-                results.append({"op": kind, "source_id": source_id, "target_id": target_id})
+                merge_summary = merge_cards_conn(conn, source_id, target_id, db=db)
+                results.append(
+                    {"op": kind, "source_id": source_id, "target_id": target_id, **merge_summary}
+                )
+            elif kind == "transfer_materials":
+                from_id = _res_card(op.get("from_card_id"))
+                to_id = _res_card(op.get("to_card_id"))
+                if from_id == to_id:
+                    raise ValueError("Cannot transfer materials from a card to itself")
+                _get_row(conn, "kg_cards", from_id)
+                _get_row(conn, "kg_cards", to_id)
+                keep_keys = [str(k) for k in (op.get("keep_keys_on_source") or []) if str(k).strip()]
+                target_keys = [str(k) for k in (op.get("target_keys") or []) if str(k).strip()]
+                dist_stats = mapping_store.distribute_mappings_conn(
+                    conn,
+                    target_type="kg_entry",
+                    from_target_id=from_id,
+                    keep_keys_on_source=keep_keys,
+                    assignments={to_id: target_keys} if target_keys else {},
+                )
+                has_body_move = bool(op.get("has_body_move"))
+                if has_body_move:
+                    from_body = str(op.get("from_body_md") or "")
+                    from_sources = op.get("from_sources") if isinstance(op.get("from_sources"), dict) else {"items": [], "hand": []}
+                    from_before = op.get("from_before") if isinstance(op.get("from_before"), dict) else {}
+                    to_body = str(op.get("to_body_md") or "")
+                    to_sources = op.get("to_sources") if isinstance(op.get("to_sources"), dict) else {"items": [], "hand": []}
+                    to_before = op.get("to_before") if isinstance(op.get("to_before"), dict) else {}
+                    write_text_conn(conn, from_id, from_body, from_sources, before=from_before, kind="transfer")
+                    write_text_conn(conn, to_id, to_body, to_sources, before=to_before, kind="transfer")
+                results.append(
+                    {
+                        "op": kind,
+                        "from_card_id": from_id,
+                        "to_card_id": to_id,
+                        "transferred_count": dist_stats["migrated"],
+                        "copied_count": dist_stats["copied"],
+                        "deduplicated_count": dist_stats["deduplicated"],
+                        "has_body_move": has_body_move,
+                    }
+                )
             elif kind == "delete_card":
                 cid = _res_card(op.get("card_id"))
                 title = str(_get_row(conn, "kg_cards", cid)["title"])

@@ -909,6 +909,169 @@ def transfer_mappings(
         )
 
 
+def distribute_mappings_conn(
+    conn: sqlite3.Connection,
+    target_type: str,
+    from_target_id: str,
+    *,
+    keep_keys_on_source: Iterable[str],
+    assignments: dict[str, Iterable[str]],
+    to_target_scope_id: str | None = None,
+    statuses: Iterable[str] | None = ("confirmed",),
+) -> dict[str, int]:
+    """Distribute mappings from ``from_target_id`` by exact ``workspace_id/source_id`` key.
+
+    Exclusive keys (not kept on source and assigned to one non-source target) are updated
+    in place to preserve ``id`` and ``created_at``. Shared keys (kept on source or assigned
+    to multiple non-source targets) are copied with fresh ``km-*`` IDs; when not kept on
+    source the original source row is deleted after copying.
+    """
+    valid_tt = _validate_enum(target_type, _target_types(), "target_type")
+    old_tid = _require_non_empty(from_target_id, "from_target_id")
+    st_list: list[str] | None = None
+    if statuses is not None:
+        st_list = [_validate_enum(s, VALID_STATUSES, "status") for s in statuses]
+        if not st_list:
+            return {"migrated": 0, "copied": 0, "deduplicated": 0, "total": 0}
+
+    keep_set = {str(k).strip() for k in keep_keys_on_source if str(k).strip()}
+    targets_by_key: dict[str, list[str]] = {}
+    for raw_tid, keys in (assignments or {}).items():
+        dst_tid = str(raw_tid or "").strip()
+        if not dst_tid:
+            continue
+        for raw_key in keys:
+            key = str(raw_key or "").strip()
+            if not key:
+                continue
+            if dst_tid == old_tid:
+                keep_set.add(key)
+                continue
+            bucket = targets_by_key.setdefault(key, [])
+            if dst_tid not in bucket:
+                bucket.append(dst_tid)
+
+    if not targets_by_key:
+        return {"migrated": 0, "copied": 0, "deduplicated": 0, "total": 0}
+
+    clauses = ["target_type = ?", "target_id = ?"]
+    params: list[Any] = [valid_tt, old_tid]
+    if st_list is not None:
+        placeholders = ", ".join("?" for _ in st_list)
+        clauses.append(f"status IN ({placeholders})")
+        params.extend(st_list)
+
+    rows = conn.execute(
+        f"SELECT * FROM knowledge_mappings WHERE {' AND '.join(clauses)}",
+        params,
+    ).fetchall()
+
+    now = utc_now()
+    new_scope = str(to_target_scope_id).strip() if to_target_scope_id is not None else None
+    migrated = 0
+    copied = 0
+    deduplicated = 0
+
+    def _merge_conflict(row: sqlite3.Row, conflict: sqlite3.Row) -> None:
+        source, target = _mapping_row(row), _mapping_row(conflict)
+        src_prio = (_STATUS_PRIORITY.get(source["status"], 0), not is_auto(source))
+        dst_prio = (_STATUS_PRIORITY.get(target["status"], 0), not is_auto(target))
+        if src_prio > dst_prio:
+            evidence = {k: v for k, v in target["evidence"].items() if k != "confirmed_by"}
+            if is_auto(source):
+                evidence["confirmed_by"] = AUTO
+            conn.execute(
+                """
+                UPDATE knowledge_mappings
+                SET status = ?, evidence_json = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (source["status"], json.dumps(evidence, ensure_ascii=False), now, target["id"]),
+            )
+
+    for row in rows:
+        key = f"{row['source_workspace_id']}/{row['source_id']}"
+        dst_ids = targets_by_key.get(key)
+        if not dst_ids:
+            continue
+        keep_on_source = key in keep_set
+        if not keep_on_source and len(dst_ids) == 1:
+            dst_tid = dst_ids[0]
+            conflict = conn.execute(
+                """
+                SELECT * FROM knowledge_mappings
+                WHERE source_type = ? AND source_id = ? AND target_type = ? AND target_id = ?
+                """,
+                (row["source_type"], row["source_id"], valid_tt, dst_tid),
+            ).fetchone()
+            if conflict is None:
+                next_scope = new_scope if new_scope is not None else str(row["target_scope_id"] or "")
+                conn.execute(
+                    """
+                    UPDATE knowledge_mappings
+                    SET target_id = ?, target_scope_id = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (dst_tid, next_scope, now, row["id"]),
+                )
+                migrated += 1
+            else:
+                _merge_conflict(row, conflict)
+                conn.execute("DELETE FROM knowledge_mappings WHERE id = ?", (row["id"],))
+                deduplicated += 1
+        else:
+            for dst_tid in dst_ids:
+                conflict = conn.execute(
+                    """
+                    SELECT * FROM knowledge_mappings
+                    WHERE source_type = ? AND source_id = ? AND target_type = ? AND target_id = ?
+                    """,
+                    (row["source_type"], row["source_id"], valid_tt, dst_tid),
+                ).fetchone()
+                if conflict is None:
+                    next_scope = new_scope if new_scope is not None else str(row["target_scope_id"] or "")
+                    mid = f"km-{uuid.uuid4().hex[:12]}"
+                    conn.execute(
+                        """
+                        INSERT INTO knowledge_mappings (
+                            id, source_type, source_workspace_id, source_id, source_version,
+                            source_chapter_no, target_type, target_scope_id, target_id,
+                            match_level, role, status, evidence_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            mid,
+                            row["source_type"],
+                            row["source_workspace_id"],
+                            row["source_id"],
+                            row["source_version"],
+                            row["source_chapter_no"],
+                            valid_tt,
+                            next_scope,
+                            dst_tid,
+                            row["match_level"],
+                            row["role"],
+                            row["status"],
+                            row["evidence_json"],
+                            now,
+                            now,
+                        ),
+                    )
+                    copied += 1
+                else:
+                    _merge_conflict(row, conflict)
+                    deduplicated += 1
+            if not keep_on_source:
+                conn.execute("DELETE FROM knowledge_mappings WHERE id = ?", (row["id"],))
+
+    return {
+        "migrated": migrated,
+        "copied": copied,
+        "deduplicated": deduplicated,
+        "total": migrated + copied + deduplicated,
+    }
+
+
 
 def summarize_source_references(
     db: HeronDB,

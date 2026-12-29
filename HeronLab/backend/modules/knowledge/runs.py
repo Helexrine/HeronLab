@@ -6,12 +6,15 @@ Nothing reaches the graph unapproved.
 """
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from typing import Any, Iterable
 
 from backend.core import mapping_review, mapping_store, text_check
 from backend.core.db import HeronDB
+
+logger = logging.getLogger(__name__)
 
 from . import citations, updates
 from . import store as knowledge_store
@@ -910,3 +913,186 @@ def view(db: HeronDB, run_id: str) -> dict[str, Any]:
         "by_rule": mapping_review.count_by_rule(db, run, TARGETS, run["assignments"], items),
         "cards": cards,
     }
+
+
+def sync_runs_on_transfer(
+    db: HeronDB,
+    from_card_id: str,
+    to_card_id: str,
+    to_card_title: str,
+    moved_keys: Iterable[str],
+    copied_keys: Iterable[str],
+) -> list[str]:
+    """Sync kg_runs records after material transfer without modifying drafts."""
+    copied_set = {str(k).strip() for k in copied_keys if str(k).strip()}
+    moved_set = {str(k).strip() for k in moved_keys if str(k).strip()} - copied_set
+    if not moved_set and not copied_set:
+        return []
+
+    warnings: list[str] = []
+    try:
+        runs = _STORE.list(db)
+    except Exception as exc:
+        logger.warning("Failed to list kg_runs while syncing transfer %s -> %s: %s", from_card_id, to_card_id, exc)
+        return [f"映射记录同步失败：{exc}"]
+
+    for run_snapshot in runs:
+        run_id = run_snapshot["id"]
+
+        def change_run(run: dict[str, Any]) -> None:
+            from_entry = next((c for c in run.get("cards", []) if c.get("card_id") == from_card_id), None)
+            if not from_entry:
+                return
+            key_to_run_n = {
+                mapping_review.item_key(ref): ref["n"]
+                for ref in [*run.get("items", []), *run.get("others", [])]
+            }
+            moved_ns = {key_to_run_n[k] for k in moved_set if k in key_to_run_n}
+            copied_ns = {key_to_run_n[k] for k in copied_set if k in key_to_run_n}
+            affected_ns = moved_ns | copied_ns
+            if not affected_ns:
+                return
+
+            from_cid = from_entry["cid"]
+            to_entry = next((c for c in run.get("cards", []) if c.get("card_id") == to_card_id), None)
+            if to_entry is None:
+                existing_cids = {c["cid"] for c in run["cards"]}
+                to_cid = f"{from_cid}_t1"
+                seq = 1
+                while to_cid in existing_cids:
+                    seq += 1
+                    to_cid = f"{from_cid}_t{seq}"
+                to_entry = {
+                    "cid": to_cid,
+                    "title": to_card_title,
+                    "aliases": [],
+                    "parent": from_entry.get("parent") or "",
+                    "existing_id": to_card_id,
+                    "existing_title": to_card_title,
+                    "as_new": False,
+                    "covers": "",
+                    "ns": [],
+                    "include": True,
+                    "card_id": to_card_id,
+                }
+                run["cards"].append(to_entry)
+            to_cid = to_entry["cid"]
+
+            assignments = run.setdefault("assignments", {})
+            for run_n in sorted(affected_ns):
+                n_str = str(run_n)
+                if n_str not in assignments:
+                    continue
+                h = assignments[n_str]
+                cur_cids = list(h.get("cids") or [])
+                if from_cid not in cur_cids:
+                    continue
+                if run_n in copied_ns:
+                    h["cids"] = list(dict.fromkeys([*cur_cids, to_cid]))
+                else:
+                    h["cids"] = list(dict.fromkeys([*(cid for cid in cur_cids if cid != from_cid), to_cid]))
+
+            if isinstance(from_entry.get("ns"), list) and moved_ns:
+                from_entry["ns"] = [n for n in from_entry["ns"] if n not in moved_ns]
+            to_ns = list(to_entry.get("ns") or [])
+            to_entry["ns"] = list(dict.fromkeys([*to_ns, *sorted(affected_ns)]))
+
+        try:
+            update_run(db, run_id, change_run)
+        except Exception as exc:
+            logger.warning("Failed to sync kg_run %s after transfer %s -> %s: %s", run_id, from_card_id, to_card_id, exc)
+            warnings.append(f"映射记录 {run_id} 同步失败：{exc}")
+
+    return warnings
+
+
+def sync_runs_on_merge(
+    db: HeronDB,
+    source_id: str,
+    target_id: str,
+    target_title: str,
+) -> list[str]:
+    """Sync kg_runs records after merging ``source_id`` into ``target_id`` without modifying drafts."""
+    warnings: list[str] = []
+    try:
+        runs = _STORE.list(db)
+    except Exception as exc:
+        logger.warning("Failed to list kg_runs while syncing merge %s -> %s: %s", source_id, target_id, exc)
+        return [f"映射记录同步失败：{exc}"]
+
+    for run_snapshot in runs:
+        run_id = run_snapshot["id"]
+
+        def change_run(run: dict[str, Any]) -> None:
+            cards = run.get("cards", [])
+            src_entries = [
+                c for c in cards if c.get("card_id") == source_id or c.get("existing_id") == source_id
+            ]
+            if not src_entries:
+                return
+            dst_entries = [
+                c for c in cards if c.get("card_id") == target_id or c.get("existing_id") == target_id
+            ]
+            if not dst_entries:
+                for se in src_entries:
+                    if se.get("card_id") == source_id:
+                        se["card_id"] = target_id
+                    se["existing_id"] = target_id
+                    se["existing_title"] = target_title
+                return
+
+            dst_entry = next((c for c in dst_entries if c.get("include", True)), dst_entries[0])
+            dst_cid = dst_entry["cid"]
+            if any(c.get("include", True) for c in src_entries):
+                dst_entry["include"] = True
+            if any(c.get("card_id") == source_id for c in src_entries) and not dst_entry.get("card_id"):
+                dst_entry["card_id"] = target_id
+            if dst_entry.get("existing_id") == target_id or dst_entry.get("card_id") == target_id:
+                dst_entry["existing_id"] = target_id
+                dst_entry["existing_title"] = target_title
+
+            assignments = run.setdefault("assignments", {})
+            beside = run.get("beside")
+            src_cids = {se["cid"] for se in src_entries if se["cid"] != dst_cid}
+            if src_cids:
+                for h in assignments.values():
+                    for field_name in ("cids", "approved_cids", "stale_cids", "rejected_cids", "confident_cids", "auto_cids"):
+                        raw_list = h.get(field_name)
+                        if isinstance(raw_list, list) and any(c in src_cids for c in raw_list):
+                            h[field_name] = list(
+                                dict.fromkeys(dst_cid if c in src_cids else c for c in raw_list)
+                            )
+                    notes = h.get("notes")
+                    if isinstance(notes, dict):
+                        for scid in src_cids:
+                            if scid in notes:
+                                note_val = notes.pop(scid)
+                                if dst_cid not in notes and note_val:
+                                    notes[dst_cid] = note_val
+
+                for se in src_entries:
+                    scid = se["cid"]
+                    if scid == dst_cid:
+                        continue
+                    dst_ns = list(dst_entry.get("ns") or [])
+                    dst_entry["ns"] = list(dict.fromkeys([*dst_ns, *(se.get("ns") or [])]))
+                    if isinstance(beside, dict) and scid in beside:
+                        src_beside = beside.pop(scid)
+                        dst_beside = list(beside.get(dst_cid) or [])
+                        beside[dst_cid] = list(dict.fromkeys([*dst_beside, *(src_beside or [])]))
+                    for other_c in cards:
+                        if other_c.get("parent") == scid:
+                            other_c["parent"] = "" if other_c["cid"] == dst_cid else dst_cid
+                    se["include"] = False
+                    se["card_id"] = ""
+                    se["existing_id"] = target_id
+                    se["existing_title"] = target_title
+
+        try:
+            update_run(db, run_id, change_run)
+        except Exception as exc:
+            logger.warning("Failed to sync kg_run %s after merging %s -> %s: %s", run_id, source_id, target_id, exc)
+            warnings.append(f"映射记录 {run_id} 同步失败：{exc}")
+
+    return warnings
+

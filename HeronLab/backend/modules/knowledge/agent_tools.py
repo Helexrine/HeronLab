@@ -224,8 +224,21 @@ _TOOL_SPECS: tuple[AgentToolSpec, ...] = (
         min_policy="ask",
         label_zh="拆分长卡片",
         label_en="Split Card",
-        description_zh="将长卡片拆分为上级摘要与多张子卡，迁出对应材料映射并保留手写锁定。",
-        description_en="Split a long card into a parent summary and child cards, transferring mappings atomically.",
+        description_zh="将长卡片拆分为上级摘要与多张子卡，支持按段落号无损迁移并精准分发材料映射。",
+        description_en="Split a long card into a parent overview and child cards, supporting lossless block moves and mapping distribution.",
+    ),
+    AgentToolSpec(
+        name="kg_transfer_materials",
+        group="module",
+        access="write",
+        destructive=False,
+        default_enabled=True,
+        default_policy="ask",
+        min_policy="ask",
+        label_zh="迁移卡片材料",
+        label_en="Transfer Materials",
+        description_zh="在两张已有卡片间移动或复制已确认的材料映射，可选同步无损搬运正文段落并保留锁定。",
+        description_en="Move or copy confirmed material mappings between cards, optionally moving markdown blocks losslessly.",
     ),
     AgentToolSpec(
         name="kg_delete_card",
@@ -578,7 +591,7 @@ _OPENAI_TOOLS: list[dict[str, Any]] = [
                         "description": (
                             "List of ops: create_card, update_card_meta, write_card_body (requires `rev` for edits or non-empty overwrites), "
                             "create_branch, update_branch, reorder_branches, delete_branch, "
-                            "place_card, remove_from_branch, move_card_workspace, merge_cards, delete_card."
+                            "place_card, remove_from_branch, move_card_workspace, transfer_materials, merge_cards, delete_card."
                         ),
                     },
                 },
@@ -592,29 +605,134 @@ _OPENAI_TOOLS: list[dict[str, Any]] = [
             "name": "kg_split_card",
             "description": (
                 "Split a card into a parent overview plus child cards, transferring mapped materials "
-                "and keeping handwritten block locks."
+                "and keeping handwritten block locks. Prefer `children[].blocks` (and optional `parent_blocks`) "
+                "to move parent [B#] blocks verbatim without rewriting tables or locked notes. "
+                "`items` / `parent_items` use the parent card's session-fixed [#n] numbers; stable `item_keys` "
+                "(`<workspace_id>/<item_id>`) are also accepted. When using `blocks` or `parent_blocks`, "
+                "pass `rev` from `kg_read_card` and list every omitted parent block in `drop_blocks`. "
+                "Split cannot be one-click undone."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "card_id": {"type": "string"},
-                    "parent_summary": {"type": "string"},
-                    "parent_items": {"type": "array", "items": {"type": "integer"}},
+                    "rev": {
+                        "type": "string",
+                        "description": "Revision token from kg_read_card (required when using `parent_blocks` or `children[].blocks`).",
+                    },
+                    "parent_summary": {
+                        "type": "string",
+                        "description": "Optional overview text kept at the top of the parent card.",
+                    },
+                    "parent_blocks": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "1-indexed parent [B#] block numbers to keep verbatim after `parent_summary`.",
+                    },
+                    "parent_items": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Parent card's session-fixed [#n] material numbers to keep on parent.",
+                    },
+                    "parent_item_keys": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Stable `<workspace_id>/<item_id>` material keys to keep on parent.",
+                    },
+                    "drop_blocks": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Parent [B#] blocks explicitly discarded (or rewritten into `parent_summary`/`body`) when using block-level split.",
+                    },
                     "children": {
                         "type": "array",
                         "items": {
                             "type": "object",
                             "properties": {
                                 "title": {"type": "string"},
-                                "body": {"type": "string"},
-                                "items": {"type": "array", "items": {"type": "integer"}},
+                                "blocks": {
+                                    "type": "array",
+                                    "items": {"type": "integer"},
+                                    "description": "Recommended: 1-indexed parent [B#] block numbers moved verbatim (exclusive with `body`/`body_md`).",
+                                },
+                                "body": {
+                                    "type": "string",
+                                    "description": "Rewritten child markdown body (exclusive with `blocks`).",
+                                },
+                                "body_md": {
+                                    "type": "string",
+                                    "description": "Alias for `body`.",
+                                },
+                                "items": {
+                                    "type": "array",
+                                    "items": {"type": "integer"},
+                                    "description": "Parent card's session-fixed [#n] material numbers assigned to this child.",
+                                },
+                                "item_keys": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                    "description": "Stable `<workspace_id>/<item_id>` material keys assigned to this child.",
+                                },
                             },
-                            "required": ["title", "body"],
+                            "required": ["title"],
                         },
                     },
                     "branch_title": {"type": "string"},
                 },
-                "required": ["card_id", "parent_summary", "children"],
+                "required": ["card_id", "children"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kg_transfer_materials",
+            "description": (
+                "Move or copy confirmed material mappings from one card to another, optionally moving "
+                "source [B#] markdown blocks verbatim (`move_blocks`) with locks and cited materials "
+                "automatically brought along (copied when still cited on source). `items` uses the source "
+                "card's session-fixed [#n] numbers; `item_keys` accepts `<workspace_id>/<item_id>`. "
+                "Transfer cannot be one-click undone."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "from_card_id": {"type": "string"},
+                    "to_card_id": {"type": "string"},
+                    "items": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Source card's session-fixed [#n] material numbers.",
+                    },
+                    "item_keys": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Stable `<workspace_id>/<item_id>` material keys on source card.",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["move", "copy"],
+                        "description": "Move (default) or copy explicitly listed materials.",
+                    },
+                    "move_blocks": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Optional ordered 1-indexed source [B#] block numbers to move verbatim.",
+                    },
+                    "insert_after": {
+                        "type": "integer",
+                        "description": "Optional target [B#] block number after which to insert moved blocks (0 for top; omit to append).",
+                    },
+                    "from_rev": {
+                        "type": "string",
+                        "description": "Source card `rev` from kg_read_card (required when `move_blocks` is set).",
+                    },
+                    "to_rev": {
+                        "type": "string",
+                        "description": "Target card `rev` from kg_read_card (required when `insert_after >= 1`).",
+                    },
+                },
+                "required": ["from_card_id", "to_card_id"],
             },
         },
     },
@@ -1053,10 +1171,33 @@ def _refresh_snapshots_after_write(
             )
 
 
+def _clear_card_read_state(ctx: AgentToolContext, card_id: str, new_rev: str) -> None:
+    with _SESSION_TRACK_LOCK:
+        bucket = _get_session_bucket_locked(ctx)
+        entry = _touch_card_entry_locked(bucket, card_id)
+        entry.read_rev = new_rev
+        entry.read_blocks.clear()
+        entry.partial_block_progress.clear()
+    ctx.turn_state.setdefault("_kg_turn_read", {})[card_id] = {
+        "rev": new_rev,
+        "blocks": set(),
+        "partial": {},
+    }
+
+
+def _capture_read_snapshot(ctx: AgentToolContext, card_id: str, expected_rev: str) -> dict[str, set[int]]:
+    return {
+        "session": _get_session_read_blocks(ctx, card_id, expected_rev),
+        "turn": _get_turn_read_blocks(ctx, card_id, expected_rev),
+    }
+
+
 def _finalize_body_write(
     ctx: AgentToolContext,
     card_id: str,
     write_meta: dict[str, Any],
+    *,
+    donor_read_snapshots: dict[str, dict[str, set[int]]] | None = None,
 ) -> dict[str, Any]:
     """Re-read truth after commit, verify whole body before carrying read state, and build receipt."""
     actual_text = kg_runs.material_of(ctx.db).text(card_id)
@@ -1086,6 +1227,51 @@ def _finalize_body_write(
         if mode == "body_md":
             non_empty_ns = [n for n, b in enumerate(actual_blocks, start=1) if b.markdown.strip()]
             _mark_blocks_read(ctx, card_id, new_rev, non_empty_ns)
+        elif mode == "blocks":
+            provenance = write_meta.get("block_provenance")
+            non_empty_actual_ns = [n for n, b in enumerate(actual_blocks, start=1) if b.markdown.strip()]
+            if isinstance(provenance, list) and len(provenance) == len(non_empty_actual_ns):
+                donors = donor_read_snapshots or {}
+                self_snap = donors.get(card_id)
+                if self_snap is None:
+                    self_snap = _capture_read_snapshot(ctx, card_id, old_rev) if old_rev else {"session": set(), "turn": set()}
+                new_session_read: set[int] = set()
+                new_turn_read: set[int] = set()
+                for out_n, prov in zip(non_empty_actual_ns, provenance):
+                    if not isinstance(prov, (list, tuple)) or not prov:
+                        continue
+                    tag = prov[0]
+                    if tag == "new":
+                        new_session_read.add(out_n)
+                        new_turn_read.add(out_n)
+                    elif tag == "self" and len(prov) >= 2:
+                        orig_n = int(prov[1])
+                        if orig_n in self_snap["session"]:
+                            new_session_read.add(out_n)
+                        if orig_n in self_snap["turn"]:
+                            new_turn_read.add(out_n)
+                    elif tag == "from" and len(prov) >= 3:
+                        donor_id = str(prov[1])
+                        orig_n = int(prov[2])
+                        d_snap = donors.get(donor_id)
+                        if d_snap is not None:
+                            if orig_n in d_snap["session"]:
+                                new_session_read.add(out_n)
+                            if orig_n in d_snap["turn"]:
+                                new_turn_read.add(out_n)
+                with _SESSION_TRACK_LOCK:
+                    bucket = _get_session_bucket_locked(ctx)
+                    entry = _touch_card_entry_locked(bucket, card_id)
+                    entry.read_rev = new_rev
+                    entry.read_blocks = new_session_read
+                    entry.partial_block_progress.clear()
+                ctx.turn_state.setdefault("_kg_turn_read", {})[card_id] = {
+                    "rev": new_rev,
+                    "blocks": new_turn_read,
+                    "partial": {},
+                }
+            else:
+                _clear_card_read_state(ctx, card_id, new_rev)
         else:
             mapping_exact = bool(write_meta.get("mapping_exact"))
             old_to_new: dict[int, int] = dict(write_meta.get("old_to_new") or {})
@@ -1113,17 +1299,7 @@ def _finalize_body_write(
                 else:
                     turn_map[card_id] = {"rev": new_rev, "blocks": set(), "partial": {}}
             else:
-                with _SESSION_TRACK_LOCK:
-                    bucket = _get_session_bucket_locked(ctx)
-                    entry = _touch_card_entry_locked(bucket, card_id)
-                    entry.read_rev = new_rev
-                    entry.read_blocks.clear()
-                    entry.partial_block_progress.clear()
-                ctx.turn_state.setdefault("_kg_turn_read", {})[card_id] = {
-                    "rev": new_rev,
-                    "blocks": set(),
-                    "partial": {},
-                }
+                _clear_card_read_state(ctx, card_id, new_rev)
     else:
         # Concurrent external edit changed the body right after commit: clear read state and keep our written body_sha so Focus warns next turn.
         with _SESSION_TRACK_LOCK:
@@ -1163,26 +1339,20 @@ def _finalize_body_write(
 
 
 def _fit_write_receipt(payload: dict[str, Any], limit: int = SAFE_TOOL_JSON_CHARS) -> dict[str, Any]:
-    """Ensure write/batch receipts stay strictly within ``limit`` valid JSON chars."""
-    out = dict(payload)
+    """Ensure write/split/transfer/batch receipts stay strictly within ``limit`` valid JSON chars."""
+    out = copy.deepcopy(payload)
     if len(_dump(out)) <= limit:
         return out
     out["truncated"] = True
-    if "resolved_citations" in out:
-        targets = [out]
-    elif isinstance(out.get("results"), list):
-        out["results"] = [dict(r) if isinstance(r, dict) else r for r in out["results"]]
-        targets = [
-            r
-            for r in out["results"]
-            if isinstance(r, dict)
-            and any(k in r for k in ("resolved_citations", "dropped_citations", "block_number_map", "locked_blocks"))
-        ]
-    else:
-        targets = []
+
+    targets: list[dict[str, Any]] = [out]
+    if isinstance(out.get("results"), list):
+        targets.extend(r for r in out["results"] if isinstance(r, dict))
+    if isinstance(out.get("children"), list):
+        targets.extend(c for c in out["children"] if isinstance(c, dict))
 
     def _trim_array_field(field_name: str, trunc_flag: str, count_field: str | None = None) -> None:
-        if len(_dump(out)) <= limit or not targets:
+        if len(_dump(out)) <= limit:
             return
         originals = [
             (t, list(t[field_name]))
@@ -1218,9 +1388,19 @@ def _fit_write_receipt(payload: dict[str, Any], limit: int = SAFE_TOOL_JSON_CHAR
                 t.pop(trunc_flag, None)
 
     _trim_array_field("resolved_citations", "resolved_citations_truncated")
+    _trim_array_field("item_number_map", "item_number_map_truncated", "item_number_map_total")
+    _trim_array_field("auto_included_keys", "auto_included_keys_truncated", "auto_included_count")
+    _trim_array_field("deduped_parent_branches", "deduped_parent_branches_truncated", "deduped_parent_branch_count")
+    _trim_array_field("deduped_child_items", "deduped_child_items_truncated", "deduped_child_item_count")
+    _trim_array_field("renamed_branches", "renamed_branches_truncated", "renamed_branch_count")
+    _trim_array_field("merged_aliases", "merged_aliases_truncated", "merged_alias_count")
+    _trim_array_field("duplicate_parent_placements", "duplicate_parent_placements_truncated", "duplicate_parent_placement_count")
     _trim_array_field("dropped_citations", "dropped_citations_truncated", "dropped_citation_count")
     _trim_array_field("block_number_map", "block_number_map_truncated", "block_number_map_total")
     _trim_array_field("locked_blocks", "locked_blocks_truncated", "locked_block_count")
+    _trim_array_field("to_locked_blocks", "to_locked_blocks_truncated", "to_locked_block_count")
+    _trim_array_field("item_keys", "item_keys_truncated", "item_key_count")
+    _trim_array_field("warnings", "warnings_truncated", "warning_count")
 
     if len(_dump(out)) > limit and isinstance(out.get("results"), list):
         orig_results = list(out["results"])
@@ -1238,6 +1418,24 @@ def _fit_write_receipt(payload: dict[str, Any], limit: int = SAFE_TOOL_JSON_CHAR
         out["results"] = orig_results[:best]
         out["results_truncated"] = True
         out["omitted_results"] = len(orig_results) - best
+
+    if len(_dump(out)) > limit and isinstance(out.get("children"), list):
+        orig_children = list(out["children"])
+        lo, hi, best = 0, len(orig_children), 0
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            out["children"] = orig_children[:mid]
+            out["children_truncated"] = True
+            out["omitted_children"] = len(orig_children) - mid
+            if len(_dump(out)) <= limit:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        out["children"] = orig_children[:best]
+        out["children_truncated"] = True
+        out["omitted_children"] = len(orig_children) - best
+
     return out
 
 
@@ -1501,11 +1699,25 @@ def _resolve_and_render_marks(
     removed_nums: set[int],
     cur_item_by_key: dict[str, dict[str, Any]],
     is_new_card: bool = False,
+    received_materials_in_batch: bool = False,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
     """Replace ``[#n]`` marks with canonical ``#src/...`` links using session-fixed numbering."""
     if is_new_card:
         cited_nums = sorted(set(citations.cited_numbers(text)))
         if cited_nums:
+            if received_materials_in_batch:
+                return (
+                    text,
+                    [],
+                    [],
+                    _error_payload(
+                        "CITATION_ERROR",
+                        "本单搬来的材料提交后才有编号，请先提交搬运或合并，再用回执里的新编号写正文。",
+                        card_id=card_id,
+                        is_new_card=True,
+                        invalid_numbers=cited_nums,
+                    ),
+                )
             return (
                 text,
                 [],
@@ -1532,6 +1744,15 @@ def _resolve_and_render_marks(
         places: dict[tuple[str, int], list[dict[str, Any]]] = {}
         for n in nums:
             if not mat_initialized:
+                if received_materials_in_batch:
+                    raise _StructuredToolError(
+                        _error_payload(
+                            "CITATION_ERROR",
+                            "本单搬来的材料提交后才有编号，请先提交搬运或合并，再用回执里的新编号写正文。",
+                            card_id=card_id,
+                            invalid_numbers=[n],
+                        )
+                    )
                 raise _StructuredToolError(
                     _error_payload(
                         "STALE_ITEM_NUMBERS",
@@ -1551,6 +1772,15 @@ def _resolve_and_render_marks(
                 )
             key = num_to_key.get(n)
             if not key:
+                if received_materials_in_batch:
+                    raise _StructuredToolError(
+                        _error_payload(
+                            "CITATION_ERROR",
+                            "本单搬来的材料提交后才有编号，请先提交搬运或合并，再用回执里的新编号写正文。",
+                            card_id=card_id,
+                            invalid_numbers=[n],
+                        )
+                    )
                 raise _StructuredToolError(
                     _error_payload(
                         "CITATION_ERROR",
@@ -1706,6 +1936,8 @@ def _prepare_body_write(
     rev: Any = None,
     is_new_card: bool = False,
     card_title: str = "",
+    cur_item_by_key_override: dict[str, dict[str, Any]] | None = None,
+    received_materials_in_batch: bool = False,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     has_edits = edits is not None
     has_body = body_md is not None
@@ -1719,7 +1951,7 @@ def _prepare_body_write(
         before_sources: dict[str, Any] = {}
         blocks: list[updates.Block] = []
         current_rev = ""
-        cur_item_by_key: dict[str, dict[str, Any]] = {}
+        cur_item_by_key: dict[str, dict[str, Any]] = dict(cur_item_by_key_override or {})
         mat_initialized = False
         num_to_key: dict[int, str] = {}
         removed_nums: set[int] = set()
@@ -1732,7 +1964,10 @@ def _prepare_body_write(
         before_sources = before_text.sources
         blocks = updates.split(before_text) if before_body.strip() else []
         current_rev = _compute_card_rev(before_text, blocks)
-        _, _, cur_item_by_key, _ = _card_material_snapshot(db, card_id)
+        if cur_item_by_key_override is not None:
+            cur_item_by_key = dict(cur_item_by_key_override)
+        else:
+            _, _, cur_item_by_key, _ = _card_material_snapshot(db, card_id)
         mat_initialized, num_to_key, _, removed_nums = _get_session_material_numbers(ctx, card_id)
 
     req_rev = "" if rev is None else str(rev).strip()
@@ -1757,7 +1992,7 @@ def _prepare_body_write(
     def _validate_new_link_keys(rendered_text: str) -> dict[str, Any] | None:
         for link in citations.links(rendered_text):
             for k in link.keys():
-                if is_new_card:
+                if is_new_card and k not in cur_item_by_key:
                     return _error_payload(
                         "CITATION_ERROR",
                         f"新建卡片还没有任何已映射材料，不能引用条目：{k}。",
@@ -1830,6 +2065,7 @@ def _prepare_body_write(
                 removed_nums=removed_nums,
                 cur_item_by_key=cur_item_by_key,
                 is_new_card=False,
+                received_materials_in_batch=received_materials_in_batch,
             )
             if err:
                 return None, err
@@ -1968,6 +2204,7 @@ def _prepare_body_write(
             removed_nums=removed_nums,
             cur_item_by_key=cur_item_by_key,
             is_new_card=is_new_card,
+            received_materials_in_batch=received_materials_in_batch,
         )
         if err:
             return None, err
@@ -2233,6 +2470,350 @@ def _is_above_virtual(
     return False
 
 
+def _dry_run_transfer_materials(
+    ctx: AgentToolContext,
+    op: dict[str, Any],
+    *,
+    v_cards: dict[str, dict[str, Any]],
+    get_v_items: Any,
+    op_label: str = "transfer_materials",
+) -> tuple[dict[str, Any] | None, ToolCallPlan | None]:
+    """Validate a single ``transfer_materials`` operation (standalone or inside a batch)."""
+    from_id = str(op.get("from_card_id") or "").strip()
+    to_id = str(op.get("to_card_id") or "").strip()
+    if from_id not in v_cards:
+        return None, _error_plan("NOT_FOUND", f"{op_label}: 源卡片不存在 {from_id}", **_not_found_extra("card", from_id))
+    if to_id not in v_cards:
+        return None, _error_plan("NOT_FOUND", f"{op_label}: 目标卡片不存在 {to_id}", **_not_found_extra("card", to_id))
+    if from_id == to_id:
+        return None, _error_plan("VALIDATION_ERROR", "源卡片和目标卡片不能是同一张。", card_id=from_id)
+
+    mode = str(op.get("mode") or "move").strip()
+    if mode not in ("move", "copy"):
+        return None, _error_plan("VALIDATION_ERROR", f"无效的 mode：{mode}（仅支持 move / copy）。")
+
+    raw_items = op.get("items")
+    raw_item_keys = op.get("item_keys")
+    raw_move_blocks = op.get("move_blocks")
+    has_items = isinstance(raw_items, list) and len(raw_items) > 0
+    has_keys = isinstance(raw_item_keys, list) and len(raw_item_keys) > 0
+    has_move_blocks = raw_move_blocks is not None
+    if has_move_blocks and (not isinstance(raw_move_blocks, list) or len(raw_move_blocks) == 0):
+        return None, _error_plan("VALIDATION_ERROR", "`move_blocks` 必须是非空的正整数段落号列表。", card_id=from_id)
+    if not (has_items or has_keys or has_move_blocks):
+        return None, _error_plan("VALIDATION_ERROR", "请至少提供 `items`、`item_keys` 或 `move_blocks` 中的一项。")
+
+    from_title = v_cards[from_id]["title"]
+    to_title = v_cards[to_id]["title"]
+    from_v_items: dict[str, dict[str, Any]] = dict(get_v_items(from_id))
+    to_v_items: dict[str, dict[str, Any]] = dict(get_v_items(to_id))
+    from_confirmed_keys = {k for k, it in from_v_items.items() if it.get("state") != "gone"}
+
+    mat_init, num_to_key, _, removed_nums = _get_session_material_numbers(ctx, from_id)
+    explicit_keys: list[str] = []
+    seen_explicit: set[str] = set()
+    if has_items:
+        for raw_n in raw_items:
+            if isinstance(raw_n, bool) or not isinstance(raw_n, int):
+                return None, _error_plan("VALIDATION_ERROR", "`items` 必须包含整数材料编号。", card_id=from_id)
+            k, k_err = _check_split_item_number(
+                raw_n,
+                from_id,
+                mat_initialized=mat_init,
+                num_to_key=num_to_key,
+                removed_nums=removed_nums,
+                cur_by_key=from_v_items,
+                context_label=op_label,
+                allow_item_keys_hint=True,
+            )
+            if k_err:
+                return None, ToolCallPlan(action="error", error=_dump(k_err))
+            assert k is not None
+            if k not in seen_explicit:
+                seen_explicit.add(k)
+                explicit_keys.append(k)
+    if has_keys:
+        for raw_k in raw_item_keys:
+            k = str(raw_k or "").strip()
+            if not k or k not in from_confirmed_keys:
+                return None, _error_plan(
+                    "STALE_ITEM_NUMBERS",
+                    f"{op_label} 中的 item_key '{k}' 不在源卡片「{from_title}」的已确认材料中（可能已移走或失效）。请重新调用 kg_get_card_materials 或核对 item_keys。",
+                    card_id=from_id,
+                    invalid_item_keys=[k],
+                )
+            if k not in seen_explicit:
+                seen_explicit.add(k)
+                explicit_keys.append(k)
+
+    mat = kg_runs.material_of(ctx.db)
+    from_text = CardText("", "") if v_cards[from_id]["is_new"] else mat.text(from_id)
+    to_text = CardText("", "") if v_cards[to_id]["is_new"] else mat.text(to_id)
+    from_blocks = updates.split(from_text) if from_text.body.strip() else []
+    to_blocks = updates.split(to_text) if to_text.body.strip() else []
+    from_cur_rev = _compute_card_rev(from_text, from_blocks)
+    to_cur_rev = _compute_card_rev(to_text, to_blocks)
+    from_non_empty_ns = [n for n, b in enumerate(from_blocks, start=1) if b.markdown.strip()]
+    to_non_empty_ns = [n for n, b in enumerate(to_blocks, start=1) if b.markdown.strip()]
+
+    moved_block_nums: list[int] = []
+    moved_locked_labels: list[str] = []
+    auto_included_keys: list[str] = []
+    auto_move_keys: list[str] = []
+    auto_copy_keys: list[str] = []
+    from_remaining_md = from_text.body
+    to_combined_md = to_text.body
+    from_sources_out: dict[str, Any] = {}
+    to_sources_out: dict[str, Any] = {}
+    from_write_meta: dict[str, Any] | None = None
+    to_write_meta: dict[str, Any] | None = None
+    diffs: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    risk: RiskLevel = "normal"
+
+    if has_move_blocks:
+        if v_cards[from_id]["is_new"]:
+            return None, _error_plan("VALIDATION_ERROR", f"新建卡片「{from_title}」尚无正文段落可搬运。", card_id=from_id)
+        req_from_rev = "" if op.get("from_rev") is None else str(op.get("from_rev")).strip()
+        if not req_from_rev or req_from_rev != from_cur_rev:
+            return None, _error_plan(
+                "STALE_BLOCK_NUMBERS",
+                f"源卡片「{from_title}」的 `from_rev` 缺失或已过期，请先调用 kg_read_card 重新读取。",
+                card_id=from_id,
+                current_rev=from_cur_rev,
+            )
+        from_read_set = _get_session_read_blocks(ctx, from_id, from_cur_rev)
+        missing_from = [n for n in from_non_empty_ns if n not in from_read_set]
+        if missing_from:
+            return None, _error_plan(
+                "UNREAD_CARD_TRANSFER",
+                f"源卡片「{from_title}」尚未在本会话读完全部段落（未读段落：{missing_from[:20]}），请先调用 kg_read_card(from_block={missing_from[0]}) 读完后再搬运段落。",
+                card_id=from_id,
+                missing_blocks=missing_from[:20],
+                next_from_block=missing_from[0],
+            )
+
+        raw_insert_after = op.get("insert_after")
+        insert_after: int | None = None
+        if raw_insert_after is not None and str(raw_insert_after).strip() != "":
+            insert_after, ia_err = _parse_strict_int(raw_insert_after, 0, "insert_after", min_value=0)
+            if ia_err:
+                return None, ToolCallPlan(action="error", error=_dump(ia_err))
+            if v_cards[to_id]["is_new"] or not to_blocks:
+                if insert_after != 0:
+                    return None, _error_plan(
+                        "VALIDATION_ERROR",
+                        f"目标卡片「{to_title}」为空或刚新建，insert_after 仅允许省略或传 0。",
+                        card_id=to_id,
+                    )
+            elif insert_after > len(to_blocks):
+                return None, _error_plan(
+                    "VALIDATION_ERROR",
+                    f"insert_after={insert_after} 超出目标卡片「{to_title}」段落范围（0..{len(to_blocks)}）。",
+                    card_id=to_id,
+                )
+
+        req_to_rev = "" if op.get("to_rev") is None else str(op.get("to_rev")).strip()
+        if insert_after is not None and insert_after >= 1:
+            if not req_to_rev or req_to_rev != to_cur_rev:
+                return None, _error_plan(
+                    "STALE_BLOCK_NUMBERS",
+                    f"目标卡片「{to_title}」的 `to_rev` 缺失或已过期，请先调用 kg_read_card 重新读取。",
+                    card_id=to_id,
+                    current_rev=to_cur_rev,
+                )
+        elif req_to_rev and not v_cards[to_id]["is_new"] and req_to_rev != to_cur_rev:
+            return None, _error_plan(
+                "STALE_BLOCK_NUMBERS",
+                f"目标卡片「{to_title}」的 `to_rev` 已过期，请先调用 kg_read_card 重新读取。",
+                card_id=to_id,
+                current_rev=to_cur_rev,
+            )
+
+        try:
+            moved_block_nums, moved_md, _, _ = kg_split.resolve_block_numbers(
+                from_blocks, raw_move_blocks, label="move_blocks"
+            )
+            moved_set = set(moved_block_nums)
+            from_keep_ns = [n for n in from_non_empty_ns if n not in moved_set]
+            from_keep_pieces = kg_split.make_block_pieces(from_blocks, from_keep_ns, origin="from", label_prefix="B")
+            from_joined = kg_split.join_moved_blocks(from_keep_pieces)
+
+            moved_pieces = kg_split.make_block_pieces(from_blocks, moved_block_nums, origin="from", label_prefix="B")
+            if insert_after is None:
+                split_pos = len(to_non_empty_ns)
+            elif insert_after == 0:
+                split_pos = 0
+            else:
+                split_pos = sum(1 for n in to_non_empty_ns if n <= insert_after)
+            to_before_ns = to_non_empty_ns[:split_pos]
+            to_after_ns = to_non_empty_ns[split_pos:]
+            to_before_pieces = kg_split.make_block_pieces(to_blocks, to_before_ns, origin="to", label_prefix="T")
+            to_after_pieces = kg_split.make_block_pieces(to_blocks, to_after_ns, origin="to", label_prefix="T")
+            to_all_pieces = [*to_before_pieces, *moved_pieces, *to_after_pieces]
+            to_joined = kg_split.join_moved_blocks(to_all_pieces)
+        except kg_split.BlockBoundaryBrokenError as exc:
+            return None, _error_plan("BLOCK_BOUNDARY_BROKEN", str(exc), card_id=from_id, blocks=exc.blocks)
+        except ValueError as exc:
+            return None, _error_plan("VALIDATION_ERROR", str(exc), card_id=from_id)
+
+        from_remaining_md = from_joined.markdown
+        to_combined_md = to_joined.markdown
+        moved_locked_labels = [f"B{n}" for n in moved_block_nums if from_blocks[n - 1].locked]
+        if moved_locked_labels:
+            risk = _max_risk(risk, "locked_override")
+            warnings.append(
+                f"将从「{from_title}」迁出锁定段落 {', '.join(moved_locked_labels)}，迁入「{to_title}」后仍保持锁定。"
+            )
+
+        # Issue 18: Auto-include materials cited by moved_blocks
+        moved_cited_keys = citations.cited_keys(moved_md) | kg_split._legacy_cited_keys(moved_md, from_text.known)
+        remaining_cited_keys = citations.cited_keys(from_remaining_md) | kg_split._legacy_cited_keys(from_remaining_md, from_text.known)
+        for ck in sorted(moved_cited_keys & from_confirmed_keys):
+            if ck in seen_explicit:
+                continue
+            auto_included_keys.append(ck)
+            if ck in remaining_cited_keys:
+                auto_copy_keys.append(ck)
+            else:
+                auto_move_keys.append(ck)
+        if auto_included_keys:
+            parts_desc = []
+            if auto_move_keys:
+                parts_desc.append(f"随行移走 {len(auto_move_keys)} 条（{', '.join(auto_move_keys[:6])}）")
+            if auto_copy_keys:
+                parts_desc.append(f"两卡共用复制 {len(auto_copy_keys)} 条（{', '.join(auto_copy_keys[:6])}）")
+            warnings.append(f"迁出段落引用了未显式列出的材料，已自动随行：{'；'.join(parts_desc)}。")
+
+        # Build source & target sources.items (preserving gone & legacy page-only entries)
+        target_keys_all = list(dict.fromkeys([*explicit_keys, *auto_included_keys]))
+        from_keep_set_for_src = set(explicit_keys) if mode == "copy" else set()
+        from_keep_set_for_src.update(auto_copy_keys)
+        from_staying_keys = (from_confirmed_keys - set(target_keys_all)) | from_keep_set_for_src
+        from_assigned_items = [from_v_items[k] for k in sorted(from_staying_keys) if k in from_v_items]
+        from_sources_out = kg_split._build_split_sources(
+            from_remaining_md,
+            from_assigned_items,
+            from_v_items,
+            from_text.known,
+            from_joined.hand_blocks,
+        )
+
+        to_merged_known = dict(to_text.known)
+        for ck in sorted(moved_cited_keys):
+            if ck not in to_merged_known and ck in from_text.known:
+                to_merged_known[ck] = dict(from_text.known[ck])
+        to_merged_items = dict(to_v_items)
+        for k in target_keys_all:
+            if k in from_v_items and k not in to_merged_items:
+                to_merged_items[k] = from_v_items[k]
+        to_assigned_items = [to_merged_items[k] for k in sorted(to_merged_items) if to_merged_items[k].get("state") != "gone"]
+        to_sources_out = kg_split._build_split_sources(
+            to_combined_md,
+            to_assigned_items,
+            to_merged_items,
+            to_merged_known,
+            to_joined.hand_blocks,
+        )
+
+        from_prov = [["self", n] for n in from_keep_ns]
+        to_prov = [
+            *([["self", n] for n in to_before_ns]),
+            *([["from", from_id, n] for n in moved_block_nums]),
+            *([["self", n] for n in to_after_ns]),
+        ]
+        from_write_meta = {
+            "mode": "blocks",
+            "old_rev": from_cur_rev,
+            "expected_body": from_remaining_md,
+            "expected_block_count": len(from_joined.blocks),
+            "block_provenance": from_prov,
+            "touched_locked": bool(moved_locked_labels),
+            "resolved_citations": [],
+            "dropped_labels": [],
+            "version_saved": from_remaining_md != from_text.body,
+        }
+        to_write_meta = {
+            "mode": "blocks",
+            "old_rev": to_cur_rev,
+            "expected_body": to_combined_md,
+            "expected_block_count": len(to_joined.blocks),
+            "block_provenance": to_prov,
+            "touched_locked": bool(moved_locked_labels),
+            "resolved_citations": [],
+            "dropped_labels": [],
+            "version_saved": to_combined_md != to_text.body,
+        }
+        diffs.append({"title": f"{from_title}（迁出段落后）", "before": from_text.body, "after": from_remaining_md})
+        diffs.append({"title": f"{to_title}（迁入段落后）", "before": to_text.body, "after": to_combined_md})
+
+    # Determine final move vs copy key sets
+    if mode == "copy":
+        moved_keys: list[str] = list(auto_move_keys)
+        copied_keys: list[str] = list(dict.fromkeys([*explicit_keys, *auto_copy_keys]))
+    else:
+        moved_keys = list(dict.fromkeys([*explicit_keys, *auto_move_keys]))
+        copied_keys = list(auto_copy_keys)
+    target_keys = list(dict.fromkeys([*moved_keys, *copied_keys]))
+    keep_keys_on_source = list(dict.fromkeys([*(from_confirmed_keys - set(target_keys)), *copied_keys]))
+
+    # Warn if explicit mode="move" removes items still cited in remaining source body
+    if mode == "move" and explicit_keys and from_remaining_md.strip():
+        rem_cited = citations.cited_keys(from_remaining_md) | kg_split._legacy_cited_keys(from_remaining_md, from_text.known)
+        still_cited = [k for k in explicit_keys if k in rem_cited]
+        for k in still_cited:
+            warnings.append(
+                f"源卡片「{from_title}」剩余正文仍引用材料 {k}；移走后源卡将显示出处失效，建议改用 mode=\"copy\" 或连相关段落一起迁出。"
+            )
+
+    warnings.append("搬运材料与段落不能一键撤销；恢复旧版本只找回正文，材料归属不会还原，恢复的段落可能显示出处失效。")
+
+    basis_items = {k: from_v_items[k] for k in target_keys if k in from_v_items and not v_cards[from_id]["is_new"]}
+    op_payload: dict[str, Any] = {
+        "op": "transfer_materials",
+        "from_card_id": from_id,
+        "to_card_id": to_id,
+        "keep_keys_on_source": keep_keys_on_source,
+        "target_keys": target_keys,
+        "has_body_move": has_move_blocks,
+    }
+    if has_move_blocks:
+        op_payload.update(
+            {
+                "from_body_md": from_remaining_md,
+                "from_sources": from_sources_out,
+                "from_before": from_text.sources,
+                "to_body_md": to_combined_md,
+                "to_sources": to_sources_out,
+                "to_before": to_text.sources,
+            }
+        )
+
+    return {
+        "from_id": from_id,
+        "to_id": to_id,
+        "from_title": from_title,
+        "to_title": to_title,
+        "mode": mode,
+        "moved_keys": moved_keys,
+        "copied_keys": copied_keys,
+        "target_keys": target_keys,
+        "auto_included_keys": auto_included_keys,
+        "has_body_move": has_move_blocks,
+        "moved_blocks_count": len(moved_block_nums),
+        "from_write_meta": from_write_meta,
+        "to_write_meta": to_write_meta,
+        "from_old_rev": from_cur_rev,
+        "to_old_rev": to_cur_rev,
+        "from_old_k2n": _get_session_material_numbers(ctx, from_id)[2],
+        "op_payload": op_payload,
+        "diffs": diffs,
+        "warnings": warnings,
+        "risk": risk,
+        "basis_items": basis_items,
+    }, None
+
+
 def _dry_run_batch(
     ctx: AgentToolContext,
     summary: str,
@@ -2290,11 +2871,25 @@ def _dry_run_batch(
     meta_touched_cards: set[str] = set()
     body_op_by_card: dict[str, tuple[int, str]] = {}
     batch_write_meta: dict[str, dict[str, Any]] = {}
+    batch_transfer_meta: dict[str, dict[str, Any]] = {}
+    batch_merge_meta: dict[str, dict[str, Any]] = {}
+    batch_duplicate_placements: dict[str, list[dict[str, Any]]] = {}
+    v_card_items: dict[str, dict[str, dict[str, Any]]] = {}
+    v_cards_received_materials: set[str] = set()
     prepared_ops: list[dict[str, Any]] = []
     op_summaries: list[dict[str, Any]] = []
     diffs: list[dict[str, Any]] = []
     warnings: list[str] = []
     risk: RiskLevel = "normal"
+
+    def _get_v_items(cid: str) -> dict[str, dict[str, Any]]:
+        if cid not in v_card_items:
+            if cid in v_cards and v_cards[cid]["is_new"]:
+                v_card_items[cid] = {}
+            else:
+                _, _, by_key, _ = _card_material_snapshot(ctx.db, cid)
+                v_card_items[cid] = dict(by_key)
+        return v_card_items[cid]
 
     def _touch_card_ws(cid: str) -> None:
         if cid in v_cards and not v_cards[cid]["is_new"]:
@@ -2446,6 +3041,8 @@ def _dry_run_batch(
                 rev=op.get("rev"),
                 is_new_card=v_cards[cid]["is_new"],
                 card_title=v_cards[cid]["title"],
+                cur_item_by_key_override=_get_v_items(cid),
+                received_materials_in_batch=cid in v_cards_received_materials,
             )
             if b_err:
                 return ToolCallPlan(action="error", error=_dump(b_err))
@@ -2633,6 +3230,32 @@ def _dry_run_batch(
                     child_edges.get(fbr["card_id"], set()).discard(cid)
                 _touch_card_ws(fbr["card_id"])
                 _mark_meta_touched(fbr["card_id"])
+            else:
+                other_same_owner = [
+                    b
+                    for b in v_branches.values()
+                    if b["card_id"] == owner_id and b["id"] != target_br["id"] and cid in b["card_ids"]
+                ]
+                if other_same_owner:
+                    dup_list = [
+                        {
+                            "owner_id": owner_id,
+                            "owner_title": v_cards[owner_id]["title"],
+                            "card_id": cid,
+                            "card_title": v_cards[cid]["title"],
+                            "existing_branch_id": b["id"],
+                            "existing_branch_title": b["title"],
+                            "existing_branch_kind": b["kind"],
+                            "target_branch_title": target_br["title"],
+                            "target_branch_kind": bkind,
+                        }
+                        for b in other_same_owner
+                    ]
+                    batch_duplicate_placements[str(len(prepared_ops))] = dup_list
+                    existing_names = "、".join(f"「{b['title']}」" for b in other_same_owner)
+                    warnings.append(
+                        f"卡片「{v_cards[cid]['title']}」已在「{v_cards[owner_id]['title']}」的其他分支（{existing_names}）中，未传 from_branch_id 将造成同父重复挂载。"
+                    )
             if cid not in target_br["card_ids"]:
                 target_br["card_ids"].append(cid)
             if bkind == "child":
@@ -2693,6 +3316,72 @@ def _dry_run_batch(
                 }
             )
 
+        elif kind == "transfer_materials":
+            t_plan, t_err = _dry_run_transfer_materials(
+                ctx, op, v_cards=v_cards, get_v_items=_get_v_items, op_label=f"transfer_materials(#{op_num})"
+            )
+            if t_err is not None:
+                return t_err
+            assert t_plan is not None
+            from_id = t_plan["from_id"]
+            to_id = t_plan["to_id"]
+            if t_plan["has_body_move"]:
+                for tcid in (from_id, to_id):
+                    dup_plan = _register_body_op(tcid, op_num, "write")
+                    if dup_plan is not None:
+                        return dup_plan
+                v_cards[from_id]["has_body"] = bool(t_plan["op_payload"]["from_body_md"].strip())
+                v_cards[to_id]["has_body"] = bool(t_plan["op_payload"]["to_body_md"].strip())
+            else:
+                _mark_meta_touched(from_id)
+                _mark_meta_touched(to_id)
+            _touch_card_ws(from_id)
+            _touch_card_ws(to_id)
+            basis_material_items.update(t_plan["basis_items"])
+            # Update virtual card material inventories for subsequent ops in this batch (R5)
+            src_items = _get_v_items(from_id)
+            dst_items = _get_v_items(to_id)
+            for k in t_plan["target_keys"]:
+                if k in src_items and k not in dst_items:
+                    dst_items[k] = src_items[k]
+            for k in t_plan["moved_keys"]:
+                src_items.pop(k, None)
+            if t_plan["target_keys"]:
+                v_cards_received_materials.add(to_id)
+
+            risk = _max_risk(risk, t_plan["risk"])
+            warnings.extend(t_plan["warnings"])
+            diffs.extend(t_plan["diffs"])
+            op_idx_str = str(len(prepared_ops))
+            batch_transfer_meta[op_idx_str] = {
+                "from_id": from_id,
+                "to_id": to_id,
+                "to_title": t_plan["to_title"],
+                "moved_keys": t_plan["moved_keys"],
+                "copied_keys": t_plan["copied_keys"],
+                "target_keys": t_plan["target_keys"],
+                "auto_included_keys": t_plan["auto_included_keys"],
+                "has_body_move": t_plan["has_body_move"],
+                "moved_blocks_count": t_plan["moved_blocks_count"],
+                "from_write_meta": t_plan["from_write_meta"],
+                "to_write_meta": t_plan["to_write_meta"],
+                "from_old_rev": t_plan["from_old_rev"],
+                "to_old_rev": t_plan["to_old_rev"],
+                "from_old_k2n": t_plan["from_old_k2n"],
+            }
+            prepared_ops.append(t_plan["op_payload"])
+            act_summary = f"{t_plan['mode']} {len(t_plan['target_keys'])} 条材料"
+            if t_plan["has_body_move"]:
+                act_summary += f" + {t_plan['moved_blocks_count']} 段正文"
+            op_summaries.append(
+                {
+                    "action": "transfer_materials",
+                    "target": f"{t_plan['from_title']} → {t_plan['to_title']}",
+                    "summary": act_summary,
+                    "risk": t_plan["risk"],
+                }
+            )
+
         elif kind == "merge_cards":
             src = str(op.get("source_id") or "").strip()
             dst = str(op.get("target_id") or "").strip()
@@ -2714,19 +3403,48 @@ def _dry_run_batch(
                     snap = _keep_sources_snapshot_for_merge(ctx.db, mid)
                     if snap is not None:
                         keep_sources[mid] = snap
-            # Simulate merge edges in memory for subsequent cycle checks
-            for br in list(v_branches.values()):
+
+            # Shared pure dedup/rename plan matching merge_cards_conn exactly
+            dedup_plan = knowledge_store.plan_merge_dedup(
+                src,
+                dst,
+                card_titles={cid: c["title"] for cid, c in v_cards.items()},
+                branches=list(v_branches.values()),
+            )
+            # Apply dedup plan to virtual branches and child_edges before cycle check
+            for bid in dedup_plan["parent_remove_source"]:
+                if bid in v_branches and src in v_branches[bid]["card_ids"]:
+                    v_branches[bid]["card_ids"].remove(src)
+            for bid in dedup_plan["parent_remove_target"]:
+                if bid in v_branches and dst in v_branches[bid]["card_ids"]:
+                    v_branches[bid]["card_ids"].remove(dst)
+            for br in v_branches.values():
                 if src in br["card_ids"]:
-                    br["card_ids"] = [dst if x == src else x for x in br["card_ids"]]
-                    br["card_ids"] = list(dict.fromkeys(br["card_ids"]))
-                    if br["kind"] == "child":
-                        child_edges.get(br["card_id"], set()).discard(src)
-                        child_edges.setdefault(br["card_id"], set()).add(dst)
-                if br["card_id"] == src:
-                    br["card_id"] = dst
-            if src in child_edges:
-                child_edges.setdefault(dst, set()).update(child_edges.pop(src))
-            child_edges.get(dst, set()).discard(dst)
+                    br["card_ids"] = list(dict.fromkeys(dst if x == src else x for x in br["card_ids"]))
+            for bid, cid in dedup_plan["child_item_removals"]:
+                if bid in v_branches and cid in v_branches[bid]["card_ids"]:
+                    v_branches[bid]["card_ids"].remove(cid)
+            for bid in dedup_plan["pruned_source_branch_ids"]:
+                v_branches.pop(bid, None)
+            for act in dedup_plan["branch_actions"]:
+                sbid = act["source_branch_id"]
+                if act["action"] == "merge_into":
+                    tbid = act["target_branch_id"]
+                    if tbid in v_branches:
+                        for cid in act["remaining_card_ids"]:
+                            if cid not in v_branches[tbid]["card_ids"]:
+                                v_branches[tbid]["card_ids"].append(cid)
+                    v_branches.pop(sbid, None)
+                elif sbid in v_branches:
+                    v_branches[sbid]["card_id"] = dst
+                    v_branches[sbid]["title"] = act["new_title"]
+            for br in v_branches.values():
+                if br["card_id"] == dst and dst in br["card_ids"]:
+                    br["card_ids"].remove(dst)
+            child_edges.clear()
+            for br in v_branches.values():
+                if br["kind"] == "child":
+                    child_edges.setdefault(br["card_id"], set()).update(br["card_ids"])
             for item_id in child_edges.get(dst, set()):
                 if _is_above_virtual(dst, item_id, child_edges):
                     return _error_plan(
@@ -2735,16 +3453,76 @@ def _dry_run_batch(
                         source_id=src,
                         target_id=dst,
                     )
+
+            # Virtual material inventory update for subsequent ops in this batch (R5)
+            src_items = _get_v_items(src)
+            dst_items = _get_v_items(dst)
+            pending_mat_count = len([k for k in src_items if k not in dst_items and src_items[k].get("state") != "gone"])
+            for k, item in src_items.items():
+                if k not in dst_items and item.get("state") != "gone":
+                    dst_items[k] = item
+            if pending_mat_count > 0:
+                v_cards_received_materials.add(dst)
+            src_has_body = bool(v_cards[src].get("has_body"))
+            dst_has_body = bool(v_cards[dst].get("has_body"))
+            if src_has_body and dst_has_body:
+                text_action_preview = "拼接两卡正文"
+            elif dst_has_body:
+                text_action_preview = "保留目标卡正文"
+            elif src_has_body:
+                text_action_preview = "沿用源卡正文"
+            else:
+                text_action_preview = "两卡均为空"
+            merge_aliases_preview = [v_cards[src]["title"], *v_cards[src]["aliases"]]
+
             risk = _max_risk(risk, "destructive")
             warnings.append(f"合并「{v_cards[src]['title']}」→「{v_cards[dst]['title']}」不能撤销；两张卡片的旧短文会保留在历史版本中。")
+            if dedup_plan["deduped_parent_branches"]:
+                desc = "、".join(
+                    f"{d['parent_title']}（移出「{d['removed_branch_title']}」，保留「{d['kept_branch_title']}」）"
+                    for d in dedup_plan["deduped_parent_branches"][:6]
+                )
+                warnings.append(f"将自动去除同父重复挂载：{desc}。")
+            if dedup_plan["deduped_child_items"]:
+                desc = "、".join(
+                    f"{d['card_title']}（移出「{d['removed_branch_title']}」，保留「{d['kept_branch_title']}」）"
+                    for d in dedup_plan["deduped_child_items"][:6]
+                )
+                warnings.append(f"将自动去除重复下级/关联卡片：{desc}。")
+            if dedup_plan["renamed_branches"]:
+                desc = "、".join(
+                    f"「{r['old_title']}」→「{r['new_title']}」"
+                    for r in dedup_plan["renamed_branches"][:6]
+                )
+                warnings.append(f"同名不同类型分支将全部保留并重命名：{desc}。")
+
+            batch_merge_meta[str(len(prepared_ops))] = {
+                "source_id": src,
+                "target_id": dst,
+                "target_title": v_cards[dst]["title"],
+                "source_old_k2n": _get_session_material_numbers(ctx, src)[2],
+                "source_item_keys": [k for k, it in src_items.items() if it.get("state") != "gone"],
+            }
+            merge_summary_text = (
+                f"{text_action_preview}；待迁素材 {pending_mat_count} 条；待合并别名 {len(merge_aliases_preview)} 个"
+            )
+            if dedup_plan["deduped_parent_branches"] or dedup_plan["deduped_child_items"]:
+                merge_summary_text += (
+                    f"；去重父位置 {len(dedup_plan['deduped_parent_branches'])} 处、"
+                    f"子卡 {len(dedup_plan['deduped_child_items'])} 处"
+                )
+            if dedup_plan["renamed_branches"]:
+                merge_summary_text += f"；分支改名 {len(dedup_plan['renamed_branches'])} 个"
             prepared_ops.append({"op": "merge_cards", "source_id": src, "target_id": dst, "keep_sources": keep_sources})
             op_summaries.append(
                 {
                     "action": "merge_cards",
                     "target": f"{v_cards[src]['title']} → {v_cards[dst]['title']}",
+                    "summary": merge_summary_text,
                     "risk": "destructive",
                 }
             )
+            v_cards[dst]["has_body"] = src_has_body or dst_has_body
             del v_cards[src]
 
         elif kind == "delete_card":
@@ -2794,6 +3572,12 @@ def _dry_run_batch(
     prepared_payload: dict[str, Any] = {"summary": summary, "operations": prepared_ops}
     if batch_write_meta:
         prepared_payload["_batch_write_meta"] = batch_write_meta
+    if batch_transfer_meta:
+        prepared_payload["_batch_transfer_meta"] = batch_transfer_meta
+    if batch_merge_meta:
+        prepared_payload["_batch_merge_meta"] = batch_merge_meta
+    if batch_duplicate_placements:
+        prepared_payload["_batch_duplicate_placements"] = batch_duplicate_placements
     if meta_touched_cards:
         prepared_payload["_meta_touched_cards"] = sorted(meta_touched_cards)
     return ToolCallPlan(
@@ -2835,18 +3619,20 @@ def _check_split_item_number(
     removed_nums: set[int],
     cur_by_key: dict[str, dict[str, Any]],
     context_label: str,
+    allow_item_keys_hint: bool = False,
 ) -> tuple[str | None, dict[str, Any] | None]:
+    suffix = "或改用 item_keys" if allow_item_keys_hint else ""
     if not mat_initialized:
         return None, _error_payload(
             "STALE_ITEM_NUMBERS",
-            f"本会话尚未建立卡片 {card_id} 的材料编号表，请先调用 kg_get_card_materials 或 kg_read_card 重新读取材料编号。",
+            f"本会话尚未建立卡片 {card_id} 的材料编号表，请先调用 kg_get_card_materials 或 kg_read_card 重新读取材料编号{suffix}。",
             card_id=card_id,
             invalid_numbers=[raw_n],
         )
     if raw_n in removed_nums:
         return None, _error_payload(
             "STALE_ITEM_NUMBERS",
-            f"{context_label} 中的材料编号 [#{raw_n}] 已从卡片移走并作废，不会复用；请重新调用 kg_get_card_materials 或 kg_read_card 获取当前编号。",
+            f"{context_label} 中的材料编号 [#{raw_n}] 已从卡片移走并作废，不会复用；请重新调用 kg_get_card_materials 或 kg_read_card 获取当前编号{suffix}。",
             card_id=card_id,
             invalid_numbers=[raw_n],
         )
@@ -2862,7 +3648,7 @@ def _check_split_item_number(
     if item is None or item.get("state") == "gone":
         return None, _error_payload(
             "STALE_ITEM_NUMBERS",
-            f"{context_label} 中的材料条目 {key}（[#{raw_n}]）已失效或不在该卡片上，请重新调用 kg_get_card_materials 或 kg_read_card 获取当前编号。",
+            f"{context_label} 中的材料条目 {key}（[#{raw_n}]）已失效或不在该卡片上，请重新调用 kg_get_card_materials 或 kg_read_card 获取当前编号{suffix}。",
             card_id=card_id,
             invalid_numbers=[raw_n],
         )
@@ -3326,15 +4112,95 @@ def prepare_tool_call(
         if not isinstance(raw_children, list) or not raw_children:
             return _error_plan("VALIDATION_ERROR", "拆分至少需要 1 张子卡片。", card_id=card_id)
         parent_summary_raw = str(arguments.get("parent_summary") or "").strip()
+        parent_blocks_raw = arguments.get("parent_blocks")
+        has_parent_blocks = parent_blocks_raw is not None
+        if has_parent_blocks and not isinstance(parent_blocks_raw, list):
+            return _error_plan("VALIDATION_ERROR", "`parent_blocks` 必须是正整数段落号数组。", card_id=card_id)
         branch_title = str(arguments.get("branch_title") or "下级").strip() or "下级"
 
+        # Pre-check branch_title conflict against parent's existing non-child branches
+        existing_same_br = next(
+            (b for b in cards[card_id].get("branches", []) if b["title"] == branch_title),
+            None,
+        )
+        if existing_same_br is not None and existing_same_br["kind"] != "child":
+            return _error_plan(
+                "NAME_CONFLICT",
+                f"母卡「{cards[card_id]['title']}」已有同名分支 '{branch_title}'，且类型为 {existing_same_br['kind']}，请换一个 branch_title。",
+                card_id=card_id,
+            )
+
         _, _, cur_by_key, _ = _card_material_snapshot(ctx.db, card_id)
-        mat_initialized, num_to_key, _, removed_nums = _get_session_material_numbers(ctx, card_id)
+        confirmed_keys = {k for k, it in cur_by_key.items() if it.get("state") != "gone"}
+        mat_initialized, num_to_key, old_k2n, removed_nums = _get_session_material_numbers(ctx, card_id)
 
         mat = kg_runs.material_of(ctx.db)
         before_text = mat.text(card_id)
+        before_blocks = updates.split(before_text) if before_text.body.strip() else []
+        current_rev = _compute_card_rev(before_text, before_blocks)
+        non_empty_parent_ns = [n for n, b in enumerate(before_blocks, start=1) if b.markdown.strip()]
+        before_cited_keys = citations.cited_keys(before_text.marked)
         hand_exact, hand_stripped = kg_split._parent_hand_sets(before_text)
 
+        any_child_uses_blocks = any(isinstance(c, dict) and c.get("blocks") is not None for c in raw_children)
+        any_child_uses_body = any(
+            isinstance(c, dict) and bool(str(c.get("body") or c.get("body_md") or "").strip())
+            for c in raw_children
+        )
+        uses_blocks = (has_parent_blocks and len(parent_blocks_raw) > 0) or any_child_uses_blocks
+
+        req_rev = "" if arguments.get("rev") is None else str(arguments.get("rev")).strip()
+        if uses_blocks:
+            if not req_rev or req_rev != current_rev:
+                return _error_plan(
+                    "STALE_BLOCK_NUMBERS",
+                    f"母卡「{cards[card_id]['title']}」的 `rev` 缺失或已过期，请先调用 kg_read_card 重新读取当前正文与 rev。",
+                    card_id=card_id,
+                    current_rev=current_rev,
+                )
+        elif req_rev and req_rev != current_rev:
+            return _error_plan(
+                "STALE_BLOCK_NUMBERS",
+                f"母卡「{cards[card_id]['title']}」的 `rev` 已过期，请先调用 kg_read_card 重新读取。",
+                card_id=card_id,
+                current_rev=current_rev,
+            )
+
+        # Two-tier UNREAD_CARD_SPLIT check
+        if non_empty_parent_ns:
+            is_pure_block_split = uses_blocks and not parent_summary_raw and not any_child_uses_body
+            read_set = (
+                _get_session_read_blocks(ctx, card_id, current_rev)
+                if is_pure_block_split
+                else _get_turn_read_blocks(ctx, card_id, current_rev)
+            )
+            missing_read = [n for n in non_empty_parent_ns if n not in read_set]
+            if missing_read:
+                scope_label = "本会话" if is_pure_block_split else "本轮"
+                return _error_plan(
+                    "UNREAD_CARD_SPLIT",
+                    f"母卡「{cards[card_id]['title']}」尚未在{scope_label}读完全部段落（未读段落：{missing_read[:20]}），请先调用 kg_read_card(from_block={missing_read[0]}) 分页读完后再拆分。",
+                    card_id=card_id,
+                    missing_blocks=missing_read[:20],
+                    next_from_block=missing_read[0],
+                )
+            if not parent_summary_raw and not (has_parent_blocks and len(parent_blocks_raw) > 0):
+                return _error_plan(
+                    "VALIDATION_ERROR",
+                    "母卡原本有正文，拆分时请至少提供 `parent_summary` 或 `parent_blocks`。",
+                    card_id=card_id,
+                )
+
+        def _validate_explicit_links(md_text: str) -> dict[str, Any] | None:
+            for link in citations.links(md_text):
+                for lk in link.keys():
+                    if lk not in cur_by_key and lk not in before_cited_keys:
+                        return _error_payload("CITATION_ERROR", f"引用了不存在或不在母卡上的材料条目：{lk}。", card_id=card_id)
+                    if lk in cur_by_key and cur_by_key[lk].get("state") == "gone" and lk not in before_cited_keys:
+                        return _error_payload("CITATION_ERROR", f"材料条目 {lk} 已失效，不能引用。", card_id=card_id)
+            return None
+
+        # Render parent_summary and resolve optional parent_blocks
         parent_summary_rendered, p_refs, _, err = _resolve_and_render_marks(
             parent_summary_raw,
             card_id,
@@ -3346,33 +4212,87 @@ def prepare_tool_call(
         )
         if err:
             return ToolCallPlan(action="error", error=_dump(err))
-        parent_item_keys: list[str] = []
-        all_refs: dict[str, dict[str, Any]] = {key_of(r): r for r in p_refs}
-        for raw_n in arguments.get("parent_items") or []:
-            if isinstance(raw_n, int) and not isinstance(raw_n, bool):
-                k, k_err = _check_split_item_number(
-                    raw_n,
-                    card_id,
-                    mat_initialized=mat_initialized,
-                    num_to_key=num_to_key,
-                    removed_nums=removed_nums,
-                    cur_by_key=cur_by_key,
-                    context_label="parent_items",
+        link_err = _validate_explicit_links(parent_summary_rendered)
+        if link_err:
+            return ToolCallPlan(action="error", error=_dump(link_err))
+
+        parent_block_nums: list[int] = []
+        parent_final_md = parent_summary_rendered
+        parent_prov: list[list[Any]] = []
+        summary_block_count = 0
+        if parent_summary_rendered:
+            s_pieces = kg_split._summary_pieces(parent_summary_rendered, hand_exact, hand_stripped)
+            summary_block_count = len(s_pieces)
+            parent_prov.extend([["new"] for _ in s_pieces])
+        if has_parent_blocks and len(parent_blocks_raw) > 0:
+            try:
+                parent_block_nums, p_blocks_md, _, _ = kg_split.resolve_block_numbers(
+                    before_blocks, parent_blocks_raw, label="parent_blocks"
                 )
-                if k_err:
-                    return ToolCallPlan(action="error", error=_dump(k_err))
-                assert k is not None
+                if parent_summary_rendered:
+                    combined = [
+                        *kg_split._summary_pieces(parent_summary_rendered, hand_exact, hand_stripped),
+                        *kg_split.make_block_pieces(before_blocks, parent_block_nums, origin="parent", label_prefix="B"),
+                    ]
+                    joined_p = kg_split.join_moved_blocks(combined)
+                    parent_final_md = joined_p.markdown
+                else:
+                    parent_final_md = p_blocks_md
+                parent_prov.extend([["self", n] for n in parent_block_nums])
+            except kg_split.BlockBoundaryBrokenError as exc:
+                return _error_plan("BLOCK_BOUNDARY_BROKEN", str(exc), card_id=card_id, blocks=exc.blocks)
+            except ValueError as exc:
+                return _error_plan("VALIDATION_ERROR", str(exc), card_id=card_id)
+
+        all_refs: dict[str, dict[str, Any]] = {key_of(r): r for r in p_refs}
+        parent_item_keys: list[str] = []
+        seen_parent_keys: set[str] = set()
+        for raw_n in arguments.get("parent_items") or []:
+            if isinstance(raw_n, bool) or not isinstance(raw_n, int):
+                return _error_plan("VALIDATION_ERROR", "`parent_items` 必须包含整数材料编号。", card_id=card_id)
+            k, k_err = _check_split_item_number(
+                raw_n,
+                card_id,
+                mat_initialized=mat_initialized,
+                num_to_key=num_to_key,
+                removed_nums=removed_nums,
+                cur_by_key=cur_by_key,
+                context_label="parent_items",
+                allow_item_keys_hint=True,
+            )
+            if k_err:
+                return ToolCallPlan(action="error", error=_dump(k_err))
+            assert k is not None
+            if k not in seen_parent_keys:
+                seen_parent_keys.add(k)
                 parent_item_keys.append(k)
-                if k in cur_by_key:
-                    all_refs[k] = cur_by_key[k]
+            if k in cur_by_key:
+                all_refs[k] = cur_by_key[k]
+        for raw_k in arguments.get("parent_item_keys") or []:
+            k = str(raw_k or "").strip()
+            if not k or k not in confirmed_keys:
+                return _error_plan(
+                    "STALE_ITEM_NUMBERS",
+                    f"parent_item_keys 中的 '{k}' 不在母卡已确认材料中，请重新读取或核对 item_keys。",
+                    card_id=card_id,
+                    invalid_item_keys=[k],
+                )
+            if k not in seen_parent_keys:
+                seen_parent_keys.add(k)
+                parent_item_keys.append(k)
+            all_refs[k] = cur_by_key[k]
 
         seen_norms: set[str] = set()
         absent_names: set[str] = set()
         prepared_children: list[dict[str, Any]] = []
+        child_provs: list[list[list[Any]]] = []
+        block_owners: dict[int, list[str]] = {n: ["母卡"] for n in parent_block_nums}
         diffs: list[dict[str, Any]] = [
-            {"title": f"{cards[card_id]['title']}（母卡概览）", "before": before_text.body, "after": parent_summary_rendered}
+            {"title": f"{cards[card_id]['title']}（母卡概览）", "before": before_text.body, "after": parent_final_md}
         ]
         kept_hand_texts = set(kg_split._kept_hand_blocks(parent_summary_rendered, hand_exact, hand_stripped))
+        preserved_parent_block_nums: set[int] = set(parent_block_nums)
+
         with ctx.db.connect() as conn:
             for child in raw_children:
                 if not isinstance(child, dict):
@@ -3387,53 +4307,175 @@ def prepare_tool_call(
                     return _error_plan("NAME_CONFLICT", f"子卡片标题 '{ctitle}' 与现有卡片（含母卡或别名）重名。", card_id=card_id)
                 seen_norms.add(cnorm)
                 absent_names.add(cnorm)
-                cbody_raw = str(child.get("body") or "").strip()
-                cbody_rendered, c_refs, _, c_err = _resolve_and_render_marks(
-                    cbody_raw,
-                    card_id,
-                    mat_initialized=mat_initialized,
-                    num_to_key=num_to_key,
-                    removed_nums=removed_nums,
-                    cur_item_by_key=cur_by_key,
-                    is_new_card=False,
-                )
-                if c_err:
-                    return ToolCallPlan(action="error", error=_dump(c_err))
-                for r in c_refs:
-                    all_refs[key_of(r)] = r
-                c_keys: list[str] = []
-                for raw_n in child.get("items") or []:
-                    if isinstance(raw_n, int) and not isinstance(raw_n, bool):
-                        k, k_err = _check_split_item_number(
-                            raw_n,
-                            card_id,
-                            mat_initialized=mat_initialized,
-                            num_to_key=num_to_key,
-                            removed_nums=removed_nums,
-                            cur_by_key=cur_by_key,
-                            context_label=f"子卡「{ctitle}」",
+
+                c_blocks_raw = child.get("blocks")
+                cbody_raw = str(child.get("body") or child.get("body_md") or "").strip()
+                has_c_blocks = c_blocks_raw is not None
+                if has_c_blocks and cbody_raw:
+                    return _error_plan(
+                        "VALIDATION_ERROR",
+                        f"子卡「{ctitle}」不能同时传 `blocks` 和 `body`/`body_md`，请二选一。",
+                        card_id=card_id,
+                    )
+                if not has_c_blocks and not cbody_raw:
+                    return _error_plan(
+                        "VALIDATION_ERROR",
+                        f"子卡「{ctitle}」不能为空，请提供 `blocks`（推荐）或非空 `body`。",
+                        card_id=card_id,
+                    )
+
+                if has_c_blocks:
+                    try:
+                        c_nums, cbody_rendered, _, _ = kg_split.resolve_block_numbers(
+                            before_blocks, c_blocks_raw, label=f"子卡「{ctitle}」的 blocks"
                         )
-                        if k_err:
-                            return ToolCallPlan(action="error", error=_dump(k_err))
-                        assert k is not None
+                    except kg_split.BlockBoundaryBrokenError as exc:
+                        return _error_plan("BLOCK_BOUNDARY_BROKEN", str(exc), card_id=card_id, blocks=exc.blocks)
+                    except ValueError as exc:
+                        return _error_plan("VALIDATION_ERROR", str(exc), card_id=card_id)
+                    for n in c_nums:
+                        block_owners.setdefault(n, []).append(ctitle)
+                        preserved_parent_block_nums.add(n)
+                    c_entry: dict[str, Any] = {"title": ctitle, "blocks": c_nums}
+                    child_provs.append([["from", card_id, n] for n in c_nums])
+                else:
+                    cbody_rendered, c_refs, _, c_err = _resolve_and_render_marks(
+                        cbody_raw,
+                        card_id,
+                        mat_initialized=mat_initialized,
+                        num_to_key=num_to_key,
+                        removed_nums=removed_nums,
+                        cur_item_by_key=cur_by_key,
+                        is_new_card=False,
+                    )
+                    if c_err:
+                        return ToolCallPlan(action="error", error=_dump(c_err))
+                    c_link_err = _validate_explicit_links(cbody_rendered)
+                    if c_link_err:
+                        return ToolCallPlan(action="error", error=_dump(c_link_err))
+                    for r in c_refs:
+                        all_refs[key_of(r)] = r
+                    kept_hand_texts.update(kg_split._kept_hand_blocks(cbody_rendered, hand_exact, hand_stripped))
+                    c_entry = {"title": ctitle, "body": cbody_rendered}
+                    c_cnt = sum(1 for blk in citations.split_blocks(cbody_rendered)[0] if blk.strip())
+                    child_provs.append([["new"] for _ in range(c_cnt)])
+
+                c_keys: list[str] = []
+                seen_ck: set[str] = set()
+                for raw_n in child.get("items") or []:
+                    if isinstance(raw_n, bool) or not isinstance(raw_n, int):
+                        return _error_plan("VALIDATION_ERROR", f"子卡「{ctitle}」的 items 必须包含整数。", card_id=card_id)
+                    k, k_err = _check_split_item_number(
+                        raw_n,
+                        card_id,
+                        mat_initialized=mat_initialized,
+                        num_to_key=num_to_key,
+                        removed_nums=removed_nums,
+                        cur_by_key=cur_by_key,
+                        context_label=f"子卡「{ctitle}」",
+                        allow_item_keys_hint=True,
+                    )
+                    if k_err:
+                        return ToolCallPlan(action="error", error=_dump(k_err))
+                    assert k is not None
+                    if k not in seen_ck:
+                        seen_ck.add(k)
                         c_keys.append(k)
-                        if k in cur_by_key:
-                            all_refs[k] = cur_by_key[k]
-                kept_hand_texts.update(kg_split._kept_hand_blocks(cbody_rendered, hand_exact, hand_stripped))
-                prepared_children.append(
-                    {"title": ctitle, "body": cbody_rendered, "item_keys": c_keys}
-                )
+                    if k in cur_by_key:
+                        all_refs[k] = cur_by_key[k]
+                for raw_k in child.get("item_keys") or []:
+                    k = str(raw_k or "").strip()
+                    if not k or k not in confirmed_keys:
+                        return _error_plan(
+                            "STALE_ITEM_NUMBERS",
+                            f"子卡「{ctitle}」的 item_keys 中 '{k}' 不在母卡已确认材料中，请重新读取或核对 item_keys。",
+                            card_id=card_id,
+                            invalid_item_keys=[k],
+                        )
+                    if k not in seen_ck:
+                        seen_ck.add(k)
+                        c_keys.append(k)
+                    all_refs[k] = cur_by_key[k]
+                c_entry["item_keys"] = c_keys
+                for ck in (citations.cited_keys(cbody_rendered) | kg_split._legacy_cited_keys(cbody_rendered, before_text.known)) & confirmed_keys:
+                    if ck in cur_by_key:
+                        all_refs[ck] = cur_by_key[ck]
+                prepared_children.append(c_entry)
                 diffs.append({"title": f"新建子卡：{ctitle}", "before": "", "after": cbody_rendered})
+
+        for ck in (citations.cited_keys(parent_final_md) | kg_split._legacy_cited_keys(parent_final_md, before_text.known)) & confirmed_keys:
+            if ck in cur_by_key:
+                all_refs[ck] = cur_by_key[ck]
 
         warnings: list[str] = []
         risk = "cross_workspace" if is_cross else "normal"
         if is_cross:
             warnings.append(f"将跨工作区拆分卡片「{cards[card_id]['title']}」（位于「{ws_titles.get(card_ws, card_ws)}」）。")
-        orig_hand = {h.strip() for h in before_text.hand if h.strip()}
+
+        # R4: Validate drop_blocks and require every non-empty parent block to be accounted for in blocks mode
+        drop_blocks_nums: list[int] = []
+        raw_drop_blocks = arguments.get("drop_blocks")
+        if raw_drop_blocks is not None:
+            if not isinstance(raw_drop_blocks, list):
+                return _error_plan("VALIDATION_ERROR", "`drop_blocks` 必须是正整数段落号数组。", card_id=card_id)
+            seen_drop: set[int] = set()
+            for raw_d in raw_drop_blocks:
+                if isinstance(raw_d, bool) or not isinstance(raw_d, int) or raw_d < 1 or raw_d > len(before_blocks):
+                    return _error_plan("VALIDATION_ERROR", f"`drop_blocks` 中的段落号 {raw_d!r} 无效或越界。", card_id=card_id)
+                if raw_d in seen_drop:
+                    return _error_plan("VALIDATION_ERROR", f"`drop_blocks` 包含重复段落号 B{raw_d}。", card_id=card_id)
+                seen_drop.add(raw_d)
+                drop_blocks_nums.append(raw_d)
+        drop_set = set(drop_blocks_nums)
+        assigned_set = set(block_owners.keys())
+        overlap = sorted(assigned_set & drop_set)
+        if overlap:
+            return _error_plan(
+                "VALIDATION_ERROR",
+                f"段落 {', '.join(f'B{n}' for n in overlap)} 不能同时被保留和列入 `drop_blocks`。",
+                card_id=card_id,
+                overlap_blocks=overlap,
+            )
+        if uses_blocks:
+            unassigned = [n for n in non_empty_parent_ns if n not in assigned_set and n not in drop_set]
+            if unassigned:
+                return _error_plan(
+                    "UNASSIGNED_BLOCKS",
+                    f"以下母卡段落尚未分配去处：{', '.join(f'B{n}' for n in unassigned)}。请放入 `parent_blocks` / 某子卡 `blocks`，或明确列入 `drop_blocks`（已改写进摘要/正文也需列入）。",
+                    card_id=card_id,
+                    unassigned_blocks=unassigned,
+                )
+        if drop_blocks_nums:
+            drop_descs = [f"B{n}（{_short(before_blocks[n - 1].markdown, 28)}）" for n in drop_blocks_nums]
+            warnings.append(f"将舍弃/改写以下母卡段落：{'、'.join(drop_descs)}。")
+
+        # Warn on blocks duplicated across multiple cards
+        dup_blocks = [(n, owners) for n, owners in sorted(block_owners.items()) if len(owners) >= 2]
+        if dup_blocks:
+            desc = "、".join(f"B{n}→{'/'.join(owners)}" for n, owners in dup_blocks[:8])
+            warnings.append(f"以下段落被重复分配给多张卡片：{desc}。")
+
+        # Exact locked-block check by parent block number
         kept_stripped = {h.strip() for h in kept_hand_texts if h.strip()}
-        if orig_hand and not orig_hand.issubset(kept_stripped):
+        missing_locked: list[str] = []
+        for n in non_empty_parent_ns:
+            blk = before_blocks[n - 1]
+            if not blk.locked:
+                continue
+            if n in preserved_parent_block_nums:
+                continue
+            plain_blk = citations.plain(blk.markdown).strip()
+            if plain_blk and plain_blk in kept_stripped:
+                continue
+            missing_locked.append(f"B{n}")
+        if missing_locked:
             risk = _max_risk(risk, "locked_override")
-            warnings.append("拆分后有部分手写/锁定段落未原样保留在母卡或子卡中，请仔细核对 diff。")
+            warnings.append(
+                f"拆分后有手写/锁定段落未原样保留（{', '.join(missing_locked)}），请仔细核对 diff。"
+            )
+
+        # R7: Explicit non-undoable notice
+        warnings.append("拆分不能一键撤销；恢复母卡旧版本只找回正文，材料归属和新建的子卡不会还原。")
 
         basis = _capture_basis(
             ctx.db,
@@ -3441,11 +4483,22 @@ def prepare_tool_call(
             absent_names=absent_names,
             material_items=all_refs,
         )
+        split_meta: dict[str, Any] = {
+            "old_rev": current_rev,
+            "old_k2n": old_k2n,
+            "parent_expected_body": parent_final_md,
+            "parent_expected_block_count": len(citations.split_blocks(parent_final_md)[0]) if parent_final_md else 0,
+            "parent_provenance": parent_prov,
+            "child_expected_bodies": [d["after"] for d in diffs[1:]],
+            "child_provenances": child_provs,
+            "touched_locked": bool(missing_locked),
+            "summary_block_count": summary_block_count,
+        }
         return ToolCallPlan(
             action="approve",
             approval=ToolApprovalSpec(
                 title=f"确认拆分卡片：{cards[card_id]['title']}",
-                summary=f"拆分为上级概览 + {len(prepared_children)} 张子卡片（分支：{branch_title}）。",
+                summary=f"拆分为上级概览 + {len(prepared_children)} 张子卡片（分支：{branch_title}）。拆分不能一键撤销。",
                 risk_level=risk,
                 warnings=warnings,
                 operations=[
@@ -3457,9 +4510,104 @@ def prepare_tool_call(
             prepared_args={
                 "card_id": card_id,
                 "parent_summary": parent_summary_rendered,
+                "parent_blocks": parent_block_nums if (has_parent_blocks and len(parent_blocks_raw) > 0) else None,
                 "parent_item_keys": parent_item_keys,
                 "children": prepared_children,
                 "branch_title": branch_title,
+                "_split_meta": split_meta,
+            },
+            basis=basis,
+        )
+
+    if tool_name == "kg_transfer_materials":
+        v_cards_local = {
+            cid: {
+                "id": cid,
+                "title": c["title"],
+                "aliases": list(c.get("aliases") or []),
+                "workspace_id": str(c.get("workspace_id") or kg_workspaces.DEFAULT_WORKSPACE_ID),
+                "has_body": bool(c.get("has_body")),
+                "is_new": False,
+            }
+            for cid, c in cards.items()
+        }
+        v_cache: dict[str, dict[str, dict[str, Any]]] = {}
+
+        def _local_get_items(cid: str) -> dict[str, dict[str, Any]]:
+            if cid not in v_cache:
+                _, _, by_key, _ = _card_material_snapshot(ctx.db, cid)
+                v_cache[cid] = dict(by_key)
+            return v_cache[cid]
+
+        t_plan, t_err = _dry_run_transfer_materials(
+            ctx, arguments, v_cards=v_cards_local, get_v_items=_local_get_items, op_label="kg_transfer_materials"
+        )
+        if t_err is not None:
+            return t_err
+        assert t_plan is not None
+        from_id = t_plan["from_id"]
+        to_id = t_plan["to_id"]
+        from_ws = v_cards_local[from_id]["workspace_id"]
+        to_ws = v_cards_local[to_id]["workspace_id"]
+        is_cross, _, cross_err = _check_cross_ws_write(ctx, {from_ws, to_ws}, guardrails)
+        if cross_err:
+            return _error_plan(
+                "CROSS_WORKSPACE_DISABLED",
+                cross_err,
+                workspace_ids=sorted(w for w in {from_ws, to_ws} if w != ctx.workspace_id),
+            )
+        risk = t_plan["risk"]
+        warnings = list(t_plan["warnings"])
+        if is_cross:
+            risk = _max_risk(risk, "cross_workspace")
+            other_names = [ws_titles.get(w, w) for w in sorted({from_ws, to_ws}) if w != ctx.workspace_id]
+            warnings.insert(0, f"将跨工作区迁移材料/段落（{', '.join(other_names)}）。")
+        basis = _capture_basis(
+            ctx.db,
+            card_ids={from_id, to_id},
+            material_items=t_plan["basis_items"],
+        )
+        summary_text = (
+            f"从「{t_plan['from_title']}」{t_plan['mode']} {len(t_plan['target_keys'])} 条材料至「{t_plan['to_title']}」"
+        )
+        if t_plan["has_body_move"]:
+            summary_text += f"，并同步搬运 {t_plan['moved_blocks_count']} 段正文"
+        summary_text += "。搬运不能一键撤销。"
+        return ToolCallPlan(
+            action="approve",
+            approval=ToolApprovalSpec(
+                title=f"确认迁移材料：{t_plan['from_title']} → {t_plan['to_title']}",
+                summary=summary_text,
+                risk_level=risk,
+                warnings=list(dict.fromkeys(warnings)),
+                operations=[
+                    {
+                        "action": "transfer_materials",
+                        "target": f"{t_plan['from_title']} → {t_plan['to_title']}",
+                        "summary": f"{t_plan['mode']} {len(t_plan['target_keys'])} 条材料",
+                        "risk": risk,
+                    }
+                ],
+                diffs=t_plan["diffs"],
+            ),
+            prepared_args={
+                "op_payload": t_plan["op_payload"],
+                "_transfer_meta": {
+                    "from_id": from_id,
+                    "to_id": to_id,
+                    "to_title": t_plan["to_title"],
+                    "moved_keys": t_plan["moved_keys"],
+                    "copied_keys": t_plan["copied_keys"],
+                    "target_keys": t_plan["target_keys"],
+                    "auto_included_keys": t_plan["auto_included_keys"],
+                    "has_body_move": t_plan["has_body_move"],
+                    "moved_blocks_count": t_plan["moved_blocks_count"],
+                    "from_write_meta": t_plan["from_write_meta"],
+                    "to_write_meta": t_plan["to_write_meta"],
+                    "from_old_rev": t_plan["from_old_rev"],
+                    "to_old_rev": t_plan["to_old_rev"],
+                    "from_old_k2n": t_plan["from_old_k2n"],
+                },
             },
             basis=basis,
         )
@@ -3535,7 +4683,12 @@ def prepare_tool_call(
             return dry
         assert dry.approval is not None
         dry.approval.title = f"确认合并卡片：{cards[src]['title']} → {cards[dst]['title']}"
-        dry.approval.summary = "合并卡片不能撤销；两张卡片的旧短文会保留在历史版本中。"
+        op_sum = dry.approval.operations[0].get("summary") if dry.approval.operations else ""
+        dry.approval.summary = (
+            f"合并卡片不能撤销；两张卡片的旧短文会保留在历史版本中。{op_sum}"
+            if op_sum
+            else "合并卡片不能撤销；两张卡片的旧短文会保留在历史版本中。"
+        )
         return dry
 
     return None
@@ -4554,7 +5707,30 @@ def execute_tool(ctx: AgentToolContext, name: str, args: dict[str, Any]) -> str 
         if name in ("kg_manage_branch", "kg_move_card_workspace", "kg_apply_changes", "kg_merge_cards"):
             ops = args.get("operations") or []
             batch_write_meta = args.get("_batch_write_meta") if isinstance(args.get("_batch_write_meta"), dict) else {}
+            batch_transfer_meta = (
+                args.get("_batch_transfer_meta") if isinstance(args.get("_batch_transfer_meta"), dict) else {}
+            )
+            batch_merge_meta = args.get("_batch_merge_meta") if isinstance(args.get("_batch_merge_meta"), dict) else {}
+            batch_dup_placements = (
+                args.get("_batch_duplicate_placements")
+                if isinstance(args.get("_batch_duplicate_placements"), dict)
+                else {}
+            )
             meta_touched = args.get("_meta_touched_cards") if isinstance(args.get("_meta_touched_cards"), list) else []
+
+            transfer_donor_snaps: dict[str, dict[str, set[int]]] = {}
+            for tmeta in batch_transfer_meta.values():
+                if not isinstance(tmeta, dict) or not tmeta.get("has_body_move"):
+                    continue
+                for id_key, rev_key in (("from_id", "from_old_rev"), ("to_id", "to_old_rev")):
+                    cid = str(tmeta.get(id_key) or "")
+                    if not cid or cid in transfer_donor_snaps:
+                        continue
+                    old_rev = str(tmeta.get(rev_key) or "")
+                    transfer_donor_snaps[cid] = (
+                        _capture_read_snapshot(ctx, cid, old_rev) if old_rev else {"session": set(), "turn": set()}
+                    )
+
             res = knowledge_store.apply_batch_changes(
                 ctx.db,
                 ops,
@@ -4565,6 +5741,8 @@ def execute_tool(ctx: AgentToolContext, name: str, args: dict[str, Any]) -> str 
             removed_ids: set[str] = set()
             overwrite_ids: set[str] = set()
             finalized_ids: set[str] = set()
+            extra_meta_only_ids: list[str] = []
+            sync_warnings: list[str] = []
             for r in results_list:
                 rop = r.get("op")
                 if rop == "delete_card" and r.get("card_id"):
@@ -4576,6 +5754,11 @@ def execute_tool(ctx: AgentToolContext, name: str, args: dict[str, Any]) -> str 
                         overwrite_ids.add(str(r["target_id"]))
                 elif rop == "create_card" and r.get("card_id"):
                     overwrite_ids.add(str(r["card_id"]))
+
+            for idx_str, dup_list in batch_dup_placements.items():
+                op_idx = int(idx_str)
+                if 0 <= op_idx < len(results_list) and isinstance(dup_list, list) and dup_list:
+                    results_list[op_idx]["duplicate_parent_placements"] = list(dup_list)
 
             _untrack_cards(ctx, removed_ids)
 
@@ -4591,22 +5774,179 @@ def execute_tool(ctx: AgentToolContext, name: str, args: dict[str, Any]) -> str 
                 res_entry.update(receipt)
                 finalized_ids.add(cid)
 
+            for idx_str, tmeta in sorted(batch_transfer_meta.items(), key=lambda kv: int(kv[0])):
+                op_idx = int(idx_str)
+                if not (0 <= op_idx < len(results_list)) or not isinstance(tmeta, dict):
+                    continue
+                res_entry = results_list[op_idx]
+                orig_from = str(tmeta.get("from_id") or "")
+                orig_to = str(tmeta.get("to_id") or "")
+                real_from = str(res_entry.get("from_card_id") or orig_from)
+                real_to = str(res_entry.get("to_card_id") or orig_to)
+                to_title = str(tmeta.get("to_title") or "")
+                sync_warnings.extend(
+                    kg_runs.sync_runs_on_transfer(
+                        ctx.db,
+                        real_from,
+                        real_to,
+                        to_title,
+                        tmeta.get("moved_keys") or [],
+                        tmeta.get("copied_keys") or [],
+                    )
+                )
+                from_items, _, _, _ = _card_material_snapshot(ctx.db, real_from) if real_from not in removed_ids else ([], {}, {}, {})
+                if real_from and real_from not in removed_ids:
+                    _sync_session_material_numbers(ctx, real_from, from_items)
+                to_items, _, _, _ = _card_material_snapshot(ctx.db, real_to) if real_to not in removed_ids else ([], {}, {}, {})
+                to_k2n: dict[str, int] = {}
+                if real_to and real_to not in removed_ids:
+                    _, to_k2n = _sync_session_material_numbers(ctx, real_to, to_items)
+                from_old_k2n = dict(tmeta.get("from_old_k2n") or {})
+                item_number_map = [
+                    {"old_n": from_old_k2n.get(k), "new_n": to_k2n.get(k), "key": k}
+                    for k in (tmeta.get("target_keys") or [])
+                ]
+                res_entry["auto_included_keys"] = list(tmeta.get("auto_included_keys") or [])
+                res_entry["item_number_map"] = item_number_map
+                res_entry["from_total_materials"] = len(from_items)
+                res_entry["to_total_materials"] = len(to_items)
+                if tmeta.get("has_body_move"):
+                    local_donors = dict(transfer_donor_snaps)
+                    if orig_from in transfer_donor_snaps:
+                        local_donors[real_from] = transfer_donor_snaps[orig_from]
+                    if orig_to in transfer_donor_snaps:
+                        local_donors[real_to] = transfer_donor_snaps[orig_to]
+                    from_wmeta = tmeta.get("from_write_meta")
+                    to_wmeta = tmeta.get("to_write_meta")
+                    if real_from and real_from not in removed_ids and isinstance(from_wmeta, dict):
+                        f_rec = _finalize_body_write(ctx, real_from, from_wmeta, donor_read_snapshots=local_donors)
+                        res_entry["from_rev"] = f_rec["rev"]
+                        res_entry["from_total_blocks"] = f_rec["total_blocks"]
+                        finalized_ids.add(real_from)
+                    if real_to and real_to not in removed_ids and isinstance(to_wmeta, dict):
+                        t_rec = _finalize_body_write(ctx, real_to, to_wmeta, donor_read_snapshots=local_donors)
+                        res_entry["to_rev"] = t_rec["rev"]
+                        res_entry["to_total_blocks"] = t_rec["total_blocks"]
+                        res_entry["to_locked_blocks"] = t_rec["locked_blocks"]
+                        finalized_ids.add(real_to)
+                    res_entry["moved_blocks_count"] = int(tmeta.get("moved_blocks_count") or 0)
+                else:
+                    if real_from and real_from not in removed_ids:
+                        extra_meta_only_ids.append(real_from)
+                    if real_to and real_to not in removed_ids:
+                        extra_meta_only_ids.append(real_to)
+
+            for idx_str, mmeta in sorted(batch_merge_meta.items(), key=lambda kv: int(kv[0])):
+                op_idx = int(idx_str)
+                if not (0 <= op_idx < len(results_list)) or not isinstance(mmeta, dict):
+                    continue
+                res_entry = results_list[op_idx]
+                real_src = str(res_entry.get("source_id") or mmeta.get("source_id") or "")
+                real_dst = str(res_entry.get("target_id") or mmeta.get("target_id") or "")
+                target_title = str(mmeta.get("target_title") or "")
+                sync_warnings.extend(kg_runs.sync_runs_on_merge(ctx.db, real_src, real_dst, target_title))
+                if real_dst and real_dst not in removed_ids:
+                    dst_items, _, _, _ = _card_material_snapshot(ctx.db, real_dst)
+                    _, dst_k2n = _sync_session_material_numbers(ctx, real_dst, dst_items)
+                    src_old_k2n = dict(mmeta.get("source_old_k2n") or {})
+                    src_keys = list(mmeta.get("source_item_keys") or [])
+                    res_entry["item_number_map"] = [
+                        {"old_n": src_old_k2n.get(k), "new_n": dst_k2n.get(k), "key": k}
+                        for k in src_keys
+                        if k in dst_k2n
+                    ]
+                    res_entry["target_total_materials"] = len(dst_items)
+                    if real_dst not in finalized_ids:
+                        dst_text = kg_runs.material_of(ctx.db).text(real_dst)
+                        dst_blocks = updates.split(dst_text) if dst_text.body.strip() else []
+                        _clear_card_read_state(ctx, real_dst, _compute_card_rev(dst_text, dst_blocks))
+
             overwrite_ids -= removed_ids
             overwrite_ids -= finalized_ids
             meta_only_ids = [
                 str(cid)
-                for cid in meta_touched
+                for cid in [*meta_touched, *extra_meta_only_ids]
                 if str(cid) not in removed_ids and str(cid) not in finalized_ids and str(cid) not in overwrite_ids
             ]
             _refresh_snapshots_after_write(ctx, overwrite_ids=overwrite_ids, meta_only_ids=meta_only_ids)
 
             out: dict[str, Any] = {**res, "results": results_list, "workspace_mutated": True}
+            if sync_warnings:
+                out["warnings"] = list(dict.fromkeys(sync_warnings))
             if res.get("deleted_cards"):
                 out["undo_actions"] = [
                     _undo_action_for(d["undo_token"], d["title"])
                     for d in res["deleted_cards"]
                 ]
             return _dump(_fit_write_receipt(out))
+
+        if name == "kg_transfer_materials":
+            op_payload = dict(args["op_payload"])
+            tmeta = dict(args["_transfer_meta"])
+            from_id = str(tmeta["from_id"])
+            to_id = str(tmeta["to_id"])
+            donor_snaps: dict[str, dict[str, set[int]]] = {}
+            if tmeta.get("has_body_move"):
+                for cid, rev_key in ((from_id, "from_old_rev"), (to_id, "to_old_rev")):
+                    old_rev = str(tmeta.get(rev_key) or "")
+                    donor_snaps[cid] = (
+                        _capture_read_snapshot(ctx, cid, old_rev) if old_rev else {"session": set(), "turn": set()}
+                    )
+            res = knowledge_store.apply_batch_changes(
+                ctx.db,
+                [op_payload],
+                default_workspace_id=ctx.workspace_id,
+                verify_basis=_verify,
+            )
+            res_entry = (res.get("results") or [{}])[0]
+            sync_warnings = kg_runs.sync_runs_on_transfer(
+                ctx.db,
+                from_id,
+                to_id,
+                str(tmeta.get("to_title") or ""),
+                tmeta.get("moved_keys") or [],
+                tmeta.get("copied_keys") or [],
+            )
+            from_items, _, _, _ = _card_material_snapshot(ctx.db, from_id)
+            _sync_session_material_numbers(ctx, from_id, from_items)
+            to_items, _, _, _ = _card_material_snapshot(ctx.db, to_id)
+            _, to_k2n = _sync_session_material_numbers(ctx, to_id, to_items)
+            from_old_k2n = dict(tmeta.get("from_old_k2n") or {})
+            item_number_map = [
+                {"old_n": from_old_k2n.get(k), "new_n": to_k2n.get(k), "key": k}
+                for k in (tmeta.get("target_keys") or [])
+            ]
+            out_t: dict[str, Any] = {
+                "ok": True,
+                "from_card_id": from_id,
+                "to_card_id": to_id,
+                "transferred_count": int(res_entry.get("transferred_count") or 0),
+                "copied_count": int(res_entry.get("copied_count") or 0),
+                "deduplicated_count": int(res_entry.get("deduplicated_count") or 0),
+                "auto_included_keys": list(tmeta.get("auto_included_keys") or []),
+                "item_number_map": item_number_map,
+                "from_total_materials": len(from_items),
+                "to_total_materials": len(to_items),
+                "workspace_mutated": True,
+            }
+            if tmeta.get("has_body_move"):
+                from_wmeta = tmeta.get("from_write_meta")
+                to_wmeta = tmeta.get("to_write_meta")
+                if isinstance(from_wmeta, dict):
+                    f_rec = _finalize_body_write(ctx, from_id, from_wmeta, donor_read_snapshots=donor_snaps)
+                    out_t["from_rev"] = f_rec["rev"]
+                    out_t["from_total_blocks"] = f_rec["total_blocks"]
+                if isinstance(to_wmeta, dict):
+                    t_rec = _finalize_body_write(ctx, to_id, to_wmeta, donor_read_snapshots=donor_snaps)
+                    out_t["to_rev"] = t_rec["rev"]
+                    out_t["to_total_blocks"] = t_rec["total_blocks"]
+                    out_t["to_locked_blocks"] = t_rec["locked_blocks"]
+                out_t["moved_blocks_count"] = int(tmeta.get("moved_blocks_count") or 0)
+            else:
+                _refresh_snapshots_after_write(ctx, meta_only_ids=[from_id, to_id])
+            if sync_warnings:
+                out_t["warnings"] = list(dict.fromkeys(sync_warnings))
+            return _dump(_fit_write_receipt(out_t))
 
         if name == "kg_write_card_body":
             card_id = str(args["card_id"])
@@ -4645,20 +5985,98 @@ def execute_tool(ctx: AgentToolContext, name: str, args: dict[str, Any]) -> str 
             return _dump(_fit_write_receipt({"ok": True, **receipt, "workspace_mutated": True}))
 
         if name == "kg_split_card":
+            card_id = str(args["card_id"])
+            split_meta = args.get("_split_meta") if isinstance(args.get("_split_meta"), dict) else None
+            parent_snap: dict[str, set[int]] = {"session": set(), "turn": set()}
+            old_k2n: dict[str, int] = {}
+            if split_meta is not None:
+                old_rev = str(split_meta.get("old_rev") or "")
+                if old_rev:
+                    parent_snap = _capture_read_snapshot(ctx, card_id, old_rev)
+                old_k2n = dict(split_meta.get("old_k2n") or {})
+            else:
+                old_k2n = _get_session_material_numbers(ctx, card_id)[2]
+
+            split_payload: dict[str, Any] = {
+                "parent_summary": args.get("parent_summary", ""),
+                "parent_item_keys": args.get("parent_item_keys", []),
+                "children": args.get("children", []),
+                "branch_title": args.get("branch_title") or "下级",
+            }
+            if args.get("parent_blocks") is not None:
+                split_payload["parent_blocks"] = args["parent_blocks"]
+
             res = kg_split.split_apply(
                 ctx.db,
-                str(args["card_id"]),
-                {
-                    "parent_summary": args.get("parent_summary", ""),
-                    "parent_item_keys": args.get("parent_item_keys", []),
-                    "children": args.get("children", []),
-                    "branch_title": args.get("branch_title") or "下级",
-                },
+                card_id,
+                split_payload,
                 verify_basis=_verify,
             )
-            refresh_ids = [str(args["card_id"]), *[str(c["id"]) for c in (res.get("children") or []) if c.get("id")]]
-            _refresh_snapshots_after_write(ctx, overwrite_ids=refresh_ids)
-            return _dump({**res, "workspace_mutated": True})
+            parent_items, _, _, _ = _card_material_snapshot(ctx.db, card_id)
+            _sync_session_material_numbers(ctx, card_id, parent_items)
+            parent_entry = dict(res.get("parent") or {"id": card_id})
+            children_entries = [dict(c) for c in (res.get("children") or [])]
+
+            if split_meta is not None:
+                donors = {card_id: parent_snap}
+                parent_wmeta = {
+                    "mode": "blocks",
+                    "old_rev": str(split_meta.get("old_rev") or ""),
+                    "expected_body": str(split_meta.get("parent_expected_body") or ""),
+                    "expected_block_count": int(split_meta.get("parent_expected_block_count") or 0),
+                    "block_provenance": split_meta.get("parent_provenance"),
+                    "touched_locked": bool(split_meta.get("touched_locked")),
+                    "version_saved": True,
+                }
+                p_rec = _finalize_body_write(ctx, card_id, parent_wmeta, donor_read_snapshots=donors)
+                parent_entry["rev"] = p_rec["rev"]
+                parent_entry["total_blocks"] = p_rec["total_blocks"]
+                parent_entry["locked_blocks"] = p_rec["locked_blocks"]
+
+                child_expected_bodies = list(split_meta.get("child_expected_bodies") or [])
+                child_provs = list(split_meta.get("child_provenances") or [])
+                for idx, child_entry in enumerate(children_entries):
+                    cid = str(child_entry.get("id") or "")
+                    if not cid:
+                        continue
+                    c_items, _, _, _ = _card_material_snapshot(ctx.db, cid)
+                    _, c_k2n = _sync_session_material_numbers(ctx, cid, c_items)
+                    child_entry["item_number_map"] = [
+                        {"old_n": old_k2n.get(k), "new_n": c_k2n.get(k), "key": k}
+                        for k in (child_entry.get("item_keys") or [])
+                    ]
+                    c_expected = str(child_expected_bodies[idx]) if idx < len(child_expected_bodies) else ""
+                    c_prov = child_provs[idx] if idx < len(child_provs) else None
+                    c_block_cnt = len(citations.split_blocks(c_expected)[0]) if c_expected else 0
+                    c_wmeta = {
+                        "mode": "blocks",
+                        "old_rev": "",
+                        "expected_body": c_expected,
+                        "expected_block_count": c_block_cnt,
+                        "block_provenance": c_prov,
+                        "touched_locked": False,
+                        "version_saved": True,
+                    }
+                    c_rec = _finalize_body_write(ctx, cid, c_wmeta, donor_read_snapshots=donors)
+                    child_entry["rev"] = c_rec["rev"]
+                    child_entry["total_blocks"] = c_rec["total_blocks"]
+                    child_entry["locked_blocks"] = c_rec["locked_blocks"]
+            else:
+                refresh_ids = [card_id, *[str(c["id"]) for c in children_entries if c.get("id")]]
+                for child_entry in children_entries:
+                    cid = str(child_entry.get("id") or "")
+                    if not cid:
+                        continue
+                    c_items, _, _, _ = _card_material_snapshot(ctx.db, cid)
+                    _, c_k2n = _sync_session_material_numbers(ctx, cid, c_items)
+                    child_entry["item_number_map"] = [
+                        {"old_n": old_k2n.get(k), "new_n": c_k2n.get(k), "key": k}
+                        for k in (child_entry.get("item_keys") or [])
+                    ]
+                _refresh_snapshots_after_write(ctx, overwrite_ids=refresh_ids)
+
+            out_s = {**res, "parent": parent_entry, "children": children_entries, "workspace_mutated": True}
+            return _dump(_fit_write_receipt(out_s))
 
         if name == "kg_delete_card":
             res = knowledge_store.apply_batch_changes(
