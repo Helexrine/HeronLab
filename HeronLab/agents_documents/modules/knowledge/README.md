@@ -10,8 +10,8 @@
 | --- | --- |
 | 模块声明 | `backend/modules/knowledge/manifest.py`（`supports_workspaces=True`、`supports_agent_dock=True`、默认禁用 `write_file`/`edit_file`/`run_command`、归档恢复与 `.heron_archive_state.json`） |
 | 工作区 CRUD、默认区迁移、移卡、归档恢复（409 重名保全归档） | `backend/modules/knowledge/workspaces.py`；目录 `<HERON_DATA_ROOT>/workspaces/knowledge/<slug>/` |
-| 卡片、分支（含建空分支、改名、`child` ↔ `related` 切换防环、调序）、名称查重、短文（含 `expected_body` 409 `BODY_CONFLICT` 并发保护）、格子位置（`keep_sides` 自动整理保方位）；共用连接写入 `*_conn` 与单事务批量落库 `apply_batch_changes` | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
-| 图谱 AI 对话工具、干跑校验、`PLAN_STALE` 核对、出处预处理、`locked_override` 审批、跨区护栏与 `format_ui_context` | `agent_tools.py`（16 个 `kg_*` 工具，含 `kg_apply_changes` 与 `kg_split_card`；并拦截共享材料检索工具上限） |
+| 卡片、分支（含建空分支、改名、`child` ↔ `related` 切换防环、调序）、名称查重、短文（含 `expected_body` 409 `BODY_CONFLICT` 并发保护）、格子位置（`keep_sides` 自动整理保方位）；共用连接写入 `*_conn`、单事务批量落库 `apply_batch_changes`、只读 `get_version`/`list_card_snapshots` 与空白安全 `has_body` SQL（`char(9,10,13,32)`） | `store.py`；接口在 `router.py`（`/api/knowledge/*`） |
+| 图谱 AI 对话工具、干跑校验、`PLAN_STALE` 核对、`rev` 段落版本锁与双层已读、分页/超长段 `char_offset` 续读、历史版本查阅、统一工具输出预算上限（`SAFE_TOOL_JSON_CHARS`）、固定会话材料编号、结构化错误码、写入回执与 `[Focus]` 外部变更提醒、`locked_override` 审批及跨区护栏 | `agent_tools.py`（16 个 `kg_*` 工具，含 `kg_apply_changes` 与 `kg_split_card`；并拦截共享材料检索工具上限） |
 | 示例卡片 | `sample.py` |
 | 加入复习、复习时怎么显示 | `store.py`；分支菜单「整支加入复习」在 `branch_review.py` 与 `useBranchReview.ts`（下级分支连同更下层一起，相关分支只算列出的卡片）；前端 `KnowledgeReviewFace.tsx`、`ReviewMark.tsx` |
 | 删除卡片与撤销 | `store.delete_card`、`restore_card`；前端 `knowledgeUndo.ts` 与对话内通用 `undo_actions` |

@@ -596,3 +596,48 @@ def test_summarize_source_references() -> None:
     ref_a_rej = next(r for r in summary_with_rej["references"] if r["target_scope_id"] == syl_a["id"])
     assert ref_a_rej["chapters"] == ["1", "2", "10"]
     assert ref_a_rej["status_counts"]["rejected"] == 1
+
+
+def test_count_by_targets_empty_status_filter_and_chunking() -> None:
+    db = _fresh_db("km_count_by_targets")
+    assert mapping_store.count_by_targets(db, "kg_entry", []) == {}
+    assert mapping_store.count_by_targets(db, "kg_entry", ["c1"], statuses=[]) == {}
+
+    rows = []
+    for i in range(520):
+        rows.append(
+            {
+                "source_type": "textbook_kp",
+                "source_workspace_id": "ws-b1",
+                "source_id": f"it-{i}",
+                "target_type": "kg_entry",
+                "target_id": f"card-{i}",
+                "match_level": "direct",
+                "status": "confirmed" if i % 2 == 0 else "suggested",
+            }
+        )
+    rows.append(
+        {
+            "source_type": "textbook_kp",
+            "source_workspace_id": "ws-b1",
+            "source_id": "it-extra",
+            "target_type": "kg_entry",
+            "target_id": "card-0",
+            "match_level": "direct",
+            "status": "confirmed",
+        }
+    )
+    mapping_store.upsert_mappings(db, rows)
+    ids = [f"card-{i}" for i in range(525)]  # includes 5 missing targets & crosses 500 chunk boundary
+
+    all_counts = mapping_store.count_by_targets(db, "kg_entry", ids)
+    assert all_counts["card-0"] == 2
+    assert all_counts["card-1"] == 1
+    assert all_counts["card-519"] == 1
+    assert "card-520" not in all_counts
+    assert len(all_counts) == 520
+
+    confirmed_counts = mapping_store.count_by_targets(db, "kg_entry", ids, statuses=["confirmed"])
+    assert confirmed_counts["card-0"] == 2
+    assert "card-1" not in confirmed_counts
+    assert len(confirmed_counts) == 260

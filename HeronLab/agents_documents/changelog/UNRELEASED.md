@@ -17,6 +17,7 @@
 - 新增全局设置「目录栏折叠时鼠标悬停自动展开」（`settings.directorySidebarHoverExpand`，默认开启，位于「设置 › 通用」），统一控制所有模块的目录栏/大纲侧栏与映射审核侧栏，并移除 `VideoNotesPage` 的 `disableHoverExpand` 局部硬编码（2026-12-28）。
 
 ### Changed
+- 知识图谱 Agent 工具与 Harness 完成 M6 Batch 4b-2 加固 PR 1（仍为 16 个工具、零 SQLite Schema 变更）：新增 `rev` 段落版本锁与会话/当轮双层已读、`kg_read_card` 支持 `version_id`（以版本正文为准、`marked` 仅补出处保留 `---`）与 `char_offset` 超长段续读并移除 `formatted_text`、`kg_get_card_materials` 支持 `from_item`/`limit`/`max_chars`/`mode`/`state` 与固定会话编号（作废编号不复用且不提示不存在的 `item_keys`）、`kg_list_card_versions` 支持 `from_index`；统一 `kg_read_card`、`kg_get_card_materials`、`kg_list_card_versions`、`kg_search_cards`、`kg_get_card_neighborhood` 与写入/批量回执至 `SAFE_TOOL_JSON_CHARS = 11200` 上限并附实时统计（`mapping_store.count_by_targets`）；全部错误转为结构化 JSON（新卡引用 `[#n]` 单独返回 `CITATION_ERROR`）；`kg_apply_changes` 允许连续/链式合并仅拦正文与合并混写或双写；写入提交后比对整篇正文再沿用已读记录并输出 `block_number_map`；`agent_harness` 历史轮工具输出改为前置提示截断（`MAX_HISTORY_TOOL_CHARS = 4000`）并在 `ui_context` 为空时仍调用 `format_ui_context` 播报 `[Focus] 外部变更:`（2026-12-28）。
 - `ClaudeCodeEngine` 在有已启用非文件工具时通过临时 `--mcp-config`（`type: "http"`、`alwaysLoad: true`、`discoveryCache: false`、`timeout: 86400000`）、`--allowedTools mcp__heron__*` 与 `build_env(with_mcp=True)`（`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`）挂载工具，保持 `--restricted` / `--strict-mcp-config` / `--tools Read,Glob,Grep` / `--permission-mode dontAsk`；事件翻译剥离 `mcp__heron__` 前缀并按实时 `tool_use` 关联审批卡与 `denied` 状态，瞬态 `ui_context` 仅追加到当轮提示词末尾；同步放开知识图谱 `Claude Code` 引擎限制并更新 `ADR-010`（2026-12-28）。
 - `agent_harness.py` / `agent_tools.py` 支持瞬态 `ui_context` 注入（仅挂当轮最后一条 `user` 消息，不落库、不动 `system_prompt`）、当前轮工具输出保留上限升至 `MAX_TOOL_OUTPUT_CHARS = 12000`（历史轮维持 `4000`）、空工具列表省略 `tools` 字段防 400、抽取引擎无关 `run_tool_invocation_stream` / `invoke_agent_tool` 并在批准后复核策略；`ChatComposer` 命令策略与当前模块 `run_command` 双向联动且沿用升级不放宽的回退顺序（2026-12-27）。
 - `MessageCenter` 对非 `normal` 风险等级审批隐藏直接「允许」按钮，仅保留「拒绝」与「看详情」（2026-12-27）。
@@ -30,6 +31,7 @@
 - 模块恢复接口 `module_manager.py` 在 `HTTPException` 时同样回滚已移动的归档/被替换项，避免恢复冲突丢失数据（2026-12-26）。
 
 ### Fixed
+- 修复知识图谱多处 `TRIM(body_md) <> ''` 未识别制表符/换行纯空白正文的问题（`store.py` 与 `branch_review.py` 统一改用 `TRIM(body_md, char(9, 10, 13, 32)) <> ''`），修复只读邻域/材料/版本列表覆盖快照吞掉 `[外部变更]` 提示、超长卡片/回执静默截断破坏 JSON、`kg_read_card(version_id=...)` 丢失 `---` 分隔线以及写入后仅比对段落数导致并发改写误沿用已读记录的问题（2026-12-28）。
 - 修复知识图谱展开侧挂页图卡导致主卡无限变宽且复原不复宽的问题（主卡显式 `560px` 宽、复原/双击同步重置宽高、关闭清尺寸缓存），修复卡片拉大后内容区留白，修复左侧卡片及中心卡展开遮挡另一侧分支（左侧反向外挂、中心卡锚定左缘推开右侧）（2026-12-26）。
 - 修复页图卡框选截图松手后选区被覆盖与点不到插入按钮的问题（锁定选区 + 独立高 `z-index` 截图工具条「插入短文 / 重选 / 取消」），修复 `ZoomPane`「适应整页」在容器未就绪时被夹成 25% 超小图（2026-12-26）。
 - 修复桌面端（Tauri）短文 `/api/...` 相对路径图片无法渲染的问题（渲染层按 `hostBridge` 解析后端地址，入库仍保持相对路径）；修复 `ModalDialog` 嵌在 `.kg-world` 变换层内弹出到卡片内部的问题（改为 `createPortal(..., document.body)`）；修复上级箭头三角形旁灰色描边圆环（`.kg-links > path` + `markerUnits="userSpaceOnUse"` + `stroke: none`）（2026-12-27）。

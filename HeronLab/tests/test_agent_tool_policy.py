@@ -406,3 +406,45 @@ def test_current_turn_tool_output_retention_and_transient_ui_context(env, monkey
     assert "[Focus]" not in captured_kwargs[0]["messages"][0]["content"]
     stored_users = [m["content"] for m in db.list_chat_messages(ses["id"]) if m["role"] == "user"]
     assert stored_users == ["hello world"]
+
+
+def test_history_truncation_notice_at_head_and_empty_ui_context_calls_formatter(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _client, db, tmp = env
+    _register_fake_module(monkeypatch, tmp)
+    ws_root = tmp / "ws"
+    long_old = json.dumps({"ok": True, "truncated": False, "payload": "A" * 6000})
+    history = [
+        {"role": "user", "content": "turn 1"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "t1", "name": "fake_read", "arguments": {}}]},
+        {"role": "tool", "tool_call_id": "t1", "content": long_old},
+        {"role": "user", "content": "turn 2"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "t2", "name": "fake_read", "arguments": {}}]},
+        {"role": "tool", "tool_call_id": "t2", "content": "C" * 5000},
+    ]
+    outbound = agent_harness.build_llm_messages(
+        history,
+        ws_root=ws_root,
+        module_type="fake_mod",
+        workspace_id="ws1",
+    )
+    tools = [m["content"] for m in outbound if m["role"] == "tool"]
+    assert len(tools[0]) <= agent_harness.MAX_HISTORY_TOOL_CHARS
+    assert tools[0].startswith("[Earlier turn tool output truncated")
+    assert "next_*" in tools[0]
+    assert tools[1] == "C" * 5000
+
+    # Empty ui_context still invokes custom module format_ui_context
+    text = asyncio.run(
+        agent_harness._format_ui_context_text(
+            db=db,
+            module_type="fake_mod",
+            workspace_id="ws1",
+            ws_root=ws_root,
+            session_id="ses-empty-ui",
+            ui_context={},
+            turn_state={},
+        )
+    )
+    assert text == "[Focus] view="
