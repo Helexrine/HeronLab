@@ -22,7 +22,7 @@
 | **M3** | 已完成，[归档](../ARCHIVED/M3-memory-quiz.md) | 完全独立的 `Memory Quiz` 模块（网格入口、双模式、SQLite 私有小卡、地图/词书试点、受控领域 MCP） | M1（模块规范） | 1 个 JetPunk 地图 Quiz 样例 + 1 份单词书扫描样张 |
 | **M4** | [M4-mindmap-html-and-knowledge-graph.md](M4-mindmap-html-and-knowledge-graph.md) | 共用知识卡片与可缩放导图 → 用两本教材整合「氮」 → 考纲浏览复用导图 | M1、M2 | Greenwood 与 Housecroft 的相应章节 |
 | **M5** | [M5-question-bank.md](M5-question-bank.md) | 独立综合题库 `past_papers`（大题/小问两级模型 + FTS5 增量检索 + 双侧确认映射） | M1、M2（双侧映射需 M4） | 1~2 份典型综合试卷及 Mark Scheme |
-| **M6** | [M6-knowledge-graph-v2-and-notifications.md](M6-knowledge-graph-v2-and-notifications.md)、[M6-batch4b-plan.md](M6-batch4b-plan.md) | 通知、基础清理、Batch 1–3 与 4a R1 已合入（4a R2 见 PR #84）；余下 Batch 4b 拆为 PR 4b-0（修拆分短文与共用事务）、4b-1（框架 AI 工具/MCP 与审批底座）、4b-2（知识图谱 AI 对话窗与跨区护栏）与 4b-3（接入 Claude Code） | 4b 方案已定稿，待 PR #84 合入后按 4b-0 → 4b-1 → 4b-2 → 4b-3 开工 | 无 |
+| **M6** | [M6-knowledge-graph-v2-and-notifications.md](M6-knowledge-graph-v2-and-notifications.md)、[M6-batch4b-plan.md](M6-batch4b-plan.md)、[M6-batch4b-2-hardening-plan.md](M6-batch4b-2-hardening-plan.md) | 通知、基础清理、Batch 1–3、4a 与 4b-0/4b-1/4b-2/4b-3 已合入；待落地 4b-2 加固（2 个 PR：读预算/编号校验/观测 + 无损拆分/素材迁移） | 4b-2 加固方案已定稿（待开 PR 1 → PR 2 实施） | 无 |
 
 ## 3. 新对话启动某里程碑的标准流程（滚动波 `pending`）
 
