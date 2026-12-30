@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api, type QuizPrivateCard } from "../../api";
 import { hostBridge } from "../../api/hostBridge";
 import { useI18n } from "../../i18n";
+import { CardImages } from "./components/CardImages";
 import { resolveQuizAssetUrl } from "./components/quizAssetUtils";
 
 interface SideCardDrawerProps {
@@ -110,6 +111,11 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
     };
   }, [flagAssetRef, deckId]);
 
+  // A card fixed for one deck carries that deck's id in its hint; readers need not see it.
+  const hint = (card?.disambiguation_hint ?? "")
+    .replace(deckId || "\u0000", "")
+    .replace(/ · $/, "");
+
   if (!open) return null;
 
   return (
@@ -168,9 +174,9 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
                   </span>
                 )}
               </div>
-              {card.disambiguation_hint && (
+              {hint && (
                 <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
-                  {card.disambiguation_hint}
+                  {hint}
                 </div>
               )}
               {card.aliases.length > 0 && (
@@ -264,6 +270,8 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
                 )}
               </div>
             )}
+
+            <CardImages card={card} deckId={deckId} />
 
             {card.body_md && (
               <div className="quiz-card-body-md">

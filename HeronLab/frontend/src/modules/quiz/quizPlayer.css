@@ -947,3 +947,80 @@ label.quiz-manager-batch-count input {
   max-height: none;
   object-fit: contain;
 }
+
+/* Flash cards */
+.quiz-flash,
+.quiz-flash-back,
+.quiz-flash-list,
+.quiz-flash-flag-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.quiz-flash .quiz-player-status-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quiz-flash-chips,
+.quiz-flash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.quiz-flash-chips {
+  max-height: 132px;
+  overflow-y: auto;
+}
+
+.quiz-flash-chips .quiz-compact-btn.active {
+  background: var(--text-primary);
+  color: var(--bg-surface);
+}
+
+.quiz-flash-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Grading stays in reach while a long answer is scrolled. */
+.quiz-flash-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 8px 0;
+  background: var(--bg-surface-alt);
+}
+
+.quiz-flash-back {
+  border-top: 1px solid var(--color-border);
+  padding-top: 12px;
+}
+
+.quiz-flash-flag-btn {
+  margin-left: auto;
+}
+
+/* Reaction schemes are wide: let card pictures use the whole card. */
+.quiz-card-image .quiz-asset-img-frame {
+  max-width: 100%;
+}
+
+.quiz-card-image .quiz-asset-img {
+  max-height: 60vh;
+}
+
+.quiz-flash-flagged-row .quiz-summary-thumb {
+  width: 96px;
+  flex: 0 0 auto;
+}
+
+/* The page scrolls, not this column; otherwise the sticky grading bar has nothing to stick to. */
+.quiz-player-main:has(.quiz-flash) {
+  overflow: visible;
+}

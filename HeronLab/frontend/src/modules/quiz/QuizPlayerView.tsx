@@ -22,6 +22,7 @@ import {
   getAvailablePlayModes,
   resolveInitialPlayMode,
 } from "./modes/registry";
+import { FlashCardPlayer } from "./plugins/FlashCardPlayer";
 import { ListFillPlayer } from "./plugins/ListFillPlayer";
 import { SvgMapPlayer } from "./plugins/SvgMapPlayer";
 import { TextRecallPlayer } from "./plugins/TextRecallPlayer";
@@ -362,7 +363,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         return !gridCardUnlocked;
       }
       // These only offer a card for an answer that is already on screen.
-      if (playStyle === "visual_grid_match" || playStyle === "list_fill") {
+      if (playStyle === "visual_grid_match" || playStyle === "list_fill" || playStyle === "flash") {
         return !gridCardUnlocked;
       }
       if (roundFinished) return false;
@@ -753,6 +754,14 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 onRecordAttempt={handleRecordMapAttempt}
                 onItemsChanged={handleItemsChanged}
                 onUnlockCard={setMapCardUnlocked}
+              />
+            ) : playStyle === "flash" && hasMultiplePlayModes ? (
+              <FlashCardPlayer
+                key={deck.id}
+                deckId={deck.id}
+                items={items}
+                shortcuts={shortcuts}
+                onActiveCardChange={handleGridActiveCardChange}
               />
             ) : playStyle === "list_fill" && hasMultiplePlayModes ? (
               <ListFillPlayer

@@ -11,7 +11,31 @@ export type QuizPlayModeId =
   | "sequential_card"
   | "list_fill"
   | "visual_grid_match"
-  | "visual_grid_recall";
+  | "visual_grid_recall"
+  | "flash";
+
+export type QuizFlagReason =
+  | "name_visible"
+  | "mechanism"
+  | "bad_crop"
+  | "wrong_reaction"
+  | "other";
+
+export interface QuizFlashState {
+  item_id: string;
+  last_result: "" | "known" | "unknown";
+  seen_count: number;
+  last_reviewed_at: string;
+  flagged: boolean;
+  reasons: QuizFlagReason[];
+  note: string;
+  flagged_at: string;
+}
+
+export interface QuizFlashExport {
+  name: string;
+  path: string;
+}
 
 export interface QuizToolSettings {
   default_shuffle: boolean;
@@ -177,7 +201,39 @@ export interface QuizPrivateCard {
   updated_at: string;
 }
 
+const flashUrl = (deckId: string, rest = "") =>
+  `/api/modules/quiz/decks/${encodeURIComponent(deckId)}/flash${rest}`;
+
 export const quizApi = {
+  listQuizFlashStates: (deckId: string) =>
+    req<{ states: QuizFlashState[] }>(flashUrl(deckId)),
+  recordQuizFlashResult: (deckId: string, itemId: string, result: "known" | "unknown") =>
+    req<QuizFlashState>(
+      flashUrl(deckId, "/result"),
+      jsonBody("POST", { item_id: itemId, result })
+    ),
+  flagQuizFlashItem: (deckId: string, itemId: string, reasons: QuizFlagReason[], note: string) =>
+    req<QuizFlashState>(
+      flashUrl(deckId, "/flag"),
+      jsonBody("POST", { item_id: itemId, reasons, note })
+    ),
+  unflagQuizFlashItem: (deckId: string, itemId: string) =>
+    req<QuizFlashState>(flashUrl(deckId, `/flag/${encodeURIComponent(itemId)}`), {
+      method: "DELETE",
+    }),
+  listQuizFlashExports: (deckId: string) =>
+    req<{ exports: QuizFlashExport[] }>(flashUrl(deckId, "/exports")),
+  exportQuizFlagged: (deckId: string) =>
+    req<{ name: string; path: string; count: number }>(flashUrl(deckId, "/exports"), {
+      method: "POST",
+    }),
+  openQuizFlashExport: (deckId: string, name: string) =>
+    req<{ opened: boolean }>(flashUrl(deckId, "/exports/open"), jsonBody("POST", { name })),
+  applyQuizFlashFixes: (deckId: string, name: string) =>
+    req<{ updated: number; skipped: number; backup: string | null }>(
+      flashUrl(deckId, "/exports/apply"),
+      jsonBody("POST", { name })
+    ),
   getQuizSettings: () => req<QuizToolSettings>("/api/modules/quiz/settings"),
   updateQuizSettings: (body: Partial<QuizToolSettings>) =>
     req<QuizToolSettings>("/api/modules/quiz/settings", {

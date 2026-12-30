@@ -94,6 +94,7 @@ export const QuizCreateForm: React.FC<QuizCreateFormProps> = ({
               { value: "list_fill", label: t("quiz.player.styleList") },
               { value: "visual_grid_match", label: t("quiz.player.styleVisualGrid") },
               { value: "visual_grid_recall", label: t("quiz.player.styleVisualGridRecall") },
+              { value: "flash", label: t("quiz.player.styleFlash") },
             ]}
           />
         </div>

@@ -11,7 +11,8 @@ export type QuizPlayModeLabelKey =
   | "quiz.player.styleCard"
   | "quiz.player.styleList"
   | "quiz.player.styleVisualGrid"
-  | "quiz.player.styleVisualGridRecall";
+  | "quiz.player.styleVisualGridRecall"
+  | "quiz.player.styleFlash";
 
 export interface QuizPlayModeDescriptor {
   id: QuizPlayModeId;
@@ -59,6 +60,11 @@ export const QUIZ_PLAY_MODES: readonly QuizPlayModeDescriptor[] = [
     labelKey: "quiz.player.styleVisualGridRecall",
     isAvailable: (deck, items) => hasVisualAssetItems(deck, items),
   },
+  {
+    id: "flash",
+    labelKey: "quiz.player.styleFlash",
+    isAvailable: (deck) => deck.question_type === "text_recall",
+  },
 ];
 
 export function getAvailablePlayModes(
@@ -73,7 +79,8 @@ function isValidPlayModeId(value: unknown): value is QuizPlayModeId {
     value === "sequential_card" ||
     value === "list_fill" ||
     value === "visual_grid_match" ||
-    value === "visual_grid_recall"
+    value === "visual_grid_recall" ||
+    value === "flash"
   );
 }
 
