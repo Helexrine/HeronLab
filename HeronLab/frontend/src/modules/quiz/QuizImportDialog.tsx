@@ -99,7 +99,13 @@ const QuizImportFlow: React.FC<{
   return (
     <>
       {error && <div className="status-inline status-inline--error">{error}</div>}
-      {form({ onDraft: (draftId, clean) => void onDraft(draftId, clean) })}
+      {form({
+        onDraft: (draftId, clean) => void onDraft(draftId, clean),
+        onImported: (deckId, title) => {
+          setStage({ at: "done", deck: { id: deckId, title } });
+          onDraftsChanged();
+        },
+      })}
     </>
   );
 };

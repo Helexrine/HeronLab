@@ -5,6 +5,7 @@
 | 位置 | 字段 | 说明 |
 | --- | --- | --- |
 | `deck.meta` | `default_play_mode: "flash"` | 打开卡组默认抽卡 |
+| `deck.meta` | `play_modes: ["flash"]` | 卡组只用列出的玩法（卡组设置里可改）；空列表或认不出的名字＝不限。只含抽卡时不提供「加入复习」和小卡抽屉，已有排期保留 |
 | `items[]` | `asset_ref` | 正面图；文件名不要带答案 |
 | `items[]` | `prompt` / `answer_canonical` / `aliases` / `section_title` | 正面文字（不能泄露答案）/ 名称 / 别名（含中文名）/ 章节 |
 | `items[].payload.source` | `book`、`pdf_page`、`book_page`、`parts[]{pdf_page, book_page, clip_pt}`、`masks[]{text, px}` | 出处与裁图坐标；背面显示 `book_page` |
@@ -12,6 +13,12 @@
 | `cards[].structured.images[]` | `{ref, kind}`，`kind` 为 `general \| mechanism \| other` | 背面图，可多张；同一张小卡供多道题共用；只能是包内或 `shared:` 图片 |
 
 `reasons` 取值：`name_visible`（露出人名）、`mechanism`（含机理）、`bad_crop`（图裁错）、`wrong_reaction`（配错反应）、`other`。
+
+## 大卡组用 zip 导入
+
+「卡组文件」也接受 `.zip`：里面恰好一个 `.json`（同上格式，不写 `assets`），旁边 `assets/` 下放图片（PNG、JPEG、WebP），引用路径与 JSON 里一致。可以整体套一层文件夹。直接入库，不经草案页；重名时可选「导入为新卡组」。上限：压缩包 300 MB、解开 400 MB、单张 10 MB。实现在 `importers/zip_package.py`。
+
+整本书约 1800 张图，内嵌 JSON 约 90 MB，超过按路径读取的 10 MB 上限，用 zip。
 
 ## 导出文件夹
 
@@ -28,3 +35,7 @@
 - 有任何改动，或 `fixed: true`，该卡才会更新并取消标记；其余保持标记。
 - 题目编号不变，抽卡记录与复习排期保留。新图按内容另起文件名，旧图保留。改背面图会影响共用这张小卡的本组题目；别的卡组也在用时先复制一份。
 - 写入前自动做一次卡组备份（`pre_flag_fix`）。图片只收 PNG、JPEG、WebP。
+
+## 作答
+
+正面输入框回车即比对名称与别名（沿用作答检查，含拼写容错）并翻面，按结果预选自评，再回车确认；空着回车或按空格只翻面。

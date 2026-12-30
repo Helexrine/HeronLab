@@ -5,6 +5,7 @@ import base64
 import json
 import struct
 import tempfile
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -12,6 +13,11 @@ import pytest
 
 from backend.core import config
 from backend.core.db import HeronDB
+from backend.modules.quiz.importers import zip_package
+from backend.modules.quiz.importers.zip_package import read_zip_payload
+from backend.modules.quiz.runtime import change_review
+from backend.modules.quiz.schema import is_flash_only
+from backend.modules.quiz.storage import quiz_workspaces_root as resolve_deck_dir_root
 from backend.modules.quiz.cards import get_card, validate_card_structured
 from backend.modules.quiz.deck_backup import create_deck_backup, restore_deck_backup
 from backend.modules.quiz.deck_editor import delete_deck_item, restore_deck_item
@@ -237,3 +243,82 @@ def test_fixes_are_checked_before_anything_is_written(db) -> None:
     with pytest.raises(QuizValidationError):
         apply_fixes(db, deck_id, "../flagged")
     assert states(db, deck_id)[items[1]["id"]]["flagged"]
+
+
+def make_zip(path: Path, files: dict[str, bytes]) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return path
+
+
+def deck_zip_files(prefix: str = "") -> dict[str, bytes]:
+    data = payload()
+    assets = data.pop("assets")
+    files = {f"{prefix}deck.json": json.dumps(data).encode()}
+    for a in assets:
+        files[f"{prefix}{a['ref']}"] = base64.b64decode(a["content_base64"])
+    return files
+
+
+@pytest.mark.parametrize("prefix", ["", "book/"])
+def test_zip_deck_imports_like_a_json_one(db, tmp_path, prefix) -> None:
+    path = make_zip(tmp_path / "deck.zip", deck_zip_files(prefix))
+    deck_id, items = load(db, read_zip_payload(path))
+    deck_dir = resolve_deck_dir(db, deck_id, create=False)
+    assert (deck_dir / items[0]["asset_ref"]).read_bytes() == png(1)
+    assert states(db, deck_id)[items[1]["id"]]["flagged"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["../evil.png", "assets/../../evil.png", "assets/run.exe", "notes.txt", "second.json"],
+)
+def test_zip_refuses_stray_and_escaping_files(tmp_path, extra) -> None:
+    path = make_zip(tmp_path / "deck.zip", {**deck_zip_files(), extra: b"x"})
+    with pytest.raises(QuizValidationError):
+        read_zip_payload(path)
+
+
+def test_zip_refuses_oversized_content(tmp_path, monkeypatch) -> None:
+    path = make_zip(tmp_path / "deck.zip", deck_zip_files())
+    monkeypatch.setattr(zip_package, "MAX_UNPACKED_BYTES", 10)
+    with pytest.raises(QuizValidationError):
+        read_zip_payload(path)
+    (tmp_path / "bad.zip").write_bytes(b"not a zip")
+    with pytest.raises(QuizValidationError):
+        read_zip_payload(tmp_path / "bad.zip")
+
+
+def test_failed_picture_write_leaves_no_half_deck(db, tmp_path, monkeypatch) -> None:
+    data = read_zip_payload(make_zip(tmp_path / "deck.zip", deck_zip_files()))
+    real = Path.write_bytes
+
+    def fail_on_second(self, content):
+        if self.name == "front2.png":
+            raise OSError("disk full")
+        return real(self, content)
+
+    monkeypatch.setattr(Path, "write_bytes", fail_on_second)
+    with pytest.raises(OSError):
+        ingest_payload(db, data, mode="commit")
+    with db.connect() as conn:
+        for table in ("quiz_decks", "quiz_items", "quiz_flash_state"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    assert not (resolve_deck_dir_root(db) / "flash-deck").exists()
+
+
+def test_flash_only_decks_are_not_added_to_review(db) -> None:
+    data = payload()
+    data["deck"]["meta"]["play_modes"] = ["flash"]
+    deck_id, items = load(db, data)
+    assert change_review(db, "add", deck_ids=[deck_id])["changed"] == []
+    assert change_review(db, "add", item_ids=[items[0]["id"]])["changed"] == []
+    other, _ = load(db, payload("Open deck"))
+    assert len(change_review(db, "add", deck_ids=[other])["changed"]) == 2
+
+
+def test_play_mode_restriction_is_read_leniently() -> None:
+    assert is_flash_only({"play_modes": ["flash", "nonsense"]})
+    for meta in ({}, {"play_modes": []}, {"play_modes": "flash"}, {"play_modes": ["nonsense"]}):
+        assert not is_flash_only(meta)

@@ -18,6 +18,7 @@ from .flash import flash_router
 from .importers.jetpunk import jetpunk_router
 from .importers.json_package import export_deck_as_payload
 from .importers.wordbook_ocr import wordbook_router
+from .importers.zip_package import zip_router
 from .schema import DECK_PLAY_MODES
 from .repository import (
     DuplicateDeckTitleError,
@@ -58,6 +59,7 @@ router.include_router(ingest_router)
 router.include_router(runtime_router)
 router.include_router(deck_editor_router)
 router.include_router(flash_router)
+router.include_router(zip_router)
 router.include_router(jetpunk_router)
 router.include_router(wordbook_router)
 

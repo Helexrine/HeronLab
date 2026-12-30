@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- 抽卡正面可输入名称作答并预选自评；卡组可声明 `meta.play_modes` 只用部分玩法（只用抽卡时不提供加入复习与小卡抽屉）；选章节改为可搜索列表；卡组文件导入支持 zip（图片不内嵌）（2026-12-30）。
 - 记忆测验新增「抽卡」玩法（`text_recall` 卡组，可设为默认）：整组/选章节/只抽没想起来，一轮不重复，翻面自评并记下结果（新表 `quiz_flash_state`）；知识小卡支持多张背面图（`structured.images`）；「有问题」标记、问题卡列表、导出文件夹与按原编号导回修复（字段见 `modules/quiz/FLASH_CARDS.md`）（2026-12-30）。
 - 知识图谱支持多工作区（`kg_workspaces`、`kg_workspace_cards`、`workspaces/knowledge/<slug>/workspace.json`）：只读接口对旧库零写库零建子目录，首次写操作事务性落盘默认工作区与归属；支持 CRUD、移卡、归档至 `ARCHIVED/` 并写入 `.heron_archive_state.json`，恢复遇全库重名返 409 并保全归档、安全处理跨区引用（2026-12-26）。
 - 知识图谱新增侧栏 `KnowledgeSidebar`（Batch 4a 移除单树嵌套式，保留并打磨工作区切入式），左侧切换/展开工作区不跳转右侧画布，侧栏底部接入模块「已归档」入口（2026-12-26）。

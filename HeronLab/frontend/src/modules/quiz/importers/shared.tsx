@@ -13,6 +13,8 @@ import { useI18n } from "../../../i18n";
 export interface ImportResultHandlers {
   /** A draft was made; ``clean`` when there is nothing in it the user has to look at. */
   onDraft: (draftId: string, clean: boolean) => void;
+  /** A deck was written directly, without a draft. */
+  onImported: (deckId: string, title: string) => void;
 }
 
 export type ConflictPolicy = "reject" | "create_new" | "new_version";

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { api, type QuizValidationResult } from "../../../api";
+import { api, type QuizValidationResult, RequestError } from "../../../api";
 import { FilePickerInput } from "../../../components/FilePickerInput";
 import { ImportStep } from "../../../components/framework/import/ImportDialog";
 import { useI18n } from "../../../i18n";
@@ -76,12 +76,17 @@ const SAMPLE_JSON_PAYLOAD = {
   ],
 };
 
+const isZip = (name: string) => name.toLowerCase().endsWith(".zip");
+
 /** A deck written as JSON: from a file, or pasted. */
-export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft }) => {
+export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft, onImported }) => {
   const { t } = useI18n();
   const [raw, setRaw] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [path, setPath] = useState("");
+  /** A chosen zip goes to the backend as it is; its text is never loaded here. */
+  const [zip, setZip] = useState<File | string | null>(null);
+  const [conflict, setConflict] = useState(false);
   const [validation, setValidation] = useState<QuizValidationResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -106,16 +111,30 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft }) => 
 
   const chooseFile = (next: File | null) => {
     setFile(next);
+    setZip(null);
+    setConflict(false);
     if (!next) return;
     setPath("");
+    if (isZip(next.name)) {
+      change("");
+      setZip(next);
+      return;
+    }
     void run(async () => change(await next.text()));
   };
 
   const choosePath = (next: string | null) => {
     const cleaned = (next || "").trim();
     setPath(cleaned);
+    setZip(null);
+    setConflict(false);
     if (!cleaned) return;
     setFile(null);
+    if (isZip(cleaned)) {
+      change("");
+      setZip(cleaned);
+      return;
+    }
     void run(async () => change((await api.readLocalQuizJson(cleaned)).content));
   };
 
@@ -134,11 +153,39 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft }) => 
       onDraft(draft_id, goOn && result.warnings.length === 0);
     });
 
+  const sendZip = (policy: "reject" | "create_new") =>
+    run(async () => {
+      if (!zip) return;
+      try {
+        const res =
+          typeof zip === "string"
+            ? await api.importLocalQuizZip(zip, policy)
+            : await api.uploadQuizZip(zip, policy);
+        const deck = await api.getQuizDeck(res.deck_id);
+        onImported(res.deck_id, deck.title);
+      } catch (err) {
+        setConflict(err instanceof RequestError && err.code === "DECK_CONFLICT");
+        throw err;
+      }
+    });
+
   const nothing = busy || !raw.trim();
   return (
     <ImportStep
       step={1}
       footer={
+        zip ? (
+          <>
+            {conflict && (
+              <button type="button" disabled={busy} onClick={() => void sendZip("create_new")}>
+                {t("quiz.import.asNewDeck")}
+              </button>
+            )}
+            <button type="button" className="primary" disabled={busy} onClick={() => void sendZip("reject")}>
+              {t("quiz.import.importBtn")}
+            </button>
+          </>
+        ) : (
         <>
           <button type="button" disabled={nothing} onClick={() => void run(async () => void (await validate()))}>
             {t("quiz.import.validateBtn")}
@@ -150,6 +197,7 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft }) => 
             {t("quiz.import.importBtn")}
           </button>
         </>
+        )
       }
     >
       <div className="quiz-dialog-body">
@@ -162,7 +210,7 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft }) => 
             <FilePickerInput
               file={file}
               path={path}
-              accept=".json"
+              accept=".json,.zip"
               disabled={busy}
               onChange={chooseFile}
               onPathChange={choosePath}
@@ -183,6 +231,7 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft }) => 
             <IssueList issues={validation.warnings} />
           </div>
         )}
+        {!zip && (
         <textarea
           className="quiz-json-editor"
           value={raw}
@@ -190,6 +239,7 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft }) => 
           placeholder={t("quiz.import.jsonPlaceholder")}
           onChange={(e) => change(e.target.value)}
         />
+        )}
       </div>
     </ImportStep>
   );

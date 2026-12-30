@@ -169,3 +169,130 @@ test("a flagged card leaves the draw, can be exported and comes back fixed", asy
   assert.equal(fixed.answer_canonical, "Corrected Name");
   assert.notEqual(fixed.asset_ref, "assets/front1.png");
 });
+
+test("a typed answer is judged, preselects the grade and Enter confirms it", async () => {
+  const deckId = await createDeck("Flash typing");
+  await openDeck("Flash typing");
+  const box = page.getByRole("textbox", { name: "输入反应名，回车" });
+  const first = await itemId();
+  const item = (await app.get(`/api/modules/quiz/decks/${deckId}/items`)).items.find((i) => i.id === first);
+
+  // Space, 1 and 2 are ordinary text while something is typed.
+  await box.pressSequentially("secret name 1 2");
+  assert.equal(await card().locator("[data-verdict]").count(), 0);
+  await box.fill(item.answer_canonical.toLowerCase());
+  await box.press("Enter");
+  await card().locator('[data-verdict="right"]').waitFor();
+  assert.equal(await itemId(), first);
+  assert.equal(await card().getByRole("button", { name: /想起来了/ }).getAttribute("aria-pressed"), "true");
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Enter");
+  await page.locator(`.quiz-flash-card:not([data-item-id="${first}"])`).waitFor();
+  assert.equal((await states(deckId)).find((s) => s.item_id === first).last_result, "known");
+
+  await box.fill("something else");
+  await box.press("Enter");
+  await card().locator('[data-verdict="wrong"]').waitFor();
+  assert.equal(await card().getByRole("button", { name: /没想起来/ }).getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("1"); // the grade can still be changed
+  await box.waitFor();
+
+  // An empty box only turns the card over, with nothing preselected.
+  const third = await itemId();
+  await box.press("Enter");
+  await card().getByRole("button", { name: /想起来了/ }).waitFor();
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Enter");
+  assert.equal(await itemId(), third);
+  assert.equal(await card().locator("[data-verdict]").count(), 0);
+});
+
+test("a flash-only deck offers nothing else, and chapters can be searched", async () => {
+  const deckId = await createDeck("Flash only");
+  const res = await fetch(`${app.base}/api/modules/quiz/decks/${deckId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ meta: { play_modes: ["flash"] } }),
+  });
+  assert.ok(res.ok);
+  await openDeck("Flash only");
+  const main = page.locator("main");
+  assert.equal(await main.getByRole("button", { name: "逐题弹出" }).count(), 0);
+  assert.equal(await main.getByRole("button", { name: /加入复习/ }).count(), 0);
+  assert.equal(await main.getByRole("button", { name: "小卡抽屉" }).count(), 0);
+  const added = await app.post("/api/modules/quiz/review", { action: "add", deck_ids: [deckId] });
+  assert.deepEqual(added.changed, []);
+
+  await page.getByRole("button", { name: "选章节" }).click();
+  await card().waitFor({ state: "detached" });
+  await page.getByRole("searchbox", { name: "搜索章节" }).fill("chapter 2");
+  await page.getByRole("button", { name: "全选" }).click();
+  await shot("flash-chapters");
+  await page.getByRole("button", { name: "开始抽卡（已选 1）" }).click();
+  await page.getByText(/1\/1/).waitFor();
+  assert.doesNotMatch(await main.innerText(), /Chapter \d/);
+
+  await main.getByRole("button", { name: "条目管理" }).click();
+  await main.getByText("Secret Name 1").first().waitFor();
+  assert.equal(await main.getByRole("button", { name: /加入复习/ }).count(), 0);
+});
+
+test("a zip deck is imported from the file picker", async () => {
+  const file = path.join(app.dataRoot, "zipped.zip");
+  await writeFile(
+    file,
+    zip({
+      "deck.json": JSON.stringify({
+        schema_version: 1,
+        deck: { title: "Zipped", question_type: "text_recall", meta: { play_modes: ["flash"] } },
+        items: [{ prompt: "Which?", answer_canonical: "Zed", asset_ref: "assets/z.png" }],
+      }),
+      "assets/z.png": png(60),
+    })
+  );
+  page = await app.openTab("quiz");
+  await page.locator("main").getByRole("button", { name: /^导入( \(\d+\))?$/ }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /卡组文件/ }).click();
+  await dialog.locator("input[type=file]").setInputFiles(file);
+  await dialog.getByRole("button", { name: "导入", exact: true }).click();
+  await dialog.getByText("已导入“Zipped”").waitFor();
+  await dialog.getByRole("button", { name: "继续导入" }).click();
+  await dialog.locator("input[type=file]").setInputFiles(file);
+  await dialog.getByRole("button", { name: "导入", exact: true }).click();
+  await dialog.getByRole("button", { name: "导入为新卡组" }).click();
+  await dialog.getByText("已导入“Zipped”").waitFor();
+});
+
+/** A zip with stored (uncompressed) entries. */
+function zip(files) {
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const data = Buffer.from(content);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(Buffer.byteLength(name), 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(20, 4);
+    local.copy(entry, 6, 4, 30);
+    entry.writeUInt32LE(offset, 42);
+    parts.push(local, Buffer.from(name), data);
+    central.push(entry, Buffer.from(name));
+    offset += 30 + Buffer.byteLength(name) + data.length;
+  }
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 8);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, directory, end]);
+}
