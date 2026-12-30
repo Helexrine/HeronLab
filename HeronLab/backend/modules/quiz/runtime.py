@@ -15,6 +15,7 @@ from .plugins import (
     get_question_type_plugin,
     list_question_type_plugins,
 )
+from .name_match import AMBIGUOUS, RIGHT, Reaction, judge, parse
 from .plugins.text_recall import TextRecallPlugin
 from .repository import get_deck
 from .review_items import REVIEW_ID
@@ -207,6 +208,26 @@ def get_deck_dimensions(
 # ---------------------------------------------------------------------------
 
 
+def _deck_reactions(
+    db: "HeronDB", deck_id: str, answer: str
+) -> tuple[Reaction, list[Reaction]]:
+    """The reaction called ``answer`` and every other one in the deck, by all their names."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT answer_canonical, aliases_json FROM quiz_items WHERE deck_id = ?",
+            (deck_id,),
+        ).fetchall()
+    names: dict[str, set[str]] = {}
+    for row in rows:
+        canonical = str(row["answer_canonical"])
+        key = parse(canonical)[0].full
+        names.setdefault(key, {canonical}).update(
+            str(a) for a in json.loads(row["aliases_json"] or "[]")
+        )
+    target = names.pop(parse(answer)[0].full)
+    return Reaction(sorted(target)), [Reaction(sorted(n)) for n in names.values()]
+
+
 def check_item_answer(
     db: "HeronDB",
     deck_id: str,
@@ -247,6 +268,16 @@ def check_item_answer(
             dimension_key=clean_dim_key,
             allow_fuzzy=allow_fuzzy,
         )
+        if not clean_dim_key and deck["meta"].get("name_answers") is True:
+            target, others = _deck_reactions(db, deck_id, item["answer_canonical"])
+            verdict = judge(user_input, target, others, typo=allow_fuzzy)
+            check = check.model_copy(
+                update={
+                    "correct": verdict == RIGHT,
+                    "match_type": {RIGHT: "alias", AMBIGUOUS: "ambiguous"}.get(verdict, "none"),
+                    "feedback": "",
+                }
+            )
     else:
         check = plugin.check_answer(
             user_input,

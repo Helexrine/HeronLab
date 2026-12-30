@@ -96,7 +96,7 @@ export interface QuizAnswerCheckResult {
   matched_answer: string;
   normalized_input: string;
   expected_canonical: string;
-  match_type: "exact" | "alias" | "fuzzy" | "none";
+  match_type: "exact" | "alias" | "fuzzy" | "ambiguous" | "none";
   similarity: number;
   feedback: string;
   item_id: string;

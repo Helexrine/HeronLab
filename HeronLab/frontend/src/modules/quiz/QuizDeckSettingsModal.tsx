@@ -290,6 +290,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
 
   // Items editor state
   const [playModes, setPlayModes] = useState<QuizPlayModeId[]>([]);
+  const [nameAnswers, setNameAnswers] = useState(false);
   const [items, setItems] = useState<QuizItemRecord[]>([]);
   const [dimensions, setDimensions] = useState<QuizDimensionSpec[]>([]);
   const [itemsLoading, setItemsLoading] = useState(false);
@@ -330,6 +331,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
         : "";
     setDefaultPlayMode(modeRaw);
     setPlayModes(declaredPlayModes(deck));
+    setNameAnswers(deck.meta?.name_answers === true);
 
     const i18nMap = getDeckI18nMap(deck.meta);
     setI18nForm({
@@ -435,7 +437,10 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
       delete nextMeta.default_play_mode;
     }
     // An empty list lifts the restriction; a missing key would leave the old one.
-    if (deck.question_type === "text_recall") nextMeta.play_modes = playModes;
+    if (deck.question_type === "text_recall") {
+      nextMeta.play_modes = playModes;
+      nextMeta.name_answers = nameAnswers;
+    }
 
     const prevI18n =
       nextMeta.i18n && typeof nextMeta.i18n === "object" && !Array.isArray(nextMeta.i18n)
@@ -724,6 +729,16 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
                 </label>
               ))}
             </div>
+            <label className="row" style={{ gap: 4, alignItems: "center" }}>
+              <input
+                type="checkbox"
+                data-tick="single"
+                checked={nameAnswers}
+                disabled={savingBasic}
+                onChange={(e) => setNameAnswers(e.target.checked)}
+              />
+              {t("quiz.deckSettings.nameAnswers")}
+            </label>
           </div>
         )}
       </div>

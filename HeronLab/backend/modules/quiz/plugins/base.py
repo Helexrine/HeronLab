@@ -22,7 +22,7 @@ class AnswerCheckResult(BaseModel):
     matched_answer: str = ""
     normalized_input: str = ""
     expected_canonical: str = ""
-    match_type: Literal["exact", "alias", "fuzzy", "none"] = "none"
+    match_type: Literal["exact", "alias", "fuzzy", "ambiguous", "none"] = "none"
     similarity: float = 0.0
     feedback: str = ""
 

@@ -227,6 +227,17 @@ test("a flash-only deck offers nothing else, and chapters can be searched", asyn
   await card().waitFor({ state: "detached" });
   await page.getByRole("searchbox", { name: "搜索章节" }).fill("chapter 2");
   await page.getByRole("button", { name: "全选" }).click();
+  assert.equal(await page.locator(".quiz-section-row").count(), 1);
+  assert.match(await page.locator(".quiz-section-row").innerText(), /Chapter 2\s+\d+ 张/);
+  await page.getByRole("searchbox", { name: "搜索章节" }).fill("");
+  await page.getByRole("button", { name: "清空" }).click();
+  const boxes = page.locator(".quiz-section-row input");
+  const total = await boxes.count();
+  await boxes.first().click();
+  await boxes.last().click({ modifiers: ["Shift"] });
+  assert.equal(await page.locator(".quiz-section-row input:checked").count(), total);
+  await page.getByRole("button", { name: "清空" }).click();
+  await boxes.nth(1).press("Space");
   await shot("flash-chapters");
   await page.getByRole("button", { name: "开始抽卡（已选 1）" }).click();
   await page.getByText(/1\/1/).waitFor();
@@ -296,3 +307,33 @@ function zip(files) {
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...parts, directory, end]);
 }
+
+test("a name shared by two reactions asks for the whole name", async () => {
+  const ingest = await app.post("/api/modules/quiz/import/ingest", {
+    mode: "commit",
+    payload: {
+      schema_version: 1,
+      deck: {
+        title: "Shared names",
+        question_type: "text_recall",
+        meta: { play_modes: ["flash"], name_answers: true },
+      },
+      items: [
+        { prompt: "A", answer_canonical: "Claisen Condensation" },
+        { prompt: "B", answer_canonical: "Claisen Rearrangement" },
+      ],
+    },
+  });
+  assert.ok(ingest);
+  await openDeck("Shared names");
+  const box = page.getByRole("textbox", { name: "输入反应名，回车" });
+  await box.fill("claisen");
+  await box.press("Enter");
+  await card().locator("[data-ambiguous]").waitFor();
+  assert.equal(await box.inputValue(), "claisen");
+  assert.equal(await card().locator("[data-verdict]").count(), 0);
+  const prompt = await card().innerText();
+  await box.fill(prompt.includes("A") ? "claisen condensation" : "claisen rearrangement");
+  await box.press("Enter");
+  await card().locator("[data-verdict]").waitFor();
+});

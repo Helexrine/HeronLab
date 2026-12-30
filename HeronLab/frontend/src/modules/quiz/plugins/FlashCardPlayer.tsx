@@ -76,6 +76,7 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
   const [input, setInput] = useState("");
   const [verdict, setVerdict] = useState<{ correct: boolean; input: string } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [ambiguous, setAmbiguous] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const currentIdRef = useRef<string | undefined>(undefined);
   /** So that a doubled Enter cannot skip past the answer it has just opened. */
@@ -84,10 +85,16 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
-  const sectionNames = useMemo(
-    () => [...new Set(items.map((item) => item.section_title).filter(Boolean))],
-    [items]
-  );
+  /** Chapters in book order, with how many cards each has. */
+  const chapters = useMemo(() => {
+    const counts = new Map<string, number>();
+    items.forEach((item) => {
+      if (item.section_title) {
+        counts.set(item.section_title, (counts.get(item.section_title) ?? 0) + 1);
+      }
+    });
+    return [...counts].map(([name, count]) => ({ name, count }));
+  }, [items]);
   const flaggedCount = items.filter((item) => states?.get(item.id)?.flagged).length;
 
   const eligible = useCallback(
@@ -111,6 +118,7 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
     setNote("");
     setInput("");
     setVerdict(null);
+    setAmbiguous(false);
   }, []);
 
   const startRound = useCallback(
@@ -237,6 +245,11 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
     try {
       const res = await api.checkQuizAnswer(deckId, itemId, answer);
       if (currentIdRef.current !== itemId) return;
+      // It could be another reaction too: keep the card and let the name be finished.
+      if (res.match_type === "ambiguous") {
+        setAmbiguous(true);
+        return;
+      }
       setVerdict({ correct: res.correct, input: answer });
       reveal();
     } catch (err: unknown) {
@@ -362,7 +375,7 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
         </div>
       )}
       {scope === "sections" && pickerOpen && (
-        <SectionPicker names={sectionNames} selected={sections} onChange={setSections} />
+        <SectionPicker chapters={chapters} selected={sections} onChange={setSections} />
       )}
 
       {errorMsg && <div className="status-inline status-inline--error">{errorMsg}</div>}
@@ -405,7 +418,10 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
               spellCheck={false}
               placeholder={t("quiz.flash.answer")}
               aria-label={t("quiz.flash.answer")}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setAmbiguous(false);
+              }}
               onKeyDown={(e) => {
                 // An Enter that only picks a word in an input method is not an answer.
                 if (e.nativeEvent.isComposing || e.keyCode === 229 || e.repeat) return;
@@ -418,6 +434,12 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
                 }
               }}
             />
+          )}
+
+          {!revealed && ambiguous && (
+            <div className="status-inline status-inline--warning" data-ambiguous="">
+              {t("quiz.flash.ambiguous")}
+            </div>
           )}
 
           {revealed && verdict && (
