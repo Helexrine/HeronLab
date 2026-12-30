@@ -49,6 +49,8 @@ function shuffle(ids: string[], notFirst?: string): string[] {
   return out;
 }
 
+const textOf = (value: unknown) => (typeof value === "string" && value.trim() ? value : "");
+
 export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
   deckId,
   items,
@@ -309,7 +311,7 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
       } else if (
         picked &&
         (e.key === "Enter" || matchesShortcut(e, shortcuts.sequentialNext)) &&
-        !target?.closest?.("button") &&
+        !target?.closest?.("button, summary") &&
         Date.now() - revealedAtRef.current > 300
       ) {
         e.preventDefault();
@@ -325,6 +327,12 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
 
   const page = (item?.payload?.source as { book_page?: unknown } | undefined)?.book_page;
   const aliases = item?.aliases ?? [];
+  const explanation = textOf(item?.payload?.explanation);
+  const overview = textOf(card?.structured?.overview);
+  // Cards with written explanations read the text before the picture; older ones keep theirs.
+  const textFirst = Boolean(explanation || overview);
+  const images = <CardImages card={card} deckId={deckId} />;
+  const body = card?.body_md && <div className="quiz-card-body-md">{card.body_md}</div>;
 
   return (
     <div className="quiz-flash" ref={rootRef}>
@@ -467,8 +475,19 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
                     .join(" · ")}
                 </div>
               </div>
-              <CardImages card={card} deckId={deckId} />
-              {card?.body_md && <div className="quiz-card-body-md">{card.body_md}</div>}
+              {explanation && (
+                <div className="quiz-card-body-md" data-explanation="">
+                  {explanation}
+                </div>
+              )}
+              {textFirst ? body : images}
+              {textFirst ? images : body}
+              {overview && (
+                <details key={item.id} className="quiz-flash-overview">
+                  <summary>{t("quiz.flash.overview")}</summary>
+                  <div className="quiz-card-body-md">{overview}</div>
+                </details>
+              )}
             </div>
           )}
 

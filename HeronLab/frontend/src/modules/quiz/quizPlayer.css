@@ -1002,6 +1002,14 @@ label.quiz-manager-batch-count input {
   padding-top: 12px;
 }
 
+.quiz-flash-overview summary {
+  cursor: pointer;
+}
+
+.quiz-flash-overview .quiz-card-body-md {
+  margin-top: 8px;
+}
+
 .quiz-flash-flag-btn {
   margin-left: auto;
 }

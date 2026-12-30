@@ -248,6 +248,60 @@ test("a flash-only deck offers nothing else, and chapters can be searched", asyn
   assert.equal(await main.getByRole("button", { name: /加入复习/ }).count(), 0);
 });
 
+test("written explanations sit above the picture, with the overview folded", async () => {
+  await app.post("/api/modules/quiz/import/ingest", {
+    mode: "commit",
+    payload: {
+      schema_version: 1,
+      deck: { title: "Explained", question_type: "text_recall", meta: { play_modes: ["flash"] } },
+      items: [1, 2].map((n) => ({
+        prompt: "Which?",
+        answer_canonical: `Explained ${n}`,
+        card_ref: "Mech",
+        card_type: "generic",
+        disambiguation_hint: "Explained",
+        payload: { explanation: "Instance line one\n<b>line two</b>" },
+      })),
+      cards: [
+        {
+          card_type: "generic",
+          canonical_name: "Mech",
+          disambiguation_hint: "Explained",
+          body_md: "Mechanism words",
+          structured: {
+            overview: "Why it\nmatters",
+            images: [{ ref: "assets/m.png", kind: "mechanism" }],
+          },
+        },
+      ],
+      assets: [asset("m.png", 120)],
+    },
+  });
+  await openDeck("Explained");
+  await page.keyboard.press("Space");
+  await card().locator(".quiz-flash-back img").waitFor();
+  const order = await card()
+    .locator(".quiz-flash-back > *")
+    .evaluateAll((nodes) => nodes.slice(1).map((n) => n.querySelector("img") ? "image" : n.innerText.trim()));
+  assert.deepEqual(order, ["Instance line one\n<b>line two</b>", "Mechanism words", "image", "重点"]);
+  assert.equal(await card().getByText("Why it").isVisible(), false);
+  await shot("flash-explained");
+
+  // Opening the overview from the keyboard must not grade the card.
+  const first = await itemId();
+  await card().locator("summary").focus();
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Enter");
+  await card().getByText("Why it").waitFor();
+  assert.equal(await itemId(), first);
+
+  await page.keyboard.press("1");
+  await page.locator(`.quiz-flash-card:not([data-item-id="${first}"])`).waitFor();
+  await page.keyboard.press("Space");
+  await card().locator("summary").waitFor();
+  assert.equal(await card().getByText("Why it").isVisible(), false);
+});
+
 test("a zip deck is imported from the file picker", async () => {
   const file = path.join(app.dataRoot, "zipped.zip");
   await writeFile(

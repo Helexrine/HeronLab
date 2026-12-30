@@ -9,8 +9,13 @@
 | `items[]` | `asset_ref` | 正面图；文件名不要带答案 |
 | `items[]` | `prompt` / `answer_canonical` / `aliases` / `section_title` | 正面文字（不能泄露答案）/ 名称 / 别名（含中文名）/ 章节 |
 | `items[].payload.source` | `book`、`pdf_page`、`book_page`、`parts[]{pdf_page, book_page, clip_pt}`、`masks[]{text, px}` | 出处与裁图坐标；背面显示 `book_page` |
+| `items[].payload.explanation` | 字符串 | 本实例说明，背面纯文本显示、保留换行 |
 | `items[].payload.flash_flag` | `{reasons[], note}` | 导入时直接标记，不存入题目 |
 | `cards[].structured.images[]` | `{ref, kind}`，`kind` 为 `general \| mechanism \| other` | 背面图，可多张；同一张小卡供多道题共用；只能是包内或 `shared:` 图片 |
+| `cards[].body_md` | 字符串 | 机理文字，背面纯文本显示、保留换行 |
+| `cards[].structured.overview` | 字符串 | 背面末尾默认折叠的「重点」/「Importance」 |
+
+背面顺序：名称、别名、章节与页码 → `explanation` → `body_md` → 背面图 → `overview`。没有 `explanation` 和 `overview` 的卡保持原来的顺序（背面图在 `body_md` 之前）。一本书的中、英文版各做一个卡组，卡内文字不做语言切换。
 
 `reasons` 取值：`name_visible`（露出人名）、`mechanism`（含机理）、`bad_crop`（图裁错）、`wrong_reaction`（配错反应）、`other`。
 
