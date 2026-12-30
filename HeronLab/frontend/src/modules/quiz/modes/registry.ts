@@ -71,7 +71,23 @@ export function getAvailablePlayModes(
   deck: QuizDeckSummary,
   items: QuizItemRecord[]
 ): QuizPlayModeDescriptor[] {
-  return QUIZ_PLAY_MODES.filter((mode) => mode.isAvailable(deck, items));
+  const all = QUIZ_PLAY_MODES.filter((mode) => mode.isAvailable(deck, items));
+  const declared = declaredPlayModes(deck);
+  const narrowed = all.filter((mode) => declared.includes(mode.id));
+  // A list naming nothing this deck can do is ignored.
+  return narrowed.length > 0 ? narrowed : all;
+}
+
+/** ``meta.play_modes``: the modes a deck keeps to; empty means all of them. */
+export function declaredPlayModes(deck: QuizDeckSummary): QuizPlayModeId[] {
+  const raw = deck.meta?.play_modes;
+  return Array.isArray(raw) ? raw.filter(isValidPlayModeId) : [];
+}
+
+/** Flash-only decks are not offered for review, whose list would name the answer. */
+export function isFlashOnly(deck: QuizDeckSummary): boolean {
+  const declared = declaredPlayModes(deck);
+  return declared.length > 0 && declared.every((id) => id === "flash");
 }
 
 function isValidPlayModeId(value: unknown): value is QuizPlayModeId {

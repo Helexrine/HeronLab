@@ -1024,3 +1024,28 @@ label.quiz-manager-batch-count input {
 .quiz-player-main:has(.quiz-flash) {
   overflow: visible;
 }
+
+.quiz-flash-input {
+  width: 100%;
+  max-width: 440px;
+}
+
+.quiz-section-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quiz-section-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.quiz-section-list .quiz-compact-btn.active {
+  background: var(--text-primary);
+  color: var(--bg-surface);
+}

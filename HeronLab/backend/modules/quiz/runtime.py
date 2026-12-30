@@ -19,6 +19,7 @@ from .plugins.text_recall import TextRecallPlugin
 from .repository import get_deck
 from .review_items import REVIEW_ID
 from .schema import (
+    is_flash_only,
     QuizError,
     QuizNotFoundError,
     QuizValidationError,
@@ -395,6 +396,22 @@ def change_review(
                 )
             ]
         wanted = list(dict.fromkeys(wanted))
+        if action == "add":
+            # A review shows the chapter beside the prompt, which would give a flash card away.
+            hidden = {
+                str(r["id"])
+                for r in conn.execute("SELECT id, meta_json FROM quiz_decks")
+                if is_flash_only(json.loads(r["meta_json"] or "{}"))
+            }
+            if hidden:
+                skip = {
+                    str(r["id"])
+                    for r in conn.execute(
+                        f"SELECT id FROM quiz_items WHERE deck_id IN ({', '.join('?' for _ in hidden)})",
+                        tuple(hidden),
+                    )
+                }
+                wanted = [i for i in wanted if i not in skip]
         before = review.statuses(db, REVIEW_ID, wanted, conn=conn)
         if action == "add":
             counts = review.add(db, REVIEW_ID, wanted, conn=conn)

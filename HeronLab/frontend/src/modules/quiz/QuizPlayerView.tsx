@@ -20,6 +20,7 @@ import { SideCardDrawer } from "./SideCardDrawer";
 import { QuizManagerView } from "./components/QuizManagerView";
 import {
   getAvailablePlayModes,
+  isFlashOnly,
   resolveInitialPlayMode,
 } from "./modes/registry";
 import { FlashCardPlayer } from "./plugins/FlashCardPlayer";
@@ -581,7 +582,8 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       setReviewBusy(false);
     }
   };
-  const addToReview = reviewAvailable
+  const flashOnly = isFlashOnly(activeDeck);
+  const addToReview = reviewAvailable && !flashOnly
     ? (itemIds: string[]) => void handleChangeReview("add", itemIds)
     : undefined;
 
@@ -660,7 +662,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 {t("quiz.mode.manage")}
               </button>
             </div>
-            {reviewAvailable && items.length > reviewingIds.size && (
+            {reviewAvailable && !flashOnly && items.length > reviewingIds.size && (
               <button
                 type="button"
                 disabled={reviewBusy}
@@ -678,9 +680,11 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 {t("quiz.review.pauseDeck")} ({reviewingIds.size})
               </button>
             )}
-            <button type="button" onClick={() => setDrawerOpen((v) => !v)}>
-              {drawerOpen ? t("quiz.card.hideDrawer") : t("quiz.card.openDrawer")}
-            </button>
+            {!flashOnly && (
+              <button type="button" onClick={() => setDrawerOpen((v) => !v)}>
+                {drawerOpen ? t("quiz.card.hideDrawer") : t("quiz.card.openDrawer")}
+              </button>
+            )}
           </>
         }
       />
@@ -755,7 +759,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 onItemsChanged={handleItemsChanged}
                 onUnlockCard={setMapCardUnlocked}
               />
-            ) : playStyle === "flash" && hasMultiplePlayModes ? (
+            ) : playStyle === "flash" ? (
               <FlashCardPlayer
                 key={deck.id}
                 deckId={deck.id}
@@ -763,7 +767,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 shortcuts={shortcuts}
                 onActiveCardChange={handleGridActiveCardChange}
               />
-            ) : playStyle === "list_fill" && hasMultiplePlayModes ? (
+            ) : playStyle === "list_fill" ? (
               <ListFillPlayer
                 deckId={deck.id}
                 items={items}
@@ -779,7 +783,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 onOpenCard={handleOpenCard}
                 onRecordAttempt={handleRecordGridAttempt}
               />
-            ) : playStyle === "visual_grid_match" && hasMultiplePlayModes ? (
+            ) : playStyle === "visual_grid_match" ? (
               <VisualGridMatchPlayer
                 deckId={deck.id}
                 items={items}
@@ -796,7 +800,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
                 onOpenCard={handleOpenCard}
                 onRecordAttempt={handleRecordGridAttempt}
               />
-            ) : playStyle === "visual_grid_recall" && hasMultiplePlayModes ? (
+            ) : playStyle === "visual_grid_recall" ? (
               <VisualGridRecallPlayer
                 deckId={deck.id}
                 items={items}
@@ -1003,6 +1007,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
               items={items}
               busy={reviewBusy}
               reviewAvailable={reviewAvailable}
+              canAdd={!flashOnly}
               focusItemId={focusItemId}
               activeDimensionKey={activeDimensionKey || undefined}
               activeDimensionLabel={localizedActiveDimensionLabel}
@@ -1014,7 +1019,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         </div>
 
         <SideCardDrawer
-          open={drawerOpen}
+          open={drawerOpen && (!flashOnly || mode === "manage")}
           locked={isCardLocked}
           cardId={activeCardId}
           deckId={deck.id}

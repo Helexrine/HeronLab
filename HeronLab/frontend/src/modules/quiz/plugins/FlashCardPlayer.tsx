@@ -16,6 +16,7 @@ import {
 import { CardImages } from "../components/CardImages";
 import { FlaggedCardsDialog } from "../components/FlaggedCardsDialog";
 import { QuizAssetViewer } from "../components/QuizAssetViewer";
+import { SectionPicker } from "../components/SectionPicker";
 import { notifyQuizMutated } from "../quizEvents";
 import { resolveItemPrompt, resolveItemSectionTitle } from "../utils/quizI18n";
 
@@ -72,6 +73,13 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
   const [listOpen, setListOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [input, setInput] = useState("");
+  const [verdict, setVerdict] = useState<{ correct: boolean; input: string } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const currentIdRef = useRef<string | undefined>(undefined);
+  /** So that a doubled Enter cannot skip past the answer it has just opened. */
+  const revealedAtRef = useRef(0);
   const statesRef = useRef(states);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -101,6 +109,8 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
     setFlagOpen(false);
     setReasons([]);
     setNote("");
+    setInput("");
+    setVerdict(null);
   }, []);
 
   const startRound = useCallback(
@@ -170,8 +180,16 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
     if (root && root.getBoundingClientRect().top < 0) root.scrollIntoView();
   }, [currentId, hideAnswer]);
 
+  currentIdRef.current = currentId;
+  useEffect(() => {
+    if (!revealed && !flagOpen && !listOpen && !pickerOpen) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [currentId, revealed, flagOpen, listOpen, pickerOpen]);
+
   const reveal = useCallback(() => {
     if (!item) return;
+    revealedAtRef.current = Date.now();
     setRevealed(true);
     if (!item.card_id) return;
     api
@@ -205,6 +223,31 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
     [item, states, busy, deckId, round, applyStates, hideAnswer, startRound]
   );
 
+  /** An empty box only turns the card over; an answer is checked first. */
+  const submitAnswer = async () => {
+    if (!item || busy) return;
+    const answer = input.trim();
+    if (!answer) {
+      reveal();
+      return;
+    }
+    const itemId = item.id;
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      const res = await api.checkQuizAnswer(deckId, itemId, answer);
+      if (currentIdRef.current !== itemId) return;
+      setVerdict({ correct: res.correct, input: answer });
+      reveal();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const picked: Result | null = verdict ? (verdict.correct ? "known" : "unknown") : null;
+
   const submitFlag = async () => {
     if (!item || !states || busy) return;
     const itemId = item.id;
@@ -237,7 +280,8 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (!item || listOpen || flagOpen || document.querySelector(".modal-backdrop")) return;
+      if (!item || listOpen || flagOpen || pickerOpen) return;
+      if (document.querySelector(".modal-backdrop")) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest?.(".quiz-side-card-drawer, input, textarea, select")) return;
       if (target?.isContentEditable) return;
@@ -249,11 +293,19 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
       } else if (e.key === "1" || e.key === "2") {
         e.preventDefault();
         void grade(e.key === "1" ? "known" : "unknown");
+      } else if (
+        picked &&
+        (e.key === "Enter" || matchesShortcut(e, shortcuts.sequentialNext)) &&
+        !target?.closest?.("button") &&
+        Date.now() - revealedAtRef.current > 300
+      ) {
+        e.preventDefault();
+        void grade(picked);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [item, listOpen, flagOpen, revealed, shortcuts, reveal, grade]);
+  }, [item, listOpen, flagOpen, pickerOpen, revealed, picked, shortcuts, reveal, grade]);
 
   const toggle = <T,>(list: T[], value: T) =>
     list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
@@ -270,7 +322,10 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
               key={value}
               type="button"
               className={scope === value ? "active" : ""}
-              onClick={() => setScope(value)}
+              onClick={() => {
+                setScope(value);
+                setPickerOpen(value === "sections" && sections.length === 0);
+              }}
             >
               {t(`quiz.flash.scope.${value}`)}
             </button>
@@ -293,24 +348,26 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
       </div>
 
       {scope === "sections" && (
-        <div className="quiz-flash-chips">
-          {sectionNames.map((name) => (
-            <button
-              key={name}
-              type="button"
-              aria-pressed={sections.includes(name)}
-              className={`quiz-compact-btn${sections.includes(name) ? " active" : ""}`}
-              onClick={() => setSections((v) => toggle(v, name))}
-            >
-              {name}
-            </button>
-          ))}
+        <div className="row" style={{ gap: 8 }}>
+          <button
+            type="button"
+            className="quiz-compact-btn"
+            aria-expanded={pickerOpen}
+            onClick={() => setPickerOpen((v) => !v)}
+          >
+            {t(pickerOpen ? "quiz.flash.pickerDone" : "quiz.flash.pickSections", {
+              count: sections.length,
+            })}
+          </button>
         </div>
+      )}
+      {scope === "sections" && pickerOpen && (
+        <SectionPicker names={sectionNames} selected={sections} onChange={setSections} />
       )}
 
       {errorMsg && <div className="status-inline status-inline--error">{errorMsg}</div>}
 
-      {!states ? (
+      {scope === "sections" && pickerOpen ? null : !states ? (
         <div className="muted">{t("common.loading")}</div>
       ) : !item ? (
         <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -334,6 +391,41 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
                 alt={resolveItemPrompt(item, lang)}
                 hideErrorRef
               />
+            </div>
+          )}
+
+          {!revealed && (
+            <input
+              key={item.id}
+              ref={inputRef}
+              type="text"
+              className="quiz-flash-input"
+              value={input}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={t("quiz.flash.answer")}
+              aria-label={t("quiz.flash.answer")}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                // An Enter that only picks a word in an input method is not an answer.
+                if (e.nativeEvent.isComposing || e.keyCode === 229 || e.repeat) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void submitAnswer();
+                } else if (!input && matchesShortcut(e.nativeEvent, shortcuts.sequentialReveal)) {
+                  e.preventDefault();
+                  reveal();
+                }
+              }}
+            />
+          )}
+
+          {revealed && verdict && (
+            <div
+              className={`status-inline status-inline--${verdict.correct ? "success" : "error"}`}
+              data-verdict={verdict.correct ? "right" : "wrong"}
+            >
+              {t(verdict.correct ? "quiz.flash.right" : "quiz.flash.wrong", { input: verdict.input })}
             </div>
           )}
 
@@ -363,7 +455,8 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
               <>
                 <button
                   type="button"
-                  className="primary quiz-action-btn"
+                  className={`quiz-action-btn${picked !== "unknown" ? " primary" : ""}`}
+                  aria-pressed={picked === "known"}
                   disabled={busy}
                   onClick={() => void grade("known")}
                 >
@@ -371,7 +464,8 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="quiz-action-btn"
+                  className={`quiz-action-btn${picked === "unknown" ? " primary" : ""}`}
+                  aria-pressed={picked === "unknown"}
                   disabled={busy}
                   onClick={() => void grade("unknown")}
                 >
@@ -379,7 +473,12 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
                 </button>
               </>
             ) : (
-              <button type="button" className="primary quiz-action-btn" onClick={reveal}>
+              <button
+                type="button"
+                className="primary quiz-action-btn"
+                disabled={busy}
+                onClick={() => void submitAnswer()}
+              >
                 {t("quiz.player.revealAnswer")}
               </button>
             )}

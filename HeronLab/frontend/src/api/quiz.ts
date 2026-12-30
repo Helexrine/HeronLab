@@ -465,6 +465,20 @@ export const quizApi = {
       "/api/modules/quiz/review",
       jsonBody("POST", { action, ...target })
     ),
+  importLocalQuizZip: (path: string, conflictPolicy: "reject" | "create_new") =>
+    req<QuizIngestionResult>(
+      "/api/modules/quiz/importers/zip/local",
+      jsonBody("POST", { path, conflict_policy: conflictPolicy })
+    ),
+  uploadQuizZip: (file: File, conflictPolicy: "reject" | "create_new") => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("conflict_policy", conflictPolicy);
+    return req<QuizIngestionResult>("/api/modules/quiz/importers/zip/upload", {
+      method: "POST",
+      body: form,
+    });
+  },
   readLocalQuizJson: (path: string) =>
     req<{ path: string; content: string; payload: Record<string, unknown> }>(
       "/api/modules/quiz/importers/json/read-local",

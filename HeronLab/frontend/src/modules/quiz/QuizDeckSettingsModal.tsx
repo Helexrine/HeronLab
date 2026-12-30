@@ -10,6 +10,7 @@ import { CustomSelect } from "../../components/CustomSelect";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useGuardedConfirm } from "../../components/framework/useGuardedConfirm";
 import { useI18n } from "../../i18n";
+import { declaredPlayModes, QUIZ_PLAY_MODES } from "./modes/registry";
 import { notifyQuizMutated } from "./quizEvents";
 import { deleteItemWithUndo } from "./quizUndo";
 import {
@@ -288,6 +289,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
   );
 
   // Items editor state
+  const [playModes, setPlayModes] = useState<QuizPlayModeId[]>([]);
   const [items, setItems] = useState<QuizItemRecord[]>([]);
   const [dimensions, setDimensions] = useState<QuizDimensionSpec[]>([]);
   const [itemsLoading, setItemsLoading] = useState(false);
@@ -327,6 +329,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
         ? (deck.meta.default_play_mode as "" | QuizPlayModeId)
         : "";
     setDefaultPlayMode(modeRaw);
+    setPlayModes(declaredPlayModes(deck));
 
     const i18nMap = getDeckI18nMap(deck.meta);
     setI18nForm({
@@ -431,6 +434,8 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     } else {
       delete nextMeta.default_play_mode;
     }
+    // An empty list lifts the restriction; a missing key would leave the old one.
+    if (deck.question_type === "text_recall") nextMeta.play_modes = playModes;
 
     const prevI18n =
       nextMeta.i18n && typeof nextMeta.i18n === "object" && !Array.isArray(nextMeta.i18n)
@@ -698,6 +703,29 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
             ]}
           />
         </div>
+        {deck.question_type === "text_recall" && (
+          <div className="field">
+            <span className="field-label">{t("quiz.deckSettings.playModes")}</span>
+            <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+              {QUIZ_PLAY_MODES.map((mode) => (
+                <label key={mode.id} className="row" style={{ gap: 4, alignItems: "center" }}>
+                  <input
+                    type="checkbox"
+                    data-tick="single"
+                    checked={playModes.includes(mode.id)}
+                    disabled={savingBasic}
+                    onChange={() =>
+                      setPlayModes((v) =>
+                        v.includes(mode.id) ? v.filter((m) => m !== mode.id) : [...v, mode.id]
+                      )
+                    }
+                  />
+                  {t(mode.labelKey)}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <h4 className="quiz-settings-section-title">{t("quiz.deckSettings.localized")}</h4>

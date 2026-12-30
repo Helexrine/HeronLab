@@ -16,6 +16,7 @@ import { useI18n } from "../../i18n";
 import type { HeronModuleProps } from "../../moduleRegistry";
 import { QuizCreateForm } from "./QuizCreateForm";
 import { QuizDeckSettingsModal } from "./QuizDeckSettingsModal";
+import { isFlashOnly } from "./modes/registry";
 import { notifyQuizMutated } from "./quizEvents";
 import {
   QuizDeckCounts,
@@ -333,7 +334,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
           <button
             type="button"
             className="grid-nav-btn"
-            disabled={checkedDecks.length === 0 || busy}
+            disabled={checkedDecks.every(isFlashOnly) || busy}
             onClick={() => void run(addDecksToReview)}
           >
             {t("quiz.review.addDeck")}
