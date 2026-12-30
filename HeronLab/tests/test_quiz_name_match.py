@@ -91,3 +91,19 @@ def test_judge(card: str, typed: str, expected: str) -> None:
 
 def test_typo_tolerance_can_be_switched_off() -> None:
     assert judge("Buchwld", REACTIONS["buchwald"], [], typo=False) == WRONG
+
+
+@pytest.mark.parametrize(
+    ("name", "typed"),
+    [
+        ("Ireland–Claisen (Silyl Ketene Acetal) Rearrangement", "Ireland–Claisen (Silyl Ketene Acetal) Rearrangement"),
+        ("Ireland–Claisen (Silyl Ketene Acetal) Rearrangement", "ireland claisen silyl ketene acetal rearrangement"),
+        ("Ireland–Claisen (Silyl Ketene Acetal) Rearrangement", "Ireland-Claisen"),
+        ("Corey–Bakshi–Shibata (CBS) Reduction", "Corey-Bakshi-Shibata (CBS) reduction"),
+        ("Negishi Cross-Coupling Reaction", "Negishi"),
+        ("Negishi Cross-Coupling Reaction", "negishi coupling"),
+        ("Negishi Cross-Coupling Reaction", "Negishi cross-coupling"),
+    ],
+)
+def test_brackets_and_hyphenated_type_words(name: str, typed: str) -> None:
+    assert judge(typed, Reaction([name]), []) == RIGHT

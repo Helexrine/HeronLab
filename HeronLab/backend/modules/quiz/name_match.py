@@ -40,6 +40,8 @@ def _fold(text: str) -> str:
     text = unicodedata.normalize("NFD", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Mn")
     text = re.sub(r"'s\b", "", text, flags=re.IGNORECASE).replace("'", "").replace("·", "")
+    # "Cross-Coupling" is the type word "cross coupling", however it is joined.
+    text = re.sub(f"cross[{_DASHES}]coupling", "cross coupling", text, flags=re.IGNORECASE)
     return " ".join(text.split()).strip(" .,;:!?。，")
 
 
@@ -133,7 +135,10 @@ class Reaction:
     def __init__(self, names: list[str]) -> None:
         self.names = [n for raw in names for n in parse(raw)]
         self.types = frozenset().union(*(n.types for n in self.names)) if self.names else frozenset()
-        self.full = {n.full for n in self.names}
+        # A name with brackets may also be typed whole, what is inside them included.
+        self.full = {n.full for n in self.names} | {
+            " ".join(_words(re.sub(r"[()（）]", " ", _fold(raw)))) for raw in names
+        }
 
     def nearly(self, full: str) -> bool:
         """A whole name with one slip, the type word included."""
