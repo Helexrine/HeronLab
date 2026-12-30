@@ -13,7 +13,7 @@ import {
   matchesShortcut,
   type QuizShortcutSettings,
 } from "../../../settings/appSettings";
-import { CardImages } from "../components/CardImages";
+import { CardImages, getCardImages, type CardImage } from "../components/CardImages";
 import { FlaggedCardsDialog } from "../components/FlaggedCardsDialog";
 import { QuizAssetViewer } from "../components/QuizAssetViewer";
 import { SectionPicker } from "../components/SectionPicker";
@@ -50,6 +50,8 @@ function shuffle(ids: string[], notFirst?: string): string[] {
 }
 
 const textOf = (value: unknown) => (typeof value === "string" && value.trim() ? value : "");
+
+const isOverview = (image: CardImage) => image.kind === "overview";
 
 export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
   deckId,
@@ -328,10 +330,13 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
   const page = (item?.payload?.source as { book_page?: unknown } | undefined)?.book_page;
   const aliases = item?.aliases ?? [];
   const explanation = textOf(item?.payload?.explanation);
+  const rawCrops = item?.payload?.explanation_images;
+  const crops = Array.isArray(rawCrops) ? rawCrops.map(textOf).filter(Boolean) : [];
   const overview = textOf(card?.structured?.overview);
-  // Cards with written explanations read the text before the picture; older ones keep theirs.
-  const textFirst = Boolean(explanation || overview);
-  const images = <CardImages card={card} deckId={deckId} />;
+  const hasOverview = Boolean(overview) || getCardImages(card).some(isOverview);
+  // Cards with their own explanations read them before the pictures; older ones keep theirs.
+  const textFirst = Boolean(explanation || crops.length || hasOverview);
+  const images = <CardImages card={card} deckId={deckId} show={(image) => !isOverview(image)} />;
   const body = card?.body_md && <div className="quiz-card-body-md">{card.body_md}</div>;
 
   return (
@@ -480,12 +485,18 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
                   {explanation}
                 </div>
               )}
+              {crops.map((ref) => (
+                <div key={ref} className="quiz-card-image" data-explanation-image="">
+                  <QuizAssetViewer assetRef={ref} deckId={deckId} alt={item.answer_canonical} />
+                </div>
+              ))}
               {textFirst ? body : images}
               {textFirst ? images : body}
-              {overview && (
+              {hasOverview && (
                 <details key={item.id} className="quiz-flash-overview">
                   <summary>{t("quiz.flash.overview")}</summary>
-                  <div className="quiz-card-body-md">{overview}</div>
+                  {overview && <div className="quiz-card-body-md">{overview}</div>}
+                  <CardImages card={card} deckId={deckId} show={isOverview} />
                 </details>
               )}
             </div>

@@ -324,6 +324,19 @@ def test_play_mode_restriction_is_read_leniently() -> None:
         assert not is_flash_only(meta)
 
 
+def test_explanation_pictures_must_come_with_the_package(db) -> None:
+    data = {
+        "schema_version": 1,
+        "deck": {"title": "Crops"},
+        "items": [{"prompt": "Q", "answer_canonical": "A"}],
+    }
+    for bad in (["assets/gone.png"], ["../x.png"], [3], "assets/gone.png"):
+        data["items"][0]["payload"] = {"explanation_images": bad}
+        result = validate_payload(db, data)
+        assert not result.valid
+        assert result.errors[0].path.startswith("items[0].payload.explanation_images")
+
+
 def test_a_deck_larger_than_sqlite_cache_imports(db) -> None:
     data = {
         "schema_version": 1,

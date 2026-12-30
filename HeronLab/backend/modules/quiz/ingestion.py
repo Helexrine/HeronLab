@@ -713,6 +713,45 @@ def validate_payload(
                 )
             )
 
+    # So must the page crops an item shows on its back.
+    for i_idx, item in enumerate(payload.items):
+        crops = (item.payload or {}).get("explanation_images")
+        if crops is None:
+            continue
+        path = f"items[{i_idx}].payload.explanation_images"
+        if not isinstance(crops, list):
+            errors.append(
+                ValidationIssue(
+                    level="error",
+                    path=path,
+                    code="INVALID_ASSET_REF",
+                    message="explanation_images must be a list of asset references",
+                )
+            )
+            continue
+        for j, raw in enumerate(crops):
+            try:
+                scope, rel = validate_relative_asset_ref(raw if isinstance(raw, str) else "")
+            except ValueError as exc:
+                errors.append(
+                    ValidationIssue(
+                        level="error", path=f"{path}[{j}]", code="INVALID_ASSET_REF", message=str(exc)
+                    )
+                )
+                continue
+            ref = format_asset_ref(scope, rel)
+            if ref not in declared_assets and not (
+                scope == "shared" and _shared_asset_exists(db, rel, asset_ref=ref)
+            ):
+                errors.append(
+                    ValidationIssue(
+                        level="error",
+                        path=f"{path}[{j}]",
+                        code="MISSING_ASSET",
+                        message=f"Explanation picture {ref!r} is missing from payload.assets",
+                    )
+                )
+
     # Card pictures must come with the package (or already be shared on disk).
     for c_idx, card in enumerate(payload.cards):
         images = card.structured.get("images")

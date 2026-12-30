@@ -302,6 +302,48 @@ test("written explanations sit above the picture, with the overview folded", asy
   assert.equal(await card().getByText("Why it").isVisible(), false);
 });
 
+test("explanation crops show in order and overview pictures stay folded", async () => {
+  await app.post("/api/modules/quiz/import/ingest", {
+    mode: "commit",
+    payload: {
+      schema_version: 1,
+      deck: { title: "Cropped", question_type: "text_recall", meta: { play_modes: ["flash"] } },
+      items: [
+        {
+          prompt: "Which?",
+          answer_canonical: "Crop",
+          card_ref: "Crops",
+          card_type: "generic",
+          disambiguation_hint: "Cropped",
+          payload: { explanation_images: ["assets/said.png"] },
+        },
+      ],
+      cards: [
+        {
+          card_type: "generic",
+          canonical_name: "Crops",
+          disambiguation_hint: "Cropped",
+          structured: {
+            images: [
+              { ref: "assets/over.png", kind: "overview" },
+              { ref: "assets/how.png", kind: "mechanism" },
+            ],
+          },
+        },
+      ],
+      assets: [asset("said.png", 70), asset("over.png", 120), asset("how.png", 170)],
+    },
+  });
+  await openDeck("Cropped");
+  await page.keyboard.press("Space");
+  const shown = card().locator(".quiz-flash-back img:visible");
+  await shown.nth(1).waitFor();
+  assert.equal(await shown.count(), 2);
+  assert.equal(await shown.first().evaluate((n) => Boolean(n.closest("[data-explanation-image]"))), true);
+  await card().locator("summary").click();
+  await shown.nth(2).waitFor();
+});
+
 test("a zip deck is imported from the file picker", async () => {
   const file = path.join(app.dataRoot, "zipped.zip");
   await writeFile(

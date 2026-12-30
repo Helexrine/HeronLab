@@ -10,12 +10,13 @@
 | `items[]` | `prompt` / `answer_canonical` / `aliases` / `section_title` | 正面文字（不能泄露答案）/ 名称 / 别名（含中文名）/ 章节 |
 | `items[].payload.source` | `book`、`pdf_page`、`book_page`、`parts[]{pdf_page, book_page, clip_pt}`、`masks[]{text, px}` | 出处与裁图坐标；背面显示 `book_page` |
 | `items[].payload.explanation` | 字符串 | 本实例说明，背面纯文本显示、保留换行 |
+| `items[].payload.explanation_images` | 图片引用列表 | 本实例说明的原页面裁图，背面依次显示；引用必须在包内（或已有的 `shared:` 图片） |
 | `items[].payload.flash_flag` | `{reasons[], note}` | 导入时直接标记，不存入题目 |
-| `cards[].structured.images[]` | `{ref, kind}`，`kind` 为 `general \| mechanism \| other` | 背面图，可多张；同一张小卡供多道题共用；只能是包内或 `shared:` 图片 |
+| `cards[].structured.images[]` | `{ref, kind}`，`kind` 为 `general \| mechanism \| overview \| other`（`overview` 折叠在「重点」里） | 背面图，可多张；同一张小卡供多道题共用；只能是包内或 `shared:` 图片 |
 | `cards[].body_md` | 字符串 | 机理文字，背面纯文本显示、保留换行 |
 | `cards[].structured.overview` | 字符串 | 背面末尾默认折叠的「重点」/「Importance」 |
 
-背面顺序：名称、别名、章节与页码 → `explanation` → `body_md` → 背面图 → `overview`。没有 `explanation` 和 `overview` 的卡保持原来的顺序（背面图在 `body_md` 之前）。一本书的中、英文版各做一个卡组，卡内文字不做语言切换。
+背面顺序：名称、别名、章节与页码 → `explanation`、`explanation_images` → `body_md` → 背面图 → 折叠的 `overview` 与 `overview` 图。这些字段都没有的卡保持原来的顺序（背面图在 `body_md` 之前）。一本书的中、英文版各做一个卡组，卡内文字不做语言切换。
 
 `reasons` 取值：`name_visible`（露出人名）、`mechanism`（含机理）、`bad_crop`（图裁错）、`wrong_reaction`（配错反应）、`other`。
 
@@ -38,6 +39,7 @@
 
 - 可改：`answer_canonical`、`aliases`、`section_title`、`card_id`（换成 `deck_cards` 里另一张，用于配错反应）、正面图、`back_images`（可增删，新图放进同一文件夹）。
 - 有任何改动，或 `fixed: true`，该卡才会更新并取消标记；其余保持标记。
+- `explanation_images` 不随问题卡导出，导回修复时原样保留。
 - 题目编号不变，抽卡记录与复习排期保留。新图按内容另起文件名，旧图保留。改背面图会影响共用这张小卡的本组题目；别的卡组也在用时先复制一份。
 - 写入前自动做一次卡组备份（`pre_flag_fix`）。图片只收 PNG、JPEG、WebP。
 

@@ -15,15 +15,19 @@ export function getCardImages(card: QuizPrivateCard | null): CardImage[] {
   );
 }
 
-export const CardImages: React.FC<{ card: QuizPrivateCard | null; deckId?: string }> = ({
-  card,
-  deckId,
-}) => (
+export const CardImages: React.FC<{
+  card: QuizPrivateCard | null;
+  deckId?: string;
+  /** Which pictures to show; all of them by default. */
+  show?: (image: CardImage) => boolean;
+}> = ({ card, deckId, show }) => (
   <>
-    {getCardImages(card).map((image) => (
-      <div key={image.ref} className="quiz-card-image">
-        <QuizAssetViewer assetRef={image.ref} deckId={deckId} alt={card?.canonical_name} />
-      </div>
-    ))}
+    {getCardImages(card)
+      .filter((image) => !show || show(image))
+      .map((image) => (
+        <div key={image.ref} className="quiz-card-image">
+          <QuizAssetViewer assetRef={image.ref} deckId={deckId} alt={card?.canonical_name} />
+        </div>
+      ))}
   </>
 );
