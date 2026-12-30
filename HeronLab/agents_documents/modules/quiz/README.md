@@ -13,6 +13,7 @@
 | 各种来源的导入器 | `importers/`；JetPunk 联网只走 `importers/polite_fetch.py` |
 | 题型 | 后端 `plugins/`，前端 `frontend/src/modules/quiz/plugins/` |
 | 玩法（逐题、整表填写、图片网格） | `modes/registry.ts`；整表填写是 `plugins/ListFillPlayer.tsx`，匹配走 `match-input` |
+| 抽卡玩法、问题卡导出与修复 | `flash.py`、`flash_state.py`，前端 `plugins/FlashCardPlayer.tsx`；字段名见 [FLASH_CARDS.md](FLASH_CARDS.md) |
 | 删除与暂停复习的撤销 | `quizUndo.ts`，后端 `deck_editor.restore_deck_item` |
 | 作答记录 | `runtime.py` |
 | 加入、暂停复习与复习时怎么显示 | 后端 `review_items.py`，前端 `QuizReviewFace.tsx`、`QuizManagerView.tsx` |
@@ -38,7 +39,7 @@
 
 ## 已知坑点
 
-- 新增按 `deck_id` 关联的表时，必须加入 `repository.py` 的 `_QUIZ_DECK_CHILD_TABLES` 与 `restore_deck_children` 的 `id_prefixes`，否则归档恢复会丢失该表数据。
+- 新增按 `deck_id` 关联的表时，必须加入 `repository.py` 的 `_QUIZ_DECK_CHILD_TABLES` 与 `restore_deck_children`（自带编号的加进 `id_prefixes`；像 `quiz_flash_state` 沿用题目编号的单独处理），否则归档恢复会丢失该表数据。
 - 桌面端选文件必须走 Tauri `pick_file` + 后端 `import-local`，不能只用 HTML `<input type=file>`。
 - JetPunk 由 Cloudflare 保护：2026-12-22 在用户电脑上实测，如实标识的请求连 `robots.txt` 都被要求人机验证。URL 导入不保证可用，本地「网页，全部」HTML 才可靠。禁止用浏览器 UA、Cookie 或重试绕过；测试必须模拟请求。
 - 卡组变更后调用 `quizEvents.notifyQuizMutated`，否则首页与角标不会刷新。

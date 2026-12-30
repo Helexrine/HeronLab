@@ -28,6 +28,8 @@ export interface QuizManagerViewProps {
   busy: boolean;
   /** Without a review module there is nothing to add to, so those parts are hidden. */
   reviewAvailable: boolean;
+  /** False for decks that are not offered for review; what is there can still be paused. */
+  canAdd?: boolean;
   /** Scrolled into view when the list first shows it. */
   focusItemId?: string;
   activeDimensionKey?: string;
@@ -257,6 +259,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
   items,
   busy,
   reviewAvailable,
+  canAdd = true,
   focusItemId,
   activeDimensionKey,
   activeDimensionLabel,
@@ -708,7 +711,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
               : t("quiz.manage.selectAll")}
           </label>
           <div className="quiz-manager-batch-actions">
-            {(["add", "pause", "resume"] as const).map((action) => (
+            {(["add", "pause", "resume"] as const).filter((a) => canAdd || a !== "add").map((action) => (
               <button
                 key={action}
                 type="button"
@@ -857,7 +860,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
                       )}
                       <td className="col-actions">
                         <div className="quiz-manager-row-actions">
-                          {reviewAvailable && (
+                          {reviewAvailable && (canAdd || status !== "unenrolled") && (
                             <button
                               type="button"
                               className="quiz-manager-row-btn"

@@ -13,6 +13,8 @@ import { useI18n } from "../../../i18n";
 export interface ImportResultHandlers {
   /** A draft was made; ``clean`` when there is nothing in it the user has to look at. */
   onDraft: (draftId: string, clean: boolean) => void;
+  /** A deck was written directly, without a draft. */
+  onImported: (deckId: string, title: string) => void;
 }
 
 export type ConflictPolicy = "reject" | "create_new" | "new_version";
@@ -31,6 +33,11 @@ export function parseTags(raw: string): string[] {
 
 type Translate = ReturnType<typeof useI18n>["t"];
 
+/** The deck a conflict is with, by the name the user knows it by. */
+export function existingTitle(err: RequestError): string {
+  return String(err.detail.existing_title || "");
+}
+
 /** Makes a deck of a draft; that the deck is there already is said in the user's words. */
 export async function commitDraft(
   draftId: string,
@@ -41,7 +48,7 @@ export async function commitDraft(
     return await api.commitQuizDraft(draftId, policy);
   } catch (err) {
     if (err instanceof RequestError && err.code === "DECK_CONFLICT") {
-      throw new Error(t("quiz.import.deckExists"));
+      throw new Error(t("quiz.import.deckExists", { title: existingTitle(err) }));
     }
     throw err;
   }

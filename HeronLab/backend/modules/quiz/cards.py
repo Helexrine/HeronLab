@@ -31,6 +31,7 @@ from .schema import (
     format_asset_ref,
     normalize_alias,
     validate_relative_asset_ref,
+    CARD_IMAGE_KINDS,
 )
 
 CARDS_EXPORT_FORMAT = "heron_quiz_cards"
@@ -307,10 +308,50 @@ def validate_card_structured(card_type: str, structured: dict[str, Any]) -> dict
             ],
         )
     if card_type == "word":
-        return _validate_word_structured(structured)
-    if card_type == "country":
-        return _validate_country_structured(structured)
-    return dict(structured)
+        result = _validate_word_structured(structured)
+    elif card_type == "country":
+        result = _validate_country_structured(structured)
+    else:
+        result = dict(structured)
+    if result.get("images") is not None:
+        result["images"] = _validate_card_images(result["images"])
+    return result
+
+
+def _validate_card_images(images: Any) -> list[dict[str, Any]]:
+    """``structured.images``: local pictures shown on the card, never web addresses."""
+    issues: list[ValidationIssue] = []
+    out: list[dict[str, Any]] = []
+    if not isinstance(images, list):
+        issues.append(
+            ValidationIssue(
+                level="error",
+                path="structured.images",
+                code="INVALID_FIELD_TYPE",
+                message="structured.images must be a list",
+            )
+        )
+        images = []
+    for idx, image in enumerate(images):
+        path = f"structured.images[{idx}]"
+        try:
+            if not isinstance(image, dict) or not isinstance(image.get("ref"), str):
+                raise ValueError(f"{path} must be an object with a 'ref' string")
+            scope, rel = validate_relative_asset_ref(image["ref"])
+            if scope == "chem":
+                raise ValueError(f"{path}.ref must be a picture file")
+            kind = str(image.get("kind") or "other")
+            if kind not in CARD_IMAGE_KINDS:
+                raise ValueError(f"{path}.kind must be one of {list(CARD_IMAGE_KINDS)}")
+        except ValueError as exc:
+            issues.append(
+                ValidationIssue(level="error", path=path, code="INVALID_ASSET_REF", message=str(exc))
+            )
+            continue
+        out.append(dict(image, ref=format_asset_ref(scope, rel), kind=kind))
+    if issues:
+        raise QuizValidationError("Invalid card images", issues=issues)
+    return out
 
 
 # ---------------------------------------------------------------------------

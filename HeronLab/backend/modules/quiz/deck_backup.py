@@ -441,6 +441,7 @@ def restore_deck_backup(
         if stale_ids:
             stale_ph = ", ".join("?" for _ in stale_ids)
             review.remove(db, REVIEW_ID, stale_ids, conn=conn)
+            conn.execute(f"DELETE FROM quiz_flash_state WHERE id IN ({stale_ph})", tuple(stale_ids))
             conn.execute(
                 f"DELETE FROM quiz_items WHERE deck_id = ? AND id IN ({stale_ph})",
                 (deck_id, *stale_ids),

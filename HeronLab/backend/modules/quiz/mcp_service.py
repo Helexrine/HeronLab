@@ -1538,6 +1538,7 @@ def _tool_quiz_edit_deck(
         if delete_ids:
             ph = ", ".join("?" for _ in delete_ids)
             review.remove(db, REVIEW_ID, delete_ids, conn=conn)
+            conn.execute(f"DELETE FROM quiz_flash_state WHERE id IN ({ph})", tuple(delete_ids))
             conn.execute(
                 f"DELETE FROM quiz_items WHERE deck_id = ? AND id IN ({ph})",
                 (clean_deck_id, *delete_ids),

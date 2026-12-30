@@ -157,6 +157,8 @@ export const QuizAssetViewer: React.FC<QuizAssetViewerProps> = ({
             src={resolvedUrl}
             alt={alt || t("quiz.asset.alt")}
             className="quiz-asset-img"
+            loading="lazy"
+            decoding="async"
             onError={() => setLoadError(true)}
           />
         </div>

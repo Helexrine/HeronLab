@@ -1,9 +1,11 @@
 """Disk storage layout and deck.json ownership helpers for Memory Quiz."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -13,10 +15,28 @@ if TYPE_CHECKING:
 DECK_META_FILENAME = "deck.json"
 
 
-def slugify_deck(raw: str) -> str:
-    """Normalize a deck title/slug into a filesystem-safe directory slug."""
+def plain_slug(raw: str) -> str:
+    """The safe characters of a title alone; decks made before ``slugify_deck`` kept names apart."""
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", (raw or "").strip().lower()).strip("-")
     return cleaned or "quiz-deck"
+
+
+def loses_letters(raw: str) -> bool:
+    """Whether the folder name cannot spell the title, as with Chinese."""
+    return any(ch.isalnum() and not ch.isascii() for ch in raw or "")
+
+
+def slugify_deck(raw: str) -> str:
+    """Normalize a deck title/slug into a filesystem-safe directory slug.
+
+    Letters that have to be dropped are stood in for by a digest of the whole title, so that
+    different titles stay different and the same title always gives the same name.
+    """
+    slug = plain_slug(raw)
+    if not loses_letters(raw):
+        return slug
+    whole = " ".join(unicodedata.normalize("NFKC", raw).split()).lower()
+    return f"{slug}-{hashlib.sha1(whole.encode('utf-8')).hexdigest()[:8]}"
 
 
 def quiz_workspaces_root(db: "HeronDB") -> Path:

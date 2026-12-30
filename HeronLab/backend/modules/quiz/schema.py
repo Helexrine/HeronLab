@@ -21,6 +21,24 @@ SUPPORTED_QUESTION_TYPES: tuple[str, ...] = ("text_recall", "svg_map_click")
 CONFLICT_POLICIES: tuple[str, ...] = ("create_new", "new_version", "reject")
 INGEST_MODES: tuple[str, ...] = ("draft", "commit")
 CARD_TYPES: tuple[str, ...] = ("word", "country", "generic")
+# Why a flash card can be flagged; all optional.
+FLAG_REASONS: tuple[str, ...] = ("name_visible", "mechanism", "bad_crop", "wrong_reaction", "other")
+CARD_IMAGE_KINDS: tuple[str, ...] = ("general", "mechanism", "other")
+DECK_PLAY_MODES: tuple[str, ...] = (
+    "sequential_card",
+    "visual_grid_match",
+    "visual_grid_recall",
+    "list_fill",
+    "flash",
+)
+
+
+def is_flash_only(meta: Any) -> bool:
+    """``meta.play_modes`` narrows a deck's play modes; unknown names are ignored."""
+    modes = meta.get("play_modes") if isinstance(meta, dict) else None
+    if not isinstance(modes, list):
+        return False
+    return {m for m in modes if isinstance(m, str) and m in DECK_PLAY_MODES} == {"flash"}
 MCP_WHITELIST_TOOLS: tuple[str, ...] = (
     "quiz_validate_payload",
     "quiz_upsert_deck",
@@ -375,6 +393,7 @@ class QuizConflictError(QuizError):
         existing_deck_id: str = "",
         slug: str = "",
         conflict_policy: str = "reject",
+        existing_title: str = "",
     ) -> None:
         self.existing_deck_id = existing_deck_id
         self.slug = slug
@@ -386,6 +405,7 @@ class QuizConflictError(QuizError):
                 "existing_deck_id": existing_deck_id,
                 "slug": slug,
                 "conflict_policy": conflict_policy,
+                "existing_title": existing_title,
             },
         )
 

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 _QUIZ_DECK_CHILD_TABLES = (
     "quiz_items",
     "quiz_attempts",
+    "quiz_flash_state",
 )
 
 
@@ -331,6 +332,15 @@ def restore_deck_children(
                 row = {k: v for k, v in raw.items() if k in known_cols}
                 row["deck_id"] = deck_id
                 old_id = str(row["id"])
+                if table == "quiz_flash_state":
+                    # Its id is the item's, which may just have been renumbered.
+                    row["id"] = item_id_map.get(old_id, old_id)
+                    conn.execute(
+                        f"INSERT OR REPLACE INTO {table} ({', '.join(row)}) "
+                        f"VALUES ({', '.join('?' for _ in row)})",
+                        tuple(row.values()),
+                    )
+                    continue
                 taken = conn.execute(
                     f"SELECT 1 FROM {table} WHERE id = ?", (old_id,)
                 ).fetchone()

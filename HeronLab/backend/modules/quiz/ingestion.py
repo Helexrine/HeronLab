@@ -27,6 +27,7 @@ from backend.core.db import utc_now
 
 from .repository import ensure_unique_slug
 from .schema import (
+    FLAG_REASONS,
     CONFLICT_POLICIES,
     INGEST_MODES,
     MAX_INLINE_ASSET_BYTES,
@@ -47,9 +48,13 @@ from .schema import (
 from .storage import (
     quiz_shared_assets_root,
     quiz_workspaces_root,
+    loses_letters,
+    plain_slug,
     slugify_deck,
     write_deck_manifest,
 )
+
+from .flash_state import set_flag
 
 if TYPE_CHECKING:
     from backend.core.db import HeronDB
@@ -453,27 +458,29 @@ def _find_conflicting_decks(
     base_slug: str,
     source_type: str,
     source_ref: str,
+    title: str,
+    named: str,
 ) -> list[dict[str, Any]]:
+    """Decks that are this one already: same folder name, origin or (see below) title.
+
+    ``named`` is what the slug was made from. When it cannot be spelt in a folder name the deck
+    may also be one saved under the old, letter-less name, which only its title tells apart.
+    """
+    clauses, values = ["slug = ?"], [base_slug]
     clean_source_type = (source_type or "").strip()
     clean_source_ref = (source_ref or "").strip()
     if clean_source_type and clean_source_ref:
-        rows = conn.execute(
-            """
-            SELECT * FROM quiz_decks
-            WHERE slug = ? OR (source_type = ? AND source_ref = ?)
-            ORDER BY version DESC, created_at DESC
-            """,
-            (base_slug, clean_source_type, clean_source_ref),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            """
-            SELECT * FROM quiz_decks
-            WHERE slug = ?
-            ORDER BY version DESC, created_at DESC
-            """,
-            (base_slug,),
-        ).fetchall()
+        clauses.append("(source_type = ? AND source_ref = ?)")
+        values += [clean_source_type, clean_source_ref]
+    if loses_letters(named):
+        old = plain_slug(named)
+        clauses.append("(TRIM(title) = ? AND (slug = ? OR slug LIKE ?))")
+        values += [(title or "").strip(), old, f"{old}-%"]
+    rows = conn.execute(
+        f"SELECT * FROM quiz_decks WHERE {' OR '.join(clauses)} "
+        "ORDER BY version DESC, created_at DESC",
+        values,
+    ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -690,6 +697,46 @@ def validate_payload(
     explicit_item_card_ids = {
         (it.card_id or "").strip() for it in payload.items if (it.card_id or "").strip()
     }
+
+    for i_idx, item in enumerate(payload.items):
+        flag = (item.payload or {}).get("flash_flag")
+        if flag is None:
+            continue
+        reasons = flag.get("reasons", []) if isinstance(flag, dict) else None
+        if not isinstance(reasons, list) or any(r not in FLAG_REASONS for r in reasons):
+            errors.append(
+                ValidationIssue(
+                    level="error",
+                    path=f"items[{i_idx}].payload.flash_flag",
+                    code="INVALID_FLAG",
+                    message=f"flash_flag must be {{reasons, note}} with reasons from {list(FLAG_REASONS)}",
+                )
+            )
+
+    # Card pictures must come with the package (or already be shared on disk).
+    for c_idx, card in enumerate(payload.cards):
+        images = card.structured.get("images")
+        for i_idx, image in enumerate(images if isinstance(images, list) else []):
+            path = f"cards[{c_idx}].structured.images[{i_idx}].ref"
+            try:
+                scope, rel = validate_relative_asset_ref(str((image or {}).get("ref") or ""))
+            except (ValueError, AttributeError) as exc:
+                errors.append(
+                    ValidationIssue(level="error", path=path, code="INVALID_ASSET_REF", message=str(exc))
+                )
+                continue
+            ref = format_asset_ref(scope, rel)
+            if ref not in declared_assets and not (
+                scope == "shared" and _shared_asset_exists(db, rel, asset_ref=ref)
+            ):
+                errors.append(
+                    ValidationIssue(
+                        level="error",
+                        path=path,
+                        code="MISSING_ASSET",
+                        message=f"Card picture {ref!r} is missing from payload.assets",
+                    )
+                )
 
     with db.connect() as conn:
         existing_card_ids = _load_existing_card_ids(conn, explicit_item_card_ids)
@@ -941,6 +988,8 @@ def ingest_payload(
                 base_slug=base_slug,
                 source_type=payload.deck.source_type,
                 source_ref=payload.deck.source_ref,
+                title=payload.deck.title,
+                named=payload.deck.slug or payload.deck.title,
             )
             if conflicts:
                 primary = conflicts[0]
@@ -951,6 +1000,7 @@ def ingest_payload(
                         existing_deck_id=str(primary["id"]),
                         slug=base_slug,
                         conflict_policy="reject",
+                        existing_title=str(primary["title"]),
                     )
                     # Record rejected audit after exiting this read-only transaction.
                     raise conflict_err
@@ -1044,6 +1094,13 @@ def ingest_payload(
                             resolved_card_id = matched
                             cards_linked += 1
 
+                item_payload = dict(item.payload or {})
+                flag = item_payload.pop("flash_flag", None)
+                if flag is not None:
+                    set_flag(
+                        conn, deck_id, item_id, list(flag.get("reasons") or []), str(flag.get("note") or "")
+                    )
+
                 conn.execute(
                     """
                     INSERT INTO quiz_items (
@@ -1062,7 +1119,7 @@ def ingest_payload(
                         item.prompt,
                         item.answer_canonical,
                         json.dumps(list(item.aliases or []), ensure_ascii=False),
-                        json.dumps(item.payload or {}, ensure_ascii=False),
+                        json.dumps(item_payload, ensure_ascii=False),
                         item.asset_ref or "",
                         resolved_card_id,
                         now,
