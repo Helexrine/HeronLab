@@ -271,6 +271,8 @@ test("a zip deck is imported from the file picker", async () => {
   await dialog.getByRole("button", { name: "继续导入" }).click();
   await dialog.locator("input[type=file]").setInputFiles(file);
   await dialog.getByRole("button", { name: "导入", exact: true }).click();
+  await dialog.getByText("和已有卡组「Zipped」重复").waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /slug|deck-[0-9a-f]{8}/);
   await dialog.getByRole("button", { name: "导入为新卡组" }).click();
   await dialog.getByText("已导入“Zipped”").waitFor();
 });

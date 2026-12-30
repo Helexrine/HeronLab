@@ -3,7 +3,7 @@ import { api, type QuizValidationResult, RequestError } from "../../../api";
 import { FilePickerInput } from "../../../components/FilePickerInput";
 import { ImportStep } from "../../../components/framework/import/ImportDialog";
 import { useI18n } from "../../../i18n";
-import { errorText, IssueList, parseJsonObject, type ImportResultHandlers } from "./shared";
+import { errorText, IssueList, parseJsonObject, type ImportResultHandlers, existingTitle } from "./shared";
 
 const SAMPLE_JSON_PAYLOAD = {
   schema_version: 1,
@@ -164,8 +164,9 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft, onImp
         const deck = await api.getQuizDeck(res.deck_id);
         onImported(res.deck_id, deck.title);
       } catch (err) {
-        setConflict(err instanceof RequestError && err.code === "DECK_CONFLICT");
-        throw err;
+        if (!(err instanceof RequestError) || err.code !== "DECK_CONFLICT") throw err;
+        setConflict(true);
+        throw new Error(t("quiz.import.zipDeckExists", { title: existingTitle(err) }));
       }
     });
 

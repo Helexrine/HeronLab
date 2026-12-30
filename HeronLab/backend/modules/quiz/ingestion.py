@@ -48,6 +48,8 @@ from .schema import (
 from .storage import (
     quiz_shared_assets_root,
     quiz_workspaces_root,
+    loses_letters,
+    plain_slug,
     slugify_deck,
     write_deck_manifest,
 )
@@ -456,27 +458,29 @@ def _find_conflicting_decks(
     base_slug: str,
     source_type: str,
     source_ref: str,
+    title: str,
+    named: str,
 ) -> list[dict[str, Any]]:
+    """Decks that are this one already: same folder name, origin or (see below) title.
+
+    ``named`` is what the slug was made from. When it cannot be spelt in a folder name the deck
+    may also be one saved under the old, letter-less name, which only its title tells apart.
+    """
+    clauses, values = ["slug = ?"], [base_slug]
     clean_source_type = (source_type or "").strip()
     clean_source_ref = (source_ref or "").strip()
     if clean_source_type and clean_source_ref:
-        rows = conn.execute(
-            """
-            SELECT * FROM quiz_decks
-            WHERE slug = ? OR (source_type = ? AND source_ref = ?)
-            ORDER BY version DESC, created_at DESC
-            """,
-            (base_slug, clean_source_type, clean_source_ref),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            """
-            SELECT * FROM quiz_decks
-            WHERE slug = ?
-            ORDER BY version DESC, created_at DESC
-            """,
-            (base_slug,),
-        ).fetchall()
+        clauses.append("(source_type = ? AND source_ref = ?)")
+        values += [clean_source_type, clean_source_ref]
+    if loses_letters(named):
+        old = plain_slug(named)
+        clauses.append("(TRIM(title) = ? AND (slug = ? OR slug LIKE ?))")
+        values += [(title or "").strip(), old, f"{old}-%"]
+    rows = conn.execute(
+        f"SELECT * FROM quiz_decks WHERE {' OR '.join(clauses)} "
+        "ORDER BY version DESC, created_at DESC",
+        values,
+    ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -984,6 +988,8 @@ def ingest_payload(
                 base_slug=base_slug,
                 source_type=payload.deck.source_type,
                 source_ref=payload.deck.source_ref,
+                title=payload.deck.title,
+                named=payload.deck.slug or payload.deck.title,
             )
             if conflicts:
                 primary = conflicts[0]
@@ -994,6 +1000,7 @@ def ingest_payload(
                         existing_deck_id=str(primary["id"]),
                         slug=base_slug,
                         conflict_policy="reject",
+                        existing_title=str(primary["title"]),
                     )
                     # Record rejected audit after exiting this read-only transaction.
                     raise conflict_err

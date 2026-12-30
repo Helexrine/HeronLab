@@ -393,6 +393,7 @@ class QuizConflictError(QuizError):
         existing_deck_id: str = "",
         slug: str = "",
         conflict_policy: str = "reject",
+        existing_title: str = "",
     ) -> None:
         self.existing_deck_id = existing_deck_id
         self.slug = slug
@@ -404,6 +405,7 @@ class QuizConflictError(QuizError):
                 "existing_deck_id": existing_deck_id,
                 "slug": slug,
                 "conflict_policy": conflict_policy,
+                "existing_title": existing_title,
             },
         )
 

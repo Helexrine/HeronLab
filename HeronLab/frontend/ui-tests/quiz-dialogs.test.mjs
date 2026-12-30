@@ -77,7 +77,7 @@ test("a deck file goes straight in, and one that is there already is shown first
   await dialog().getByRole("button", { name: "继续导入" }).click();
   await dialog().getByRole("textbox", { name: "卡组文件" }).fill(text);
   await importButton().click();
-  await dialog().getByText(/已有同名或同一来源的卡组/).waitFor();
+  await dialog().getByText(/和已有卡组「Capitals」重复/).waitFor();
   await dialog().getByRole("button", { name: "已有同名卡组时" }).click();
   await page.getByRole("option", { name: "另存一份" }).click();
   await importButton().click();
