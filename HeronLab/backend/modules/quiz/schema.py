@@ -21,6 +21,9 @@ SUPPORTED_QUESTION_TYPES: tuple[str, ...] = ("text_recall", "svg_map_click")
 CONFLICT_POLICIES: tuple[str, ...] = ("create_new", "new_version", "reject")
 INGEST_MODES: tuple[str, ...] = ("draft", "commit")
 CARD_TYPES: tuple[str, ...] = ("word", "country", "generic")
+# Why a flash card can be flagged; all optional.
+FLAG_REASONS: tuple[str, ...] = ("name_visible", "mechanism", "bad_crop", "wrong_reaction", "other")
+CARD_IMAGE_KINDS: tuple[str, ...] = ("general", "mechanism", "other")
 MCP_WHITELIST_TOOLS: tuple[str, ...] = (
     "quiz_validate_payload",
     "quiz_upsert_deck",

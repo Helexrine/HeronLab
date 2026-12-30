@@ -89,7 +89,7 @@ def test_restore_brings_back_items_progress_and_attempts(env, payload) -> None:
     deck = _seed_deck(db, "Capitals")
     before = _rows(db, deck["id"])
     archived = _archive(client, deck["id"])
-    assert _rows(db, deck["id"]) == {"quiz_items": [], "quiz_attempts": [], "review": {"schedule": [], "log": []}}
+    assert _rows(db, deck["id"]) == {"quiz_items": [], "quiz_attempts": [], "quiz_flash_state": [], "review": {"schedule": [], "log": []}}
     with db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM review_schedule").fetchone()[0] == 0
 

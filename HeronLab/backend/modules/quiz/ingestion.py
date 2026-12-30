@@ -27,6 +27,7 @@ from backend.core.db import utc_now
 
 from .repository import ensure_unique_slug
 from .schema import (
+    FLAG_REASONS,
     CONFLICT_POLICIES,
     INGEST_MODES,
     MAX_INLINE_ASSET_BYTES,
@@ -50,6 +51,8 @@ from .storage import (
     slugify_deck,
     write_deck_manifest,
 )
+
+from .flash_state import set_flag
 
 if TYPE_CHECKING:
     from backend.core.db import HeronDB
@@ -691,6 +694,46 @@ def validate_payload(
         (it.card_id or "").strip() for it in payload.items if (it.card_id or "").strip()
     }
 
+    for i_idx, item in enumerate(payload.items):
+        flag = (item.payload or {}).get("flash_flag")
+        if flag is None:
+            continue
+        reasons = flag.get("reasons", []) if isinstance(flag, dict) else None
+        if not isinstance(reasons, list) or any(r not in FLAG_REASONS for r in reasons):
+            errors.append(
+                ValidationIssue(
+                    level="error",
+                    path=f"items[{i_idx}].payload.flash_flag",
+                    code="INVALID_FLAG",
+                    message=f"flash_flag must be {{reasons, note}} with reasons from {list(FLAG_REASONS)}",
+                )
+            )
+
+    # Card pictures must come with the package (or already be shared on disk).
+    for c_idx, card in enumerate(payload.cards):
+        images = card.structured.get("images")
+        for i_idx, image in enumerate(images if isinstance(images, list) else []):
+            path = f"cards[{c_idx}].structured.images[{i_idx}].ref"
+            try:
+                scope, rel = validate_relative_asset_ref(str((image or {}).get("ref") or ""))
+            except (ValueError, AttributeError) as exc:
+                errors.append(
+                    ValidationIssue(level="error", path=path, code="INVALID_ASSET_REF", message=str(exc))
+                )
+                continue
+            ref = format_asset_ref(scope, rel)
+            if ref not in declared_assets and not (
+                scope == "shared" and _shared_asset_exists(db, rel, asset_ref=ref)
+            ):
+                errors.append(
+                    ValidationIssue(
+                        level="error",
+                        path=path,
+                        code="MISSING_ASSET",
+                        message=f"Card picture {ref!r} is missing from payload.assets",
+                    )
+                )
+
     with db.connect() as conn:
         existing_card_ids = _load_existing_card_ids(conn, explicit_item_card_ids)
         for idx, item in enumerate(payload.items):
@@ -1044,6 +1087,13 @@ def ingest_payload(
                             resolved_card_id = matched
                             cards_linked += 1
 
+                item_payload = dict(item.payload or {})
+                flag = item_payload.pop("flash_flag", None)
+                if flag is not None:
+                    set_flag(
+                        conn, deck_id, item_id, list(flag.get("reasons") or []), str(flag.get("note") or "")
+                    )
+
                 conn.execute(
                     """
                     INSERT INTO quiz_items (
@@ -1062,7 +1112,7 @@ def ingest_payload(
                         item.prompt,
                         item.answer_canonical,
                         json.dumps(list(item.aliases or []), ensure_ascii=False),
-                        json.dumps(item.payload or {}, ensure_ascii=False),
+                        json.dumps(item_payload, ensure_ascii=False),
                         item.asset_ref or "",
                         resolved_card_id,
                         now,

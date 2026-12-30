@@ -396,6 +396,21 @@ CREATE TABLE IF NOT EXISTS quiz_attempts (
 CREATE INDEX IF NOT EXISTS idx_quiz_attempts_deck_created
     ON quiz_attempts(deck_id, created_at);
 
+CREATE TABLE IF NOT EXISTS quiz_flash_state (
+    id TEXT PRIMARY KEY,
+    deck_id TEXT NOT NULL,
+    last_result TEXT NOT NULL DEFAULT '',
+    seen_count INTEGER NOT NULL DEFAULT 0,
+    last_reviewed_at TEXT NOT NULL DEFAULT '',
+    flagged INTEGER NOT NULL DEFAULT 0,
+    flag_reasons_json TEXT NOT NULL DEFAULT '[]',
+    flag_note TEXT NOT NULL DEFAULT '',
+    flagged_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_quiz_flash_state_deck
+    ON quiz_flash_state(deck_id);
+
 CREATE TABLE IF NOT EXISTS review_cards (
     id TEXT PRIMARY KEY,
     item_id TEXT NOT NULL UNIQUE,

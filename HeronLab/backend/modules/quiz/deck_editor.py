@@ -386,6 +386,8 @@ def delete_deck_item(
             raise QuizNotFoundError(f"Quiz item not found: {item_id}")
         schedule = review.snapshot(db, REVIEW_ID, [item_id], conn=conn)
         review.remove(db, REVIEW_ID, [item_id], conn=conn)
+        flash = conn.execute("SELECT * FROM quiz_flash_state WHERE id = ?", (item_id,)).fetchone()
+        conn.execute("DELETE FROM quiz_flash_state WHERE id = ?", (item_id,))
         conn.execute(
             "DELETE FROM quiz_items WHERE id = ? AND deck_id = ?",
             (item_id, deck_id),
@@ -399,6 +401,7 @@ def delete_deck_item(
         "deck_id": deck_id,
         "item": dict(row),
         "review": schedule,
+        "flash": dict(flash) if flash is not None else None,
     }
     while len(_DELETED_ITEMS) > _DELETED_ITEMS_LIMIT:
         _DELETED_ITEMS.popitem(last=False)
@@ -424,6 +427,13 @@ def restore_deck_item(db: "HeronDB", deck_id: str, undo_token: str) -> dict[str,
             tuple(item.values()),
         )
         review.restore(db, saved["review"], conn=conn)
+        flash = saved.get("flash")
+        if flash:
+            conn.execute(
+                f"INSERT OR REPLACE INTO quiz_flash_state ({', '.join(flash)}) "
+                f"VALUES ({', '.join('?' for _ in flash)})",
+                tuple(flash.values()),
+            )
         conn.execute(
             "UPDATE quiz_decks SET updated_at = ? WHERE id = ?", (utc_now(), deck_id)
         )

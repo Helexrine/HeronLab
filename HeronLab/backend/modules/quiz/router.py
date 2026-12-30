@@ -14,6 +14,7 @@ from . import plugins as _plugins  # noqa: F401 - register built-in QuestionType
 from .cards import cards_router
 from .deck_editor import deck_editor_router
 from .drafts import drafts_router, ingest_router
+from .flash import flash_router
 from .importers.jetpunk import jetpunk_router
 from .importers.json_package import export_deck_as_payload
 from .importers.wordbook_ocr import wordbook_router
@@ -39,7 +40,7 @@ VALID_VISUAL_PLAY_MODES = (
 )
 
 # A deck may also default to filling in the whole list, which is for text only.
-VALID_DECK_PLAY_MODES = (*VALID_VISUAL_PLAY_MODES, "list_fill")
+VALID_DECK_PLAY_MODES = (*VALID_VISUAL_PLAY_MODES, "list_fill", "flash")
 
 DEFAULT_QUIZ_SETTINGS: dict[str, Any] = {
     "default_shuffle": True,
@@ -55,6 +56,7 @@ router.include_router(drafts_router)
 router.include_router(ingest_router)
 router.include_router(runtime_router)
 router.include_router(deck_editor_router)
+router.include_router(flash_router)
 router.include_router(jetpunk_router)
 router.include_router(wordbook_router)
 
