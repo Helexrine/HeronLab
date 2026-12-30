@@ -981,6 +981,10 @@ def ingest_payload(
     cards_linked = 0
     items_imported = 0
 
+    # Opens its own connection, so it must run before the write transaction: a large
+    # deck spills SQLite's cache, which locks out every other reader.
+    shared_root = quiz_shared_assets_root(db)
+
     try:
         with db.connect() as conn:
             conflicts = _find_conflicting_decks(
@@ -1141,7 +1145,6 @@ def ingest_payload(
             manifest_path = write_deck_manifest(deck_dir, deck_row)
             created_files.append(manifest_path)
 
-            shared_root = quiz_shared_assets_root(db)
             for scope, rel, raw_bytes in assets_to_write:
                 root = shared_root if scope == "shared" else assets_dir
                 target = _resolve_contained_path(

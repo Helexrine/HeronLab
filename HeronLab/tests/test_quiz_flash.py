@@ -322,3 +322,15 @@ def test_play_mode_restriction_is_read_leniently() -> None:
     assert is_flash_only({"play_modes": ["flash", "nonsense"]})
     for meta in ({}, {"play_modes": []}, {"play_modes": "flash"}, {"play_modes": ["nonsense"]}):
         assert not is_flash_only(meta)
+
+
+def test_a_deck_larger_than_sqlite_cache_imports(db) -> None:
+    data = {
+        "schema_version": 1,
+        "deck": {"title": "Big deck"},
+        "items": [
+            {"prompt": f"Q{n}", "answer_canonical": f"A{n}", "payload": {"explanation": "x" * 4000}}
+            for n in range(1000)
+        ],
+    }
+    assert ingest_payload(db, data, mode="commit").items_imported == 1000
