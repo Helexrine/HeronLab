@@ -744,6 +744,7 @@
   font-size: 12px;
 }
 
-.mm-module-card--absent {
-  cursor: default;
+.mm-package-bar {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--color-row-divider);
 }

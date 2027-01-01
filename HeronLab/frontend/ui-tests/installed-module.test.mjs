@@ -30,14 +30,30 @@ let copy;
 let app;
 let page;
 
-const start = async (options) => {
-  app = await startApp({ repoDir: copy, ...options });
+// As in the desktop app: the file dialog gives a path, and the page can ask for a restart.
+const open = async () => {
   page = await app.openTab("modules");
+  await page.evaluate(() => {
+    window.__restarts = 0;
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (cmd) => {
+        if (cmd === "restart_app") window.__restarts += 1;
+        return cmd === "pick_file" ? window.__picked : null;
+      },
+    };
+  });
 };
 const restart = async () => {
   await page.context().close();
   await app.restart();
-  page = await app.openTab("modules");
+  await open();
+};
+const button = (name) => page.getByRole("button", { name, exact: true });
+const answer = async (name) => {
+  await page.getByText("现在重启吗").waitFor();
+  await shot(`restart-${name}`);
+  await button(name).click();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
 };
 const card = () => page.locator(".mm-module-card", { hasText: "视频笔记" });
 const tab = () => page.locator('[data-rail-tab-id="video_notes"]');
@@ -46,15 +62,15 @@ const shot = async (name) => {
 };
 const choose = async (file) => {
   await page.getByRole("button", { name: "导入模块" }).click();
-  await page.locator('input[type="file"]').setInputFiles(path.join(copy, "packages", `${file}.heronmod`));
+  await page.evaluate((picked) => (window.__picked = picked), path.join(copy, "packages", `${file}.heronmod`));
+  await button("选择文件").click();
 };
-const importPackage = async (file) => {
+const importPackage = async (file, then = "以后再说") => {
   await choose(file);
-  const confirm = page.getByRole("button", { name: "导入", exact: true });
   await page.getByText("重启 HeronLab 后", { exact: false }).first().waitFor();
   await shot(`import-${file}`);
-  await confirm.click();
-  await page.getByRole("dialog").waitFor({ state: "detached" });
+  await button("导入").click();
+  await answer(then);
 };
 
 before(async () => {
@@ -75,7 +91,8 @@ before(async () => {
     stdio: "pipe",
   });
   process.env.HERON_MODULE_TEST_KEY = printed.toString().trim().split("\n").at(-1).trim();
-  await start();
+  app = await startApp({ repoDir: copy });
+  await open();
 });
 after(async () => {
   await app?.stop();
@@ -92,7 +109,8 @@ test("a package that HeronLab did not sign cannot be imported", async () => {
 });
 
 test("an imported module is there after a restart, with its page, texts and styles", async () => {
-  await importPackage("old");
+  await importPackage("old", "立即重启");
+  assert.equal(await page.evaluate(() => window.__restarts), 1);
   await card().getByText("重启 HeronLab 后可用").waitFor();
   await shot("new");
   await restart();
@@ -112,14 +130,28 @@ test("a module is upgraded, taken back and removed from its card", async () => {
   await shot("upgraded");
 
   await card().getByRole("button", { name: "退回 0.1.0" }).click();
+  await answer("以后再说");
   await card().getByText("重启 HeronLab 后退回 0.1.0").waitFor();
   await restart();
   await card().getByText("0.1.0", { exact: true }).waitFor();
 
-  await card().getByRole("button", { name: "卸载" }).click();
-  await card().getByText("数据会保留").waitFor();
-  await card().getByRole("button", { name: "撤销" }).click();
-  await card().getByRole("button", { name: "卸载" }).click();
+  // Only on the module's own page, after a second question, and it can be taken back.
+  assert.equal(await card().getByRole("button", { name: "卸载" }).count(), 0);
+  await card().getByText("管理").click();
+  const uninstall = page.locator(".mm-package").getByRole("button", { name: "卸载" });
+  await shot("manage");
+  await uninstall.click();
+  await page.getByText("确定要卸载“视频笔记”吗").waitFor();
+  await shot("confirm");
+  await button("取消").click();
+  assert.equal(await page.getByText("重启 HeronLab 后卸载").count(), 0);
+  for (const again of [true, false]) {
+    await uninstall.click();
+    await page.getByRole("dialog").getByRole("button", { name: "卸载" }).click();
+    await answer("以后再说");
+    await page.getByText("重启 HeronLab 后卸载").waitFor();
+    if (again) await button("撤销").click();
+  }
   await shot("removing");
   await restart();
   assert.equal(await tab().count(), 0);
@@ -134,7 +166,9 @@ test("a module whose files were changed keeps a card that says why", async () =>
   await card().getByText("模块文件被改动过").waitFor();
   await shot("failed");
   assert.equal(await tab().count(), 0);
-  // The page itself was opened from the card only for modules that work.
-  await card().click({ position: { x: 5, y: 5 } });
-  assert.equal(await card().count(), 1);
+  await card().getByText("管理").click();
+  await page.getByRole("heading", { name: "视频笔记" }).waitFor();
+  await shot("failed-manage");
+  await page.locator(".mm-package").getByRole("button", { name: "卸载" }).click();
+  await page.getByText("确定要卸载").waitFor();
 });

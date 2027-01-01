@@ -29,6 +29,14 @@ use tauri_plugin_shell::ShellExt;
 
 struct BackendState {
     base_url: String,
+    child: Arc<Mutex<Option<CommandChild>>>,
+}
+
+/// 模块的安装和卸载在重启后生效。先结束后端，新的程序启动时才能替换模块文件。
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle, state: tauri::State<'_, BackendState>) {
+    kill_sidecar(&state.child);
+    app.restart();
 }
 
 #[tauri::command]
@@ -379,6 +387,7 @@ pub fn run() {
 
             app.manage(BackendState {
                 base_url: format!("http://127.0.0.1:{}", port),
+                child: Arc::clone(&child_slot),
             });
 
             Ok(())
@@ -388,7 +397,8 @@ pub fn run() {
             send_notification,
             list_system_fonts,
             pick_folder,
-            pick_file
+            pick_file,
+            restart_app
         ])
         .build(tauri::generate_context!())
         .expect("error while building HeronLab Tauri application");

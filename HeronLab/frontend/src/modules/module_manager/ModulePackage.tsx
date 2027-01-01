@@ -1,26 +1,31 @@
 import React, { useState } from "react";
+import { ConfirmModal } from "../../components/ConfirmModal";
 import { api, RequestError, type InstalledModule, type ModuleChange } from "../../api";
 import { useI18n } from "../../i18n";
 import { pageErrors } from "../../installedModules";
 import { packageError } from "./packageError";
 
-/** On the card of a module that was installed on its own: its version, what is wrong, what can be done. */
+/** For a module that was installed on its own: its version, what is wrong, what can be done. */
 export const ModulePackage: React.FC<{
   module: InstalledModule;
-  onChanged: () => void;
+  /** On the page of the module, where it can also be uninstalled. */
+  manage?: boolean;
+  /** ``waits``: it takes a restart. */
+  onChanged: (waits: boolean) => void;
   onError: (message: string) => void;
-}> = ({ module, onChanged, onError }) => {
-  const { t } = useI18n();
+}> = ({ module, manage = false, onChanged, onError }) => {
+  const { t, lang } = useI18n();
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const { id, version, state, pending, previous_version: previous } = module;
   const error = packageError(module.error_code, module.error || pageErrors.get(id) || "", t);
 
-  const run = async (change: () => Promise<unknown>) => {
+  const run = async (change: () => Promise<unknown>, waits = true) => {
     setBusy(true);
     onError("");
     try {
       await change();
-      onChanged();
+      onChanged(waits);
     } catch (err) {
       const code = err instanceof RequestError ? err.code : "";
       onError(packageError(code, err instanceof Error ? err.message : String(err), t));
@@ -46,16 +51,31 @@ export const ModulePackage: React.FC<{
       <span className="mm-mono-inline">{version}</span>
       <span className={`mm-package-state${error && !pending ? " mm-package-state--failed" : " muted"}`}>{text}</span>
       {pending ? (
-        <button type="button" disabled={busy} onClick={() => void run(() => api.cancelModuleChange(id))}>
+        <button type="button" disabled={busy} onClick={() => void run(() => api.cancelModuleChange(id), false)}>
           {t("modules.install.cancel")}
         </button>
       ) : (
         <>
           {module.error_code === "crashed" && action("retry", t("modules.install.retry"))}
           {previous && action("rollback", t("modules.install.rollback", { version: previous }))}
-          {action("remove", t("modules.install.remove"))}
+          {manage && (
+            <button type="button" className="danger" disabled={busy} onClick={() => setRemoving(true)}>
+              {t("modules.install.remove")}
+            </button>
+          )}
         </>
       )}
+      <ConfirmModal
+        open={removing}
+        title={t("modules.install.remove")}
+        message={t("modules.install.removeConfirm", { name: module.name[lang] })}
+        confirmLabel={t("modules.install.remove")}
+        onConfirm={() => {
+          setRemoving(false);
+          void run(() => api.changeInstalledModule(id, "remove"));
+        }}
+        onCancel={() => setRemoving(false)}
+      />
     </div>
   );
 };

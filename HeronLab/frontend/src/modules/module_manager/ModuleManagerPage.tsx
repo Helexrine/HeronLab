@@ -18,6 +18,7 @@ import { ArchivePurgeModal } from "./ArchivePurgeModal";
 import { ImportModuleDialog } from "./ImportModuleDialog";
 import { ModulePackage } from "./ModulePackage";
 import { ModuleAiToolsTab } from "./ModuleAiToolsTab";
+import { RestartModal } from "./RestartModal";
 import { RestoreConflictModal } from "./RestoreConflictModal";
 import "./moduleManager.css";
 
@@ -48,6 +49,19 @@ function formatDateTime(raw: string): string {
   return raw.replace("T", " ").slice(0, 19);
 }
 
+/** A card that opens when it is clicked. */
+const opens = (open: () => void) => ({
+  role: "button",
+  tabIndex: 0,
+  onClick: open,
+  onKeyDown: (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      open();
+    }
+  },
+});
+
 export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
   place,
   settings,
@@ -60,6 +74,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
   const [modules, setModules] = useState<ManagedModuleSummary[]>([]);
   const [installed, setInstalled] = useState<InstalledModule[]>([]);
   const [importing, setImporting] = useState(false);
+  const [askRestart, setAskRestart] = useState(false);
   const [loadingModules, setLoadingModules] = useState(false);
   const [pageMsg, setPageMsg] = useState("");
   const [pageErr, setPageErr] = useState("");
@@ -176,11 +191,15 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     onUpdateSettings({ hiddenModules: Array.from(next) });
   };
 
-  const handleOpenDetail = (mod: ManagedModuleSummary) => {
+  const openItem = (id: string) => {
     setPageMsg("");
     setPageErr("");
-    setSelectedModuleId(mod.id);
-    place.write("item", mod.id);
+    setSelectedModuleId(id);
+    place.write("item", id);
+  };
+
+  const handleOpenDetail = (mod: ManagedModuleSummary) => {
+    openItem(mod.id);
     const hasSettings = Boolean(registryById.get(mod.id)?.settingsComponent);
     if (mod.supports_workspaces) {
       setDetailTab("active");
@@ -329,15 +348,43 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     );
   };
 
-  const renderPackage = (module: InstalledModule) => (
-    <ModulePackage module={module} onChanged={() => void loadModules()} onError={setPageErr} />
+  const handlePackageChanged = (waits: boolean) => {
+    void loadModules();
+    setAskRestart(waits);
+  };
+
+  const renderPackage = (module: InstalledModule, manage = false) => (
+    <ModulePackage module={module} manage={manage} onChanged={handlePackageChanged} onError={setPageErr} />
+  );
+
+  const restartModal = (
+    <RestartModal open={askRestart} onClose={() => setAskRestart(false)} onError={setPageErr} />
+  );
+
+  const backButton = (
+    <button
+      type="button"
+      className="mm-back-btn"
+      onClick={() => {
+        setSelectedModuleId(null);
+        place.write("item", "");
+        setPageMsg("");
+        setPageErr("");
+      }}
+    >
+      {t("modules.backOverview")}
+    </button>
   );
 
   /** One that could not be loaded, or is there from the next start. */
   const renderAbsentCard = (module: InstalledModule) => (
-    <div key={module.id} className="mm-module-card mm-module-card--absent">
+    <div key={module.id} className="mm-module-card" {...opens(() => openItem(module.id))}>
       <h4 className="mm-module-name">{module.name[lang]}</h4>
       {renderPackage(module)}
+      <div className="mm-module-card-bottom">
+        <span />
+        <span className="mm-open-link">{t("modules.openDetail")} →</span>
+      </div>
     </div>
   );
 
@@ -354,15 +401,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
       <div
         key={mod.id}
         className="mm-module-card"
-        role="button"
-        tabIndex={0}
-        onClick={() => handleOpenDetail(mod)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            handleOpenDetail(mod);
-          }
-        }}
+        {...opens(() => handleOpenDetail(mod))}
       >
         <div className="mm-module-card-top">
           <div className="mm-module-title-group">
@@ -404,6 +443,26 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     );
   };
 
+  const selectedPackage = installed.find((module) => module.id === selectedModuleId);
+
+  if (!selectedModule && selectedPackage) {
+    return (
+      <div className="mm-page">
+        <div className="mm-header">
+          <div className="mm-header-left">
+            {backButton}
+            <h2 className="mm-title">{selectedPackage.name[lang]}</h2>
+          </div>
+        </div>
+        <div className="mm-scroll-body">
+          {pageErr && <div className="status-inline status-inline--error">{pageErr}</div>}
+          {renderPackage(selectedPackage, true)}
+        </div>
+        {restartModal}
+      </div>
+    );
+  }
+
   if (!selectedModule) {
     return (
       <div className="mm-page">
@@ -428,10 +487,11 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
             onClose={() => setImporting(false)}
             onImported={() => {
               setImporting(false);
-              void loadModules();
+              handlePackageChanged(true);
             }}
           />
         )}
+        {restartModal}
 
         <div className="mm-scroll-body">
           {pageErr && <div className="status-inline status-inline--error">{pageErr}</div>}
@@ -495,18 +555,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     <div className="mm-page">
       <div className="mm-header">
         <div className="mm-header-left">
-          <button
-            type="button"
-            className="mm-back-btn"
-            onClick={() => {
-              setSelectedModuleId(null);
-              place.write("item", "");
-              setPageMsg("");
-              setPageErr("");
-            }}
-          >
-            {t("modules.backOverview")}
-          </button>
+          {backButton}
           <h2 className="mm-title">{getModuleTitle(selectedModule)}</h2>
           <span className={`badge mm-role-badge mm-role--${selectedModule.role}`}>
             {t(ROLE_LABEL_KEYS[selectedModule.role] || "modules.role.tool")}
@@ -519,6 +568,11 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
           </button>
         </div>
       </div>
+
+      {selectedPackage && (
+        <div className="mm-package-bar">{renderPackage(selectedPackage, true)}</div>
+      )}
+      {restartModal}
 
       {selectedModule.uses.length > 0 && (
         <div className="mm-uses muted">
