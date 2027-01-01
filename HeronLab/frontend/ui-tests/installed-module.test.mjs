@@ -1,16 +1,61 @@
-// An application built without video notes: the module's package brings them, and its absence
-// leaves the rest working. Builds into a temporary copy, never into frontend/dist.
+// An application built without video notes: its package is imported, upgraded, taken back and
+// removed from the module manager. Builds into a temporary copy, never into frontend/dist.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { findPython, REPO_DIR, startApp } from "./harness.mjs";
 
+// Signs version 0.1.0 and a 0.2.0 of the same files, and one with a key nobody trusts.
+const PACK = `
+import json, sys
+from pathlib import Path
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from backend.core import module_package as mp
+from scripts.build_module import build_module, public_key
+out, key = Path(sys.argv[1]), Ed25519PrivateKey.generate()
+mp.TRUSTED_KEYS = (public_key(key),)
+package = build_module("video_notes", key, out)
+files = {n: d for n, d in mp.read_package(package)[1].items() if n not in (mp.FILES, mp.SIGNATURE)}
+mp.write_package(out / "foreign.heronmod", files, Ed25519PrivateKey.generate())
+package.rename(out / "old.heronmod")
+files["module.json"] = json.dumps({**json.loads(files["module.json"]), "version": "0.2.0"}).encode()
+mp.write_package(out / "new.heronmod", files, key)
+print(public_key(key))
+`;
+
 let copy;
-let packageFile;
 let app;
+let page;
+
+const start = async (options) => {
+  app = await startApp({ repoDir: copy, ...options });
+  page = await app.openTab("modules");
+};
+const restart = async () => {
+  await page.context().close();
+  await app.restart();
+  page = await app.openTab("modules");
+};
+const card = () => page.locator(".mm-module-card", { hasText: "视频笔记" });
+const tab = () => page.locator('[data-rail-tab-id="video_notes"]');
+const shot = async (name) => {
+  if (process.env.HERON_UI_SHOTS) await page.screenshot({ path: `${process.env.HERON_UI_SHOTS}/module-${name}.png` });
+};
+const choose = async (file) => {
+  await page.getByRole("button", { name: "导入模块" }).click();
+  await page.locator('input[type="file"]').setInputFiles(path.join(copy, "packages", `${file}.heronmod`));
+};
+const importPackage = async (file) => {
+  await choose(file);
+  const confirm = page.getByRole("button", { name: "导入", exact: true });
+  await page.getByText("重启 HeronLab 后", { exact: false }).first().waitFor();
+  await shot(`import-${file}`);
+  await confirm.click();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+};
 
 before(async () => {
   copy = await mkdtemp(path.join(os.tmpdir(), "heron-split-"));
@@ -24,59 +69,72 @@ before(async () => {
     [path.join(frontend, "node_modules/vite/bin/vite.js"), "build", "--outDir", path.join(copy, "frontend/dist")],
     { cwd: frontend, env: { ...process.env, HERON_EXTERNAL_MODULES: "video_notes" }, stdio: "pipe" }
   );
-  execFileSync(
-    findPython(),
-    ["-c", "import sys; from pathlib import Path; from scripts.build_module import build_module; build_module('video_notes', Path(sys.argv[1]))", path.join(copy, "packages")],
-    { cwd: REPO_DIR, env: { ...process.env, PYTHONPATH: REPO_DIR }, stdio: "pipe" }
-  );
-  const [name] = await readdir(path.join(copy, "packages"));
-  packageFile = path.join(copy, "packages", name);
+  const printed = execFileSync(findPython(), ["-c", PACK, path.join(copy, "packages")], {
+    cwd: REPO_DIR,
+    env: { ...process.env, PYTHONPATH: REPO_DIR },
+    stdio: "pipe",
+  });
+  process.env.HERON_MODULE_TEST_KEY = printed.toString().trim().split("\n").at(-1).trim();
+  await start();
 });
 after(async () => {
   await app?.stop();
   await rm(copy, { recursive: true, force: true });
 });
 
-const moduleCommand = (dataRoot, ...args) =>
-  execFileSync(findPython(), ["-m", "backend.sidecar_entry", "module", ...args], {
-    cwd: copy,
-    env: { ...process.env, HERON_POINTER_DIR: path.join(dataRoot, "pointer") },
-    stdio: "pipe",
-  });
-
-test("without the package there is no video notes tab and the rest works", async () => {
-  app = await startApp({ repoDir: copy });
-  const page = await app.openTab("modules");
-  await page.getByRole("heading", { name: "业务模块" }).waitFor();
-  assert.equal(await page.locator('[data-rail-tab-id="video_notes"]').count(), 0);
-  assert.equal(await page.getByRole("heading", { name: "单独安装的模块" }).count(), 0);
-  await app.stop();
+test("a package that HeronLab did not sign cannot be imported", async () => {
+  assert.equal(await tab().count(), 0);
+  await choose("foreign");
+  await page.getByText("签名不符").waitFor();
+  assert.ok(await page.getByRole("button", { name: "导入", exact: true }).isDisabled());
+  await page.getByRole("button", { name: "取消" }).click();
+  assert.equal(await card().count(), 0);
 });
 
-test("the installed package adds its tab, texts, styles and tools", async () => {
-  app = await startApp({ repoDir: copy, prepare: (root) => moduleCommand(root, "install", packageFile) });
-  const page = await app.openTab("video_notes");
+test("an imported module is there after a restart, with its page, texts and styles", async () => {
+  await importPackage("old");
+  await card().getByText("重启 HeronLab 后可用").waitFor();
+  await shot("new");
+  await restart();
+  await card().getByText("0.1.0").waitFor();
+  await shot("ready");
+  await tab().click();
   await page.getByRole("button", { name: "添加视频" }).first().waitFor();
   assert.equal(await page.locator('link[href*="/api/installed-modules/video_notes/ui/module.css"]').count(), 1);
-  await page.locator('[data-rail-tab-id="modules"]').click();
-  const row = page.locator(".mm-installed li");
-  await row.getByText("正在使用").waitFor();
-  assert.match(await row.innerText(), /视频笔记\s+\d/);
-  if (process.env.HERON_UI_SHOTS) {
-    await page.screenshot({ path: `${process.env.HERON_UI_SHOTS}/installed-module.png` });
-  }
-  await app.stop();
 });
 
-test("a package whose page fails is left out and says why", async () => {
-  app = await startApp({
-    repoDir: copy,
-    prepare: async (root) => {
-      moduleCommand(root, "install", packageFile);
-      await writeFile(path.join(root, "pointer/modules/video_notes/ui/module.js"), 'throw new Error("boom");');
-    },
-  });
-  const page = await app.openTab("modules");
-  await page.locator(".mm-installed").getByText(/未能加载.*boom/).waitFor();
-  assert.equal(await page.locator('[data-rail-tab-id="video_notes"]').count(), 0);
+test("a module is upgraded, taken back and removed from its card", async () => {
+  await page.locator('[data-rail-tab-id="modules"]').click();
+  await importPackage("new");
+  await card().getByText("重启 HeronLab 后换成 0.2.0").waitFor();
+  await restart();
+  await card().getByText("0.2.0").waitFor();
+  await shot("upgraded");
+
+  await card().getByRole("button", { name: "退回 0.1.0" }).click();
+  await card().getByText("重启 HeronLab 后退回 0.1.0").waitFor();
+  await restart();
+  await card().getByText("0.1.0", { exact: true }).waitFor();
+
+  await card().getByRole("button", { name: "卸载" }).click();
+  await card().getByText("数据会保留").waitFor();
+  await card().getByRole("button", { name: "撤销" }).click();
+  await card().getByRole("button", { name: "卸载" }).click();
+  await shot("removing");
+  await restart();
+  assert.equal(await tab().count(), 0);
+  assert.equal(await card().count(), 0);
+});
+
+test("a module whose files were changed keeps a card that says why", async () => {
+  await importPackage("old");
+  await restart();
+  await writeFile(path.join(app.dataRoot, "pointer/modules/video_notes/ui/module.js"), 'throw new Error("boom");');
+  await restart();
+  await card().getByText("模块文件被改动过").waitFor();
+  await shot("failed");
+  assert.equal(await tab().count(), 0);
+  // The page itself was opened from the card only for modules that work.
+  await card().click({ position: { x: 5, y: 5 } });
+  assert.equal(await card().count(), 1);
 });

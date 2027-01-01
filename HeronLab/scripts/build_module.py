@@ -45,13 +45,15 @@ def _shared_block() -> str:
     return source[source.index("const SHARED = {") : source.index("\n};")] + "\n"
 
 
-def build_module(module_id: str, private_key: Any, out_dir: Path = OUT_DIR) -> Path:
+def build_module(module_id: str, private_key: Any, out_dir: Path = OUT_DIR, version: str = "") -> Path:
     source = ROOT / "backend" / "modules" / module_id
     description = source / "module.json"
     if not description.is_file():
         raise SystemExit(f"{description} is missing: this module cannot be packed yet")
     manifest = importlib.import_module(f"backend.modules.{module_id}.manifest").MANIFEST
     info = {**json.loads(description.read_text(encoding="utf-8")), "data_version": manifest.data_version}
+    if version:
+        info["version"] = version
     files = {"module.json": json.dumps(info, ensure_ascii=False, indent=2).encode()}
     for path in sorted(source.rglob("*")):
         if path.is_file() and "__pycache__" not in path.parts and path != description:
@@ -72,8 +74,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("module")
     parser.add_argument("--key", type=Path, default=KEY_FILE, help="private key (default: %(default)s)")
+    parser.add_argument("--version", default="", help="instead of the one in module.json, to try an upgrade")
     args = parser.parse_args()
     key = load_key(args.key)
     if public_key(key) not in TRUSTED_KEYS:
         raise SystemExit(f"{args.key} is not one of TRUSTED_KEYS in backend/core/module_package.py")
-    build_module(args.module, key)
+    build_module(args.module, key, version=args.version)

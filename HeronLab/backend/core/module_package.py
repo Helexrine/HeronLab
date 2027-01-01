@@ -25,7 +25,7 @@ HOST_API = 1
 
 #: Public halves of the keys packages are signed with (``scripts/module_key.py``). The private
 #: half stays on the maintainer's computer.
-TRUSTED_KEYS: tuple[str, ...] = ()
+TRUSTED_KEYS: tuple[str, ...] = ("s5M++7tv7FFdFvuE359t87xS4tIX7EgJEV3BxDwu5Ro=",)
 
 MODULE_ID = re.compile(r"[a-z][a-z0-9_]{0,39}")
 FILES, SIGNATURE = "files.json", "files.sig"
