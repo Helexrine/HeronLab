@@ -1,4 +1,10 @@
 export const zh = {
+  "splash.boot": "正在启动后台服务",
+  "splash.data": "正在加载数据",
+  "splash.ui": "正在加载界面",
+  "splash.slow": "启动比平时慢，仍在等待",
+  "splash.failed": "后台服务启动失败",
+  "splash.restart": "重新启动",
   "nav.settings": "设置",
   "nav.expandRail": "锁定展开",
   "nav.collapseRail": "收起侧栏",
@@ -274,6 +280,12 @@ export const zh = {
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
+  "splash.boot": "Starting the background service",
+  "splash.data": "Loading data",
+  "splash.ui": "Loading the interface",
+  "splash.slow": "Taking longer than usual, still waiting",
+  "splash.failed": "The background service could not start",
+  "splash.restart": "Restart",
   "nav.settings": "Settings",
   "nav.expandRail": "Pin Expanded",
   "nav.collapseRail": "Collapse Rail",

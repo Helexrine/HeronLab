@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,12 +24,13 @@ impl Drop for PickerGuard {
 }
 
 use tauri::Manager;
-use tauri_plugin_shell::process::CommandChild;
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 struct BackendState {
     base_url: String,
     child: Arc<Mutex<Option<CommandChild>>>,
+    startup: Arc<Mutex<Startup>>,
 }
 
 /// 模块的安装和卸载在重启后生效。先结束后端，新的程序启动时才能替换模块文件。
@@ -255,15 +256,117 @@ fn find_free_port() -> u16 {
     8787
 }
 
-fn wait_for_port(port: u16, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return true;
+/// 后端启动到哪一步，开屏页按它走进度条。
+#[derive(Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Stage {
+    /// 后端程序解压并启动 Python。
+    Boot,
+    /// 加载后端代码与数据。
+    Data,
+    Ready,
+    Failed,
+}
+
+struct Startup {
+    stage: Stage,
+    since: Instant,
+    boot_ms: u64,
+    /// 上次启动两个阶段的用时，用来估计进度。
+    last_boot_ms: u64,
+    last_data_ms: u64,
+    errors: VecDeque<String>,
+}
+
+impl Startup {
+    fn new() -> Self {
+        Self {
+            stage: Stage::Boot,
+            since: Instant::now(),
+            boot_ms: 0,
+            last_boot_ms: 0,
+            last_data_ms: 0,
+            errors: VecDeque::new(),
+        }
+    }
+
+    fn stage_ms(&self) -> u64 {
+        self.since.elapsed().as_millis() as u64
+    }
+
+    fn fail(&mut self, message: String) {
+        self.errors.push_back(message);
+        self.stage = Stage::Failed;
+    }
+}
+
+#[derive(serde::Serialize)]
+struct StartupStatus {
+    stage: Stage,
+    stage_ms: u64,
+    last_boot_ms: u64,
+    last_data_ms: u64,
+    detail: String,
+}
+
+#[tauri::command]
+fn backend_status(state: tauri::State<'_, BackendState>) -> StartupStatus {
+    let startup = state.startup.lock().unwrap_or_else(|e| e.into_inner());
+    StartupStatus {
+        stage: startup.stage,
+        stage_ms: startup.stage_ms(),
+        last_boot_ms: startup.last_boot_ms,
+        last_data_ms: startup.last_data_ms,
+        detail: startup.errors.iter().cloned().collect::<Vec<_>>().join("\n"),
+    }
+}
+
+/// 窗口先隐藏，开屏页画好后才显示，避免先闪一块空白。
+#[tauri::command]
+fn show_main_window(window: tauri::WebviewWindow) {
+    let _ = window.show();
+}
+
+const STARTUP_LOG: &str = "startup.log";
+
+/// 日志每行是一次启动：`boot_ms=… data_ms=…`。
+fn parse_startup_line(line: &str) -> Option<(u64, u64)> {
+    let mut parts = line.split_whitespace();
+    let boot = parts.next()?.strip_prefix("boot_ms=")?.parse().ok()?;
+    let data = parts.next()?.strip_prefix("data_ms=")?.parse().ok()?;
+    Some((boot, data))
+}
+
+fn record_startup(log: &std::path::Path, boot_ms: u64, data_ms: u64) {
+    let old = std::fs::read_to_string(log).unwrap_or_default();
+    let mut lines: Vec<&str> = old.lines().collect();
+    let line = format!("boot_ms={boot_ms} data_ms={data_ms}");
+    lines.push(&line);
+    let from = lines.len().saturating_sub(50);
+    let _ = std::fs::write(log, lines[from..].join("\n") + "\n");
+}
+
+/// 后台等端口可连；窗口不在这里等，所以开屏页能画出来。
+fn watch_port(port: u16, startup: Arc<Mutex<Startup>>, log: std::path::PathBuf) {
+    std::thread::spawn(move || loop {
+        let connected = TcpStream::connect(("127.0.0.1", port)).is_ok();
+        {
+            let Ok(mut s) = startup.lock() else { return };
+            if s.stage == Stage::Failed {
+                return;
+            }
+            if connected {
+                let (boot_ms, data_ms) = match s.stage {
+                    Stage::Data => (s.boot_ms, s.stage_ms()),
+                    _ => (s.stage_ms(), 0),
+                };
+                s.stage = Stage::Ready;
+                record_startup(&log, boot_ms, data_ms);
+                return;
+            }
         }
         std::thread::sleep(Duration::from_millis(150));
-    }
-    false
+    });
 }
 
 fn kill_sidecar(child_slot: &Arc<Mutex<Option<CommandChild>>>) {
@@ -353,7 +456,11 @@ pub fn run() {
             let dev_backend_running =
                 cfg!(debug_assertions) && TcpStream::connect(("127.0.0.1", 8787)).is_ok();
 
+            let startup = Arc::new(Mutex::new(Startup::new()));
             let port = if dev_backend_running {
+                if let Ok(mut s) = startup.lock() {
+                    s.stage = Stage::Ready;
+                }
                 8787
             } else {
                 let p = find_free_port();
@@ -365,29 +472,88 @@ pub fn run() {
                 let data_root = resolve_data_root(&pointer_dir);
                 let _ = std::fs::create_dir_all(&data_root);
 
-                let sidecar = app
-                    .shell()
-                    .sidecar("heron-backend")
-                    .expect("failed to resolve heron-backend sidecar")
-                    .args(["--host", "127.0.0.1", "--port", &p.to_string()])
-                    .env("HERON_DATA_ROOT", data_root.to_string_lossy().to_string())
-                    .env("HERON_POINTER_DIR", pointer_dir.to_string_lossy().to_string());
-
-                let (_rx, child) = sidecar
-                    .spawn()
-                    .expect("failed to spawn heron-backend sidecar");
-
-                if let Ok(mut guard) = child_slot.lock() {
-                    *guard = Some(child);
+                let log = pointer_dir.join(STARTUP_LOG);
+                let last = std::fs::read_to_string(&log)
+                    .ok()
+                    .and_then(|text| text.lines().rev().find_map(parse_startup_line));
+                if let (Some((boot, data)), Ok(mut s)) = (last, startup.lock()) {
+                    s.last_boot_ms = boot;
+                    s.last_data_ms = data;
                 }
 
-                let _ = wait_for_port(p, Duration::from_secs(20));
+                let spawned = app.shell().sidecar("heron-backend").and_then(|sidecar| {
+                    sidecar
+                        .args(["--host", "127.0.0.1", "--port", &p.to_string()])
+                        .env("HERON_DATA_ROOT", data_root.to_string_lossy().to_string())
+                        .env("HERON_POINTER_DIR", pointer_dir.to_string_lossy().to_string())
+                        .spawn()
+                });
+
+                match spawned {
+                    Ok((mut events, child)) => {
+                        if let Ok(mut guard) = child_slot.lock() {
+                            *guard = Some(child);
+                        }
+                        let seen = Arc::clone(&startup);
+                        // 一直读到后端退出：取阶段标记，启动失败时留下最后几行错误。
+                        tauri::async_runtime::spawn(async move {
+                            while let Some(event) = events.recv().await {
+                                let Ok(mut s) = seen.lock() else { break };
+                                if s.stage == Stage::Ready {
+                                    continue;
+                                }
+                                match event {
+                                    CommandEvent::Stdout(line) => {
+                                        if s.stage == Stage::Boot
+                                            && String::from_utf8_lossy(&line)
+                                                .contains("[HeronLab] stage: data")
+                                        {
+                                            s.boot_ms = s.stage_ms();
+                                            s.stage = Stage::Data;
+                                            s.since = Instant::now();
+                                        }
+                                    }
+                                    CommandEvent::Stderr(line) => {
+                                        let text = String::from_utf8_lossy(&line).trim().to_string();
+                                        if !text.is_empty() {
+                                            if s.errors.len() >= 6 {
+                                                s.errors.pop_front();
+                                            }
+                                            s.errors.push_back(text);
+                                        }
+                                    }
+                                    CommandEvent::Terminated(end) => {
+                                        let code = end.code.map_or("?".into(), |c| c.to_string());
+                                        s.fail(format!("exit code {code}"));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        });
+                        watch_port(p, Arc::clone(&startup), log);
+                    }
+                    Err(err) => {
+                        if let Ok(mut s) = startup.lock() {
+                            s.fail(err.to_string());
+                        }
+                    }
+                }
                 p
             };
 
             app.manage(BackendState {
                 base_url: format!("http://127.0.0.1:{}", port),
                 child: Arc::clone(&child_slot),
+                startup,
+            });
+
+            // 开屏页万一没能叫出窗口，这里兜底。
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
+                for window in handle.webview_windows().values() {
+                    let _ = window.show();
+                }
             });
 
             Ok(())
@@ -398,7 +564,9 @@ pub fn run() {
             list_system_fonts,
             pick_folder,
             pick_file,
-            restart_app
+            restart_app,
+            backend_status,
+            show_main_window
         ])
         .build(tauri::generate_context!())
         .expect("error while building HeronLab Tauri application");

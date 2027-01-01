@@ -54,6 +54,11 @@ interface I18nContextValue {
   t: Translate;
 }
 
+/** For what is shown before the application, such as the splash screen. */
+export function translate(lang: AppLanguage, key: TranslationKey): string {
+  return DICTS[lang][key];
+}
+
 const I18nContext = createContext<I18nContextValue>({
   lang: "zh",
   t: (key, params) => fillParams(DICTS.zh[key], params),

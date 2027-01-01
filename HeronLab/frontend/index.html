@@ -19,9 +19,43 @@
         } catch (e) {}
       })();
     </script>
+    <!-- 开屏页写在这里，脚本包加载前就能画出来；底色与 styles/tokens.css 的 --bg-canvas 一致。 -->
+    <style>
+      #splash { position: fixed; inset: 0; z-index: 100000; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; background: #1446a0; transition: opacity 0.25s; }
+      [data-theme="night"] #splash { background: #0a1d47; }
+      [data-theme="night"] body { background: #0a1d47; }
+      [data-theme="day"] body { background: #1446a0; }
+      #splash img { display: block; }
+      .splash-mark { height: min(19vw, 30vh); margin-bottom: min(3.2vw, 5vh); }
+      .splash-word { width: min(28vw, 44vh); }
+      .splash-track { width: min(30vw, 48vh); height: 6px; margin-top: min(4.5vw, 7vh);
+        background: rgba(255, 253, 247, 0.18); }
+      .splash-fill { width: 0; height: 100%; background: #ffb703; transition: width 0.2s linear; }
+      .splash-step { min-height: 1.5em; margin-top: 16px; color: #93c5fd;
+        font: 13px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; text-align: center; }
+      .splash-detail { max-width: 70vw; max-height: 18vh; overflow: auto; margin: 8px 0 0; color: #fffdf7;
+        font: 12px/1.5 "Cascadia Mono", "Microsoft YaHei", monospace; white-space: pre-wrap; user-select: text; }
+      .splash-restart { margin-top: 12px; padding: 6px 18px; border: 0; background: #ffb703; color: #0a1128;
+        font: 13px "Segoe UI", "Microsoft YaHei", sans-serif; cursor: pointer; }
+      #splash [hidden] { display: none; }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="splash">
+      <img class="splash-mark" src="/src/assets/brand/heron-mark.svg" alt="" />
+      <img class="splash-word" src="/src/assets/brand/heron-wordmark.svg" alt="HeronLab" />
+      <div class="splash-track"><div class="splash-fill"></div></div>
+      <div class="splash-step" role="status"></div>
+      <pre class="splash-detail" hidden></pre>
+      <button type="button" class="splash-restart" hidden></button>
+    </div>
+    <script>
+      // 桌面端窗口启动时是隐藏的，开屏页画好后叫它出现。
+      if (window.__TAURI_INTERNALS__)
+        setTimeout(function () { window.__TAURI_INTERNALS__.invoke("show_main_window"); }, 50);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
