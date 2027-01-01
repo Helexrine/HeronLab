@@ -1,32 +1,13 @@
-// An application built without video notes: its package is imported, upgraded, taken back and
-// removed from the module manager. Builds into a temporary copy, never into frontend/dist.
+// An application built without business modules: the package of video notes is imported, upgraded,
+// taken back and removed from the module manager, and every module is opened from its package.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { cp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { findPython, REPO_DIR, startApp } from "./harness.mjs";
+import { startApp } from "./harness.mjs";
+import { buildSplitApp } from "./split-app.mjs";
 
-// Signs version 0.1.0 and a 0.2.0 of the same files, and one with a key nobody trusts.
-const PACK = `
-import json, sys
-from pathlib import Path
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from backend.core import module_package as mp
-from scripts.build_module import build_module, public_key
-out, key = Path(sys.argv[1]), Ed25519PrivateKey.generate()
-mp.TRUSTED_KEYS = (public_key(key),)
-package = build_module("video_notes", key, out)
-files = {n: d for n, d in mp.read_package(package)[1].items() if n not in (mp.FILES, mp.SIGNATURE)}
-mp.write_package(out / "foreign.heronmod", files, Ed25519PrivateKey.generate())
-package.rename(out / "old.heronmod")
-files["module.json"] = json.dumps({**json.loads(files["module.json"]), "version": "0.2.0"}).encode()
-mp.write_package(out / "new.heronmod", files, key)
-print(public_key(key))
-`;
-
-let copy;
+let split;
 let app;
 let page;
 
@@ -62,7 +43,7 @@ const shot = async (name) => {
 };
 const choose = async (file) => {
   await page.getByRole("button", { name: "导入模块" }).click();
-  await page.evaluate((picked) => (window.__picked = picked), path.join(copy, "packages", `${file}.heronmod`));
+  await page.evaluate((picked) => (window.__picked = picked), path.join(split.packages, `${file}.heronmod`));
   await button("选择文件").click();
 };
 const importPackage = async (file, then = "以后再说") => {
@@ -74,29 +55,14 @@ const importPackage = async (file, then = "以后再说") => {
 };
 
 before(async () => {
-  copy = await mkdtemp(path.join(os.tmpdir(), "heron-split-"));
-  await cp(path.join(REPO_DIR, "backend"), path.join(copy, "backend"), {
-    recursive: true,
-    filter: (src) => path.basename(src) !== "__pycache__" && !src.endsWith(path.join("modules", "video_notes")),
-  });
-  const frontend = path.join(REPO_DIR, "frontend");
-  execFileSync(
-    process.execPath,
-    [path.join(frontend, "node_modules/vite/bin/vite.js"), "build", "--outDir", path.join(copy, "frontend/dist")],
-    { cwd: frontend, env: { ...process.env, HERON_EXTERNAL_MODULES: "video_notes" }, stdio: "pipe" }
-  );
-  const printed = execFileSync(findPython(), ["-c", PACK, path.join(copy, "packages")], {
-    cwd: REPO_DIR,
-    env: { ...process.env, PYTHONPATH: REPO_DIR },
-    stdio: "pipe",
-  });
-  process.env.HERON_MODULE_TEST_KEY = printed.toString().trim().split("\n").at(-1).trim();
-  app = await startApp({ repoDir: copy });
+  split = await buildSplitApp();
+  process.env.HERON_MODULE_TEST_KEY = split.key;
+  app = await startApp({ repoDir: split.repoDir });
   await open();
 });
 after(async () => {
   await app?.stop();
-  await rm(copy, { recursive: true, force: true });
+  if (split) await rm(split.repoDir, { recursive: true, force: true });
 });
 
 test("a package that HeronLab did not sign cannot be imported", async () => {
@@ -109,10 +75,10 @@ test("a package that HeronLab did not sign cannot be imported", async () => {
 });
 
 test("an imported module is there after a restart, with its page, texts and styles", async () => {
-  await importPackage("old", "立即重启");
+  await importPackage("video_notes", "立即重启");
   assert.equal(await page.evaluate(() => window.__restarts), 1);
   await card().getByText("重启 HeronLab 后可用").waitFor();
-  await shot("new");
+  await shot("video_notes-new");
   await restart();
   await card().getByText("0.1.0").waitFor();
   await shot("ready");
@@ -127,10 +93,10 @@ test("an imported module is there after a restart, with its page, texts and styl
 
 test("a module is upgraded, taken back and removed from its card", async () => {
   await page.locator('[data-rail-tab-id="modules"]').click();
-  await choose("new");
+  await choose("video_notes-new");
   await page.getByText("现在是 0.1.0，重启 HeronLab 后换成 0.2.0").waitFor();
   await button("取消").click();
-  await importPackage("new");
+  await importPackage("video_notes-new");
   await card().getByText("重启 HeronLab 后换成 0.2.0").waitFor();
   await restart();
   await card().getByText("0.2.0").waitFor();
@@ -171,7 +137,7 @@ test("a module is upgraded, taken back and removed from its card", async () => {
 });
 
 test("a module whose files were changed keeps a card that says why", async () => {
-  await importPackage("old");
+  await importPackage("video_notes");
   await restart();
   await writeFile(path.join(app.dataRoot, "pointer/modules/video_notes/ui/module.js"), 'throw new Error("boom");');
   await restart();
@@ -183,4 +149,37 @@ test("a module whose files were changed keeps a card that says why", async () =>
   await shot("failed-manage");
   await page.locator(".mm-package").getByRole("button", { name: "卸载" }).click();
   await page.getByText("确定要卸载").waitFor();
+});
+
+test("every module opens from its package, in the usual order, alone or with the others", async () => {
+  const installed = path.join(app.dataRoot, "pointer/modules");
+  const rail = () =>
+    page.locator("[data-rail-tab-id]").evaluateAll((tabs) => tabs.map((t) => t.dataset.railTabId));
+  const openEach = async (ids) => {
+    const errors = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+    for (const id of ids) {
+      await page.locator(`[data-rail-tab-id="${id}"]`).click();
+      await page.waitForLoadState("networkidle");
+      assert.ok((await page.locator("main").innerText()).trim(), `${id} shows nothing`);
+      await shot(`page-${ids.length}-${id}`);
+    }
+    assert.deepEqual(errors, []);
+  };
+
+  for (const id of ["syllabus", "review"]) {
+    await rm(installed, { recursive: true, force: true });
+    await cp(path.join(split.packages, "unpacked", id), path.join(installed, id), { recursive: true });
+    await restart();
+    assert.deepEqual(await rail(), [id, "sessions", "modules"]);
+    await openEach([id]);
+  }
+
+  await cp(path.join(split.packages, "unpacked"), installed, { recursive: true });
+  await restart();
+  const all = ["syllabus", "textbook", "video_notes", "quiz", "review", "past_papers", "knowledge"];
+  assert.deepEqual([...split.ids].sort(), [...all].sort());
+  assert.deepEqual(await rail(), [...all, "sessions", "modules"]);
+  await openEach(all);
 });

@@ -2,7 +2,7 @@
 // opens it in an installed Chromium-family browser. Never touches user data.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -81,12 +81,18 @@ async function launchBrowser() {
   );
 }
 
+// Set by hand to run the tests against separately installed modules (``split-app.mjs``).
+const SPLIT = process.env.HERON_UI_SPLIT;
+
 /** ``repoDir``: another copy of the application. */
-export async function startApp({ repoDir = REPO_DIR } = {}) {
+export async function startApp({ repoDir = SPLIT || REPO_DIR } = {}) {
   if (!existsSync(path.join(repoDir, "frontend", "dist", "index.html"))) {
     throw new Error("frontend/dist is missing. Run `npm run build` first.");
   }
   const dataRoot = await mkdtemp(path.join(os.tmpdir(), "heron-ui-"));
+  if (SPLIT && repoDir === SPLIT) {
+    await cp(path.join(SPLIT, "packages/unpacked"), path.join(dataRoot, "pointer/modules"), { recursive: true });
+  }
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   let log = "";

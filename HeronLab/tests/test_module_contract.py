@@ -9,11 +9,13 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from example_module.manifest import MANIFEST as EXAMPLE
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
 from backend.core import module_registry
@@ -21,6 +23,7 @@ from backend.core.agent_harness import get_preset_goal, list_preset_goals
 from backend.core.agent_tools import execute_tool, get_openai_tools
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.db_parts.schema import SCHEMA_SQL
+from backend.core.module_package import write_package
 from backend.core.module_registry import (
     FRAMEWORKS,
     ModuleAttention,
@@ -32,6 +35,10 @@ from backend.core.module_registry import (
 from backend.main import create_app
 from backend.modules.builtin import BUILTIN_MODULE_IDS, load_builtin_manifests
 from backend.modules.quiz.repository import create_deck
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from build_module import backend_files  # noqa: E402
+from module_key import public_key  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 EXAMPLE_DIR = Path(__file__).resolve().parent / "example_module"
@@ -346,20 +353,37 @@ _LIST_URLS = {
 }
 
 
-@pytest.mark.parametrize("removed", [*BUILTIN_MODULE_IDS, "all"])
-def test_app_runs_without_a_module(removed: str, tmp_path: Path) -> None:
-    gone = set(BUILTIN_MODULE_IDS) if removed == "all" else {removed}
+def _probe_app(tmp_path: Path, present: set[str], installed: set[str] = frozenset()) -> None:
+    """Starts a copy of the application and asks every module for its list."""
     shutil.copytree(BACKEND, tmp_path / "backend", ignore=shutil.ignore_patterns("__pycache__"))
-    for module_id in gone:
+    for module_id in set(BUILTIN_MODULE_IDS) - present:
         shutil.rmtree(tmp_path / "backend" / "modules" / module_id)
+    key = Ed25519PrivateKey.generate()
+    for module_id in installed:
+        package = tmp_path / f"{module_id}.heronmod"
+        write_package(package, {**backend_files(module_id), "ui/module.js": b"export default null;"}, key)
+        with zipfile.ZipFile(package) as archive:
+            archive.extractall(tmp_path / "modules" / module_id)
     env = {**os.environ, "PYTHONPATH": str(tmp_path), "HERON_DATA_ROOT": str(tmp_path / "data"),
-           "HERON_POINTER_DIR": str(tmp_path)}
+           "HERON_POINTER_DIR": str(tmp_path), "HERON_MODULE_TEST_KEY": public_key(key)}
     result = subprocess.run(
         [sys.executable, "-c", _PROBE, json.dumps(list(_LIST_URLS.values())), json.dumps(BUILTIN_MODULE_IDS)],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
     )
     assert result.returncode == 0, result.stderr
     statuses, module_ids = (json.loads(line) for line in result.stdout.splitlines()[-2:])
-    absent = {_LIST_URLS[module_id] for module_id in gone}
+    there = present | installed
+    absent = {url for module_id, url in _LIST_URLS.items() if module_id not in there}
     assert statuses == {url: 404 if url in absent else 200 for url in statuses}
-    assert module_ids == [m for m in BUILTIN_MODULE_IDS if m not in gone] + ["sessions", "modules"]
+    assert module_ids == [m for m in BUILTIN_MODULE_IDS if m in there] + ["sessions", "modules"]
+
+
+@pytest.mark.parametrize("removed", [*BUILTIN_MODULE_IDS, "all"])
+def test_app_runs_without_a_module(removed: str, tmp_path: Path) -> None:
+    _probe_app(tmp_path, set() if removed == "all" else set(BUILTIN_MODULE_IDS) - {removed})
+
+
+@pytest.mark.parametrize("installed", [*BUILTIN_MODULE_IDS, "all"])
+def test_a_module_runs_from_its_package(installed: str, tmp_path: Path) -> None:
+    """Alone, with no other module there, and all of them together."""
+    _probe_app(tmp_path, set(), set(BUILTIN_MODULE_IDS) if installed == "all" else {installed})

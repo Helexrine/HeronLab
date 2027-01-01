@@ -253,7 +253,7 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = React.memo(
                     · {ref.distinct_targets} {t("textbook.references.points")}
                   </span>
                   {ref.stale_count > 0 && (
-                    <span className="badge syl-badge-stale">
+                    <span className="badge tb-ref-stale">
                       {ref.stale_count} {t("textbook.references.stale")}
                     </span>
                   )}

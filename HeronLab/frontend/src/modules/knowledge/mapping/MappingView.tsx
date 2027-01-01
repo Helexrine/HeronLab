@@ -14,7 +14,6 @@ import { useCardText } from "./cardText";
 import { cardApprovedCount, DraftStep, needsAttention, type DraftViewMode } from "./DraftStep";
 import { MappingSettings } from "./MappingSettings";
 import { asUpdate } from "./UpdateDraft";
-import "../../../components/mapping.css";
 
 interface Props {
   runId: string;

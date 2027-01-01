@@ -244,3 +244,9 @@ button.tb-browse-action-btn:hover:not(:disabled) {
     max-height: 240px;
   }
 }
+
+.tb-ref-stale {
+  border-color: var(--color-warning);
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+}

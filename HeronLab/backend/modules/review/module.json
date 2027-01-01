@@ -1,0 +1,6 @@
+{
+  "id": "review",
+  "name": { "zh": "复习", "en": "Review" },
+  "version": "0.1.0",
+  "host_api": 1
+}
