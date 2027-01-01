@@ -16,6 +16,7 @@ from backend.core.db import get_db
 from backend.core.jobs import JobRecord, job_manager
 from backend.core.ocr_providers import run_ocr_with_profile
 from backend.modules.syllabus import review as mapping_reviews
+from backend.modules.syllabus import store
 from backend.modules.syllabus.library import (
     bind_workspace,
     compute_cross_book_coverage,
@@ -99,7 +100,7 @@ def _resolve_ocr_profile(ocr_profile_id: str, cfg: dict[str, Any]) -> dict[str, 
 
 
 def require_syllabus(syllabus_id: str) -> dict[str, Any]:
-    row = get_db().get_syllabus(syllabus_id)
+    row = store.get_syllabus(get_db(), syllabus_id)
     if not row:
         raise HTTPException(status_code=404, detail="Syllabus not found")
     return row
@@ -114,7 +115,7 @@ def _ensure_unique_syllabus_title(title: str, exclude_id: str = "") -> None:
 
 
 def _syllabus_summary(row: dict[str, Any]) -> dict[str, Any]:
-    books = get_db().list_workspaces_by_syllabus(row["id"])
+    books = store.list_workspaces_by_syllabus(get_db(), row["id"])
     return {**row, "books": [{"id": b["id"], "title": b["title"], "slug": b["slug"]} for b in books]}
 
 
@@ -193,9 +194,9 @@ def _load_all_part_markdowns(sdir: Path) -> dict[str, dict[str, str]]:
 def _render_and_sync_v2(syllabus_id: str, sdir: Path, db: Any) -> dict[str, Any]:
     import backend.modules.syllabus.parser as parser_mod
 
-    row = db.get_syllabus(syllabus_id) or {}
-    parts = db.list_syllabus_parts(syllabus_id)
-    points = db.list_syllabus_library_points(syllabus_id)
+    row = store.get_syllabus(db, syllabus_id) or {}
+    parts = store.list_syllabus_parts(db, syllabus_id)
+    points = store.list_syllabus_library_points(db, syllabus_id)
     part_markdowns = _load_all_part_markdowns(sdir)
     rendered = parser_mod.render_syllabus_v2_markdown(
         row, parts, points, part_markdowns=part_markdowns
@@ -255,7 +256,7 @@ def _submit_syllabus_job(
     cfg = get_syllabus_settings()
     extract_pid = str(cfg.get("extract_profile_id") or "").strip()
     if not extract_pid:
-        get_db().delete_syllabus(row["id"])
+        store.delete_syllabus(get_db(), row["id"])
         raise HTTPException(
             status_code=400,
             detail="Please bind an 'Extract & Parse' LLM profile in Syllabus Module Settings first.",
@@ -285,13 +286,13 @@ def _submit_syllabus_job(
                 "syllabus_title": result["syllabus_title"],
             }
         except Exception:
-            get_db().update_syllabus(sid, status="failed")
+            store.update_syllabus(get_db(), sid, status="failed")
             raise
 
     job = job_manager.submit(
         "syllabus_ingest", bind_ws["id"] if bind_ws else "", f"Digitize Syllabus ({src_path.name})", _run
     )
-    return {"syllabus": get_db().get_syllabus(sid), "job": job.to_dict()}
+    return {"syllabus": store.get_syllabus(get_db(), sid), "job": job.to_dict()}
 
 
 def start_syllabus_from_path(
@@ -309,7 +310,8 @@ def start_syllabus_from_path(
     if not final_subject:
         raise HTTPException(status_code=400, detail="Subject is required.")
     if row is None:
-        row = get_db().create_syllabus(
+        row = store.create_syllabus(
+            get_db(),
             title=(title or src_path.stem).strip(), subject=final_subject, source_file=str(src_path)
         )
     return _submit_syllabus_job(row, src_path, ocr_profile, bind_ws)
@@ -343,14 +345,14 @@ def _submit_syllabus_digitize_job(
             )
             (sdir / "toc_raw.md").write_text(toc_md, encoding="utf-8")
 
-            db.update_syllabus(sid, source_file=str(src_path), status="ocr_done")
+            store.update_syllabus(db, sid, source_file=str(src_path), status="ocr_done")
             return {"syllabus_id": sid, "page_count": meta.get("page_count", 0), "toc_sections": len(sections)}
         except Exception:
-            get_db().update_syllabus(sid, status="failed")
+            store.update_syllabus(get_db(), sid, status="failed")
             raise
 
     job = job_manager.submit("syllabus_digitize", sid, f"Digitize Syllabus ({src_path.name})", _run)
-    return {"syllabus": get_db().get_syllabus(sid), "job": job.to_dict()}
+    return {"syllabus": store.get_syllabus(get_db(), sid), "job": job.to_dict()}
 
 
 # ---- Static routes MUST precede /{syllabus_id} ----
@@ -379,12 +381,12 @@ async def api_upload_syllabus_to_library(
     if not final_subject:
         raise HTTPException(status_code=400, detail="Subject is required.")
     fname = Path(file.filename or "syllabus.pdf").name
-    row = get_db().create_syllabus(title=(title or Path(fname).stem).strip(), subject=final_subject)
+    row = store.create_syllabus(get_db(), title=(title or Path(fname).stem).strip(), subject=final_subject)
     raw_dest = syllabus_dir(row["id"]) / "raw" / fname
     os.makedirs(raw_dest.parent, exist_ok=True)
     with raw_dest.open("wb") as f:
         shutil.copyfileobj(file.file, f)
-    get_db().update_syllabus(row["id"], source_file=str(raw_dest))
+    store.update_syllabus(get_db(), row["id"], source_file=str(raw_dest))
     return start_syllabus_from_path(raw_dest, title, final_subject, ocr_profile_id, bind_workspace_id, row=row)
 
 
@@ -401,14 +403,15 @@ async def api_import_local_syllabus_to_library(payload: SyllabusImportPayload) -
 @router.get("")
 def api_list_syllabi() -> list[dict[str, Any]]:
     migrate_all_legacy()
-    return [_syllabus_summary(r) for r in get_db().list_syllabi()]
+    return [_syllabus_summary(r) for r in store.list_syllabi(get_db())]
 
 
 @router.post("")
 def api_create_syllabus(payload: SyllabusCreatePayload) -> dict[str, Any]:
     title = payload.title.strip()
     _ensure_unique_syllabus_title(title)
-    row = get_db().create_syllabus(
+    row = store.create_syllabus(
+        get_db(),
         title=title,
         subject=(payload.subject or "").strip() or "General",
         status="pending",
@@ -484,7 +487,7 @@ async def api_digitize_syllabus_upload(
     os.makedirs(raw_dest.parent, exist_ok=True)
     with raw_dest.open("wb") as f:
         shutil.copyfileobj(file.file, f)
-    get_db().update_syllabus(syllabus_id, source_file=str(raw_dest))
+    store.update_syllabus(get_db(), syllabus_id, source_file=str(raw_dest))
     return _submit_syllabus_digitize_job(row, raw_dest, ocr_profile, page_offset)
 
 
@@ -497,7 +500,7 @@ async def api_digitize_syllabus_local(
     if not src.exists():
         raise HTTPException(status_code=400, detail=f"File not found: {src}")
     ocr_profile = _resolve_ocr_profile(payload.ocr_profile_id, get_syllabus_settings())
-    get_db().update_syllabus(syllabus_id, source_file=str(src))
+    store.update_syllabus(get_db(), syllabus_id, source_file=str(src))
     return _submit_syllabus_digitize_job(row, src, ocr_profile, payload.page_offset)
 
 
@@ -512,7 +515,7 @@ def api_slice_syllabus(syllabus_id: str, payload: SyllabusSlicePayload) -> dict[
     if not raw_md.strip():
         raise HTTPException(status_code=400, detail="raw.md not found or empty. Digitize the syllabus first.")
     sliced = slice_syllabus_sections(sdir, raw_md, payload.sections)
-    get_db().update_syllabus(syllabus_id, status="sliced")
+    store.update_syllabus(get_db(), syllabus_id, status="sliced")
     return {"sections": sliced, "exam_section_count": sum(1 for s in sliced if s.get("is_exam_content"))}
 
 
@@ -548,7 +551,7 @@ async def api_analyze_syllabus_parts(
 
     existing_by_code = {
         str(p.get("part_code") or "").strip(): str(p["id"])
-        for p in db.list_syllabus_parts(syllabus_id)
+        for p in store.list_syllabus_parts(db, syllabus_id)
         if str(p.get("part_code") or "").strip()
     }
     raw_parts = list(analysis.get("parts") or [])
@@ -570,7 +573,7 @@ async def api_analyze_syllabus_parts(
             }
         )
 
-    saved_parts = db.replace_syllabus_parts(syllabus_id, initial_parts)
+    saved_parts = store.replace_syllabus_parts(db, syllabus_id, initial_parts)
     if saved_parts and raw_parts:
         raw_by_code = {
             str(rp.get("part_code") or "").strip(): rp
@@ -578,9 +581,10 @@ async def api_analyze_syllabus_parts(
             if str(rp.get("part_code") or "").strip()
         }
         mapped_parts = _map_requires_part_codes(saved_parts, raw_by_code)
-        saved_parts = db.replace_syllabus_parts(syllabus_id, mapped_parts)
+        saved_parts = store.replace_syllabus_parts(db, syllabus_id, mapped_parts)
 
-    updated_row = db.update_syllabus_meta(
+    updated_row = store.update_syllabus_meta(
+        db,
         syllabus_id,
         exam_board=str(analysis.get("exam_board") or row.get("exam_board") or ""),
         spec_code=str(analysis.get("spec_code") or row.get("spec_code") or ""),
@@ -593,7 +597,7 @@ async def api_analyze_syllabus_parts(
         schema_version=2,
     ) or row
 
-    if saved_parts and not db.list_syllabus_routes(syllabus_id):
+    if saved_parts and not store.list_syllabus_routes(db, syllabus_id):
         optional_parts = [p for p in saved_parts if p.get("requirement") == "optional"]
         if optional_parts:
             default_part_ids = [
@@ -607,7 +611,8 @@ async def api_analyze_syllabus_parts(
                 for p in saved_parts
                 if p.get("requirement") != "shared_meta"
             ] or [str(p["id"]) for p in saved_parts]
-        db.upsert_syllabus_route(
+        store.upsert_syllabus_route(
+            db,
             syllabus_id,
             name="Default",
             part_ids=default_part_ids,
@@ -628,7 +633,7 @@ async def api_analyze_syllabus_parts(
         "syllabus_id": syllabus_id,
         "meta": _syllabus_meta(updated_row),
         "parts": parts_response,
-        "routes": db.list_syllabus_routes(syllabus_id),
+        "routes": store.list_syllabus_routes(db, syllabus_id),
         "excluded_sections": list(analysis.get("excluded_sections") or []),
         "warnings": list(analysis.get("warnings") or []),
     }
@@ -637,7 +642,7 @@ async def api_analyze_syllabus_parts(
 @router.get("/{syllabus_id}/parts")
 def api_get_syllabus_parts(syllabus_id: str) -> dict[str, Any]:
     row = require_syllabus(syllabus_id)
-    parts = get_db().list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(get_db(), syllabus_id)
     return {
         "syllabus_id": syllabus_id,
         "meta": _syllabus_meta(row),
@@ -651,7 +656,8 @@ def api_save_syllabus_parts(
 ) -> dict[str, Any]:
     require_syllabus(syllabus_id)
     db = get_db()
-    updated_row = db.update_syllabus_meta(
+    updated_row = store.update_syllabus_meta(
+        db,
         syllabus_id,
         exam_board=payload.exam_board,
         spec_code=payload.spec_code,
@@ -660,7 +666,7 @@ def api_save_syllabus_parts(
         schema_version=2,
     ) or require_syllabus(syllabus_id)
     part_dicts = [p.model_dump() for p in payload.parts]
-    saved_parts = db.replace_syllabus_parts(syllabus_id, part_dicts)
+    saved_parts = store.replace_syllabus_parts(db, syllabus_id, part_dicts)
     sync_syllabus_json_v2(syllabus_id, db)
     return {
         "syllabus_id": syllabus_id,
@@ -675,7 +681,7 @@ async def api_extract_syllabus_part(
 ) -> dict[str, Any]:
     row = require_syllabus(syllabus_id)
     db = get_db()
-    part = db.get_syllabus_part(part_id)
+    part = store.get_syllabus_part(db, part_id)
     if not part or str(part.get("syllabus_id") or "") != syllabus_id:
         raise HTTPException(status_code=404, detail="Syllabus part not found")
     sdir = syllabus_dir(syllabus_id, db)
@@ -687,9 +693,9 @@ async def api_extract_syllabus_part(
 
         report = job_manager.reporter(job)
         job_db = get_db()
-        job_db.update_syllabus_part_status(part_id, "running")
+        store.update_syllabus_part_status(job_db, part_id, "running")
         try:
-            current_part = job_db.get_syllabus_part(part_id) or part
+            current_part = store.get_syllabus_part(job_db, part_id) or part
             report(
                 f"Extracting part {current_part['part_code']} ({current_part['title']})...",
                 None,
@@ -701,14 +707,14 @@ async def api_extract_syllabus_part(
             )
             pts = list(result.get("points") or [])
             warnings = [str(w) for w in (result.get("warnings") or [])]
-            saved_pts = job_db.replace_part_library_points(syllabus_id, part_id, pts)
+            saved_pts = store.replace_part_library_points(job_db, syllabus_id, part_id, pts)
             _save_part_markdown_cache(
                 sdir,
                 part_id,
                 str(result.get("cleaned_markdown") or ""),
                 str(result.get("appendix_markdown") or ""),
             )
-            updated_part = job_db.update_syllabus_part_status(part_id, "done", warnings)
+            updated_part = store.update_syllabus_part_status(job_db, part_id, "done", warnings)
             report("Rendering Syllabus_Points.md & syncing syllabus.json...", None, "rendering", indeterminate=True)
             _render_and_sync_v2(syllabus_id, sdir, job_db)
             return {
@@ -720,7 +726,7 @@ async def api_extract_syllabus_part(
                 "part": updated_part,
             }
         except Exception as exc:
-            job_db.update_syllabus_part_status(part_id, "failed", [str(exc)])
+            store.update_syllabus_part_status(job_db, part_id, "failed", [str(exc)])
             raise
 
     job = job_manager.submit(
@@ -738,7 +744,7 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
     db = get_db()
     sdir = syllabus_dir(syllabus_id, db)
     raw_text = _read_raw_md_or_400(sdir)
-    parts = db.list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(db, syllabus_id)
 
     if parts:
         llm_profile = _resolve_llm_profile_or_400(payload.llm_profile_id)
@@ -749,7 +755,7 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
             report = job_manager.reporter(job)
             job_db = get_db()
             try:
-                cur_parts = job_db.list_syllabus_parts(syllabus_id)
+                cur_parts = store.list_syllabus_parts(job_db, syllabus_id)
                 targets = [
                     p for p in cur_parts if p.get("requirement") != "shared_meta" or p.get("page_ranges")
                 ]
@@ -779,7 +785,7 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
                         total=total_targets,
                         unit="parts",
                     )
-                    job_db.update_syllabus_part_status(pid, "running")
+                    store.update_syllabus_part_status(job_db, pid, "running")
                     try:
                         res = await parser_mod.extract_part_points(
                             raw_text, part, llm_profile, on_progress=_part_msg_report
@@ -787,14 +793,14 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
                         pts = list(res.get("points") or [])
                         warnings = [str(w) for w in (res.get("warnings") or [])]
                         all_warnings.extend(warnings)
-                        job_db.replace_part_library_points(syllabus_id, pid, pts)
+                        store.replace_part_library_points(job_db, syllabus_id, pid, pts)
                         _save_part_markdown_cache(
                             sdir,
                             pid,
                             str(res.get("cleaned_markdown") or ""),
                             str(res.get("appendix_markdown") or ""),
                         )
-                        job_db.update_syllabus_part_status(pid, "done", warnings)
+                        store.update_syllabus_part_status(job_db, pid, "done", warnings)
                         report(
                             f"Completed part {idx + 1}/{total_targets}: {part['part_code']}.",
                             None,
@@ -805,13 +811,13 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
                             unit="parts",
                         )
                     except Exception as exc:
-                        job_db.update_syllabus_part_status(pid, "failed", [str(exc)])
+                        store.update_syllabus_part_status(job_db, pid, "failed", [str(exc)])
                         raise
 
                 report("Rendering Syllabus_Points.md & syncing syllabus.json...", None, "rendering", indeterminate=True)
                 _render_and_sync_v2(syllabus_id, sdir, job_db)
-                all_points = job_db.list_syllabus_library_points(syllabus_id)
-                job_db.update_syllabus(syllabus_id, status="ready", point_count=len(all_points))
+                all_points = store.list_syllabus_library_points(job_db, syllabus_id)
+                store.update_syllabus(job_db, syllabus_id, status="ready", point_count=len(all_points))
                 return {
                     "syllabus_id": syllabus_id,
                     "part_count": len(targets),
@@ -820,7 +826,7 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
                     "syllabus_title": row["title"],
                 }
             except Exception:
-                job_db.update_syllabus(syllabus_id, status="failed")
+                store.update_syllabus(job_db, syllabus_id, status="failed")
                 raise
 
         job = job_manager.submit(
@@ -857,7 +863,7 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
                 "syllabus_title": result["syllabus_title"],
             }
         except Exception:
-            get_db().update_syllabus(syllabus_id, status="failed")
+            store.update_syllabus(get_db(), syllabus_id, status="failed")
             raise
 
     job = job_manager.submit("syllabus_extract", syllabus_id, f"Extract & Clean Syllabus ({row['title']})", _run)
@@ -868,8 +874,8 @@ async def api_extract_syllabus(syllabus_id: str, payload: SyllabusExtractPayload
 def api_list_syllabus_routes(syllabus_id: str) -> dict[str, Any]:
     row = require_syllabus(syllabus_id)
     db = get_db()
-    parts = db.list_syllabus_parts(syllabus_id)
-    routes = db.list_syllabus_routes(syllabus_id)
+    parts = store.list_syllabus_parts(db, syllabus_id)
+    routes = store.list_syllabus_routes(db, syllabus_id)
     active_route = next((r for r in routes if r.get("is_active")), None)
     enriched = [
         {**r, "validation": validate_syllabus_route(row, parts, r.get("part_ids") or [])}
@@ -888,13 +894,14 @@ def api_create_syllabus_route(
 ) -> dict[str, Any]:
     row = require_syllabus(syllabus_id)
     db = get_db()
-    route = db.upsert_syllabus_route(
+    route = store.upsert_syllabus_route(
+        db,
         syllabus_id,
         name=payload.name,
         part_ids=payload.part_ids,
         is_active=payload.is_active,
     )
-    parts = db.list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(db, syllabus_id)
     if parts or int(row.get("schema_version") or 1) >= 2:
         sync_syllabus_json_v2(syllabus_id, db)
     validation = validate_syllabus_route(row, parts, route.get("part_ids") or [])
@@ -907,17 +914,18 @@ def api_update_syllabus_route(
 ) -> dict[str, Any]:
     row = require_syllabus(syllabus_id)
     db = get_db()
-    existing = db.get_syllabus_route(route_id)
+    existing = store.get_syllabus_route(db, route_id)
     if not existing or str(existing.get("syllabus_id") or "") != syllabus_id:
         raise HTTPException(status_code=404, detail="Syllabus route not found")
-    route = db.upsert_syllabus_route(
+    route = store.upsert_syllabus_route(
+        db,
         syllabus_id,
         route_id=route_id,
         name=payload.name,
         part_ids=payload.part_ids,
         is_active=payload.is_active,
     )
-    parts = db.list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(db, syllabus_id)
     if parts or int(row.get("schema_version") or 1) >= 2:
         sync_syllabus_json_v2(syllabus_id, db)
     validation = validate_syllabus_route(row, parts, route.get("part_ids") or [])
@@ -928,10 +936,10 @@ def api_update_syllabus_route(
 def api_delete_syllabus_route(syllabus_id: str, route_id: str) -> dict[str, Any]:
     row = require_syllabus(syllabus_id)
     db = get_db()
-    deleted = db.delete_syllabus_route(syllabus_id, route_id)
+    deleted = store.delete_syllabus_route(db, syllabus_id, route_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Syllabus route not found")
-    if db.list_syllabus_parts(syllabus_id) or int(row.get("schema_version") or 1) >= 2:
+    if store.list_syllabus_parts(db, syllabus_id) or int(row.get("schema_version") or 1) >= 2:
         sync_syllabus_json_v2(syllabus_id, db)
     return {"deleted": True, "route_id": route_id}
 
@@ -940,10 +948,10 @@ def api_delete_syllabus_route(syllabus_id: str, route_id: str) -> dict[str, Any]
 def api_activate_syllabus_route(syllabus_id: str, route_id: str) -> dict[str, Any]:
     row = require_syllabus(syllabus_id)
     db = get_db()
-    route = db.set_active_syllabus_route(syllabus_id, route_id)
+    route = store.set_active_syllabus_route(db, syllabus_id, route_id)
     if not route:
         raise HTTPException(status_code=404, detail="Syllabus route not found")
-    parts = db.list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(db, syllabus_id)
     if parts or int(row.get("schema_version") or 1) >= 2:
         sync_syllabus_json_v2(syllabus_id, db)
     validation = validate_syllabus_route(row, parts, route.get("part_ids") or [])
@@ -1008,7 +1016,7 @@ def api_get_syllabus_markdown(syllabus_id: str, kind: str = "points") -> dict[st
 def api_syllabus_coverage(syllabus_id: str, route_id: str = "") -> dict[str, Any]:
     require_syllabus(syllabus_id)
     if route_id:
-        route = get_db().get_syllabus_route(route_id)
+        route = store.get_syllabus_route(get_db(), route_id)
         if not route or str(route.get("syllabus_id") or "") != syllabus_id:
             raise HTTPException(status_code=404, detail="Syllabus route not found")
     return compute_cross_book_coverage(syllabus_id, route_id=route_id or None)
@@ -1141,10 +1149,10 @@ def api_list_syllabus_mappings(
 
     target_ids: list[str] | None = None
     if route_id.strip():
-        route = db.get_syllabus_route(route_id.strip())
+        route = store.get_syllabus_route(db, route_id.strip())
         if not route or str(route.get("syllabus_id") or "") != syllabus_id:
             raise HTTPException(status_code=404, detail="Syllabus route not found")
-        route_pts = db.list_syllabus_library_points(syllabus_id, part_ids=list(route.get("part_ids") or []))
+        route_pts = store.list_syllabus_library_points(db, syllabus_id, part_ids=list(route.get("part_ids") or []))
         target_ids = [str(p["point_id"]) for p in route_pts if p.get("point_id")]
         if point_id.strip():
             target_ids = [tid for tid in target_ids if tid == point_id.strip()]
@@ -1161,10 +1169,10 @@ def api_list_syllabus_mappings(
     )
 
     ws_lookup = {str(ws["id"]): ws for ws in db.list_workspaces()}
-    parts = db.list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(db, syllabus_id)
     part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
     pt_lookup: dict[str, dict[str, Any]] = {}
-    for p in db.list_syllabus_library_points(syllabus_id):
+    for p in store.list_syllabus_library_points(db, syllabus_id):
         pid = str(p.get("point_id") or "")
         if pid:
             pt_lookup[pid] = {
@@ -1204,7 +1212,7 @@ async def api_run_syllabus_mappings(
 ) -> dict[str, Any]:
     row = require_syllabus(syllabus_id)
     if payload.route_id.strip():
-        route = get_db().get_syllabus_route(payload.route_id.strip())
+        route = store.get_syllabus_route(get_db(), payload.route_id.strip())
         if not route or str(route.get("syllabus_id") or "") != syllabus_id:
             raise HTTPException(status_code=404, detail="Syllabus route not found")
     units = [u.model_dump() for u in payload.units]
@@ -1315,7 +1323,7 @@ def api_publish_syllabus_outline(
     require_syllabus(syllabus_id)
     req = payload or SyllabusPublishOutlinePayload()
     if req.route_id.strip():
-        route = get_db().get_syllabus_route(req.route_id.strip())
+        route = store.get_syllabus_route(get_db(), req.route_id.strip())
         if not route or str(route.get("syllabus_id") or "") != syllabus_id:
             raise HTTPException(status_code=404, detail="Syllabus route not found")
     try:

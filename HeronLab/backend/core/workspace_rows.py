@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from .archive import move_to_archive, remove_archive_sidecars
+from .db_parts.workspaces import workspace_child_tables
 
 if TYPE_CHECKING:
     import sqlite3
@@ -56,6 +57,31 @@ def insert_workspace_row(conn: "sqlite3.Connection", row: dict[str, Any]) -> Non
         f"INSERT INTO workspaces ({', '.join(_ROW_COLUMNS)}, meta_json) VALUES ({marks})",
         (*values, json.dumps(row.get("meta") or {}, ensure_ascii=False)),
     )
+
+
+def snapshot_child_rows(db: "HeronDB", workspace_id: str) -> dict[str, list[dict[str, Any]]]:
+    """The rows that ``delete_workspace`` deletes along with the workspace, by table."""
+    with db.connect() as conn:
+        return {
+            table: [
+                dict(row)
+                for row in conn.execute(f"SELECT * FROM {table} WHERE workspace_id = ?", (workspace_id,))
+            ]
+            for table in workspace_child_tables()
+        }
+
+
+def restore_workspace(db: "HeronDB", row: dict[str, Any], child_rows: Any) -> None:
+    """Put a deleted workspace back with the rows from ``snapshot_child_rows``."""
+    with db.connect() as conn:
+        insert_workspace_row(conn, row)
+        for table in workspace_child_tables():
+            for child in (child_rows or {}).get(table, []):
+                marks = ", ".join("?" for _ in child)
+                conn.execute(
+                    f"INSERT OR IGNORE INTO {table} ({', '.join(child)}) VALUES ({marks})",
+                    tuple(child.values()),
+                )
 
 
 def make_path_rewriter(

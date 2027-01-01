@@ -19,20 +19,18 @@ from backend.core.module_registry import (
     make_slug_target_dir_resolver,
     slug_find_overwrite_conflicts,
 )
-from backend.core.workspace_rows import archive_metadata, insert_workspace_row, make_path_rewriter
+from backend.core.workspace_rows import (
+    archive_metadata,
+    make_path_rewriter,
+    restore_workspace,
+    snapshot_child_rows,
+)
+from backend.modules.textbook.tables import TABLES
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
 
     from backend.core.db import HeronDB
-
-
-_CHILD_TABLES = (
-    "syllabus_points",
-    "knowledge_points",
-    "syllabus_kp_links",
-    "vault_documents",
-)
 
 
 def _list_workspaces(db: "HeronDB") -> list[dict[str, Any]]:
@@ -56,40 +54,8 @@ def _archive_root(db: "HeronDB") -> Path:
     return db.get_data_root() / "workspaces" / "textbook" / "ARCHIVED"
 
 
-def _snapshot_children(
-    db: "HeronDB", workspace_id: str
-) -> dict[str, list[dict[str, Any]]]:
-    snapshot: dict[str, list[dict[str, Any]]] = {}
-    with db.connect() as conn:
-        for table in _CHILD_TABLES:
-            rows = conn.execute(
-                f"SELECT * FROM {table} WHERE workspace_id = ?", (workspace_id,)
-            ).fetchall()
-            snapshot[table] = [dict(r) for r in rows]
-    return snapshot
-
-
 def _delete_active(db: "HeronDB", item_id: str) -> None:
     db.delete_workspace(item_id)
-
-
-def _restore_displaced(
-    db: "HeronDB", row: dict[str, Any], children: Any
-) -> None:
-    with db.connect() as conn:
-        insert_workspace_row(conn, row)
-        if isinstance(children, dict):
-            for table, rows in children.items():
-                if not rows or table not in _CHILD_TABLES:
-                    continue
-                cols = list(rows[0].keys())
-                col_sql = ", ".join(cols)
-                placeholders = ", ".join("?" for _ in cols)
-                for child_row in rows:
-                    conn.execute(
-                        f"INSERT OR IGNORE INTO {table} ({col_sql}) VALUES ({placeholders})",
-                        tuple(child_row[c] for c in cols),
-                    )
 
 
 def _finalize_restored(
@@ -296,9 +262,9 @@ MANIFEST = ModuleManifest(
         check_conflicts=make_slug_conflict_checker("textbook"),
         find_overwrite_conflicts=slug_find_overwrite_conflicts,
         build_displaced_metadata=archive_metadata,
-        snapshot_item_state=_snapshot_children,
+        snapshot_item_state=snapshot_child_rows,
         delete_active_item=_delete_active,
-        restore_displaced_item=_restore_displaced,
+        restore_displaced_item=restore_workspace,
         finalize_restored_item=_finalize_restored,
         archive_active_item=_archive_active,
     ),
@@ -344,6 +310,7 @@ MANIFEST = ModuleManifest(
             unavailable_label=("还没有目录", "No contents yet"),
         ),
     ),
+    tables=TABLES,
     get_routers=_routers,
     prepare_data=_prepare_data,
 )

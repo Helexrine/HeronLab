@@ -10,7 +10,7 @@ from typing import Any
 
 from backend.core import mapping_review, mapping_store, materials
 from backend.core.db import HeronDB
-from backend.modules.syllabus import records, sources
+from backend.modules.syllabus import records, sources, store
 
 Run = dict[str, Any]
 Place = tuple[str, str, str]  # module, kind, container
@@ -26,15 +26,15 @@ def _points(db: HeronDB, syllabus_id: str, route_id: str) -> list[dict[str, Any]
     """The points of a route in the syllabus's order, each under its part and topic."""
     part_ids: list[str] | None = None
     if route_id:
-        route = db.get_syllabus_route(route_id)
+        route = store.get_syllabus_route(db, route_id)
         if not route or route.get("syllabus_id") != syllabus_id:
             raise LookupError("Syllabus route not found")
         part_ids = list(route.get("part_ids") or [])
-    parts = db.list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(db, syllabus_id)
     several = len(parts) > 1
     names = {p["id"]: " · ".join(x for x in (p.get("part_code"), p.get("title")) if x) for p in parts}
     result = []
-    for point in db.list_syllabus_library_points(syllabus_id, part_ids=part_ids):
+    for point in store.list_syllabus_library_points(db, syllabus_id, part_ids=part_ids):
         if not point.get("point_id"):
             continue
         topic = " ".join(x for x in (point.get("topic_code"), point.get("topic_title")) if x)

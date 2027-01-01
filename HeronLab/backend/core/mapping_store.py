@@ -12,6 +12,7 @@ import uuid
 from typing import Any, Iterable
 
 from .db import HeronDB, utc_now
+from .module_registry import list_modules
 
 VALID_SOURCE_TYPES: frozenset[str] = frozenset({"textbook_toc", "textbook_kp", "question_part"})
 VALID_TARGET_TYPES: frozenset[str] = frozenset({"syllabus_point", "kg_entry"})
@@ -103,8 +104,6 @@ def _source_types() -> frozenset[str]:
 
 
 def _target_types() -> frozenset[str]:
-    from .module_registry import list_modules
-
     return VALID_TARGET_TYPES | {m.mapping_target.target_type for m in list_modules() if m.mapping_target}
 
 
@@ -1099,25 +1098,15 @@ def summarize_source_references(
             params,
         ).fetchall()
 
-        syl_scope_ids = sorted(
-            {
-                str(r["target_scope_id"]).strip()
-                for r in rows
-                if str(r["target_type"]) == "syllabus_point" and str(r["target_scope_id"]).strip()
-            }
-        )
-        syllabus_meta: dict[str, dict[str, str]] = {}
-        if syl_scope_ids:
-            placeholders = ", ".join("?" for _ in syl_scope_ids)
-            syl_rows = conn.execute(
-                f"SELECT id, title, subject FROM syllabi WHERE id IN ({placeholders})",
-                syl_scope_ids,
-            ).fetchall()
-            for sr in syl_rows:
-                syllabus_meta[str(sr["id"])] = {
-                    "title": str(sr["title"] or ""),
-                    "subject": str(sr["subject"] or ""),
-                }
+    scope_ids: dict[str, set[str]] = {}
+    for r in rows:
+        if scope := str(r["target_scope_id"] or "").strip():
+            scope_ids.setdefault(str(r["target_type"]), set()).add(scope)
+    scopes = {
+        target.target_type: target.describe_scopes(db, sorted(scope_ids[target.target_type]))
+        for m in list_modules()
+        if (target := m.mapping_target) and target.describe_scopes and target.target_type in scope_ids
+    }
 
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     for r in rows:
@@ -1129,7 +1118,7 @@ def summarize_source_references(
         key = (tt, scope_id)
         bucket = grouped.get(key)
         if bucket is None:
-            meta = syllabus_meta.get(scope_id, {}) if tt == "syllabus_point" else {}
+            meta = scopes.get(tt, {}).get(scope_id, {})
             bucket = {
                 "target_type": tt,
                 "target_scope_id": scope_id,

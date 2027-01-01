@@ -9,6 +9,7 @@ import pytest
 
 from backend.core import mapping_store
 from backend.core.db import HeronDB, reset_db_singleton
+from backend.modules.syllabus import store
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 
@@ -513,8 +514,8 @@ def test_delete_by_target_and_source_and_migrate_target_dedup() -> None:
 
 def test_summarize_source_references() -> None:
     db = _fresh_db("km_summarize_refs")
-    syl_a = db.create_syllabus("Edexcel 9MA0", "AL-Mathematics")
-    syl_b = db.create_syllabus("CIE 9709", "AL-Mathematics")
+    syl_a = store.create_syllabus(db, "Edexcel 9MA0", "AL-Mathematics")
+    syl_b = store.create_syllabus(db, "CIE 9709", "AL-Mathematics")
 
     mapping_store.upsert_mappings(
         db,

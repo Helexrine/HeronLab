@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from backend.core.import_sources import ImportSources, SourceUsage
 from backend.core.mcp import McpModule
 from backend.core.module_registry import ModuleManifest
+from backend.modules.past_papers.tables import TABLES
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
@@ -58,6 +59,7 @@ MANIFEST = ModuleManifest(
     uses=("directory", "jobs", "ocr", "review", "text_check", "import_sources"),
     mcp=_mcp,
     import_sources=ImportSources(list_ids=_source_ids, usage=_source_usage),
+    tables=TABLES,
     get_routers=_routers,
     prepare_data=_prepare_data,
 )

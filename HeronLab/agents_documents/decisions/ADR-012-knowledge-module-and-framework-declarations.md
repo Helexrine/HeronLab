@@ -12,7 +12,7 @@
 
 1. **知识图谱是普通模块**（`role=target`，可关闭，默认打开），代码在 `backend/modules/knowledge/`。关闭只影响界面，卡片、映射和做到一半的运行都保留。
 2. **数据和接口不变**：表名、卡片编号、`/api/knowledge/*`、设置键 `knowledge`、映射的 `source_type` / `target_type` 都照旧，因此不需要迁移。
-3. **`mapping_store.py`、`material_items.py` 和建表语句留在 `core`**，因为多个模块共用。
+3. **`mapping_store.py`、`material_items.py` 和建表语句留在 `core`**，因为多个模块共用。（建表语句已由 `ADR-018` 改为归各模块。）
 4. **模块在 manifest 的 `uses` 里写明所用框架**。名字必须在 `FRAMEWORKS` 清单里，否则注册时报错；测试读取 import 与能力标志，漏写和多写都失败。
 5. **清单只登记已经有模块在用的框架**：`jobs`、`ocr`、`publish`、`directory`。以后每抽出一个加一行。
 6. **前后端登记由测试核对**：模块集合、`role`、`togglable`、目录栏必须一致。

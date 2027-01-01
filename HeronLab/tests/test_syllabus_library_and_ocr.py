@@ -23,6 +23,7 @@ from backend.core.mineru_manager import MineruProcessManager
 from backend.core.ocr_providers import run_custom_http_ocr, run_local_cli_ocr, run_ocr_with_profile
 from backend.main import create_app
 from backend.modules.syllabus import library as syllabus_library_mod
+from backend.modules.syllabus import store
 from backend.modules.syllabus.library import (
     bind_workspace,
     compute_cross_book_coverage,
@@ -116,9 +117,9 @@ def test_legacy_mineru_settings_seed_default_profile() -> None:
 
 def test_shared_syllabus_binding_and_cross_book_coverage() -> None:
     db = _fresh_db("syllabus_lib")
-    syl = db.create_syllabus("Edexcel 9MA0", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Edexcel 9MA0", "AL-Mathematics")
     save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "x.pdf", "done", db)
-    assert db.get_syllabus(syl["id"])["point_count"] == 4
+    assert store.get_syllabus(db, syl["id"])["point_count"] == 4
 
     ws1, ws2 = _make_ws(db, "pure-1"), _make_ws(db, "stats-1")
     bind_workspace(ws1, syl["id"], db)
@@ -127,7 +128,7 @@ def test_shared_syllabus_binding_and_cross_book_coverage() -> None:
     local = json.loads((Path(ws1["workspace_path"]) / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
     assert local["syllabus_id"] == syl["id"]
     assert local["points"][0]["id"] == f"sp-{ws1['id']}-1"  # workspace-scoped IDs stay compatible with mapper
-    assert {w["id"] for w in db.list_workspaces_by_syllabus(syl["id"])} == {ws1["id"], ws2["id"]}
+    assert {w["id"] for w in store.list_workspaces_by_syllabus(db, syl["id"])} == {ws1["id"], ws2["id"]}
 
     # Book 1: coarse for 1.1 (ch 1) + refined KP for 2.1 (ch 2); Book 2: coarse for 1.1 (ch 4)
     mapping_store.upsert_mappings(
@@ -198,7 +199,7 @@ def test_shared_syllabus_binding_and_cross_book_coverage() -> None:
     assert archived.is_dir()
     assert archived.parent == db.get_data_root() / "workspaces" / "syllabus" / "ARCHIVED"
     assert not (db.get_data_root() / "workspaces" / "syllabus" / "Edexcel 9MA0").exists()
-    assert db.get_syllabus(syl["id"]) is None
+    assert store.get_syllabus(db, syl["id"]) is None
     assert mapping_store.list_by_target(db, target_type="syllabus_point", target_scope_id=syl["id"]) == []
     assert not (Path(ws1["workspace_path"]) / "parsed" / "syllabus.json").exists()
     assert (db.get_workspace(ws1["id"])["meta"].get("syllabus_id") or "") == ""
@@ -213,7 +214,7 @@ def test_legacy_workspace_syllabus_is_migrated_into_library() -> None:
     assert migrate_legacy_workspace(ws, db) is True
     ws_after = db.get_workspace(ws["id"])
     sid = ws_after["meta"]["syllabus_id"]
-    assert db.get_syllabus(sid)["title"] == "Old Syl"
+    assert store.get_syllabus(db, sid)["title"] == "Old Syl"
     assert len(load_library_syllabus(sid, db)["points"]) == 4
     assert migrate_legacy_workspace(ws_after, db) is False  # idempotent
 
@@ -335,7 +336,7 @@ def test_http_api_ocr_pool_and_syllabus_library() -> None:
             assert (await c.get(f"/api/global/ocr-profiles/{pid}/service")).status_code == 400  # not a MinerU profile
 
             ws = (await c.post("/api/modules/textbook/workspaces", json={"title": "Pure 1", "subject": "AL-Mathematics"})).json()
-            syl = db.create_syllabus("Edexcel", "AL-Mathematics")
+            syl = store.create_syllabus(db, "Edexcel", "AL-Mathematics")
             save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
 
             r = await c.get("/api/modules/syllabus")
@@ -368,7 +369,7 @@ def test_three_step_syllabus_pipeline_slice_clean_and_readable_md(tmp_path: Path
     from backend.modules.syllabus.parser import clean_and_extract_syllabus, slice_syllabus_sections
 
     db = _fresh_db("syllabus_3step")
-    syl = db.create_syllabus("Edexcel 9MA0", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Edexcel 9MA0", "AL-Mathematics")
     sdir = syllabus_dir(syl["id"], db)
 
     raw_md = (
@@ -470,7 +471,7 @@ def test_mineru_4x_middle_json_and_fallback_and_recovery() -> None:
 
     # 3. Auto-recovery of empty raw.md from sdir/ocr/
     db = _fresh_db("syl_recovery")
-    syl = db.create_syllabus("Recovered Syllabus", "AL-Mathematics", status="ocr_done")
+    syl = store.create_syllabus(db, "Recovered Syllabus", "AL-Mathematics", status="ocr_done")
     sdir = syllabus_dir(syl["id"], db)
     (sdir / "raw.md").write_text("\n", encoding="utf-8")
     ocr_dir = sdir / "ocr"
@@ -566,7 +567,7 @@ def test_http_syllabus_delete_archives_and_unbinds_workspaces() -> None:
                     json={"title": "Bound Book", "subject": "AL-Mathematics"},
                 )
             ).json()
-            syl = db.create_syllabus("Archive Syllabus", "AL-Mathematics")
+            syl = store.create_syllabus(db, "Archive Syllabus", "AL-Mathematics")
             save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
             sdir = syllabus_dir(syl["id"], db)
             (sdir / "raw.md").write_text("syllabus raw text", encoding="utf-8")
@@ -584,7 +585,7 @@ def test_http_syllabus_delete_archives_and_unbinds_workspaces() -> None:
             assert re.match(r"^Archive Syllabus_\d{8}-\d{6}(-\d+)?$", archived.name)
             assert (archived / "raw.md").read_text(encoding="utf-8") == "syllabus raw text"
             assert not sdir.exists()
-            assert db.get_syllabus(syl["id"]) is None
+            assert store.get_syllabus(db, syl["id"]) is None
             assert not (ws_dir / "parsed" / "syllabus.json").exists()
             assert (db.get_workspace(ws["id"])["meta"].get("syllabus_id") or "") == ""
             state = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
@@ -614,14 +615,14 @@ def test_http_syllabus_create_rejects_duplicate_titles() -> None:
                 assert r_dup.status_code == 409
                 assert "already exists" in r_dup.json()["detail"]
                 assert variant.strip() in r_dup.json()["detail"]
-            assert [row["id"] for row in db.list_syllabi()] == [first_id]
+            assert [row["id"] for row in store.list_syllabi(db)] == [first_id]
             # A distinct title still succeeds.
             r_other = await c.post(
                 "/api/modules/syllabus",
                 json={"title": "Edexcel 9MA0 Further", "subject": "AL-Mathematics"},
             )
             assert r_other.status_code == 200
-            assert len(db.list_syllabi()) == 2
+            assert len(store.list_syllabi(db)) == 2
 
     asyncio.run(_run())
 
@@ -650,7 +651,7 @@ def test_http_syllabus_rename_rejects_existing_title_and_keeps_state() -> None:
             alpha_dir = syllabus_dir(alpha["id"], db)
             (alpha_dir / "raw.md").write_text("alpha file", encoding="utf-8")
             source_before = str(alpha_dir / "raw.md")
-            db.update_syllabus(alpha["id"], source_file=source_before)
+            store.update_syllabus(db, alpha["id"], source_file=source_before)
             bind_workspace(ws, alpha["id"], db)
             ws_dir = Path(ws["workspace_path"])
             state_before = json.loads((ws_dir / "state.json").read_text(encoding="utf-8"))
@@ -662,7 +663,7 @@ def test_http_syllabus_rename_rejects_existing_title_and_keeps_state() -> None:
             )
             assert r.status_code == 409
             assert "already exists" in r.json()["detail"]
-            row = db.get_syllabus(alpha["id"])
+            row = store.get_syllabus(db, alpha["id"])
             assert row["title"] == "Alpha"
             assert row["source_file"] == source_before
             assert alpha_dir.is_dir()
@@ -681,13 +682,13 @@ def test_http_syllabus_rename_rejects_existing_title_and_keeps_state() -> None:
 def test_http_syllabus_rename_moves_folder_and_repairs_bound_paths() -> None:
     db = _fresh_db("api_syl_rename")
     ws = _make_ws(db, "rename-book")
-    syl = db.create_syllabus("Old Title", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Old Title", "AL-Mathematics")
     save_library_syllabus(syl["id"], "Old Title", "AL-Mathematics", POINTS, "", "done", db)
     old_dir = syllabus_dir(syl["id"], db)
     raw_file = old_dir / "raw" / "book.pdf"
     raw_file.parent.mkdir(parents=True, exist_ok=True)
     raw_file.write_bytes(b"%PDF-1.4")
-    db.update_syllabus(syl["id"], source_file=str(raw_file))
+    store.update_syllabus(db, syl["id"], source_file=str(raw_file))
     bind_workspace(ws, syl["id"], db)
     new_dir = db.get_data_root() / "workspaces" / "syllabus" / "New Title"
     expected_source = str(new_dir / "raw" / "book.pdf")
@@ -711,7 +712,7 @@ def test_http_syllabus_rename_moves_folder_and_repairs_bound_paths() -> None:
     assert (new_dir / "raw" / "book.pdf").read_bytes() == b"%PDF-1.4"
     library = json.loads((new_dir / "syllabus.json").read_text(encoding="utf-8"))
     assert library["syllabus_title"] == "New Title"
-    row = db.get_syllabus(syl["id"])
+    row = store.get_syllabus(db, syl["id"])
     assert row["title"] == "New Title"
     assert row["source_file"] == expected_source
     assert row["point_count"] == 4
@@ -744,7 +745,7 @@ def test_http_syllabus_case_only_title_change_does_not_self_conflict() -> None:
             )
             assert r.status_code == 200
             assert r.json()["title"] == "edexcel 9ma0"
-            assert db.get_syllabus(syl["id"])["title"] == "edexcel 9ma0"
+            assert store.get_syllabus(db, syl["id"])["title"] == "edexcel 9ma0"
             names = [p.name for p in (db.get_data_root() / "workspaces" / "syllabus").iterdir() if p.is_dir()]
             assert names == ["edexcel 9ma0"]
             assert (syllabus_dir(syl["id"], db) / "syllabus.json").is_file()
@@ -755,9 +756,9 @@ def test_http_syllabus_case_only_title_change_does_not_self_conflict() -> None:
 def test_syllabus_rename_uses_suffixed_folder_when_base_folder_is_taken() -> None:
     db = _fresh_db("syl_rename_suffix")
     data_root = db.get_data_root()
-    first = db.create_syllabus("Math/Stats", "AL-Mathematics")
+    first = store.create_syllabus(db, "Math/Stats", "AL-Mathematics")
     save_library_syllabus(first["id"], "Math/Stats", "AL-Mathematics", POINTS, "", "done", db)
-    second = db.create_syllabus("Physics", "AL-Mathematics")
+    second = store.create_syllabus(db, "Physics", "AL-Mathematics")
     save_library_syllabus(second["id"], "Physics", "AL-Mathematics", POINTS, "", "done", db)
     old_dir = syllabus_dir(second["id"], db)
     (old_dir / "raw.md").write_text("second", encoding="utf-8")
@@ -770,12 +771,12 @@ def test_syllabus_rename_uses_suffixed_folder_when_base_folder_is_taken() -> Non
     assert (suffixed / "raw.md").read_text(encoding="utf-8") == "second"
     assert syllabus_dir(second["id"], db) == suffixed
     assert syllabus_dir(first["id"], db).name == "Math_Stats"
-    assert db.get_syllabus(second["id"])["title"] == "Math:Stats"
+    assert store.get_syllabus(db, second["id"])["title"] == "Math:Stats"
 
 
 def test_http_syllabus_rename_failure_keeps_title_and_folder(monkeypatch: pytest.MonkeyPatch) -> None:
     db = _fresh_db("api_syl_rename_fail")
-    syl = db.create_syllabus("Old Name", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Old Name", "AL-Mathematics")
     save_library_syllabus(syl["id"], "Old Name", "AL-Mathematics", POINTS, "", "done", db)
     old_dir = syllabus_dir(syl["id"], db)
 
@@ -795,7 +796,7 @@ def test_http_syllabus_rename_failure_keeps_title_and_folder(monkeypatch: pytest
             assert "rename" in r.json()["detail"].lower()
 
     asyncio.run(_run())
-    assert db.get_syllabus(syl["id"])["title"] == "Old Name"
+    assert store.get_syllabus(db, syl["id"])["title"] == "Old Name"
     assert old_dir.is_dir()
     assert not (db.get_data_root() / "workspaces" / "syllabus" / "New Name").exists()
 
@@ -803,7 +804,7 @@ def test_http_syllabus_rename_failure_keeps_title_and_folder(monkeypatch: pytest
 def test_syllabus_delete_move_failure_keeps_db_and_bindings(monkeypatch: pytest.MonkeyPatch) -> None:
     db = _fresh_db("syl_delete_move_fail")
     ws = _make_ws(db, "delete-fail-book")
-    syl = db.create_syllabus("Fail Delete", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Fail Delete", "AL-Mathematics")
     save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
     bind_workspace(ws, syl["id"], db)
     sdir = syllabus_dir(syl["id"], db)
@@ -822,7 +823,7 @@ def test_syllabus_delete_move_failure_keeps_db_and_bindings(monkeypatch: pytest.
             assert "archive" in r.json()["detail"].lower()
 
     asyncio.run(_run())
-    assert db.get_syllabus(syl["id"]) is not None
+    assert store.get_syllabus(db, syl["id"]) is not None
     assert sdir.is_dir()
     assert db.get_workspace(ws["id"])["meta"]["syllabus_id"] == syl["id"]
     assert (ws_dir / "parsed" / "syllabus.json").is_file()
@@ -833,13 +834,13 @@ def test_http_syllabus_rename_rolls_back_when_workspace_sync_fails(
 ) -> None:
     db = _fresh_db("api_syl_rename_sync_fail")
     ws = _make_ws(db, "rename-sync-fail-book")
-    syl = db.create_syllabus("Old Sync Title", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Old Sync Title", "AL-Mathematics")
     save_library_syllabus(syl["id"], "Old Sync Title", "AL-Mathematics", POINTS, "", "done", db)
     old_dir = syllabus_dir(syl["id"], db)
     raw_file = old_dir / "raw" / "book.pdf"
     raw_file.parent.mkdir(parents=True, exist_ok=True)
     raw_file.write_bytes(b"%PDF-1.4")
-    db.update_syllabus(syl["id"], source_file=str(raw_file))
+    store.update_syllabus(db, syl["id"], source_file=str(raw_file))
     bind_workspace(ws, syl["id"], db)
     old_source = str(raw_file)
     old_meta_text = (old_dir / "syllabus.json").read_text(encoding="utf-8")
@@ -871,7 +872,7 @@ def test_http_syllabus_rename_rolls_back_when_workspace_sync_fails(
 
     asyncio.run(_run())
     assert calls["count"] == 1
-    row = db.get_syllabus(syl["id"])
+    row = store.get_syllabus(db, syl["id"])
     assert row["title"] == "Old Sync Title"
     assert row["source_file"] == old_source
     assert row["status"] == "done"
@@ -901,7 +902,7 @@ def test_syllabus_delete_db_failure_restores_folder_and_bindings(
 ) -> None:
     db = _fresh_db("api_syl_delete_db_fail")
     ws = _make_ws(db, "delete-db-fail-book")
-    syl = db.create_syllabus("Restore Me", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Restore Me", "AL-Mathematics")
     save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
     sdir = syllabus_dir(syl["id"], db)
     (sdir / "raw.md").write_text("keep me", encoding="utf-8")
@@ -912,7 +913,7 @@ def test_syllabus_delete_db_failure_restores_folder_and_bindings(
     def _boom(*_args, **_kwargs):
         raise RuntimeError("simulated db delete failure")
 
-    monkeypatch.setattr(db, "delete_syllabus", _boom)
+    monkeypatch.setattr(store, "delete_syllabus", _boom)
 
     async def _run() -> None:
         app = create_app()
@@ -922,7 +923,7 @@ def test_syllabus_delete_db_failure_restores_folder_and_bindings(
             assert "delete" in r.json()["detail"].lower()
 
     asyncio.run(_run())
-    assert db.get_syllabus(syl["id"]) is not None
+    assert store.get_syllabus(db, syl["id"]) is not None
     assert sdir.is_dir()
     assert (sdir / "raw.md").read_text(encoding="utf-8") == "keep me"
     assert not (data_root / "workspaces" / "syllabus" / "ARCHIVED").exists()
@@ -948,7 +949,7 @@ def test_syllabus_delete_unbind_failure_restores_bindings(
 ) -> None:
     db = _fresh_db("api_syl_unbind_fail")
     ws = _make_ws(db, "unbind-fail-book")
-    syl = db.create_syllabus("Unbind Fail", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Unbind Fail", "AL-Mathematics")
     save_library_syllabus(syl["id"], syl["title"], "AL-Mathematics", POINTS, "", "done", db)
     sdir = syllabus_dir(syl["id"], db)
     bind_workspace(ws, syl["id"], db)
@@ -974,7 +975,7 @@ def test_syllabus_delete_unbind_failure_restores_bindings(
 
     asyncio.run(_run())
     assert calls["count"] == 2  # one unbind attempt + one rollback re-bind
-    assert db.get_syllabus(syl["id"]) is not None
+    assert store.get_syllabus(db, syl["id"]) is not None
     assert sdir.is_dir()
     assert db.get_workspace(ws["id"])["meta"]["syllabus_id"] == syl["id"]
     local = json.loads((ws_dir / "parsed" / "syllabus.json").read_text(encoding="utf-8"))
@@ -987,7 +988,7 @@ def test_syllabus_delete_unbind_failure_restores_bindings(
 
 def test_http_syllabus_delete_missing_directory_does_not_archive() -> None:
     db = _fresh_db("api_syl_delete_missing_dir")
-    syl = db.create_syllabus("Missing Folder", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Missing Folder", "AL-Mathematics")
     data_root = db.get_data_root()
     assert find_syllabus_dir(syl["id"], db) is None
     assert not any((data_root / "workspaces" / "syllabus").iterdir())
@@ -998,7 +999,7 @@ def test_http_syllabus_delete_missing_directory_does_not_archive() -> None:
             r = await c.delete(f"/api/modules/syllabus/{syl['id']}")
             assert r.status_code == 200
             assert r.json() == {"deleted": True, "archived_to": ""}
-            assert db.get_syllabus(syl["id"]) is None
+            assert store.get_syllabus(db, syl["id"]) is None
             assert not (data_root / "workspaces" / "syllabus" / "ARCHIVED").exists()
             assert not any((data_root / "workspaces" / "syllabus").iterdir())
 

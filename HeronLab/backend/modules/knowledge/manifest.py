@@ -15,6 +15,7 @@ from backend.core.module_registry import (
     make_slug_target_dir_resolver,
     slug_find_overwrite_conflicts,
 )
+from backend.modules.knowledge.tables import TABLES
 
 if TYPE_CHECKING:
     import sqlite3
@@ -261,5 +262,6 @@ MANIFEST = ModuleManifest(
     ),
     mapping_target=MappingTarget("kg_entry", ("text_item",)),
     review=ReviewSource(mode="recall", describe=_review_items),
+    tables=TABLES,
     get_routers=_routers,
 )

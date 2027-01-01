@@ -17,6 +17,7 @@ from backend.core.module_registry import (
     ModuleRestoreHandler,
     conflict_item,
 )
+from backend.modules.syllabus.tables import TABLES
 
 if TYPE_CHECKING:
     import sqlite3
@@ -33,13 +34,17 @@ def _safe_folder_name(title: str, fallback: str) -> str:
 
 
 def _list_workspaces(db: "HeronDB") -> list[dict[str, Any]]:
-    return db.list_syllabi()
+    from backend.modules.syllabus import store
+
+    return store.list_syllabi(db)
 
 
 def _resolve_workspace_dir(
     db: "HeronDB", syllabus_id: str, create: bool = False
 ) -> Path | None:
-    if not db.get_syllabus(syllabus_id):
+    from backend.modules.syllabus import store
+
+    if not store.get_syllabus(db, syllabus_id):
         return None
     from backend.modules.syllabus.library import find_syllabus_dir, syllabus_dir
 
@@ -134,7 +139,9 @@ def _snapshot_state(_db: "HeronDB", _item_id: str) -> Any:
 
 
 def _delete_active(db: "HeronDB", item_id: str) -> None:
-    db.delete_syllabus(item_id)
+    from backend.modules.syllabus import store
+
+    store.delete_syllabus(db, item_id)
 
 
 def _restore_displaced(
@@ -172,6 +179,8 @@ def _finalize_restored(
     meta: dict[str, Any],
     file_snapshots: dict[Path, bytes | None],
 ) -> dict[str, Any]:
+    from backend.modules.syllabus import store
+
     extra = meta.get("extra") if isinstance(meta.get("extra"), dict) else {}
     syl_path = target_dir / "syllabus.json"
     syl_data: dict[str, Any] | None = None
@@ -208,7 +217,8 @@ def _finalize_restored(
         json.dumps(syl_data, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    db.create_syllabus(
+    store.create_syllabus(
+        db,
         title=target_title,
         subject=subject,
         source_file=source_file,
@@ -244,13 +254,22 @@ def _rewrite_stored_paths(
 
 
 def _agent_summary(db: "HeronDB", workspace_id: str) -> dict[str, Any]:
-    syl = db.get_syllabus(workspace_id) or {}
+    from backend.modules.syllabus import store
+
+    syl = store.get_syllabus(db, workspace_id) or {}
     return {
         "title": syl.get("title", ""),
         "subject": syl.get("subject", ""),
         "status": syl.get("status", ""),
         "point_count": syl.get("point_count", 0),
     }
+
+
+def _describe_scopes(db: "HeronDB", syllabus_ids: list[str]) -> dict[str, dict[str, str]]:
+    from backend.modules.syllabus import store
+
+    rows = (store.get_syllabus(db, syllabus_id) for syllabus_id in syllabus_ids)
+    return {row["id"]: {"title": row["title"], "subject": row["subject"]} for row in rows if row}
 
 
 _PRESET_GOALS = [
@@ -319,7 +338,10 @@ MANIFEST = ModuleManifest(
         build_summary=_agent_summary,
         preset_goals=_PRESET_GOALS,
     ),
-    mapping_target=MappingTarget("syllabus_point", ("chapter_point", "chapter")),
+    mapping_target=MappingTarget(
+        "syllabus_point", ("chapter_point", "chapter"), describe_scopes=_describe_scopes
+    ),
+    tables=TABLES,
     get_routers=_routers,
     prepare_data=_prepare_data,
 )

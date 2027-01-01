@@ -22,6 +22,7 @@ from backend.core.module_registry import (
     make_slug_target_dir_resolver,
     slug_find_overwrite_conflicts,
 )
+from backend.modules.quiz.tables import TABLES
 
 if TYPE_CHECKING:
     import sqlite3
@@ -339,5 +340,6 @@ MANIFEST = ModuleManifest(
         list_tools=_agent_tools,
         execute_tool=_execute_agent_tool,
     ),
+    tables=TABLES,
     get_routers=_routers,
 )

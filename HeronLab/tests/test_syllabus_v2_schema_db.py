@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend.core.db import HeronDB
+from backend.modules.syllabus import store
 from backend.modules.syllabus.schemas import (
     PageRangeSchema,
     SyllabusAnalyzePartsPayload,
@@ -56,7 +57,7 @@ def test_fresh_db_creates_v2_tables_and_columns() -> None:
             "schema_version",
         } <= syl_cols
 
-    syl = db.create_syllabus("Edexcel 9FM0", "Further Mathematics")
+    syl = store.create_syllabus(db, "Edexcel 9FM0", "Further Mathematics")
     assert syl["exam_board"] == ""
     assert syl["spec_code"] == ""
     assert syl["spec_version"] == ""
@@ -96,7 +97,7 @@ def test_legacy_db_idempotent_migration() -> None:
     db = HeronDB(db_path=db_path)
     db2 = HeronDB(db_path=db_path)
 
-    syl = db2.get_syllabus("syl-old01")
+    syl = store.get_syllabus(db2, "syl-old01")
     assert syl is not None
     assert syl["title"] == "Legacy Syllabus"
     assert syl["point_count"] == 12
@@ -107,7 +108,7 @@ def test_legacy_db_idempotent_migration() -> None:
     assert syl["route_rules"] == {}
     assert syl["schema_version"] == 1
 
-    listed = db.list_syllabi()
+    listed = store.list_syllabi(db)
     assert len(listed) == 1
     assert listed[0]["id"] == "syl-old01"
     assert listed[0]["route_rules"] == {}
@@ -116,10 +117,11 @@ def test_legacy_db_idempotent_migration() -> None:
 def test_update_syllabus_meta_roundtrip() -> None:
     tmp = _fresh_tmp_dir("syl_v2_meta")
     db = HeronDB(db_path=tmp / "heron.db")
-    syl = db.create_syllabus("Further Maths", "Mathematics")
+    syl = store.create_syllabus(db, "Further Maths", "Mathematics")
 
     rules = {"min_optional": 2, "recommended_optional": 2, "allow_extra": True}
-    updated = db.update_syllabus_meta(
+    updated = store.update_syllabus_meta(
+        db,
         syl["id"],
         exam_board="Edexcel",
         spec_code="9FM0",
@@ -136,7 +138,7 @@ def test_update_syllabus_meta_roundtrip() -> None:
     assert updated["schema_version"] == 2
 
     # Partial update leaves untouched fields intact
-    updated2 = db.update_syllabus_meta(syl["id"], spec_version="Issue 4")
+    updated2 = store.update_syllabus_meta(db, syl["id"], spec_version="Issue 4")
     assert updated2 is not None
     assert updated2["exam_board"] == "Edexcel"
     assert updated2["spec_code"] == "9FM0"
@@ -145,16 +147,17 @@ def test_update_syllabus_meta_roundtrip() -> None:
     assert updated2["schema_version"] == 2
 
     # No-op update returns current row
-    assert db.update_syllabus_meta(syl["id"]) == updated2
+    assert store.update_syllabus_meta(db, syl["id"]) == updated2
 
 
 def test_parts_crud_id_preservation_swap_and_cleanup() -> None:
     tmp = _fresh_tmp_dir("syl_v2_parts")
     db = HeronDB(db_path=tmp / "heron.db")
-    syl = db.create_syllabus("9FM0", "Further Maths")
+    syl = store.create_syllabus(db, "9FM0", "Further Maths")
     sid = syl["id"]
 
-    parts = db.replace_syllabus_parts(
+    parts = store.replace_syllabus_parts(
+        db,
         sid,
         [
             {
@@ -193,33 +196,36 @@ def test_parts_crud_id_preservation_swap_and_cleanup() -> None:
     assert all(p["id"].startswith("sp-") and len(p["id"]) == 11 for p in parts)
 
     cp_id, fp1_id, d1_id = parts[0]["id"], parts[1]["id"], parts[2]["id"]
-    fetched_cp = db.get_syllabus_part(cp_id)
+    fetched_cp = store.get_syllabus_part(db, cp_id)
     assert fetched_cp is not None
     assert fetched_cp["paper_codes"] == ["1", "2"]
     assert fetched_cp["extract_status"] == "pending"
     assert fetched_cp["extract_warnings"] == []
 
     # Update status and warnings
-    updated_cp = db.update_syllabus_part_status(cp_id, "done", ["minor ocr fix"])
+    updated_cp = store.update_syllabus_part_status(db, cp_id, "done", ["minor ocr fix"])
     assert updated_cp is not None
     assert updated_cp["extract_status"] == "done"
     assert updated_cp["extract_warnings"] == ["minor ocr fix"]
-    updated_cp2 = db.update_syllabus_part_status(cp_id, "running")
+    updated_cp2 = store.update_syllabus_part_status(db, cp_id, "running")
     assert updated_cp2 is not None
     assert updated_cp2["extract_warnings"] == ["minor ocr fix"]
-    assert db.update_syllabus_part_status("sp-missing", "done") is None
+    assert store.update_syllabus_part_status(db, "sp-missing", "done") is None
 
     # Attach points to CP and D1
-    db.replace_part_library_points(
+    store.replace_part_library_points(
+        db,
         sid, cp_id, [{"code": "1.1", "title": "Complex numbers"}]
     )
-    db.replace_part_library_points(
+    store.replace_part_library_points(
+        db,
         sid, d1_id, [{"code": "1.1", "title": "Algorithms"}]
     )
-    assert (db.get_syllabus(sid) or {})["point_count"] == 2
+    assert (store.get_syllabus(db, sid) or {})["point_count"] == 2
 
     # Swap codes between CP and FP1, remove D1 -> D1's points must be cleaned up, CP ID/status preserved
-    parts_after = db.replace_syllabus_parts(
+    parts_after = store.replace_syllabus_parts(
+        db,
         sid,
         [
             {
@@ -246,19 +252,20 @@ def test_parts_crud_id_preservation_swap_and_cleanup() -> None:
     assert parts_after[0]["extract_warnings"] == ["minor ocr fix"]
     assert parts_after[1]["part_code"] == "CP"
 
-    assert db.get_syllabus_part(d1_id) is None
-    assert db.list_syllabus_library_points(sid, part_id=d1_id) == []
-    assert len(db.list_syllabus_library_points(sid)) == 1
-    assert (db.get_syllabus(sid) or {})["point_count"] == 1
+    assert store.get_syllabus_part(db, d1_id) is None
+    assert store.list_syllabus_library_points(db, sid, part_id=d1_id) == []
+    assert len(store.list_syllabus_library_points(db, sid)) == 1
+    assert (store.get_syllabus(db, sid) or {})["point_count"] == 1
 
 
 def test_library_points_part_namespace_id_reuse_and_unique_constraint() -> None:
     tmp = _fresh_tmp_dir("syl_v2_points")
     db = HeronDB(db_path=tmp / "heron.db")
-    syl = db.create_syllabus("9FM0", "Further Maths")
+    syl = store.create_syllabus(db, "9FM0", "Further Maths")
     sid = syl["id"]
 
-    parts = db.replace_syllabus_parts(
+    parts = store.replace_syllabus_parts(
+        db,
         sid,
         [
             {"part_code": "CP", "title": "Core Pure", "sort_order": 0},
@@ -267,7 +274,8 @@ def test_library_points_part_namespace_id_reuse_and_unique_constraint() -> None:
     )
     cp_id, fp1_id = parts[0]["id"], parts[1]["id"]
 
-    cp_pts = db.replace_part_library_points(
+    cp_pts = store.replace_part_library_points(
+        db,
         sid,
         cp_id,
         [
@@ -290,7 +298,8 @@ def test_library_points_part_namespace_id_reuse_and_unique_constraint() -> None:
             },
         ],
     )
-    fp1_pts = db.replace_part_library_points(
+    fp1_pts = store.replace_part_library_points(
+        db,
         sid,
         fp1_id,
         [
@@ -309,11 +318,12 @@ def test_library_points_part_namespace_id_reuse_and_unique_constraint() -> None:
     assert cp_pts[0]["point_id"] != fp1_pts[0]["point_id"]
     assert cp_pts[0]["point_id"].startswith("spt-") and len(cp_pts[0]["point_id"]) == 12
     assert cp_pts[0]["pdf_pages"] == [10, 11]
-    assert (db.get_syllabus(sid) or {})["point_count"] == 3
+    assert (store.get_syllabus(db, sid) or {})["point_count"] == 3
 
     # Re-replacing CP points preserves point_id for code="1.1" and generates a new one for code="1.3"
     orig_11_id = cp_pts[0]["point_id"]
-    cp_pts_v2 = db.replace_part_library_points(
+    cp_pts_v2 = store.replace_part_library_points(
+        db,
         sid,
         cp_id,
         [
@@ -341,13 +351,14 @@ def test_library_points_part_namespace_id_reuse_and_unique_constraint() -> None:
     assert by_code["1.3"]["point_id"] != cp_pts[1]["point_id"]
 
     # Filtering by part_ids
-    assert len(db.list_syllabus_library_points(sid, part_ids=[])) == 0
-    assert len(db.list_syllabus_library_points(sid, part_ids=[fp1_id])) == 1
-    assert len(db.list_syllabus_library_points(sid, part_ids=[cp_id, fp1_id])) == 3
+    assert len(store.list_syllabus_library_points(db, sid, part_ids=[])) == 0
+    assert len(store.list_syllabus_library_points(db, sid, part_ids=[fp1_id])) == 1
+    assert len(store.list_syllabus_library_points(db, sid, part_ids=[cp_id, fp1_id])) == 3
 
     # Duplicate code within the same part violates UNIQUE(part_id, code) and rolls back
     with pytest.raises(sqlite3.IntegrityError):
-        db.replace_part_library_points(
+        store.replace_part_library_points(
+            db,
             sid,
             fp1_id,
             [
@@ -355,11 +366,12 @@ def test_library_points_part_namespace_id_reuse_and_unique_constraint() -> None:
                 {"code": "1.1", "title": "B"},
             ],
         )
-    assert len(db.list_syllabus_library_points(sid, part_id=fp1_id)) == 1
+    assert len(store.list_syllabus_library_points(db, sid, part_id=fp1_id)) == 1
 
     # Full syllabus replace preserves existing (part_id, code) point_ids and updates point_count
     fp1_11_id = fp1_pts[0]["point_id"]
-    replaced_all = db.replace_syllabus_library_points(
+    replaced_all = store.replace_syllabus_library_points(
+        db,
         sid,
         [
             {"part_id": cp_id, "code": "1.1", "title": "Induction keep"},
@@ -368,7 +380,7 @@ def test_library_points_part_namespace_id_reuse_and_unique_constraint() -> None:
         ],
     )
     assert len(replaced_all) == 3
-    assert (db.get_syllabus(sid) or {})["point_count"] == 3
+    assert (store.get_syllabus(db, sid) or {})["point_count"] == 3
     assert replaced_all[0]["point_id"] == orig_11_id
     assert replaced_all[1]["point_id"] == fp1_11_id
 
@@ -376,11 +388,12 @@ def test_library_points_part_namespace_id_reuse_and_unique_constraint() -> None:
 def test_routes_active_uniqueness_and_delete_cascade() -> None:
     tmp = _fresh_tmp_dir("syl_v2_routes_cascade")
     db = HeronDB(db_path=tmp / "heron.db")
-    syl = db.create_syllabus("9FM0", "Further Maths")
-    other = db.create_syllabus("9MA0", "Maths")
+    syl = store.create_syllabus(db, "9FM0", "Further Maths")
+    other = store.create_syllabus(db, "9MA0", "Maths")
     sid = syl["id"]
 
-    parts = db.replace_syllabus_parts(
+    parts = store.replace_syllabus_parts(
+        db,
         sid,
         [
             {"part_code": "CP", "title": "Core Pure", "sort_order": 0},
@@ -388,59 +401,63 @@ def test_routes_active_uniqueness_and_delete_cascade() -> None:
             {"part_code": "D1", "title": "Decision 1", "sort_order": 2},
         ],
     )
-    db.replace_part_library_points(sid, parts[0]["id"], [{"code": "1.1", "title": "P"}])
-    db.replace_syllabus_parts(other["id"], [{"part_code": "P1", "title": "Pure 1"}])
-    other_route = db.upsert_syllabus_route(
+    store.replace_part_library_points(db, sid, parts[0]["id"], [{"code": "1.1", "title": "P"}])
+    store.replace_syllabus_parts(db, other["id"], [{"part_code": "P1", "title": "Pure 1"}])
+    other_route = store.upsert_syllabus_route(
+        db,
         other["id"], name="Default", part_ids=[], is_active=True
     )
 
-    r1 = db.upsert_syllabus_route(
+    r1 = store.upsert_syllabus_route(
+        db,
         sid, name="FM1+D1", part_ids=[parts[0]["id"], parts[1]["id"], parts[2]["id"]], is_active=True
     )
     assert r1["is_active"] is True
     assert r1["part_ids"] == [parts[0]["id"], parts[1]["id"], parts[2]["id"]]
 
-    r2 = db.upsert_syllabus_route(
+    r2 = store.upsert_syllabus_route(
+        db,
         sid, name="FM1 only", part_ids=[parts[0]["id"], parts[1]["id"]], is_active=True
     )
     assert r2["is_active"] is True
-    assert (db.get_syllabus_route(r1["id"]) or {})["is_active"] is False
-    active = db.get_active_syllabus_route(sid)
+    assert (store.get_syllabus_route(db, r1["id"]) or {})["is_active"] is False
+    active = store.get_active_syllabus_route(db, sid)
     assert active is not None and active["id"] == r2["id"]
     # Other syllabus's active route is untouched
-    assert (db.get_syllabus_route(other_route["id"]) or {})["is_active"] is True
+    assert (store.get_syllabus_route(db, other_route["id"]) or {})["is_active"] is True
 
     # Switching active route via set_active_syllabus_route
-    switched = db.set_active_syllabus_route(sid, r1["id"])
+    switched = store.set_active_syllabus_route(db, sid, r1["id"])
     assert switched is not None and switched["is_active"] is True
-    assert (db.get_syllabus_route(r2["id"]) or {})["is_active"] is False
-    assert db.set_active_syllabus_route(sid, other_route["id"]) is None
+    assert (store.get_syllabus_route(db, r2["id"]) or {})["is_active"] is False
+    assert store.set_active_syllabus_route(db, sid, other_route["id"]) is None
 
     # Update existing route without stealing active state when False
-    r2_upd = db.upsert_syllabus_route(
+    r2_upd = store.upsert_syllabus_route(
+        db,
         sid, route_id=r2["id"], name="FM1 updated", part_ids=[parts[1]["id"]], is_active=False
     )
     assert r2_upd["name"] == "FM1 updated"
     assert r2_upd["part_ids"] == [parts[1]["id"]]
     assert r2_upd["is_active"] is False
-    assert (db.get_syllabus_route(r1["id"]) or {})["is_active"] is True
+    assert (store.get_syllabus_route(db, r1["id"]) or {})["is_active"] is True
 
     # Delete single route
-    assert db.delete_syllabus_route(sid, r2["id"]) is True
-    assert db.delete_syllabus_route(sid, r2["id"]) is False
-    assert len(db.list_syllabus_routes(sid)) == 1
+    assert store.delete_syllabus_route(db, sid, r2["id"]) is True
+    assert store.delete_syllabus_route(db, sid, r2["id"]) is False
+    assert len(store.list_syllabus_routes(db, sid)) == 1
 
     # Cascade delete syllabus removes parts, library points, and routes only for that syllabus
-    assert db.delete_syllabus(sid) is True
-    assert db.get_syllabus(sid) is None
-    assert db.list_syllabus_parts(sid) == []
-    assert db.list_syllabus_library_points(sid) == []
-    assert db.list_syllabus_routes(sid) == []
+    assert store.delete_syllabus(db, sid) is True
+    assert store.get_syllabus(db, sid) is None
+    assert store.list_syllabus_parts(db, sid) == []
+    assert store.list_syllabus_library_points(db, sid) == []
+    assert store.list_syllabus_routes(db, sid) == []
 
     # Unrelated syllabus data remains intact
-    assert db.get_syllabus(other["id"]) is not None
-    assert len(db.list_syllabus_parts(other["id"])) == 1
-    assert db.get_syllabus_route(other_route["id"]) is not None
+    assert store.get_syllabus(db, other["id"]) is not None
+    assert len(store.list_syllabus_parts(db, other["id"])) == 1
+    assert store.get_syllabus_route(db, other_route["id"]) is not None
 
 
 def test_pydantic_v2_schemas() -> None:
@@ -478,9 +495,10 @@ def test_pydantic_v2_schemas() -> None:
 def test_replace_syllabus_parts_prunes_stale_route_part_ids() -> None:
     tmp = _fresh_tmp_dir("v2_prune_routes")
     db = HeronDB(db_path=tmp / "heron.db")
-    syl = db.create_syllabus("Prune Route Spec", "AL-Math")
+    syl = store.create_syllabus(db, "Prune Route Spec", "AL-Math")
     sid = syl["id"]
-    parts = db.replace_syllabus_parts(
+    parts = store.replace_syllabus_parts(
+        db,
         sid,
         [
             {"part_code": "CP", "title": "Core Pure", "requirement": "compulsory"},
@@ -489,19 +507,21 @@ def test_replace_syllabus_parts_prunes_stale_route_part_ids() -> None:
         ],
     )
     cp_id, fp1_id, d1_id = parts[0]["id"], parts[1]["id"], parts[2]["id"]
-    route = db.upsert_syllabus_route(
+    route = store.upsert_syllabus_route(
+        db,
         sid, name="My Route", part_ids=[cp_id, fp1_id, d1_id], is_active=True
     )
     assert route["part_ids"] == [cp_id, fp1_id, d1_id]
 
     # Remove D1 and keep CP + FP1
-    db.replace_syllabus_parts(
+    store.replace_syllabus_parts(
+        db,
         sid,
         [
             {"id": cp_id, "part_code": "CP", "title": "Core Pure", "requirement": "compulsory"},
             {"id": fp1_id, "part_code": "FP1", "title": "Further Pure 1", "requirement": "optional"},
         ],
     )
-    refreshed = db.get_syllabus_route(route["id"])
+    refreshed = store.get_syllabus_route(db, route["id"])
     assert refreshed is not None
     assert refreshed["part_ids"] == [cp_id, fp1_id]

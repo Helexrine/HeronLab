@@ -16,6 +16,7 @@ from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.jobs import JobManager, JobRecord, job_manager
 from backend.main import create_app
 from backend.modules.syllabus import mapper as syl_mapper
+from backend.modules.syllabus import store
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp_jobs_cancel"
 
@@ -94,13 +95,15 @@ def _make_textbook_two_chapters(db: HeronDB, slug: str = "tb-cancel") -> dict[st
 
 
 def _make_syllabus(db: HeronDB) -> tuple[str, list[dict[str, Any]]]:
-    syl = db.create_syllabus("Calc Syllabus", "Mathematics", status="ready")
+    syl = store.create_syllabus(db, "Calc Syllabus", "Mathematics", status="ready")
     sid = syl["id"]
-    db.update_syllabus_meta(sid, exam_board="Test", spec_code="CALC", schema_version=2)
-    parts = db.replace_syllabus_parts(
+    store.update_syllabus_meta(db, sid, exam_board="Test", spec_code="CALC", schema_version=2)
+    parts = store.replace_syllabus_parts(
+        db,
         sid, [{"part_code": "P1", "title": "Core", "requirement": "compulsory", "sort_order": 0}]
     )
-    pts = db.replace_part_library_points(
+    pts = store.replace_part_library_points(
+        db,
         sid,
         parts[0]["id"],
         [

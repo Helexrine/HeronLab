@@ -17,6 +17,7 @@ from backend.core.jobs import job_manager
 from backend.main import create_app
 from backend.modules.syllabus import library as syl_library
 from backend.modules.syllabus import parser as syl_parser
+from backend.modules.syllabus import store
 from backend.modules.syllabus.settings import save_syllabus_settings
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
@@ -72,7 +73,7 @@ def test_syllabus_json_v2_sync_and_v1_compat() -> None:
     db = _fresh_db("syl_v2_json_sync")
 
     # Legacy v1 syllabus remains readable with default v2 fields
-    v1 = db.create_syllabus("Legacy 9MA0", "Mathematics")
+    v1 = store.create_syllabus(db, "Legacy 9MA0", "Mathematics")
     syl_library.save_library_syllabus(
         v1["id"],
         v1["title"],
@@ -92,9 +93,10 @@ def test_syllabus_json_v2_sync_and_v1_compat() -> None:
     assert len(loaded_v1["points"]) == 1
 
     # v2 syllabus sync writes authoritative schema_version=2 JSON atomically
-    v2 = db.create_syllabus("Edexcel 9FM0", "Further Mathematics")
+    v2 = store.create_syllabus(db, "Edexcel 9FM0", "Further Mathematics")
     sid = v2["id"]
-    db.update_syllabus_meta(
+    store.update_syllabus_meta(
+        db,
         sid,
         exam_board="Edexcel",
         spec_code="9FM0",
@@ -102,7 +104,8 @@ def test_syllabus_json_v2_sync_and_v1_compat() -> None:
         route_rules={"min_optional": 2, "max_recommended_optional": 2, "allow_extra_optional": True},
         schema_version=2,
     )
-    parts = db.replace_syllabus_parts(
+    parts = store.replace_syllabus_parts(
+        db,
         sid,
         [
             {
@@ -125,7 +128,8 @@ def test_syllabus_json_v2_sync_and_v1_compat() -> None:
         ],
     )
     cp_id, fp1_id = parts[0]["id"], parts[1]["id"]
-    cp_pts = db.replace_part_library_points(
+    cp_pts = store.replace_part_library_points(
+        db,
         sid,
         cp_id,
         [
@@ -141,7 +145,8 @@ def test_syllabus_json_v2_sync_and_v1_compat() -> None:
             }
         ],
     )
-    db.replace_part_library_points(
+    store.replace_part_library_points(
+        db,
         sid,
         fp1_id,
         [
@@ -154,7 +159,7 @@ def test_syllabus_json_v2_sync_and_v1_compat() -> None:
             }
         ],
     )
-    route = db.upsert_syllabus_route(sid, name="CP+FP1", part_ids=[cp_id, fp1_id], is_active=True)
+    route = store.upsert_syllabus_route(db, sid, name="CP+FP1", part_ids=[cp_id, fp1_id], is_active=True)
 
     # Read-only load_library_syllabus must NOT create directory before sync writes it
     syl_root = db.get_data_root() / "workspaces" / "syllabus"
@@ -266,16 +271,18 @@ def test_dynamic_route_coverage_and_m1_materialization() -> None:
     db = _fresh_db("syl_v2_cov_mat")
 
     # ---- Multi-part syllabus ----
-    syl = db.create_syllabus("Edexcel 9FM0", "Further Mathematics")
+    syl = store.create_syllabus(db, "Edexcel 9FM0", "Further Mathematics")
     sid = syl["id"]
-    db.update_syllabus_meta(
+    store.update_syllabus_meta(
+        db,
         sid,
         exam_board="Edexcel",
         spec_code="9FM0",
         route_rules={"min_optional": 2, "max_recommended_optional": 2, "allow_extra_optional": True},
         schema_version=2,
     )
-    parts = db.replace_syllabus_parts(
+    parts = store.replace_syllabus_parts(
+        db,
         sid,
         [
             {"part_code": "CP", "title": "Core Pure", "requirement": "compulsory", "sort_order": 0},
@@ -284,7 +291,8 @@ def test_dynamic_route_coverage_and_m1_materialization() -> None:
         ],
     )
     cp_id, fp1_id, d1_id = parts[0]["id"], parts[1]["id"], parts[2]["id"]
-    cp_pts = db.replace_part_library_points(
+    cp_pts = store.replace_part_library_points(
+        db,
         sid,
         cp_id,
         [
@@ -292,12 +300,14 @@ def test_dynamic_route_coverage_and_m1_materialization() -> None:
             {"code": "1.1", "parent_code": "1", "title": "Induction"},
         ],
     )
-    fp1_pts = db.replace_part_library_points(
+    fp1_pts = store.replace_part_library_points(
+        db,
         sid,
         fp1_id,
         [{"code": "1.1", "title": "Vectors"}],
     )
-    d1_pts = db.replace_part_library_points(
+    d1_pts = store.replace_part_library_points(
+        db,
         sid,
         d1_id,
         [
@@ -305,8 +315,8 @@ def test_dynamic_route_coverage_and_m1_materialization() -> None:
             {"code": "1.2", "title": "Graphs"},
         ],
     )
-    r_fp1 = db.upsert_syllabus_route(sid, name="CP+FP1", part_ids=[cp_id, fp1_id], is_active=True)
-    r_d1 = db.upsert_syllabus_route(sid, name="CP+D1", part_ids=[cp_id, d1_id], is_active=False)
+    r_fp1 = store.upsert_syllabus_route(db, sid, name="CP+FP1", part_ids=[cp_id, fp1_id], is_active=True)
+    r_d1 = store.upsert_syllabus_route(db, sid, name="CP+D1", part_ids=[cp_id, d1_id], is_active=False)
     syl_library.sync_syllabus_json_v2(sid, db)
 
     ws = _make_ws(db, "fm-book", "FM Book")
@@ -409,12 +419,14 @@ def test_dynamic_route_coverage_and_m1_materialization() -> None:
     assert d1_part_cov["points"][1]["status"] == "uncovered"
 
     # ---- Single-part v2 syllabus keeps raw code and matches bare code ----
-    single = db.create_syllabus("Single Part V2", "Physics")
-    sp_parts = db.replace_syllabus_parts(
+    single = store.create_syllabus(db, "Single Part V2", "Physics")
+    sp_parts = store.replace_syllabus_parts(
+        db,
         single["id"],
         [{"part_code": "P1", "title": "Paper 1", "requirement": "compulsory", "sort_order": 0}],
     )
-    single_pts = db.replace_part_library_points(
+    single_pts = store.replace_part_library_points(
+        db,
         single["id"], sp_parts[0]["id"], [{"code": "1.1", "title": "Kinematics"}]
     )
     syl_library.sync_syllabus_json_v2(single["id"], db)
@@ -457,7 +469,7 @@ def test_v2_api_endpoints_and_partial_part_extract(monkeypatch: pytest.MonkeyPat
     llm = _create_dummy_llm_profile(db)
     save_syllabus_settings({"extract_profile_id": llm["id"]}, db)
 
-    syl = db.create_syllabus("Edexcel 9FM0 API", "Further Mathematics")
+    syl = store.create_syllabus(db, "Edexcel 9FM0 API", "Further Mathematics")
     sid = syl["id"]
 
     async def fake_analyze(
@@ -655,14 +667,14 @@ def test_v2_api_endpoints_and_partial_part_extract(monkeypatch: pytest.MonkeyPat
             assert r_ext_all.status_code == 200
             job_all = await _wait_job(r_ext_all.json()["id"])
             assert job_all["status"] == "done"
-            assert (db.get_syllabus(sid) or {})["status"] == "ready"
+            assert (store.get_syllabus(db, sid) or {})["status"] == "ready"
             assert job_all["result"]["point_count"] == 3
 
             cp_id = parts_by_code["CP"]["id"]
             fp1_id = parts_by_code["FP1"]["id"]
             fp2_id = parts_by_code["FP2"]["id"]
-            cp_pid_before = db.list_syllabus_library_points(sid, part_id=cp_id)[0]["point_id"]
-            fp1_pid_before = db.list_syllabus_library_points(sid, part_id=fp1_id)[0]["point_id"]
+            cp_pid_before = store.list_syllabus_library_points(db, sid, part_id=cp_id)[0]["point_id"]
+            fp1_pid_before = store.list_syllabus_library_points(db, sid, part_id=fp1_id)[0]["point_id"]
 
             # Partial rerun of CP only -> preserves CP point_id and leaves FP1/FP2 untouched
             extract_calls.clear()
@@ -672,10 +684,10 @@ def test_v2_api_endpoints_and_partial_part_extract(monkeypatch: pytest.MonkeyPat
             assert job_cp["status"] == "done"
             assert extract_calls == ["CP"]
             assert job_cp["result"]["warnings"] == ["cp warn"]
-            cp_pt_after = db.list_syllabus_library_points(sid, part_id=cp_id)[0]
+            cp_pt_after = store.list_syllabus_library_points(db, sid, part_id=cp_id)[0]
             assert cp_pt_after["point_id"] == cp_pid_before
             assert cp_pt_after["description"] == "Updated"
-            assert db.list_syllabus_library_points(sid, part_id=fp1_id)[0]["point_id"] == fp1_pid_before
+            assert store.list_syllabus_library_points(db, sid, part_id=fp1_id)[0]["point_id"] == fp1_pid_before
 
             # Rendered Syllabus_Points.md retains other parts' appendix markdown
             rendered_md = (sdir / "Syllabus_Points.md").read_text(encoding="utf-8")

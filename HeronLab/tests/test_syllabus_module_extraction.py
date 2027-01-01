@@ -12,6 +12,7 @@ from backend.core.agent_tools import resolve_workspace_root
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.core.module_registry import get_module, resolve_module_workspace_dir
 from backend.main import create_app
+from backend.modules.syllabus import store
 from backend.modules.syllabus.settings import get_syllabus_settings, save_syllabus_settings
 from backend.modules.textbook.settings import save_textbook_settings
 
@@ -213,7 +214,7 @@ def test_flat_routes_no_shadowing_and_legacy_routes_removed() -> None:
             assert (await c.get(f"/api/modules/syllabus/{syl_id}")).status_code == 404
 
     asyncio.run(_run())
-    assert db.list_syllabi() == []
+    assert store.list_syllabi(db) == []
 
 
 def test_module_registry_and_agent_tree_readonly_after_extraction() -> None:
@@ -223,7 +224,7 @@ def test_module_registry_and_agent_tree_readonly_after_extraction() -> None:
     assert manifest.api_prefix == "/api/modules/syllabus"
     assert manifest.has_module_settings is True
 
-    syl = db.create_syllabus(title="Probe Only Syllabus", subject="Chemistry")
+    syl = store.create_syllabus(db, title="Probe Only Syllabus", subject="Chemistry")
     syl_root = db.get_data_root() / "workspaces" / "syllabus"
     assert not (syl_root / "Probe Only Syllabus").exists()
 

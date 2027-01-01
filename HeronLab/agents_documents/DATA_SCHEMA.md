@@ -96,4 +96,4 @@
 2. **只读接口绝不建目录**：`GET` 查询、树遍历（`agent_chat.py::get_agent_tree`）及 `resolve_workspace_dir(..., create=False)` **严禁**调用会 `makedirs` 的写路径解析器。
 3. **删除即归档 + 失败回滚**：活跃工作区/考纲删除必须调用 `archive.py::move_to_archive(..., metadata=...)` 移入 `ARCHIVED/` 并写 `.heron_archive.json`；业务数据只存在于 DB 的模块必须同时写 `.heron_archive_state.json`，保证可完整恢复；目录不存在时仅删 DB 行、不建空归档目录；后续 DB/解绑失败必须完整回滚目录与数据；默认保留 `chat_sessions`。
 4. **必须接入模块契约注册表**（步骤见 `NEW_MODULE.md`）：新业务模块只要 `supports_workspaces=True`，必须在自己的 `backend/modules/<id>/manifest.py` 声明 `list_workspaces`、`resolve_workspace_dir`、`get_archive_root`，并加入 `backend/modules/builtin.py`，并确保通过自动化契约测试 `HeronLab/tests/test_data_contract_invariants.py`。
-5. **表结构变更必须幂等迁移**：新增列/表统一在 `backend/core/db.py` 初始化时做幂等检查（`CREATE TABLE IF NOT EXISTS` / `PRAGMA table_info` 检查后 `ALTER TABLE`），禁止破坏老库启动。
+5. **表结构变更必须幂等迁移**：模块的表写在 `backend/modules/<id>/tables.py`，框架的表写在 `backend/core/db_parts/schema.py` 与 `db.py`（`ADR-018`）；建表用 `CREATE TABLE IF NOT EXISTS`，加列用 `add_missing_columns`，都要能重复执行，禁止破坏老库启动。

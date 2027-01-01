@@ -22,6 +22,7 @@
 | [ADR-015](ADR-015-question-import-interface.md) | 题库的统一导入接口：一种格式、一个入口、可插的导入模块、只能新增的 MCP | Accepted | `backend/modules/past_papers/*`, `backend/core/mcp.py` |
 | [ADR-016](ADR-016-updating-card-texts.md) | 往已有短文里补第二本书：只做编辑、锁定手改段落、写入前留底 | Accepted（第 3 条对话例外见 ADR-017） | `backend/modules/knowledge/*` |
 | [ADR-017](ADR-017-locked-block-approval-override.md) | 经用户逐次批准后允许 Agent 改写锁定段落（改写后仍锁定并留底） | Accepted | `backend/modules/knowledge/{agent_tools,store,split}.py` |
+| [ADR-018](ADR-018-modules-own-their-tables.md) | 模块自己声明数据表，框架不再写模块的表名 | Accepted | `backend/core/{module_registry,db}.py`, `backend/modules/*/tables.py` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

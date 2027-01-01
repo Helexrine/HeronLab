@@ -35,6 +35,8 @@ from backend.modules.syllabus.library import (
     syllabus_dir,
 )
 from backend.main import create_app
+from backend.modules.syllabus import store
+from backend.modules.textbook.store import replace_chapter_kps
 
 _TEST_TMP = Path(__file__).resolve().parent / ".test_tmp"
 
@@ -171,7 +173,7 @@ def test_registry_metadata_health_modules_and_items() -> None:
                 )
             ).json()
             db.create_chat_session("textbook", ws["id"], "Chat 1")
-            syl_row = db.create_syllabus("Pure Syllabus", "Math", status="done")
+            syl_row = store.create_syllabus(db, "Pure Syllabus", "Math", status="done")
             save_library_syllabus(syl_row["id"], "Pure Syllabus", "Math", [], "", "done", db)
 
             tb_items = (await c.get("/api/modules-manager/modules/textbook/items")).json()
@@ -211,8 +213,8 @@ def test_registry_metadata_health_modules_and_items() -> None:
 def test_read_only_agent_tree_never_creates_syllabus_dirs_and_finds_agents_md() -> None:
     db = _fresh_db("mm_readonly_tree")
     data_root = db.get_data_root()
-    syl_missing = db.create_syllabus("No Folder Yet", "Math")
-    syl_named = db.create_syllabus("Named Folder", "Math")
+    syl_missing = store.create_syllabus(db, "No Folder Yet", "Math")
+    syl_named = store.create_syllabus(db, "Named Folder", "Math")
     named_dir = data_root / "workspaces" / "syllabus" / "Named Folder"
     named_dir.mkdir(parents=True, exist_ok=True)
     (named_dir / "Agents.md").write_text("rule named", encoding="utf-8")
@@ -293,7 +295,7 @@ def test_delete_workspace_and_syllabus_write_archive_metadata() -> None:
             assert info["has_meta_file"] is True
             assert info["original_id"] == ws["id"]
 
-            syl_row = db.create_syllabus("Meta Syllabus", "Physics")
+            syl_row = store.create_syllabus(db, "Meta Syllabus", "Physics")
             save_library_syllabus(
                 syl_row["id"],
                 "Meta Syllabus",
@@ -529,7 +531,7 @@ def test_direct_restore_preserves_id_reconnects_sessions_and_updates_state() -> 
             assert len(entry["sessions"]) == 1
 
             # Syllabus direct restore
-            syl_row = db.create_syllabus("Restore Syllabus", "Math")
+            syl_row = store.create_syllabus(db, "Restore Syllabus", "Math")
             save_library_syllabus(
                 syl_row["id"],
                 "Restore Syllabus",
@@ -567,7 +569,7 @@ def test_direct_restore_preserves_id_reconnects_sessions_and_updates_state() -> 
             assert restored_syl["restored_item"]["title"] == "Restore Syllabus"
             assert restored_syl["restored_item"]["slug"] == ""
             assert restored_syl["restored_item"]["status"] == "done"
-            row_syl = db.get_syllabus(syl_row["id"])
+            row_syl = store.get_syllabus(db, syl_row["id"])
             assert row_syl is not None and row_syl["point_count"] == 2
             target = data_root / "workspaces" / "syllabus" / "Restore Syllabus"
             assert target.is_dir()
@@ -863,7 +865,7 @@ def test_conflict_check_and_restore_strategies() -> None:
             assert db.get_workspace(ws_p["id"]) is not None
 
             # --- syllabus conflict/rename/auto_suffix ---
-            syl1 = db.create_syllabus("Physics Syl", "Physics")
+            syl1 = store.create_syllabus(db, "Physics Syl", "Physics")
             save_library_syllabus(
                 syl1["id"],
                 "Physics Syl",
@@ -878,7 +880,7 @@ def test_conflict_check_and_restore_strategies() -> None:
                     await c.delete(f"/api/modules/syllabus/{syl1['id']}")
                 ).json()["archived_to"]
             ).name
-            active_syl = db.create_syllabus("Physics Syl", "Physics", status="pending")
+            active_syl = store.create_syllabus(db, "Physics Syl", "Physics", status="pending")
             check_s = (
                 await c.post(
                     f"/api/modules-manager/modules/syllabus/archives/{arch_s1}/check-restore"
@@ -1276,24 +1278,19 @@ def test_textbook_overwrite_db_failure_restores_state_bytes_and_child_tables(
                 )
             ).json()
             aid = ws_active["id"]
-            db.replace_syllabus_points(
+            store.replace_syllabus_points(
+                db,
                 aid, "syl-v", "Physics", [{"code": "1.1", "title": "Dot Product"}]
             )
-            db.replace_chapter_kps(
-                aid, "1", [{"id": "kp-v1", "title": "Inner Product", "pages": [1]}]
+            replace_chapter_kps(
+                db, aid, "1", [{"id": "kp-v1", "title": "Inner Product", "pages": [1]}]
             )
-            db.replace_syllabus_links(
-                aid,
-                [
-                    {
-                        "syllabus_point_id": f"sp-{aid}-1.1",
-                        "kp_id": "kp-v1",
-                        "chapter_no": "1",
-                        "match_level": "full",
-                        "note": "exact",
-                    }
-                ],
-            )
+            with db.connect() as conn:
+                conn.execute(
+                    "INSERT INTO syllabus_kp_links (id, workspace_id, syllabus_point_id, kp_id, match_level)"
+                    " VALUES ('lnk-v1', ?, ?, 'kp-v1', 'full')",
+                    (aid, f"sp-{aid}-1.1"),
+                )
             db.upsert_vault_document(
                 "doc-v1", aid, "textbook", "Physics", "Physics/vector.md", "hash-1"
             )
@@ -1362,7 +1359,7 @@ def test_syllabus_rename_overwrite_and_rollback(
         app = create_app()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://heron.local") as c:
-            syl_old = db.create_syllabus("Chem Syl", "Chemistry")
+            syl_old = store.create_syllabus(db, "Chem Syl", "Chemistry")
             save_library_syllabus(
                 syl_old["id"],
                 "Chem Syl",
@@ -1381,7 +1378,7 @@ def test_syllabus_rename_overwrite_and_rollback(
             )
             arch_name = arch_path.name
 
-            syl_active = db.create_syllabus("Chem Syl", "Chemistry")
+            syl_active = store.create_syllabus(db, "Chem Syl", "Chemistry")
             save_library_syllabus(
                 syl_active["id"],
                 "Chem Syl",
@@ -1411,26 +1408,26 @@ def test_syllabus_rename_overwrite_and_rollback(
             ).status_code == 409
 
             # Mid-restore failure during archive_and_overwrite rolls back cleanly
-            orig_create = db.create_syllabus
+            orig_create = store.create_syllabus
 
             def _fail_create(*args: Any, **kwargs: Any) -> Any:
                 raise RuntimeError("simulated syllabus db failure")
 
-            monkeypatch.setattr(db, "create_syllabus", _fail_create)
+            monkeypatch.setattr(store, "create_syllabus", _fail_create)
             r_fail = await c.post(
                 f"/api/modules-manager/modules/syllabus/archives/{arch_name}/restore",
                 json={"strategy": "archive_and_overwrite"},
             )
             assert r_fail.status_code == 500
-            monkeypatch.setattr(db, "create_syllabus", orig_create)
+            monkeypatch.setattr(store, "create_syllabus", orig_create)
 
             assert arch_path.is_dir()
             assert (arch_path / ARCHIVE_META_FILENAME).is_file()
             assert active_dir.is_dir()
             assert (active_dir / "marker.txt").read_text(encoding="utf-8") == "active chem"
             assert not (active_dir / ARCHIVE_META_FILENAME).exists()
-            assert db.get_syllabus(syl_active["id"]) is not None
-            assert db.get_syllabus(syl_old["id"]) is None
+            assert store.get_syllabus(db, syl_active["id"]) is not None
+            assert store.get_syllabus(db, syl_old["id"]) is None
             assert [
                 p.name for p in (data_root / "workspaces" / "syllabus" / "ARCHIVED").iterdir()
             ] == [arch_name]
@@ -1449,14 +1446,14 @@ def test_syllabus_rename_overwrite_and_rollback(
             displaced_dir = data_root / "workspaces" / "syllabus" / "ARCHIVED" / displaced_name
             assert (displaced_dir / "marker.txt").read_text(encoding="utf-8") == "active chem"
             assert read_archive_metadata(displaced_dir, "syllabus")["original_id"] == syl_active["id"]
-            assert db.get_syllabus(syl_active["id"]) is None
-            restored_row = db.get_syllabus(syl_old["id"])
+            assert store.get_syllabus(db, syl_active["id"]) is None
+            restored_row = store.get_syllabus(db, syl_old["id"])
             assert restored_row is not None and restored_row["point_count"] == 2
             assert len(db.list_chat_sessions("syllabus", syl_old["id"], include_archived=True)) == 1
             assert len(db.list_chat_sessions("syllabus", syl_active["id"], include_archived=True)) == 1
 
             # Syllabus rename strategy succeeds on a second archive
-            syl_ren = db.create_syllabus("Bio Syl", "Biology")
+            syl_ren = store.create_syllabus(db, "Bio Syl", "Biology")
             save_library_syllabus(
                 syl_ren["id"], "Bio Syl", "Biology", [], "bio.pdf", "pending", db
             )
@@ -1467,7 +1464,7 @@ def test_syllabus_rename_overwrite_and_rollback(
                     "archived_to"
                 ]
             ).name
-            db.create_syllabus("Bio Syl", "Biology")
+            store.create_syllabus(db, "Bio Syl", "Biology")
             r_ren = await c.post(
                 f"/api/modules-manager/modules/syllabus/archives/{arch_bio}/restore",
                 json={"strategy": "rename", "new_title": "Bio Syl Restored"},
@@ -1562,7 +1559,7 @@ def test_legacy_archive_restore_and_syllabus_session_purge() -> None:
             assert syl_body["preserved_original_id"] is True
             assert syl_body["restored_item"]["id"] == "syl-leg-1"
             assert syl_body["restored_item"]["status"] == "done"
-            syl_row = db.get_syllabus("syl-leg-1")
+            syl_row = store.get_syllabus(db, "syl-leg-1")
             assert syl_row is not None and syl_row["point_count"] == 2
             assert len(db.list_chat_sessions("syllabus", "syl-leg-1", include_archived=True)) == 1
 
@@ -1579,7 +1576,7 @@ def test_legacy_archive_restore_and_syllabus_session_purge() -> None:
             assert (data_root / "workspaces" / "syllabus" / "Bare Topic" / "syllabus.json").is_file()
 
             # Explicit delete_sessions=false vs true for syllabus archives
-            s_keep = db.create_syllabus("Syl Keep", "Math")
+            s_keep = store.create_syllabus(db, "Syl Keep", "Math")
             save_library_syllabus(s_keep["id"], "Syl Keep", "Math", [], "", "pending", db)
             sk_ses = db.create_chat_session("syllabus", s_keep["id"], "Keep Syl Chat")
             db.add_chat_message(sk_ses["id"], "user", "keep me")
@@ -1597,7 +1594,7 @@ def test_legacy_archive_restore_and_syllabus_session_purge() -> None:
             assert db.get_chat_session(sk_ses["id"]) is not None
             assert len(db.list_chat_messages(sk_ses["id"])) == 1
 
-            s_drop = db.create_syllabus("Syl Drop", "Math")
+            s_drop = store.create_syllabus(db, "Syl Drop", "Math")
             save_library_syllabus(s_drop["id"], "Syl Drop", "Math", [], "", "pending", db)
             sd_ses = db.create_chat_session("syllabus", s_drop["id"], "Drop Syl Chat")
             db.add_chat_message(sd_ses["id"], "user", "drop me")
@@ -1635,7 +1632,7 @@ def test_legacy_syllabus_archive_rollback_without_meta_file(
             def _boom(*_args: Any, **_kwargs: Any) -> Any:
                 raise RuntimeError("boom")
 
-            monkeypatch.setattr(db, "create_syllabus", _boom)
+            monkeypatch.setattr(store, "create_syllabus", _boom)
             r = await c.post(
                 "/api/modules-manager/modules/syllabus/archives/"
                 "NoMeta_20250115-120000/restore",
