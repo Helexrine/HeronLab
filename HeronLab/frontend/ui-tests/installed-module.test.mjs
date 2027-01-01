@@ -116,6 +116,10 @@ test("an imported module is there after a restart, with its page, texts and styl
   await restart();
   await card().getByText("0.1.0").waitFor();
   await shot("ready");
+  await card().getByText("管理").click();
+  await page.getByText("还没有可以换回的版本").waitFor();
+  await shot("no-previous");
+  await page.getByText("返回总览").click();
   await tab().click();
   await page.getByRole("button", { name: "添加视频" }).first().waitFor();
   assert.equal(await page.locator('link[href*="/api/installed-modules/video_notes/ui/module.css"]').count(), 1);
@@ -129,17 +133,22 @@ test("a module is upgraded, taken back and removed from its card", async () => {
   await card().getByText("0.2.0").waitFor();
   await shot("upgraded");
 
-  await card().getByRole("button", { name: "退回 0.1.0" }).click();
+  // Both are only on the module's own page, after a second question.
+  assert.equal(await card().getByRole("button", { name: /换回|卸载/ }).count(), 0);
+  await card().getByText("管理").click();
+  await shot("manage");
+  await button("换回 0.1.0").click();
+  await page.getByText("从 0.2.0 换回 0.1.0 吗").waitFor();
+  await shot("rollback");
+  await page.getByRole("dialog").getByRole("button", { name: "换回 0.1.0" }).click();
   await answer("以后再说");
-  await card().getByText("重启 HeronLab 后退回 0.1.0").waitFor();
+  await page.getByText("重启 HeronLab 后换回 0.1.0").waitFor();
   await restart();
   await card().getByText("0.1.0", { exact: true }).waitFor();
 
-  // Only on the module's own page, after a second question, and it can be taken back.
-  assert.equal(await card().getByRole("button", { name: "卸载" }).count(), 0);
   await card().getByText("管理").click();
+  await button("换回 0.2.0").waitFor();
   const uninstall = page.locator(".mm-package").getByRole("button", { name: "卸载" });
-  await shot("manage");
   await uninstall.click();
   await page.getByText("确定要卸载“视频笔记”吗").waitFor();
   await shot("confirm");

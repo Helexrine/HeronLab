@@ -20,7 +20,7 @@
 - 新增全局设置「目录栏折叠时鼠标悬停自动展开」（`settings.directorySidebarHoverExpand`，默认开启，位于「设置 › 通用」），统一控制所有模块的目录栏/大纲侧栏与映射审核侧栏，并移除 `VideoNotesPage` 的 `disableHoverExpand` 局部硬编码（2026-12-28）。
 - 知识图谱新增第 17 个 AI 工具 `kg_transfer_materials`（`min_policy="ask"`）及批量 `transfer_materials` op（零 SQLite Schema 变更）：支持按 `items`/`item_keys` 做 `move`/`copy`、可选 `move_blocks`/`insert_after` 无损块级搬运（`kind="transfer"` 留底并更新 `from_rev`/`to_rev`）、引用材料自动随行（剩文不引 `move`、仍引 `copy`，保全 `gone`/旧页码 `sources.items`）、搬运前会话读全门禁 `UNREAD_CARD_TRANSFER` 与 `locked_override` 审批、同单 `v_card_items` 虚拟材料校验与 `[#n]` 分次提交提示（R5）、以及 `kg_runs.sync_runs_on_transfer`（2026-12-29）。
 - `backend/core/mapping_store.py` 新增 `distribute_mappings_conn`，按 `workspace_id/source_id` 精确匹配且默认限定 `confirmed` 状态：独享条目原地更新保留 `id`/`created_at`，父子/多子共享复制新 `km-*` ID（多子不留源时删除源行），目标冲突按 `(_STATUS_PRIORITY, not is_auto)` 合并（2026-12-29）。
-- 模块可以单独安装：在「模块管理 › 导入模块」选择 `.heronmod` 文件，重启后生效，可以当场重启；版本、出错原因和退回在模块自己的卡片上，卸载在模块的管理页里并要再次确认，生效前都可以撤销。只接受 HeronLab 签名的包，每次启动核对文件；出错或让应用中断的模块自动停用，其余照常。数据格式升级前自动备份数据库，卸载不删数据。视频笔记是第一个能单独安装的模块；现在的安装包仍内置全部模块（`ADR-009`，2027-01-01）。
+- 模块可以单独安装：在「模块管理 › 导入模块」选择 `.heronmod` 文件，重启后生效，可以当场重启；版本和出错原因在模块自己的卡片上，换回上一个版本和卸载在模块的管理页里并要再次确认，生效前都可以撤销。只接受 HeronLab 签名的包，每次启动核对文件；出错或让应用中断的模块自动停用，其余照常。数据格式升级前自动备份数据库，卸载不删数据。视频笔记是第一个能单独安装的模块；现在的安装包仍内置全部模块（`ADR-009`，2027-01-01）。
 
 ### Changed
 - 每个模块的页面、图标和登记内容移入 `modules/<id>/module.tsx`（`ADR-009`，2027-01-01）。

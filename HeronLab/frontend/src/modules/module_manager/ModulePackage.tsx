@@ -8,7 +8,7 @@ import { packageError } from "./packageError";
 /** For a module that was installed on its own: its version, what is wrong, what can be done. */
 export const ModulePackage: React.FC<{
   module: InstalledModule;
-  /** On the page of the module, where it can also be uninstalled. */
+  /** On the page of the module, where its version can be changed back and it can be uninstalled. */
   manage?: boolean;
   /** ``waits``: it takes a restart. */
   onChanged: (waits: boolean) => void;
@@ -16,7 +16,7 @@ export const ModulePackage: React.FC<{
 }> = ({ module, manage = false, onChanged, onError }) => {
   const { t, lang } = useI18n();
   const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState(false);
+  const [asking, setAsking] = useState<"rollback" | "remove" | null>(null);
   const { id, version, state, pending, previous_version: previous } = module;
   const error = packageError(module.error_code, module.error || pageErrors.get(id) || "", t);
 
@@ -33,17 +33,18 @@ export const ModulePackage: React.FC<{
       setBusy(false);
     }
   };
-  const action = (change: ModuleChange, label: string) => (
-    <button type="button" disabled={busy} onClick={() => void run(() => api.changeInstalledModule(id, change))}>
-      {label}
-    </button>
-  );
+  const request = (change: ModuleChange) => void run(() => api.changeInstalledModule(id, change));
+  const labels = {
+    rollback: t("modules.install.rollback", { version: previous }),
+    remove: t("modules.install.remove"),
+  };
 
   let text = "";
   if (state === "new") text = t("modules.install.pending.new");
   else if (pending) text = t(`modules.install.pending.${pending.action}`, { version: pending.version });
   else if (error) text = `${t("modules.install.failed")} ${error}`;
   else if (state === "unused") text = t("modules.install.unused");
+  else if (manage && !previous) text = t("modules.install.noPrevious");
 
   return (
     // The card around it opens the module when it is clicked.
@@ -56,26 +57,41 @@ export const ModulePackage: React.FC<{
         </button>
       ) : (
         <>
-          {module.error_code === "crashed" && action("retry", t("modules.install.retry"))}
-          {previous && action("rollback", t("modules.install.rollback", { version: previous }))}
+          {module.error_code === "crashed" && (
+            <button type="button" disabled={busy} onClick={() => request("retry")}>
+              {t("modules.install.retry")}
+            </button>
+          )}
+          {manage && previous && (
+            <button type="button" disabled={busy} onClick={() => setAsking("rollback")}>
+              {labels.rollback}
+            </button>
+          )}
           {manage && (
-            <button type="button" className="danger" disabled={busy} onClick={() => setRemoving(true)}>
-              {t("modules.install.remove")}
+            <button type="button" className="danger" disabled={busy} onClick={() => setAsking("remove")}>
+              {labels.remove}
             </button>
           )}
         </>
       )}
-      <ConfirmModal
-        open={removing}
-        title={t("modules.install.remove")}
-        message={t("modules.install.removeConfirm", { name: module.name[lang] })}
-        confirmLabel={t("modules.install.remove")}
-        onConfirm={() => {
-          setRemoving(false);
-          void run(() => api.changeInstalledModule(id, "remove"));
-        }}
-        onCancel={() => setRemoving(false)}
-      />
+      {asking && (
+        <ConfirmModal
+          open
+          title={labels[asking]}
+          message={
+            asking === "remove"
+              ? t("modules.install.removeConfirm", { name: module.name[lang] })
+              : t("modules.install.rollbackConfirm", { name: module.name[lang], version, previous })
+          }
+          confirmLabel={labels[asking]}
+          danger={asking === "remove"}
+          onConfirm={() => {
+            setAsking(null);
+            request(asking);
+          }}
+          onCancel={() => setAsking(null)}
+        />
+      )}
     </div>
   );
 };
