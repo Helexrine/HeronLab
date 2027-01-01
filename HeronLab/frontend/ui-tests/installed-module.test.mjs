@@ -127,6 +127,9 @@ test("an imported module is there after a restart, with its page, texts and styl
 
 test("a module is upgraded, taken back and removed from its card", async () => {
   await page.locator('[data-rail-tab-id="modules"]').click();
+  await choose("new");
+  await page.getByText("现在是 0.1.0，重启 HeronLab 后换成 0.2.0").waitFor();
+  await button("取消").click();
   await importPackage("new");
   await card().getByText("重启 HeronLab 后换成 0.2.0").waitFor();
   await restart();

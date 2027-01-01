@@ -80,7 +80,7 @@ export const ImportModuleDialog: React.FC<{ onClose: () => void; onImported: () 
           </strong>
           <br />
           {info.installed_version
-            ? t("modules.install.replace", { version: info.installed_version })
+            ? t("modules.install.replace", { installed: info.installed_version, version: info.version })
             : t("modules.install.new")}
         </p>
       )}
