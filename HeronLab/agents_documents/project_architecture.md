@@ -10,7 +10,7 @@
   - 提供 Windows 原生系统能力：`list_system_fonts`、`pick_folder`（PowerShell STA 文件夹选择框）、`pick_file`（PowerShell STA 原生文件选择框；应用常以管理员权限运行，WebView2 的 HTML 文件框不可用，桌面端文件选择统一走 `pick_file` + 后端 `import-local`）、`send_notification`（`tauri-plugin-notification`，Windows 默认播放 `Default` 通知音；浏览器端回退 Web Notification API）。
   - 读取与 `heronlab.exe` 同级的 `data_root_pointer.json` 定位母数据目录（详见 `decisions/ADR-001`）。
 - **后端（Python 3.11+ / FastAPI / SQLite）**：入口 `backend/main.py`（`create_app`）、侧车入口 `backend/sidecar_entry.py`。
-- **前端（React + TypeScript + Vite）**：入口 `frontend/src/main.tsx` → `frontend/src/App.tsx`，通过 `frontend/src/api/hostBridge.ts` 与 `frontend/src/api.ts`（统一汇总 `frontend/src/api/*.ts`）访问后端；样式采用两层模块化（`main.tsx` 优先加载 `styles.css` 汇总的 `styles/*.css` 全局层，各业务模块样式留在 `modules/<name>/*.css` 并由 `tests/test_css_contract.py` 约束零硬编码颜色与字体）。
+- **前端（React + TypeScript + Vite）**：入口 `frontend/src/main.tsx` → `frontend/src/App.tsx`，通过 `frontend/src/api/hostBridge.ts` 与 `frontend/src/api.ts`（汇总框架的 `frontend/src/api/*.ts`；各模块的请求在 `modules/<id>/api.ts`，见 `ADR-019`）访问后端；样式采用两层模块化（`main.tsx` 优先加载 `styles.css` 汇总的 `styles/*.css` 全局层，各业务模块样式留在 `modules/<name>/*.css` 并由 `tests/test_css_contract.py` 约束零硬编码颜色与字体）。
 
 ## 2. 后端框架层（`backend/core/` + `backend/routers/`）
 
@@ -59,7 +59,7 @@
 ## 3. 前端框架壳层（`frontend/src/`）
 
 ### 壳层布局与组件（`components/framework/`）
-- **主壳层（`App.tsx`）**：管理 `activeTab`、日/夜主题与 4 角色本地字体（`settings/appSettings.ts`，含 `hiddenModules`）、中英双语（`i18n/index.ts` 汇总 `i18n/locales/*.ts`）、全局 Reasoning 轮询与 `reloadToken`（存储迁移后刷新）；基于 `moduleRegistry.ts` 的声明式契约（`navigationMode`、`attention`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）控制模块导航显隐与侧栏/停靠栏挂载，支持 `onNavigateTab(tabId, workspaceId?)` 与 `initialWorkspaceId` 跨页定向跳转（跳转前用 `isTabVisible(tabId)` 判断目标是否打开），无模块 ID 硬编码。
+- **主壳层（`App.tsx`）**：管理 `activeTab`、日/夜主题与 4 角色本地字体（`settings/appSettings.ts`，含 `hiddenModules`）、中英双语（`i18n/index.ts` 汇总框架的 `i18n/locales/*.ts`；各模块的 `modules/<id>/locale.ts` 由 `moduleRegistry.ts` 登记）、全局 Reasoning 轮询与 `reloadToken`（存储迁移后刷新）；基于 `moduleRegistry.ts` 的声明式契约（`navigationMode`、`attention`、`usesAgentDock`、`togglable`、`workspaceContainerClass`、`settingsComponent?`）控制模块导航显隐与侧栏/停靠栏挂载，支持 `onNavigateTab(tabId, workspaceId?)` 与 `initialWorkspaceId` 跨页定向跳转（跳转前用 `isTabVisible(tabId)` 判断目标是否打开），无模块 ID 硬编码。
 - **模块管理框架页（`modules/module_manager/ModuleManagerPage.tsx`）**：与 `sessions` 并列的框架级页面（`id: "modules"`），提供业务模块导航显隐开关、模块详情内的活跃/归档工作区管理、Windows 风格 4 选 1 恢复冲突弹窗（`RestoreConflictModal.tsx`）、彻底删除前关联会话预览与红色二次确认弹窗（`ArchivePurgeModal.tsx`）、内嵌渲染各模块自注册的 `settingsComponent`，以及「AI 工具」标签页（`ModuleAiToolsTab.tsx`：分模块内置 / 共享框架 / 对外 MCP 三组管理开关与策略、复制客户端配置 JSON 与恢复默认）。
 - **双模式导航**：`LeftModuleRail.tsx`（左侧竖栏）与 `TopModuleBar.tsx`（顶部横栏），由 `settings.navLayout` 切换；顶栏 `.topbar-inner` 全宽贴合窗口，顶部功能条悬停非当前标签时同时保留当前标签并展开悬停目标，并支持与左侧功能栏共享顺序持久化的长按拖拽排序。
 - **共享目录侧栏（`DirectorySidebar.tsx`）**：各业务页面通过 `registerDirectory(reg)` 向壳层注册当前模块的工作区/条目列表、文件夹分组与指针拖拽排序，无需重复造侧栏；外框（标题栏、折叠、悬停临时展开、点击锁定、拖动调宽）在 `SidebarFrame.tsx`，知识图谱的大纲与会话管理也用它，宽度与折叠状态全局共用。这两处的列表共用 `SidebarGroup.tsx`（分组标题）、`SidebarRow.tsx`（列表行）、`SidebarViewSwitch.tsx`（视图切换）、`useListPrefs.ts`（记住视图与折叠）和 `SidebarList.css`。

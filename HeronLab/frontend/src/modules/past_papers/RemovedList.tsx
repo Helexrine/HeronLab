@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, type RemovedItem } from "../../api";
+import { pastPapersApi, type RemovedItem } from "./api";
 import { useI18n } from "../../i18n";
 import { setName } from "./names";
 import { notifyBankChanged } from "./restore";
@@ -14,7 +14,7 @@ export const RemovedList: React.FC = () => {
 
   const fail = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
   const load = () =>
-    api
+    pastPapersApi
       .listRemoved()
       .then((data) => {
         setRemoved(data.removed);
@@ -30,7 +30,7 @@ export const RemovedList: React.FC = () => {
     setBusy(true);
     setError("");
     try {
-      await api.restoreRemoved(id);
+      await pastPapersApi.restoreRemoved(id);
       notifyBankChanged();
       await load();
     } catch (err) {

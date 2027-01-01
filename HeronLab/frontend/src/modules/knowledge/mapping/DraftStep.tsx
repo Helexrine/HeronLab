@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, type MappingRun, type RunCardView } from "../../../api";
+import { knowledgeApi, type MappingRun, type RunCardView } from "../api";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { MarkdownBody } from "../../../components/MarkdownReader";
 import { citationAt, PageImageModal, type PageRef } from "../../../components/PageImage";
@@ -139,7 +139,7 @@ export const DraftStep: React.FC<Props> = ({
       return;
     }
     try {
-      await act(() => api.renameRunCard(run.id, card.cid, next));
+      await act(() => knowledgeApi.renameRunCard(run.id, card.cid, next));
       setEditingTitle(false);
     } catch (err) {
       setTitleError(err instanceof Error ? err.message : String(err));
@@ -261,7 +261,7 @@ export const DraftStep: React.FC<Props> = ({
   };
 
   const applyMany = async () => {
-    const res = await act(() => api.applyManyDrafts(run.id, applyTargets));
+    const res = await act(() => knowledgeApi.applyManyDrafts(run.id, applyTargets));
     if (!res) return;
     setSelected(new Set());
     const skippedNames = res.skipped_existing
@@ -308,7 +308,7 @@ export const DraftStep: React.FC<Props> = ({
   const decideAndAdvance = (mode: "replace" | "append" | "keep") => {
     if (!card) return;
     const go = async () => {
-      const res = await act(() => api.decideRunDraft(run.id, card.cid, mode));
+      const res = await act(() => knowledgeApi.decideRunDraft(run.id, card.cid, mode));
       if (res) goNext();
     };
     if (mode === "keep") return void go();
@@ -563,7 +563,7 @@ export const DraftStep: React.FC<Props> = ({
                     onClick={() => {
                       const text = editing;
                       setEditing(null);
-                      void act(() => api.editRunDraft(run.id, card.cid, text));
+                      void act(() => knowledgeApi.editRunDraft(run.id, card.cid, text));
                     }}
                   >
                     {mt("doneEditing")}
@@ -907,7 +907,7 @@ export const DraftStep: React.FC<Props> = ({
           open={splitOpen}
           onClose={() => setSplitOpen(false)}
           onApplied={() => {
-            void act(() => api.getMappingRun(run.id));
+            void act(() => knowledgeApi.getMappingRun(run.id));
           }}
         />
       )}

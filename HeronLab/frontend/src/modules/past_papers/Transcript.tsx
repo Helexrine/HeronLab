@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api } from "../../api";
+import { pastPapersApi } from "./api";
 import { useMarkLook, type TextMark } from "../../components/framework/MarkedText";
 import type { TextDoubt } from "../../components/framework/TextDoubtList";
 import { MarkdownBody } from "../../components/MarkdownReader";
@@ -21,7 +21,7 @@ export const Transcript: React.FC<{ paperId: string; markdown: string; check?: T
   const [base, setBase] = useState("");
   const look = useMarkLook();
   useEffect(() => {
-    void api.paperFileUrl(paperId, "").then(setBase);
+    void pastPapersApi.paperFileUrl(paperId, "").then(setBase);
   }, [paperId]);
   // Marks go in before the picture addresses change the length of the text.
   const marked = check

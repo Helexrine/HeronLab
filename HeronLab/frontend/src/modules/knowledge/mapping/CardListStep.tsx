@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useDragPick } from "../../../components/framework/useDragPick";
-import type { MappingRun, RunCard } from "../../../api";
+import type { MappingRun, RunCard } from "../api";
 import { CustomSelect } from "../../../components/CustomSelect";
 import { useCardText } from "./cardText";
 

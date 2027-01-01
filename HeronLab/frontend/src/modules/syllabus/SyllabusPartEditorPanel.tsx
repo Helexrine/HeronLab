@@ -1,10 +1,5 @@
 import React, { useState } from "react";
-import type {
-  SyllabusPageRange,
-  SyllabusPart,
-  SyllabusRouteRules,
-  SyllabusSection,
-} from "../../api";
+import type { SyllabusPageRange, SyllabusPart, SyllabusRouteRules, SyllabusSection } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { picked, useDragPick } from "../../components/framework/useDragPick";
 import { useI18n } from "../../i18n";
@@ -525,8 +520,8 @@ export const SyllabusPartEditorPanel: React.FC<SyllabusPartEditorPanelProps> = (
                 <th style={{ width: 62 }}>{t("syllabus.step2.col.include")}</th>
                 <th style={{ width: 62 }}>{t("syllabus.step2.col.no")}</th>
                 <th>{t("syllabus.step2.col.title")}</th>
-                <th style={{ width: 88 }}>{t("textbook.stepB2.col.start")}</th>
-                <th style={{ width: 88 }}>{t("textbook.stepB2.col.end")}</th>
+                <th style={{ width: 88 }}>{t("syllabus.stepB2.col.start")}</th>
+                <th style={{ width: 88 }}>{t("syllabus.stepB2.col.end")}</th>
                 <th style={{ width: 76 }}>{t("common.actions")}</th>
               </tr>
             </thead>

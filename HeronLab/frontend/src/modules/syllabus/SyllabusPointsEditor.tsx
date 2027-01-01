@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import type { SyllabusPart, SyllabusPoint } from "../../api";
+import type { SyllabusPart, SyllabusPoint } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { useI18n } from "../../i18n";
 import { CollapseHeading } from "./SyllabusShared";
@@ -74,7 +74,7 @@ export const SyllabusPointsEditor: React.FC<SyllabusPointsEditorProps> = ({
     <div className="syl-points-editor">
       <div className="grid-2" style={{ marginBottom: 10 }}>
         <label className="field" style={{ marginBottom: 0 }}>
-          <span className="field-label">{t("textbook.library.nameLabel")}</span>
+          <span className="field-label">{t("syllabus.library.nameLabel")}</span>
           <input
             type="text"
             value={editTitle}
@@ -82,7 +82,7 @@ export const SyllabusPointsEditor: React.FC<SyllabusPointsEditorProps> = ({
           />
         </label>
         <label className="field" style={{ marginBottom: 0 }}>
-          <span className="field-label">{t("textbook.library.subjectLabel")}</span>
+          <span className="field-label">{t("syllabus.library.subjectLabel")}</span>
           <input
             type="text"
             value={editSubject}
@@ -106,7 +106,7 @@ export const SyllabusPointsEditor: React.FC<SyllabusPointsEditorProps> = ({
           </label>
         )}
         <button type="button" className="form-row-btn" onClick={handleAddRow}>
-          {t("textbook.library.addPoint")}
+          {t("syllabus.library.addPoint")}
         </button>
         <button
           type="button"
@@ -114,7 +114,7 @@ export const SyllabusPointsEditor: React.FC<SyllabusPointsEditorProps> = ({
           disabled={saving}
           onClick={onSave}
         >
-          {t("textbook.library.saveBtn")}
+          {t("syllabus.library.saveBtn")}
         </button>
         {isV2 && parts.length > 1 && (
           <label className="field" style={{ width: 190, marginBottom: 0, marginLeft: "auto" }}>
@@ -137,7 +137,7 @@ export const SyllabusPointsEditor: React.FC<SyllabusPointsEditorProps> = ({
       <div className="panel-header-bar" style={{ marginBottom: collapsed ? 0 : 10 }}>
         <CollapseHeading
           collapsed={collapsed}
-          title={t("textbook.library.tab.points")}
+          title={t("syllabus.library.tab.points")}
           onToggle={() => setCollapsed((v) => !v)}
           suffix={<span className="badge">{visibleIndices.length}</span>}
         />
@@ -150,9 +150,9 @@ export const SyllabusPointsEditor: React.FC<SyllabusPointsEditorProps> = ({
               <tr>
                 {isV2 && <th style={{ width: 78 }}>{t("syllabus.points.col.part")}</th>}
                 {isV2 && <th style={{ width: 74 }}>{t("syllabus.points.col.topic")}</th>}
-                <th style={{ width: 92 }}>{t("textbook.library.col.code")}</th>
-                <th style={{ width: "26%" }}>{t("textbook.library.col.title")}</th>
-                <th>{t("textbook.library.col.desc")}</th>
+                <th style={{ width: 92 }}>{t("syllabus.library.col.code")}</th>
+                <th style={{ width: "26%" }}>{t("syllabus.library.col.title")}</th>
+                <th>{t("syllabus.library.col.desc")}</th>
                 <th style={{ width: 84 }}>{t("common.actions")}</th>
               </tr>
             </thead>

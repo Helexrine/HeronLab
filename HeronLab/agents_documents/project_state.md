@@ -42,7 +42,7 @@
 - 归档附带文件契约：`.heron_archive.json` 与 `.heron_archive_state.json`（格式见 `DATA_SCHEMA.md` 第 1 节）
 - 壳层框架类型：`NavigationRegistration`、`DirectorySidebarRegistration`、`ActiveWorkspaceRef`、`SnapBlockDef`、`SnapRow`（`frontend/src/components/framework/types.ts`）
 - Obsidian 发布契约：工作区 `output/manifest.json` 结构与 `heron_managed: true` 标记（`backend/core/vault_publisher.py`）
-- 全局 API 响应与设置结构：`frontend/src/api.ts` 与 `frontend/src/settings/appSettings.ts`
+- 全局 API 响应与设置结构：`frontend/src/api.ts`（模块的在 `modules/<id>/api.ts`）与 `frontend/src/settings/appSettings.ts`
 - 桌面文件选择契约：Tauri command `pick_file(title, extensions, initial_dir)` 与 `hostBridge.pickFile()`（返回本地路径）
 - 材料与映射审核契约：`backend/core/materials.py`、`mapping_review.py`（`ADR-014`）
 - 共享映射层契约：`knowledge_mappings` 表与 `backend/core/mapping_store.py`（`ADR-007`）

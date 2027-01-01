@@ -1,10 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  api,
-  type QuizFlashExport,
-  type QuizFlashState,
-  type QuizItemRecord,
-} from "../../../api";
+import { quizApi, type QuizFlashExport, type QuizFlashState, type QuizItemRecord } from "../api";
 import { ModalDialog } from "../../../components/ModalDialog";
 import { useI18n } from "../../../i18n";
 import { notifyQuizMutated } from "../quizEvents";
@@ -34,7 +29,7 @@ export const FlaggedCardsDialog: React.FC<FlaggedCardsDialogProps> = ({
   const flagged = items.filter((item) => states.get(item.id)?.flagged);
 
   const loadExports = useCallback(async () => {
-    const res = await api.listQuizFlashExports(deckId);
+    const res = await quizApi.listQuizFlashExports(deckId);
     setExports(res.exports);
   }, [deckId]);
 
@@ -70,10 +65,10 @@ export const FlaggedCardsDialog: React.FC<FlaggedCardsDialogProps> = ({
           disabled={busy || flagged.length === 0}
           onClick={() =>
             void run(async () => {
-              const res = await api.exportQuizFlagged(deckId);
+              const res = await quizApi.exportQuizFlagged(deckId);
               await loadExports();
               setMessage(t("quiz.flash.exported", { count: res.count }));
-              await api.openQuizFlashExport(deckId, res.name);
+              await quizApi.openQuizFlashExport(deckId, res.name);
             })
           }
         >
@@ -127,7 +122,7 @@ export const FlaggedCardsDialog: React.FC<FlaggedCardsDialogProps> = ({
               disabled={busy}
               onClick={() =>
                 void run(async () => {
-                  await api.openQuizFlashExport(deckId, entry.name);
+                  await quizApi.openQuizFlashExport(deckId, entry.name);
                 })
               }
             >
@@ -139,7 +134,7 @@ export const FlaggedCardsDialog: React.FC<FlaggedCardsDialogProps> = ({
               disabled={busy}
               onClick={() =>
                 void run(async () => {
-                  const res = await api.applyQuizFlashFixes(deckId, entry.name);
+                  const res = await quizApi.applyQuizFlashFixes(deckId, entry.name);
                   setMessage(t("quiz.flash.applied", { count: res.updated }));
                   if (res.updated > 0) notifyQuizMutated(deckId);
                 })

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, ExtractionPreset, LLMProfile, OCRProfile, TextbookToolSettings } from "../../api";
+import { api, LLMProfile, OCRProfile } from "../../api";
+import { textbookApi, ExtractionPreset, TextbookToolSettings } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { useMappingText } from "../../components/mappingText";
 import { useNoteModels } from "../../components/textModels";
@@ -25,9 +26,9 @@ export const TextbookSettingsForm: React.FC<TextbookSettingsFormProps> = ({ onUp
     try {
       setErrorMsg("");
       const [cfg, profs, prs, ocrs] = await Promise.all([
-        api.getTextbookSettings(),
+        textbookApi.getTextbookSettings(),
         api.listLLMProfiles(),
-        api.listPresets(),
+        textbookApi.listPresets(),
         api.listOCRProfiles(),
       ]);
       setSettings(cfg);
@@ -50,7 +51,7 @@ export const TextbookSettingsForm: React.FC<TextbookSettingsFormProps> = ({ onUp
   const textModels = useNoteModels(profiles);
   const [defaultItemPrompt, setDefaultItemPrompt] = useState("");
   React.useEffect(() => {
-    api.getDefaultItemPrompt().then((r) => setDefaultItemPrompt(r.default)).catch(() => undefined);
+    textbookApi.getDefaultItemPrompt().then((r) => setDefaultItemPrompt(r.default)).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -63,7 +64,7 @@ export const TextbookSettingsForm: React.FC<TextbookSettingsFormProps> = ({ onUp
     setMsg("");
     setErrorMsg("");
     try {
-      await api.updateTextbookSettings(settings);
+      await textbookApi.updateTextbookSettings(settings);
       setMsg(t("textbook.settings.saved"));
       onUpdated?.();
     } catch (err: unknown) {
@@ -79,7 +80,7 @@ export const TextbookSettingsForm: React.FC<TextbookSettingsFormProps> = ({ onUp
     setMsg("");
     setErrorMsg("");
     try {
-      await api.savePreset(editingPreset);
+      await textbookApi.savePreset(editingPreset);
       setMsg(`Preset '${editingPreset.id}' saved.`);
       await load();
       onUpdated?.();

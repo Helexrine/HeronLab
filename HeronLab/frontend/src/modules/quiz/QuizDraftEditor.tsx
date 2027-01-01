@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { api, type QuizDraftRecord } from "../../api";
+import { quizApi, type QuizDraftRecord } from "./api";
 import { ImportFooter } from "../../components/framework/import/ImportDialog";
 import { useI18n } from "../../i18n";
 import {
@@ -129,7 +129,7 @@ export const QuizDraftEditor: React.FC<{
 
   const save = async () => {
     const payload = editedPayload();
-    const updated = await api.updateQuizDraft(draft.id, { title: titleOf(payload) || undefined, payload });
+    const updated = await quizApi.updateQuizDraft(draft.id, { title: titleOf(payload) || undefined, payload });
     onSaved(updated);
     return updated;
   };
@@ -141,7 +141,7 @@ export const QuizDraftEditor: React.FC<{
   };
 
   const discard = async () => {
-    await api.discardQuizDraft(draft.id);
+    await quizApi.discardQuizDraft(draft.id);
     onDiscarded();
   };
 

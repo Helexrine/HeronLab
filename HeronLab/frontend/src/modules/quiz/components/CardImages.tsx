@@ -1,5 +1,5 @@
 import React from "react";
-import type { QuizPrivateCard } from "../../../api";
+import type { QuizPrivateCard } from "../api";
 import { QuizAssetViewer } from "./QuizAssetViewer";
 
 export interface CardImage {

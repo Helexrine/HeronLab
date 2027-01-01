@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, type CoverageHit, type MappingStatus, type MaterialItemDetail } from "../../api";
+import { api, type MaterialItemDetail } from "../../api";
+import type { CoverageHit, MappingStatus } from "./api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { ModalDialog } from "../../components/ModalDialog";
 import { PageImageModal, type PageRef } from "../../components/PageImage";

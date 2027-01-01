@@ -7,7 +7,7 @@ import type {
 } from "./components/framework/types";
 import type { ModulePlace } from "./components/framework/place";
 import type { ModelsSubTab } from "./components/SettingsModal";
-import type { TranslationKey } from "./i18n";
+import { registerTexts, type TranslationKey } from "./i18n";
 import { ModuleManagerPage } from "./modules/module_manager/ModuleManagerPage";
 import { KnowledgePage } from "./modules/knowledge/KnowledgePage";
 import { KnowledgeSettingsPanel } from "./modules/knowledge/KnowledgeSettingsPanel";
@@ -26,6 +26,13 @@ import { TextbookSettingsPanel } from "./modules/textbook/TextbookSettingsPanel"
 import { TextbookToolPage } from "./modules/textbook/TextbookToolPage";
 import { VideoNotesPage } from "./modules/video_notes/VideoNotesPage";
 import { VideoNotesSettingsPanel } from "./modules/video_notes/VideoNotesSettings";
+import * as knowledgeTexts from "./modules/knowledge/locale";
+import * as pastPapersTexts from "./modules/past_papers/locale";
+import * as quizTexts from "./modules/quiz/locale";
+import * as reviewTexts from "./modules/review/locale";
+import * as syllabusTexts from "./modules/syllabus/locale";
+import * as textbookTexts from "./modules/textbook/locale";
+import * as videoNotesTexts from "./modules/video_notes/locale";
 import type { AppSettings } from "./settings/appSettings";
 
 export type HeronModuleRole = "framework" | "source" | "target" | "tool";
@@ -102,6 +109,8 @@ export interface HeronModuleSettingsProps {
 
 export interface HeronTabModule {
   id: string;
+  /** The module's own texts (`modules/<id>/locale.ts`), its tab label included. */
+  texts?: Parameters<typeof registerTexts>[0];
   labelKey: TranslationKey;
   icon: HeronTabIcon;
   role: HeronModuleRole;
@@ -140,6 +149,7 @@ export const HERON_TABS: HeronTabModule[] = [
   {
     id: "syllabus",
     jobKinds: ["syllabus_"],
+    texts: syllabusTexts,
     labelKey: "tab.syllabus",
     icon: "syllabus",
     role: "target",
@@ -154,6 +164,7 @@ export const HERON_TABS: HeronTabModule[] = [
   {
     id: "textbook",
     jobKinds: ["book_ingest", "chapter_refine", "item_extract"],
+    texts: textbookTexts,
     labelKey: "tab.textbook",
     icon: "textbook",
     role: "source",
@@ -168,6 +179,7 @@ export const HERON_TABS: HeronTabModule[] = [
   {
     id: "video_notes",
     jobKinds: ["video_notes_"],
+    texts: videoNotesTexts,
     labelKey: "tab.video_notes",
     icon: "video",
     role: "source",
@@ -182,6 +194,7 @@ export const HERON_TABS: HeronTabModule[] = [
   {
     id: "quiz",
     jobKinds: ["quiz_"],
+    texts: quizTexts,
     labelKey: "tab.quiz",
     icon: "quiz",
     role: "tool",
@@ -196,6 +209,7 @@ export const HERON_TABS: HeronTabModule[] = [
   },
   {
     id: "review",
+    texts: reviewTexts,
     labelKey: "tab.review",
     icon: "review",
     role: "tool",
@@ -215,6 +229,7 @@ export const HERON_TABS: HeronTabModule[] = [
   {
     id: "past_papers",
     jobKinds: ["past_papers"],
+    texts: pastPapersTexts,
     labelKey: "tab.past_papers",
     icon: "bank",
     role: "source",
@@ -228,6 +243,7 @@ export const HERON_TABS: HeronTabModule[] = [
   {
     id: "knowledge",
     jobKinds: ["kg_"],
+    texts: knowledgeTexts,
     labelKey: "tab.knowledge",
     icon: "knowledge",
     role: "target",
@@ -266,6 +282,8 @@ export const HERON_TABS: HeronTabModule[] = [
     component: ModuleManagerPage,
   },
 ];
+
+for (const { texts } of HERON_TABS) if (texts) registerTexts(texts);
 
 export function getVisibleTabs(
   tabs: HeronTabModule[],

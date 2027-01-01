@@ -1,5 +1,5 @@
 import React from "react";
-import { api } from "../../../api";
+import { knowledgeApi } from "../api";
 import { MaterialPicker } from "../../../components/framework/materials/MaterialPicker";
 import type { IsTabVisible } from "../../../components/framework/materials/useMaterialModules";
 import type { StartMapping } from "../../../components/framework/types";
@@ -22,7 +22,7 @@ export const MappingStart: React.FC<Props> = ({ start, isTabVisible, onClose, on
       start={start}
       isTabVisible={isTabVisible}
       confirmLabel={mt("listCards")}
-      onConfirm={async (units) => onOpen((await api.createMappingRun(units)).run_id)}
+      onConfirm={async (units) => onOpen((await knowledgeApi.createMappingRun(units)).run_id)}
       onClose={onClose}
     >
       <StartModels isTabVisible={isTabVisible} />

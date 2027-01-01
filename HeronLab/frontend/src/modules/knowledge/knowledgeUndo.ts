@@ -1,4 +1,4 @@
-import { api } from "../../api";
+import { knowledgeApi } from "./api";
 import { offerUndo } from "../../components/framework/undo";
 import type { Translate } from "../../i18n";
 
@@ -12,13 +12,13 @@ export function onCardRestored(listener: () => void): () => void {
 
 /** Deletes a card and offers to bring it back: places, mappings and review schedule included. */
 export async function deleteCardWithUndo(t: Translate, cardId: string) {
-  const result = await api.deleteKnowledgeCard(cardId);
+  const result = await knowledgeApi.deleteKnowledgeCard(cardId);
   offerUndo({
     groupKey: "knowledge-delete",
     message: (count) => t("knowledge.undo.deleted", { count }),
     undo: async () => {
       try {
-        await api.restoreKnowledgeCard(result.undo_token);
+        await knowledgeApi.restoreKnowledgeCard(result.undo_token);
       } catch (err) {
         const code = err instanceof Error ? err.message : String(err);
         if (code.startsWith("name_taken:")) {

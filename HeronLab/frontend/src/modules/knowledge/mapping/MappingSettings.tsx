@@ -1,12 +1,11 @@
 import React, { useEffect, useState } from "react";
+import { api, type LLMProfile, type MaterialSource } from "../../../api";
 import {
-  api,
+  knowledgeApi,
   DEFAULT_KNOWLEDGE_AGENT_GUARDRAILS,
   type KnowledgeAgentGuardrails,
-  type LLMProfile,
   type MappingSettings as Saved,
-  type MaterialSource,
-} from "../../../api";
+} from "../api";
 import { CustomSelect } from "../../../components/CustomSelect";
 import { type IsTabVisible, useModuleName } from "../../../components/framework/materials/useMaterialModules";
 import { useMaterialSources } from "../../../components/framework/materials/useMaterialSources";
@@ -94,7 +93,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
     const own = sources.filter((s) => s.has_settings);
     Promise.all([
       api.listLLMProfiles(),
-      api.getMappingSettings(),
+      knowledgeApi.getMappingSettings(),
       Promise.all(own.map((source) => api.getMaterialSettings(source))),
     ])
       .then(([pool, graph, prepare]) => {
@@ -166,7 +165,7 @@ export const MappingSettings: React.FC<Props> = ({ isTabVisible, onClose }) => {
         if (source) await api.saveMaterialSettings(source, { model, prompt });
         else Object.assign(patch, { [`${id}_profile_id`]: model, [`${id}_prompt`]: prompt });
       }
-      await api.saveMappingSettings(patch);
+      await knowledgeApi.saveMappingSettings(patch);
       setAgentGuardrails(clampedGuardrails);
       window.dispatchEvent(
         new CustomEvent("heron:knowledge-settings-updated", {

@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
+import type { LLMProfile } from "../../api";
 import {
-  api,
-  type LLMProfile,
+  videoNotesApi,
   type VideoNotesSettings,
   type VideoWorkspace,
   type VideoWorkspaceDetail,
-} from "../../api";
+} from "./api";
 import { hostBridge } from "../../api/hostBridge";
 import { CustomSelect } from "../../components/CustomSelect";
 import { CLAUDE_CODE_ENGINE_ID } from "../../components/framework/EngineOptions";
@@ -82,8 +82,8 @@ export const RunDialog: React.FC<RunDialogProps> = ({
     setBusy(true);
     setError("");
     try {
-      const workspace = video ?? (await api.openVideo(source.trim()));
-      await api.runVideo(workspace.id, {
+      const workspace = video ?? (await videoNotesApi.openVideo(source.trim()));
+      await videoNotesApi.runVideo(workspace.id, {
         template,
         profile_id: writesNotes ? profileId : "",
         feedback: writesNotes ? feedback : "",

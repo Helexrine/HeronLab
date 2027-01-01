@@ -50,20 +50,20 @@ export const CoverageProgress: React.FC<CoverageProgressProps> = ({ total, cover
     <div>
       <div className="row" style={{ marginBottom: 8 }}>
         <strong>
-          {t("textbook.library.covered")} {safeCovered}/{safeTotal} ({pct}%)
+          {t("coverage.covered")} {safeCovered}/{safeTotal} ({pct}%)
         </strong>
         <span className="muted" style={legendStyle}>
           <span style={legendItemStyle}>
             <span aria-hidden="true" style={swatchStyle("var(--color-success)")} />
-            {t("textbook.library.refined")} {safeRefined}
+            {t("coverage.refined")} {safeRefined}
           </span>
           <span style={legendItemStyle}>
             <span aria-hidden="true" style={swatchStyle(COARSE_COLOR)} />
-            {t("textbook.library.coarse")} {coarse}
+            {t("coverage.coarse")} {coarse}
           </span>
           <span style={legendItemStyle}>
             <span aria-hidden="true" style={swatchStyle("var(--bg-surface-alt)")} />
-            {t("textbook.library.uncovered")} {uncovered}
+            {t("coverage.uncovered")} {uncovered}
           </span>
         </span>
       </div>
@@ -73,7 +73,7 @@ export const CoverageProgress: React.FC<CoverageProgressProps> = ({ total, cover
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
-        aria-label={`${t("textbook.library.covered")} ${safeCovered}/${safeTotal}`}
+        aria-label={`${t("coverage.covered")} ${safeCovered}/${safeTotal}`}
       >
         <div style={{ display: "flex", height: "100%" }}>
           <div

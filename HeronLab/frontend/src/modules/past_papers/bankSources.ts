@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type QuestionCollection } from "../../api";
+import { pastPapersApi, type QuestionCollection } from "./api";
 import type { ImportSource } from "../../components/framework/import/ImportDialog";
 import { useI18n } from "../../i18n";
 
@@ -9,7 +9,7 @@ export function useBankSources(): { sources: ImportSource[] | null; error: strin
   const [subjects, setSubjects] = useState<QuestionCollection[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    api
+    pastPapersApi
       .listPaperSources()
       .then((data) => setSubjects(data.sources))
       .catch((err) => setError(err instanceof Error ? err.message : String(err)));

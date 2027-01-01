@@ -1,5 +1,6 @@
 import React from "react";
-import type { JobRecord, LLMProfile, SyllabusDetail, SyllabusPart } from "../../api";
+import type { JobRecord, LLMProfile } from "../../api";
+import type { SyllabusDetail, SyllabusPart } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { InlineJobProgress } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";
@@ -34,7 +35,7 @@ export const SyllabusStep3Panel: React.FC<SyllabusStep3PanelProps> = ({
       <h3>{t("syllabus.step3.title")}</h3>
       <div className="muted" style={{ marginBottom: 10 }}>
         {t("common.status")}: <span className={`badge ${detail.status}`}>{detail.status}</span> ·{" "}
-        {t("textbook.stepA.points")}: <strong>{detail.point_count}</strong>
+        {t("syllabus.stepA.points")}: <strong>{detail.point_count}</strong>
       </div>
       {!hasParts && (
         <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
@@ -48,9 +49,9 @@ export const SyllabusStep3Panel: React.FC<SyllabusStep3PanelProps> = ({
           </span>
           <CustomSelect
             value={llmProfileId}
-            placeholder={t("textbook.settings.selectProfile")}
+            placeholder={t("syllabus.settings.selectProfile")}
             options={[
-              { value: "", label: t("textbook.settings.selectProfile") },
+              { value: "", label: t("syllabus.settings.selectProfile") },
               ...llmProfiles.map((p) => ({
                 value: p.id,
                 label: `${p.name} (${p.model})`,

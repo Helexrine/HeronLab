@@ -1,7 +1,5 @@
-import { req, jsonBody } from "./client";
-import type { JobRecord } from "./global";
-import type { ItemHome, RunItem } from "./knowledge";
-import type { MaterialUnitRef, PageImageData } from "./textbook";
+import { req, jsonBody } from "../../api";
+import type { ItemHome, JobRecord, MaterialUnitRef, PageImageData, RunItem } from "../../api";
 
 export interface SyllabusBookRef {
   id: string;

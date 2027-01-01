@@ -1,5 +1,5 @@
 import React from "react";
-import type { QuizItemRecord } from "../../../api";
+import type { QuizItemRecord } from "../api";
 import { useI18n } from "../../../i18n";
 import { QuizAssetViewer } from "../components/QuizAssetViewer";
 

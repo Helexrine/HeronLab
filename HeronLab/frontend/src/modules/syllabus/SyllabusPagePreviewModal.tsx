@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { api, type PageImageData, type SyllabusPagePreview } from "../../api";
+import type { PageImageData } from "../../api";
+import { syllabusApi, type SyllabusPagePreview } from "./api";
 import { ZoomPane } from "../../components/framework/ZoomPane";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
@@ -44,7 +45,7 @@ export const SyllabusPagePreviewModal: React.FC<SyllabusPagePreviewModalProps> =
     setError("");
 
     if (mode === "pdf") {
-      api
+      syllabusApi
         .getSyllabusPdfPage(syllabusId, page)
         .then((res) => {
           if (!cancelled) {
@@ -63,7 +64,7 @@ export const SyllabusPagePreviewModal: React.FC<SyllabusPagePreviewModalProps> =
           if (!cancelled) setLoading(false);
         });
     } else {
-      api
+      syllabusApi
         .getSyllabusPagePreview(syllabusId, page, 3000)
         .then((res) => {
           if (!cancelled) setTextPreview(res);

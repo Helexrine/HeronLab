@@ -1,5 +1,6 @@
 import React from "react";
-import type { JobRecord, SyllabusDetail } from "../../api";
+import type { JobRecord } from "../../api";
+import type { SyllabusDetail } from "./api";
 import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
@@ -61,7 +62,7 @@ export const SyllabusHeaderBar: React.FC<SyllabusHeaderBarProps> = ({
         detail.spec_code ?? "",
         detail.spec_version ?? "",
         detail.status,
-        `${detail.point_count} ${t("textbook.stepA.points")}`,
+        `${detail.point_count} ${t("syllabus.stepA.points")}`,
       ].filter(Boolean)}
       onRename={onRenameClick}
       onRefresh={onRefresh}

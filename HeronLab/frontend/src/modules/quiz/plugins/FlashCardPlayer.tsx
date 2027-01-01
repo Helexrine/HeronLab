@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api,
+  quizApi,
   type QuizFlagReason,
   type QuizFlashState,
   type QuizItemRecord,
   type QuizPrivateCard,
-} from "../../../api";
+} from "../api";
 import { offerUndo } from "../../../components/framework/undo";
 import { useI18n } from "../../../i18n";
 import {
@@ -138,7 +138,7 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
   // Items are reloaded after every change to the deck, fixes and undos included.
   useEffect(() => {
     let cancelled = false;
-    api
+    quizApi
       .listQuizFlashStates(deckId)
       .then((res) => {
         if (cancelled) return;
@@ -200,7 +200,7 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
     revealedAtRef.current = Date.now();
     setRevealed(true);
     if (!item.card_id) return;
-    api
+    quizApi
       .getQuizCard(item.card_id)
       .then(setCard)
       .catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : String(err)));
@@ -212,7 +212,7 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
       setBusy(true);
       setErrorMsg("");
       try {
-        const state = await api.recordQuizFlashResult(deckId, item.id, result);
+        const state = await quizApi.recordQuizFlashResult(deckId, item.id, result);
         const next = new Map(states).set(item.id, state);
         applyStates(next);
         if (round.pos + 1 < round.ids.length) {
@@ -243,7 +243,7 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
     setBusy(true);
     setErrorMsg("");
     try {
-      const res = await api.checkQuizAnswer(deckId, itemId, answer);
+      const res = await quizApi.checkQuizAnswer(deckId, itemId, answer);
       if (currentIdRef.current !== itemId) return;
       // It could be another reaction too: keep the card and let the name be finished.
       if (res.match_type === "ambiguous") {
@@ -267,14 +267,14 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
     setBusy(true);
     setErrorMsg("");
     try {
-      const state = await api.flagQuizFlashItem(deckId, itemId, reasons, note);
+      const state = await quizApi.flagQuizFlashItem(deckId, itemId, reasons, note);
       applyStates(new Map(states).set(itemId, state));
       hideAnswer();
       offerUndo({
         groupKey: `quiz-flag:${deckId}`,
         message: (count) => t("quiz.flash.flagged", { count }),
         undo: async () => {
-          await api.unflagQuizFlashItem(deckId, itemId);
+          await quizApi.unflagQuizFlashItem(deckId, itemId);
           notifyQuizMutated(deckId);
         },
       });
@@ -286,7 +286,7 @@ export const FlashCardPlayer: React.FC<FlashCardPlayerProps> = ({
   };
 
   const unflag = async (itemId: string) => {
-    const state = await api.unflagQuizFlashItem(deckId, itemId);
+    const state = await quizApi.unflagQuizFlashItem(deckId, itemId);
     applyStates(new Map(statesRef.current ?? []).set(itemId, state));
   };
 

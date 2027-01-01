@@ -1,5 +1,5 @@
 import React from "react";
-import type { QuestionPaper, QuestionSummary } from "../../api";
+import type { QuestionPaper, QuestionSummary } from "./api";
 import { CaretIcon } from "../../components/framework/icons";
 import { MoreMenu } from "../../components/framework/PageHeader";
 import { MarkdownBody } from "../../components/MarkdownReader";

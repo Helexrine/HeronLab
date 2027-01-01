@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api,
+  quizApi,
   type QuizAnswerCheckResult,
   type QuizDeckSummary,
   type QuizDimensionSpec,
   type QuizItemRecord,
   type QuizPlayModeId,
   type QuizToolSettings,
-} from "../../api";
+} from "./api";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
 import {
@@ -222,11 +222,11 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       setErrorMsg("");
       try {
         const [res, settingsRes, deckRes] = await Promise.all([
-          api.listQuizDeckItems(deck.id),
+          quizApi.listQuizDeckItems(deck.id),
           silent
             ? Promise.resolve(null)
-            : api.getQuizSettings().catch(() => DEFAULT_QUIZ_SETTINGS),
-          api.getQuizDeck(deck.id).catch(() => null),
+            : quizApi.getQuizSettings().catch(() => DEFAULT_QUIZ_SETTINGS),
+          quizApi.getQuizDeck(deck.id).catch(() => null),
         ]);
 
         const effectiveDeck = deckRes || activeDeck;
@@ -426,7 +426,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
     setSubmitting(true);
     setErrorMsg("");
     try {
-      const res = await api.checkQuizAnswer(
+      const res = await quizApi.checkQuizAnswer(
         deck.id,
         currentQuizItem.id,
         userInput,
@@ -473,7 +473,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
 
     setSubmitting(true);
     try {
-      const res = await api.checkQuizAnswer(
+      const res = await quizApi.checkQuizAnswer(
         deck.id,
         currentQuizItem.id,
         "",
@@ -508,7 +508,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
         ? Math.max(0.1, (Date.now() - roundStartRef.current) / 1000)
         : 0.1;
     try {
-      await api.createQuizAttempt(deck.id, {
+      await quizApi.createQuizAttempt(deck.id, {
         mode: shuffleOrder ? "quiz_shuffle" : "quiz",
         score: correctCount,
         total: roundItems.length,
@@ -538,7 +538,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
           ? Math.max(0.1, (Date.now() - roundStartRef.current) / 1000)
           : 0.1;
       try {
-        await api.createQuizAttempt(deck.id, {
+        await quizApi.createQuizAttempt(deck.id, {
           mode: String(detail.sub_mode || playStyle),
           score,
           total,
@@ -567,7 +567,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       if (action === "pause") {
         await pauseReviewWithUndo(t, `quiz-pause:${deck.id}`, target);
       } else {
-        const res = await api.changeQuizReview(action, target);
+        const res = await quizApi.changeQuizReview(action, target);
         const changed = res.changed.length;
         setFeedbackMsg(
           changed > 0
@@ -594,7 +594,7 @@ export const QuizPlayerView: React.FC<QuizPlayerViewProps> = ({
       durationSec: number,
       detail: Record<string, unknown>
     ) => {
-      await api.createQuizAttempt(deck.id, {
+      await quizApi.createQuizAttempt(deck.id, {
         mode: String(detail.sub_mode || "svg_map_click"),
         score,
         total,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, type ReviewOverview, type ReviewSettings } from "../../api";
+import { reviewApi, type ReviewOverview, type ReviewSettings } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
@@ -98,8 +98,8 @@ export const ReviewSettingsPanel: React.FC<HeronModuleSettingsProps> = ({
   const load = useCallback(async () => {
     try {
       const [saved, overview] = await Promise.all([
-        api.getReviewSettings(),
-        api.getReviewOverview(ids ? ids.split(",") : []),
+        reviewApi.getReviewSettings(),
+        reviewApi.getReviewOverview(ids ? ids.split(",") : []),
       ]);
       setSettings(saved);
       setSources(overview.sources);
@@ -118,7 +118,7 @@ export const ReviewSettingsPanel: React.FC<HeronModuleSettingsProps> = ({
     const next = { ...settings, ...patch };
     setSettings(next);
     try {
-      setSettings(await api.saveReviewSettings(next));
+      setSettings(await reviewApi.saveReviewSettings(next));
       setError("");
       notifyReviewChanged();
       await load();

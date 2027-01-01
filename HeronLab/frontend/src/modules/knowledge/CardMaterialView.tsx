@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { CardItemState, CardMaterial } from "../../api";
+import type { CardItemState, CardMaterial } from "./api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import type { PageRef } from "../../components/PageImage";
 import { useMappingText } from "../../components/mappingText";

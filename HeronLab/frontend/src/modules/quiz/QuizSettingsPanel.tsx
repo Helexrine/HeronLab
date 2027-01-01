@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, type QuizPlayModeId, type QuizToolSettings } from "../../api";
+import { quizApi, type QuizPlayModeId, type QuizToolSettings } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { ImportSourcesSettings } from "../../components/framework/import/ImportSourcesSettings";
 import { useI18n } from "../../i18n";
@@ -38,7 +38,7 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
   const load = useCallback(async () => {
     try {
       setErrorMsg("");
-      const cfg = await api.getQuizSettings();
+      const cfg = await quizApi.getQuizSettings();
       setSettings({
         default_shuffle: cfg.default_shuffle,
         auto_advance_on_locate_correct: cfg.auto_advance_on_locate_correct,
@@ -91,7 +91,7 @@ export const QuizSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
     setMsg("");
     setErrorMsg("");
     try {
-      const updated = await api.updateQuizSettings({
+      const updated = await quizApi.updateQuizSettings({
         ...settings,
         sequential_max_retries: retries,
       });

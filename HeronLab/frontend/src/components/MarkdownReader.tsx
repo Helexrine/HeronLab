@@ -223,7 +223,7 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
                       className="md-action-menu-item"
                       onClick={() => setMenuOpen(false)}
                     >
-                      {obsidianLabel || t("textbook.stepC.openObsidian")}
+                      {obsidianLabel || t("common.openObsidian")}
                     </a>
                   )}
                   {onRevealInFolder && (

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { api, WorkspaceReferencesSummary } from "../../api";
+import { textbookApi, WorkspaceReferencesSummary } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { type ModulePlace, useRememberedScroll } from "../../components/framework/place";
 import { useMaterialModules, useModuleName } from "../../components/framework/materials/useMaterialModules";
@@ -136,7 +136,7 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = React.memo(
       setMdLoading(true);
       setMdError("");
       try {
-        const res = await api.getChapterMarkdown(
+        const res = await textbookApi.getChapterMarkdown(
           workspaceId,
           cno,
           version !== null ? version : undefined
@@ -168,7 +168,7 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = React.memo(
     let cancelled = false;
     setMdLoading(true);
     setMdError("");
-    api
+    textbookApi
       .getChapterMarkdown(
         workspaceId,
         selectedChapter.chapterNo,
@@ -422,7 +422,7 @@ export const TextbookBrowseView: React.FC<TextbookBrowseViewProps> = React.memo(
                   }`}
                   emptyText={t("textbook.stepC.notRefined")}
                   obsidianUri={mdObsUri || undefined}
-                  obsidianLabel={t("textbook.stepC.openObsidian")}
+                  obsidianLabel={t("common.openObsidian")}
                   filePath={mdFilePath || undefined}
                   maxHeight={600}
                 />

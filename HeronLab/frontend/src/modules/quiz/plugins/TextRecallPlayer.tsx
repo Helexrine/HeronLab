@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { QuizAnswerCheckResult, QuizItemRecord } from "../../../api";
+import type { QuizAnswerCheckResult, QuizItemRecord } from "../api";
 import { useI18n } from "../../../i18n";
 import {
   DEFAULT_QUIZ_SHORTCUTS,

@@ -1,12 +1,6 @@
 import React, { useMemo, useState } from "react";
-import type {
-  JobRecord,
-  MappingStatus,
-  SyllabusCoverage,
-  SyllabusDetail,
-  SyllabusPoint,
-  SyllabusRoute,
-} from "../../api";
+import type { JobRecord } from "../../api";
+import type { MappingStatus, SyllabusCoverage, SyllabusDetail, SyllabusPoint, SyllabusRoute } from "./api";
 import { CoverageProgress } from "../../components/CoverageProgress";
 import { MarkdownReader } from "../../components/MarkdownReader";
 import { InlineJobProgress } from "../../components/TaskProgressCenter";
@@ -208,9 +202,9 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
                   {t("syllabus.browse.allPartsSummary")}
                   {coverage.route_name ? ` · ${coverage.route_name}` : ""}
                 </strong>
-                <span className="muted">{t("textbook.library.books")}:</span>
+                <span className="muted">{t("syllabus.library.books")}:</span>
                 {coverage.books.length === 0 ? (
-                  <span className="muted">{t("textbook.library.noBooks")}</span>
+                  <span className="muted">{t("syllabus.library.noBooks")}</span>
                 ) : (
                   coverage.books.map((b) => (
                     <span key={b.id} className="badge">
@@ -279,7 +273,7 @@ export const SyllabusBrowseView: React.FC<SyllabusBrowseViewProps> = ({
                           </span>
                         )}
                         <span className="muted" style={{ fontSize: 12 }}>
-                          {cp.covered}/{cp.total} {t("textbook.library.covered")}
+                          {cp.covered}/{cp.total} {t("coverage.covered")}
                         </span>
                       </div>
                     </div>

@@ -2,7 +2,7 @@
  * The syllabus as the map sees it: syllabus → part → topic → point → sub-point. Pure functions;
  * nothing here asks the server.
  */
-import type { CoverageHit, SyllabusCoveragePoint, SyllabusDetail, SyllabusPoint } from "../../api";
+import type { CoverageHit, SyllabusCoveragePoint, SyllabusDetail, SyllabusPoint } from "./api";
 import type { MapItem } from "../../components/framework/map/types";
 import type { Translate } from "../../i18n";
 

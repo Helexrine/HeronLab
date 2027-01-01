@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { QuizImporterDraftResult } from "../../../api";
+import type { QuizImporterDraftResult } from "../api";
 import { hostBridge } from "../../../api/hostBridge";
 import { FilePickerInput } from "../../../components/FilePickerInput";
 import { ImportStep } from "../../../components/framework/import/ImportDialog";

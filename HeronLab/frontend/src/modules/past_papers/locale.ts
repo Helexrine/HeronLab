@@ -1,4 +1,5 @@
 export const zh = {
+  "tab.past_papers": "题库",
   "papers.title": "题库",
   "papers.meta": "{papers} 套 · {questions} 题",
   "papers.add": "导入",
@@ -157,6 +158,7 @@ export const zh = {
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
+  "tab.past_papers": "Question Bank",
   "papers.title": "Question Bank",
   "papers.meta": "{papers} sets · {questions} questions",
   "papers.add": "Import",
@@ -313,3 +315,9 @@ export const en: Record<keyof typeof zh, string> = {
   "papers.checkModelFirst": "First in the list",
   "papers.checkModelHint": "Only used when you ask for a check.",
 };
+
+type Texts = typeof zh;
+
+declare module "../../i18n" {
+  interface ModuleTexts extends Texts {}
+}

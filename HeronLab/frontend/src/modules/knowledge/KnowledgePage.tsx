@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formerPlace } from "../../components/framework/place";
-import { api, type KnowledgeCard, type KnowledgeGraph, type KnowledgeWorkspace, type MappingRunSummary } from "../../api";
+import {
+  knowledgeApi,
+  type KnowledgeCard,
+  type KnowledgeGraph,
+  type KnowledgeWorkspace,
+  type MappingRunSummary,
+} from "./api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { MapFromButton } from "../../components/framework/materials/MapButtons";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
@@ -180,21 +186,21 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   }, []);
 
   const loadDisplaySettings = useCallback(() => {
-    api.getMappingSettings().then(
+    knowledgeApi.getMappingSettings().then(
       (res) => applyDisplaySettings(res.settings),
       () => undefined
     );
   }, [applyDisplaySettings]);
 
   const loadChanges = useCallback(() => {
-    api.getMaterialChanges().then((changes) => setBehind(new Set(Object.keys(changes))), () => undefined);
+    knowledgeApi.getMaterialChanges().then((changes) => setBehind(new Set(Object.keys(changes))), () => undefined);
   }, []);
 
   const reload = useCallback(async () => {
     loadChanges();
     loadDisplaySettings();
     try {
-      const graph = await api.getKnowledgeGraph();
+      const graph = await knowledgeApi.getKnowledgeGraph();
       setCards(graph.cards);
       setPositions(graph.positions);
       if (graph.workspaces) {
@@ -271,7 +277,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       loadDisplaySettings();
       void (async () => {
         try {
-          const graph = await api.getKnowledgeGraph();
+          const graph = await knowledgeApi.getKnowledgeGraph();
           setCards(graph.cards);
           setPositions(graph.positions);
           if (graph.workspaces) {
@@ -289,7 +295,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               curOpen.map(async (oc) => {
                 if (!cardMap.has(oc.cardId)) return null;
                 try {
-                  const { body } = await api.getKnowledgeCardBody(oc.cardId);
+                  const { body } = await knowledgeApi.getKnowledgeCardBody(oc.cardId);
                   return { cardId: oc.cardId, body };
                 } catch {
                   return { cardId: oc.cardId, body: oc.body };
@@ -344,7 +350,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   useEffect(() => onCardRestored(() => void reload()), [reload]);
 
   const loadRuns = useCallback(() => {
-    api.listMappingRuns().then(setRuns, () => undefined);
+    knowledgeApi.listMappingRuns().then(setRuns, () => undefined);
   }, []);
   useEffect(() => {
     if (!runId) loadRuns();
@@ -387,7 +393,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       try {
         await nextTick();
         await savingRef.current.get(cardId);
-        const { body } = await api.getKnowledgeCardBody(cardId);
+        const { body } = await knowledgeApi.getKnowledgeCardBody(cardId);
         if (request === openRequestRef.current) {
           const opened = { key, cardId, body, draft: draftsRef.current.get(cardId) };
           setOpenCards((open) => [...open.filter((c) => c.cardId !== cardId), opened]);
@@ -510,7 +516,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   const pin = async (centerId: string, key: string, offset: Pin) => {
     setPositions((all) => ({ ...all, [centerId]: { ...all[centerId], [key]: offset } }));
     try {
-      await api.saveKnowledgePosition(centerId, key, offset);
+      await knowledgeApi.saveKnowledgePosition(centerId, key, offset);
     } catch (err) {
       showError(err instanceof Error ? err.message : String(err));
     }
@@ -518,7 +524,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
 
   const resetPins = async (centerId: string) => {
     try {
-      setPositions((await api.resetKnowledgePositions(centerId)).positions);
+      setPositions((await knowledgeApi.resetKnowledgePositions(centerId)).positions);
     } catch (err) {
       showError(err instanceof Error ? err.message : String(err));
     }
@@ -602,7 +608,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     }
     try {
       await change(() =>
-        api.placeKnowledgeCard({
+        knowledgeApi.placeKnowledgeCard({
           owner_id: ownerId,
           card_id: card.id,
           branch_id: branchId,
@@ -618,7 +624,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
   const dropToCanvasBranch = async ({ itemId, ownerId, branchId, branchKey }: CanvasBranchDrop) => {
     try {
       await change(() =>
-        api.placeKnowledgeCard({
+        knowledgeApi.placeKnowledgeCard({
           owner_id: ownerId,
           card_id: itemId,
           branch_id: branchId,
@@ -640,7 +646,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
       return;
     }
     try {
-      await change(() => api.updateKnowledgeBranch(branch.id, { kind: nextKind }));
+      await change(() => knowledgeApi.updateKnowledgeBranch(branch.id, { kind: nextKind }));
     } catch (err) {
       showError(err instanceof Error ? err.message : String(err));
     }
@@ -653,7 +659,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     if (idx < 0 || nextIdx < 0 || nextIdx >= ids.length) return;
     [ids[idx], ids[nextIdx]] = [ids[nextIdx], ids[idx]];
     try {
-      await change(() => api.reorderKnowledgeBranches(card.id, ids));
+      await change(() => knowledgeApi.reorderKnowledgeBranches(card.id, ids));
     } catch (err) {
       showError(err instanceof Error ? err.message : String(err));
     }
@@ -710,7 +716,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     let graph: KnowledgeGraph | null = null;
     if (!alreadyLinked) {
       graph = await change(() =>
-        api.placeKnowledgeCard({
+        knowledgeApi.placeKnowledgeCard({
           owner_id: owner.id,
           card_id: other.id,
           ...(existing ? { branch_id: existing.id } : { branch_title: branchTitle, kind: "related" }),
@@ -746,7 +752,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     branchTitle: string
   ) => {
     const graph = await change(() =>
-      api.placeKnowledgeCard({
+      knowledgeApi.placeKnowledgeCard({
         owner_id: source.id,
         card_id: target.id,
         branch_title: branchTitle,
@@ -785,7 +791,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     try {
       // A text still being typed decides whether the card can be added.
       await Promise.all(savingRef.current.values());
-      await change(() => api.setKnowledgeCardReview(card.id, action));
+      await change(() => knowledgeApi.setKnowledgeCardReview(card.id, action));
       window.dispatchEvent(
         new CustomEvent("heron:workspace-mutated", {
           detail: { moduleType: "knowledge", source: "review-toggle" },
@@ -1022,7 +1028,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
     {
       id: "add-sample",
       label: t("knowledge.addSample"),
-      onSelect: () => void changeSample(api.addKnowledgeSample),
+      onSelect: () => void changeSample(knowledgeApi.addKnowledgeSample),
     },
     ...(cards.some((c) => c.is_sample)
       ? [
@@ -1070,7 +1076,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           onCreateCard={(wsId) => setDialog({ type: "create", workspaceId: wsId || activeWorkspaceId })}
           onRefreshWorkspaces={reload}
           onMoveCardToWorkspace={async (cardId, wsId) => {
-            await change(() => api.moveKnowledgeCard(cardId, wsId));
+            await change(() => knowledgeApi.moveKnowledgeCard(cardId, wsId));
           }}
           itemMenu={(id, branch, lowerId) => cardMenu(byId.get(id)!, { branch, lowerId })}
           branchMenu={(id, branchId) => branchMenu(byId.get(id)!, branchId)}
@@ -1083,7 +1089,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           similar={similar}
           markOf={(id) => items.get(id)?.mark}
           searchTexts={async (query) =>
-            (await api.searchKnowledgeTexts(query)).map(({ card_id, ...hit }) => ({ id: card_id, ...hit }))
+            (await knowledgeApi.searchKnowledgeTexts(query)).map(({ card_id, ...hit }) => ({ id: card_id, ...hit }))
           }
           collapsed={settings.directorySidebarCollapsed}
           width={settings.sidebarWidth}
@@ -1165,7 +1171,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
               <button type="button" className="primary" onClick={() => setDialog({ type: "create" })}>
                 {t("knowledge.newCard")}
               </button>
-              <button type="button" onClick={() => void changeSample(api.addKnowledgeSample)}>
+              <button type="button" onClick={() => void changeSample(knowledgeApi.addKnowledgeSample)}>
                 {t("knowledge.addSample")}
               </button>
             </div>
@@ -1266,7 +1272,7 @@ export const KnowledgePage: React.FC<HeronModuleProps> = ({
           onCancel={() => setConfirmRemove(false)}
           onConfirm={() => {
             setConfirmRemove(false);
-            void changeSample(api.removeKnowledgeSample);
+            void changeSample(knowledgeApi.removeKnowledgeSample);
           }}
         />
       </div>

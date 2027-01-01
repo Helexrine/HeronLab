@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api, type JobRecord, type LLMProfile, type MappingRun } from "../../../api";
+import { api, type JobRecord, type LLMProfile } from "../../../api";
+import { knowledgeApi, type MappingRun } from "../api";
 import { ATTENTION_ID, MappingReview } from "../../../components/framework/mapping/MappingReview";
 import { attentionSummary } from "../../../components/framework/mapping/AttentionView";
 import { TargetSidebar } from "../../../components/framework/mapping/TargetSidebar";
@@ -55,7 +56,7 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
 
   const loadSettings = useCallback(() => {
     api.listLLMProfiles().then(setProfiles, () => undefined);
-    api
+    knowledgeApi
       .getMappingSettings()
       .then((res) => {
         setReviewUnsureDuplicates(Boolean(res.settings.review_unsure_duplicates));
@@ -84,7 +85,7 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
 
   const load = useCallback(async () => {
     try {
-      await receive(api.getMappingRun(runId));
+      await receive(knowledgeApi.getMappingRun(runId));
     } catch (e) {
       setError(text(e));
     }
@@ -127,7 +128,7 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
   };
   const onMarkRead = useCallback(
     (targetCid: string) => {
-      void receive(api.markDraftRead(runId, targetCid)).catch(() => undefined);
+      void receive(knowledgeApi.markDraftRead(runId, targetCid)).catch(() => undefined);
     },
     [runId, receive]
   );
@@ -302,7 +303,7 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
             <button
               type="button"
               onClick={() =>
-                void start(() => (run.confirmed ? api.assignRunItems(run.id) : api.proposeRunCards(run.id)))
+                void start(() => (run.confirmed ? knowledgeApi.assignRunItems(run.id) : knowledgeApi.proposeRunCards(run.id)))
               }
             >
               {mt("retry")}
@@ -314,12 +315,12 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
           <CardListStep
             run={run}
             busy={busy}
-            onSave={(next) => void act(() => api.saveRunCards(run.id, next))}
-            onChat={(message) => void start(() => api.sendRunChat(run.id, message))}
-            onDecide={(index, apply) => void act(() => api.decideRunChat(run.id, index, apply))}
+            onSave={(next) => void act(() => knowledgeApi.saveRunCards(run.id, next))}
+            onChat={(message) => void start(() => knowledgeApi.sendRunChat(run.id, message))}
+            onDecide={(index, apply) => void act(() => knowledgeApi.decideRunChat(run.id, index, apply))}
             onConfirm={() =>
               void start(async () => {
-                await api.confirmRunCards(run.id);
+                await knowledgeApi.confirmRunCards(run.id);
                 setStep(3);
               })
             }
@@ -334,14 +335,14 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
             targetWord={mt("cardWord")}
             changeTargetLabel={mt("changeCard")}
             homes={run.assignments}
-            onHomes={async (change) => (await act(() => api.changeRunHomes(run.id, change)))?.skipped ?? 0}
+            onHomes={async (change) => (await act(() => knowledgeApi.changeRunHomes(run.id, change)))?.skipped ?? 0}
             duplicates={run.duplicates}
             otherItems={run.others}
-            onDuplicates={async (ids, action) => void (await act(() => api.changeRunDuplicates(run.id, ids, action)))}
+            onDuplicates={async (ids, action) => void (await act(() => knowledgeApi.changeRunDuplicates(run.id, ids, action)))}
             reviewUnsureDuplicates={reviewUnsureDuplicates}
             byRule={run.by_rule}
-            onConfirmByRule={async () => void (await act(() => api.confirmRunByRule(run.id)))}
-            onNewTarget={async (title, numbers) => void (await act(() => api.addRunCard(run.id, title, numbers)))}
+            onConfirmByRule={async () => void (await act(() => knowledgeApi.confirmRunByRule(run.id)))}
+            onNewTarget={async (title, numbers) => void (await act(() => knowledgeApi.addRunCard(run.id, title, numbers)))}
             onTextChanged={load}
           >
             <div className="map-row" style={{ justifyContent: "flex-end" }}>
@@ -371,8 +372,8 @@ export const MappingView: React.FC<Props> = ({ runId, place, isTabVisible, setti
             onSelect={setCid}
             onViewModeChange={setDraftViewMode}
             onDismissPrompt={() => setPromptWriteAll(false)}
-            onWrite={(targetCid, feedback) => void start(() => api.writeRunDraft(run.id, targetCid, feedback))}
-            onWriteBatch={(body) => void start(() => api.writeRunDraftsBatch(run.id, body))}
+            onWrite={(targetCid, feedback) => void start(() => knowledgeApi.writeRunDraft(run.id, targetCid, feedback))}
+            onWriteBatch={(body) => void start(() => knowledgeApi.writeRunDraftsBatch(run.id, body))}
             onMarkRead={onMarkRead}
           />
         )}

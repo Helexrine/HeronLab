@@ -1,5 +1,6 @@
 import React from "react";
-import type { JobRecord, QuestionPaper } from "../../api";
+import type { JobRecord } from "../../api";
+import type { QuestionPaper } from "./api";
 import { ImportStep } from "../../components/framework/import/ImportDialog";
 import { InlineJobProgress, isActiveJob } from "../../components/TaskProgressCenter";
 import { useI18n } from "../../i18n";

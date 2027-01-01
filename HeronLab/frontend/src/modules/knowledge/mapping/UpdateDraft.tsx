@@ -1,5 +1,5 @@
 import React from "react";
-import type { DraftUpdate, RunCardView } from "../../../api";
+import type { DraftUpdate, RunCardView } from "../api";
 import { MarkdownBody } from "../../../components/MarkdownReader";
 import { useCardText } from "./cardText";
 

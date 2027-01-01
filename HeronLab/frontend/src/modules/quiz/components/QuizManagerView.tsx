@@ -1,12 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { picked as ticked, useDragPick } from "../../../components/framework/useDragPick";
-import {
-  api,
-  type QuizDeckSummary,
-  type QuizDimensionSpec,
-  type QuizItemRecord,
-  type ReviewState,
-} from "../../../api";
+import type { ReviewState } from "../../../api";
+import { quizApi, type QuizDeckSummary, type QuizDimensionSpec, type QuizItemRecord } from "../api";
 import { useGuardedConfirm } from "../../../components/framework/useGuardedConfirm";
 import { useI18n } from "../../../i18n";
 import { deleteItemWithUndo } from "../quizUndo";
@@ -402,7 +397,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
     setLocalError("");
     try {
       const payload = buildUpdatedPayload({}, addDraft, deckDimensions);
-      await api.createQuizDeckItem(deck.id, {
+      await quizApi.createQuizDeckItem(deck.id, {
         section_title: addDraft.section_title.trim() || undefined,
         prompt: promptTrim,
         answer_canonical: canonicalTrim,
@@ -452,7 +447,7 @@ export const QuizManagerView: React.FC<QuizManagerViewProps> = ({
     setLocalError("");
     try {
       const payload = buildUpdatedPayload(item.payload, editDraft, deckDimensions);
-      await api.updateQuizDeckItem(deck.id, item.id, {
+      await quizApi.updateQuizDeckItem(deck.id, item.id, {
         section_title: editDraft.section_title.trim(),
         prompt: promptTrim,
         answer_canonical: canonicalTrim,

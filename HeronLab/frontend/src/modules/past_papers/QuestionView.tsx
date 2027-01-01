@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, type QuestionDetail, type QuestionPart, type QuestionSide } from "../../api";
+import { pastPapersApi, type QuestionDetail, type QuestionPart, type QuestionSide } from "./api";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { TextDoubtList } from "../../components/framework/TextDoubtList";
 import { ModalDialog } from "../../components/ModalDialog";
@@ -117,7 +117,7 @@ export const QuestionView: React.FC<{
   );
 
   useEffect(() => {
-    api.getQuestion(questionId).then(setQuestion).catch(fail);
+    pastPapersApi.getQuestion(questionId).then(setQuestion).catch(fail);
   }, [questionId, revision, fail]);
 
   const save = async () => {
@@ -126,7 +126,7 @@ export const QuestionView: React.FC<{
     // A text the user did not touch is not sent, so a check that finished meanwhile is kept.
     const edited = (side: QuestionSide) => (draft[side] === opened[side] ? "" : draft[side]);
     try {
-      const saved = await api.saveQuestion(draft.id, {
+      const saved = await pastPapersApi.saveQuestion(draft.id, {
         ...draft,
         markdown: edited("markdown"),
         ms_markdown: edited("ms_markdown"),
@@ -211,14 +211,14 @@ export const QuestionView: React.FC<{
                 ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
             }}
             onDecide={(doubt, decision, custom) =>
-              void decide(() => api.decidePaperDoubt(question.id, side, doubt.id, decision, custom))
+              void decide(() => pastPapersApi.decidePaperDoubt(question.id, side, doubt.id, decision, custom))
             }
             onDecideMany={(chosen, decision) =>
               void decide(() =>
-                api.decidePaperDoubts(question.id, side, chosen.map((d) => d.id), decision)
+                pastPapersApi.decidePaperDoubts(question.id, side, chosen.map((d) => d.id), decision)
               )
             }
-            onAcceptConfident={() => void decide(() => api.acceptPaperDoubts(question.id, side))}
+            onAcceptConfident={() => void decide(() => pastPapersApi.acceptPaperDoubts(question.id, side))}
             renderSource={() => null}
             renderText={doubtWords}
           />
@@ -313,7 +313,7 @@ export const QuestionView: React.FC<{
           ...(question?.pdfs ?? []).map((name) => ({
             id: name,
             label: t(name === "ms.pdf" ? "papers.openSchemePdf" : "papers.openPaperPdf"),
-            onSelect: () => void api.openPaperPdf(question!.paper_id, name).catch(fail),
+            onSelect: () => void pastPapersApi.openPaperPdf(question!.paper_id, name).catch(fail),
           })),
           ...(question && Object.keys(question.text_check).length > 0
             ? [

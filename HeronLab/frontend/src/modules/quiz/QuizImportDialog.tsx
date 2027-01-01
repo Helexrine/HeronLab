@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, type JobRecord, type QuizDraftRecord } from "../../api";
+import type { JobRecord } from "../../api";
+import { quizApi, type QuizDraftRecord } from "./api";
 import { ImportDialog, ImportStep } from "../../components/framework/import/ImportDialog";
 import { McpImport } from "../../components/framework/import/McpImport";
 import { useI18n } from "../../i18n";
@@ -33,7 +34,7 @@ const QuizImportFlow: React.FC<{
   const onDraft = async (draftId: string, clean: boolean) => {
     setError("");
     try {
-      const draft = await api.getQuizDraft(draftId);
+      const draft = await quizApi.getQuizDraft(draftId);
       let problem = "";
       if (clean) {
         try {
@@ -183,7 +184,7 @@ export const QuizImportDialog: React.FC<{
 
   const loadDrafts = useCallback(async () => {
     try {
-      setDrafts((await api.listQuizDrafts("pending")).drafts);
+      setDrafts((await quizApi.listQuizDrafts("pending")).drafts);
       setError("");
     } catch (err) {
       setError(errorText(err));

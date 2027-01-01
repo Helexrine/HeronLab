@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, type LLMProfile } from "../../api";
+import { pastPapersApi } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useNoteModels } from "../../components/textModels";
@@ -34,7 +35,7 @@ export const CheckDialog: React.FC<{
   useEffect(() => {
     if (!open) return;
     setError("");
-    Promise.all([api.listLLMProfiles(), api.getQuestionBankSettings()])
+    Promise.all([api.listLLMProfiles(), pastPapersApi.getQuestionBankSettings()])
       .then(([list, settings]) => {
         setProfiles(list);
         setChosen(settings.check_model);
@@ -62,7 +63,7 @@ export const CheckDialog: React.FC<{
       onSubmit={() => {
         if (!model) return;
         // The last one used is the default next time; the module settings show the same choice.
-        void api.saveQuestionBankSettings({ check_model: model }).catch(() => {});
+        void pastPapersApi.saveQuestionBankSettings({ check_model: model }).catch(() => {});
         onStart(target, model);
       }}
       footer={

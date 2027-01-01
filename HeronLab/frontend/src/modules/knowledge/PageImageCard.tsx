@@ -1,5 +1,6 @@
 import React, { useCallback } from "react";
 import { api } from "../../api";
+import { knowledgeApi } from "./api";
 import { SidecarPageCard } from "../../components/framework/SidecarPageCard";
 import type { PageRef } from "../../components/PageImage";
 
@@ -38,7 +39,7 @@ export const PageImageCard: React.FC<PageImageCardProps> = ({
 
   const handleCrop = useCallback(
     async (rect: [number, number, number, number], page: number) => {
-      const res = await api.cropCardAsset(cardId, {
+      const res = await knowledgeApi.cropCardAsset(cardId, {
         workspace_id: refData.workspaceId,
         page,
         rect,

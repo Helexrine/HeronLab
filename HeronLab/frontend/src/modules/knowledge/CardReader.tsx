@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, type CardMaterial, type CardVersion } from "../../api";
+import { knowledgeApi, type CardMaterial, type CardVersion } from "./api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { citationAt, type PageRef } from "../../components/PageImage";
 import { ItemMenu } from "../../components/framework/map/ItemMenu";
@@ -108,8 +108,8 @@ export const CardReader: React.FC<CardReaderProps> = ({
         setBody(savedBody);
         setExternalConflictBody(null);
         conflictRef.current = null;
-        void api.getCardMaterial(cardId).then(setMaterial, () => undefined);
-        void api.listCardVersions(cardId).then(setVersions, () => undefined);
+        void knowledgeApi.getCardMaterial(cardId).then(setMaterial, () => undefined);
+        void knowledgeApi.listCardVersions(cardId).then(setVersions, () => undefined);
       } else {
         conflictRef.current = savedBody;
         setExternalConflictBody(savedBody);
@@ -124,7 +124,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
       const text = latestRef.current;
       if (text === savedRef.current) return;
       try {
-        await api.saveKnowledgeCardBody(cardId, text, savedRef.current);
+        await knowledgeApi.saveKnowledgeCardBody(cardId, text, savedRef.current);
         savedRef.current = text;
         callbacksRef.current.onSaved(text);
         callbacksRef.current.onDraftChange?.(latestRef.current === text ? undefined : latestRef.current);
@@ -132,7 +132,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
         const message = err instanceof Error ? err.message : String(err);
         if (message.includes("BODY_CONFLICT")) {
           try {
-            const fresh = await api.getKnowledgeCardBody(cardId);
+            const fresh = await knowledgeApi.getKnowledgeCardBody(cardId);
             conflictRef.current = fresh.body;
             setExternalConflictBody(fresh.body);
           } catch {
@@ -152,7 +152,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
     setBusy(true);
     try {
       const text = latestRef.current;
-      await api.saveKnowledgeCardBody(cardId, text);
+      await knowledgeApi.saveKnowledgeCardBody(cardId, text);
       savedRef.current = text;
       conflictRef.current = null;
       setExternalConflictBody(null);
@@ -200,8 +200,8 @@ export const CardReader: React.FC<CardReaderProps> = ({
   }, [sidecarPages.length, isTextClosed, mainSize, view, headerStyle, pendingInsert]);
 
   const loadMaterial = useRef(() => {
-    void api.getCardMaterial(cardId).then(setMaterial, () => undefined);
-    void api.listCardVersions(cardId).then(setVersions, () => undefined);
+    void knowledgeApi.getCardMaterial(cardId).then(setMaterial, () => undefined);
+    void knowledgeApi.listCardVersions(cardId).then(setVersions, () => undefined);
   }).current;
   useEffect(() => loadMaterial(), [loadMaterial]);
 
@@ -244,7 +244,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
 
   const restore = (id: string) =>
     act(async () => {
-      const { body: text } = await api.restoreCardVersion(cardId, id);
+      const { body: text } = await knowledgeApi.restoreCardVersion(cardId, id);
       savedRef.current = latestRef.current = text;
       setBody(text);
       setView("read");
@@ -285,7 +285,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
 
   const uploadAndInsert = async (file: File) => {
     try {
-      const res = await api.uploadCardAsset(cardId, file);
+      const res = await knowledgeApi.uploadCardAsset(cardId, file);
       insertText(`![](${res.url})`);
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
@@ -397,8 +397,8 @@ export const CardReader: React.FC<CardReaderProps> = ({
     <button
       type="button"
       className="kg-reader-btn"
-      title={t("knowledge.resetSize")}
-      aria-label={t("knowledge.resetSize")}
+      title={t("pageCard.resetSize")}
+      aria-label={t("pageCard.resetSize")}
       onClick={() => setMainSize(null)}
     >
       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -658,10 +658,10 @@ export const CardReader: React.FC<CardReaderProps> = ({
               material={material}
               busy={busy}
               onOpenPage={handleCitationClick}
-              onUpdate={() => void act(async () => onUpdateStarted((await api.updateCardText(cardId)).run_id))}
+              onUpdate={() => void act(async () => onUpdateStarted((await knowledgeApi.updateCardText(cardId)).run_id))}
               onSettle={() =>
                 void act(async () => {
-                  setMaterial(await api.settleCardMaterial(cardId));
+                  setMaterial(await knowledgeApi.settleCardMaterial(cardId));
                   onMaterialSettled();
                 })
               }
@@ -723,7 +723,7 @@ export const CardReader: React.FC<CardReaderProps> = ({
             minHeight={260}
             onResize={setMainSize}
             onReset={() => setMainSize(null)}
-            title={t("knowledge.resetSize")}
+            title={t("pageCard.resetSize")}
           />
         </div>
       )}

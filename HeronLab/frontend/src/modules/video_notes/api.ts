@@ -1,7 +1,7 @@
-import { req, jsonBody } from "./client";
-import type { TextMark } from "../components/framework/MarkedText";
-import type { DoubtDecision, TextDoubt } from "../components/framework/TextDoubtList";
-import type { JobRecord, SpeechStatus } from "./global";
+import { req, jsonBody } from "../../api";
+import type { JobRecord, SpeechStatus } from "../../api";
+import type { TextMark } from "../../components/framework/MarkedText";
+import type { DoubtDecision, TextDoubt } from "../../components/framework/TextDoubtList";
 
 export interface VideoInfo {
   key: string;

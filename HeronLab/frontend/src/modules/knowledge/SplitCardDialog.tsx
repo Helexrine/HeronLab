@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { api, type SplitChildPreview, type SplitPreviewResult } from "../../api";
+import { knowledgeApi, type SplitChildPreview, type SplitPreviewResult } from "./api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
@@ -67,7 +67,7 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
     setLoading(true);
     setError("");
 
-    api
+    knowledgeApi
       .splitCardPreview(cardId, "manual", runId)
       .then((res: SplitPreviewResult) => {
         if (cancelled) return;
@@ -182,7 +182,7 @@ export const SplitCardDialog: React.FC<SplitCardDialogProps> = ({
         allItems.length > 0
           ? allItems.map((it) => it.n).filter((n) => !assigned.has(n))
           : parentItems;
-      const res = await api.splitCardApply(
+      const res = await knowledgeApi.splitCardApply(
         cardId,
         {
           parent_summary: parentSummary,

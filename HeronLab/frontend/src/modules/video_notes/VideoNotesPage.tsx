@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, type FolderItem, type LLMProfile } from "../../api";
 import {
-  api,
-  type FolderItem,
-  type LLMProfile,
+  videoNotesApi,
   type VideoNotes,
   type VideoNotesSettings,
   type VideoWorkspace,
   type VideoWorkspaceDetail,
-} from "../../api";
+} from "./api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
@@ -74,7 +73,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
   const loadList = useCallback(async () => {
     try {
       const [list, folderList] = await Promise.all([
-        api.listVideos(),
+        videoNotesApi.listVideos(),
         api.listFolders("video_notes"),
       ]);
       setVideos(list);
@@ -87,7 +86,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
 
   const loadConfig = useCallback(async () => {
     try {
-      const [cfg, list] = await Promise.all([api.getVideoNotesSettings(), api.listLLMProfiles()]);
+      const [cfg, list] = await Promise.all([videoNotesApi.getVideoNotesSettings(), api.listLLMProfiles()]);
       setConfig(cfg);
       setProfiles(list);
     } catch (err) {
@@ -99,7 +98,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
   const loadDetail = useCallback(
     async (id: string, preferred?: string) => {
       try {
-        const next = await api.getVideo(id);
+        const next = await videoNotesApi.getVideo(id);
         if (activeIdRef.current !== id) return;
         setDetail(next);
         const available = Object.keys(next.notes);
@@ -174,7 +173,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
       return;
     }
     let cancelled = false;
-    api
+    videoNotesApi
       .getVideoNotes(activeId, tab, shownVersion)
       .then((next) => !cancelled && setNotes(next))
       .catch((err) => {
@@ -385,7 +384,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
                       className="vn-small-btn"
                       disabled={saving}
                       onClick={async () => {
-                        const request = api.activateVideoNotes(activeId, tab, shownVersion);
+                        const request = videoNotesApi.activateVideoNotes(activeId, tab, shownVersion);
                         if (await saveNotes(request)) void loadDetail(activeId, tab);
                       }}
                     >
@@ -452,21 +451,21 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
                   busy={saving}
                   onDecide={(doubt, decision, custom) =>
                     void saveNotes(
-                      api.decideVideoDoubt(
+                      videoNotesApi.decideVideoDoubt(
                         activeId, notes.template, notes.version, doubt.id, decision, custom
                       )
                     )
                   }
                   onDecideMany={(doubts, decision) =>
                     void saveNotes(
-                      api.decideVideoDoubts(
+                      videoNotesApi.decideVideoDoubts(
                         activeId, notes.template, notes.version, doubts.map((d) => d.id), decision
                       )
                     )
                   }
                   onAcceptConfident={() =>
                     void saveNotes(
-                      api.acceptConfidentVideoDoubts(activeId, notes.template, notes.version)
+                      videoNotesApi.acceptConfidentVideoDoubts(activeId, notes.template, notes.version)
                     )
                   }
                 />
@@ -507,7 +506,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
             currentName={active.title}
             onCancel={() => setDialog(null)}
             onConfirm={async (name) => {
-              await api.renameVideo(active.id, name);
+              await videoNotesApi.renameVideo(active.id, name);
               setDialog(null);
               await loadList();
             }}
@@ -523,7 +522,7 @@ export const VideoNotesPage: React.FC<HeronModuleProps> = ({
             onConfirm={async () => {
               setDialog(null);
               try {
-                await api.archiveVideo(active.id);
+                await videoNotesApi.archiveVideo(active.id);
                 await loadList();
               } catch (err) {
                 fail(err);

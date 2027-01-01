@@ -1,10 +1,4 @@
-import { req, jsonBody } from "./client";
-
-export interface ReviewState {
-  status: "active" | "paused";
-  reps: number;
-  due_at: string;
-}
+import { req, jsonBody } from "../../api";
 
 export interface ReviewSettings {
   new_per_day: number;

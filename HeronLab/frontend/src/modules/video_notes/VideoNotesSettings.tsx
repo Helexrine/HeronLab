@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, type LLMProfile, type VideoNotesSettings } from "../../api";
+import { api, type LLMProfile } from "../../api";
+import { videoNotesApi, type VideoNotesSettings } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { ModalDialog } from "../../components/ModalDialog";
 import { speechSummary } from "../../components/SpeechPanel";
@@ -28,7 +29,7 @@ const VideoNotesSettingsForm: React.FC<{
 
   const load = useCallback(async () => {
     try {
-      const [cfg, list] = await Promise.all([api.getVideoNotesSettings(), api.listLLMProfiles()]);
+      const [cfg, list] = await Promise.all([videoNotesApi.getVideoNotesSettings(), api.listLLMProfiles()]);
       setConfig(cfg);
       setProfiles(list);
     } catch (err) {
@@ -39,7 +40,7 @@ const VideoNotesSettingsForm: React.FC<{
   useEffect(() => {
     if (!reloadToken) return;
     // Unsaved edits stay.
-    api
+    videoNotesApi
       .getVideoNotesSettings()
       .then(({ speech, tools }) => setConfig((prev) => prev && { ...prev, speech, tools }))
       .catch((err) => setError(errorText(err, t)));
@@ -66,7 +67,7 @@ const VideoNotesSettingsForm: React.FC<{
       const instructions = Object.fromEntries(
         config.templates.map((item) => [item.id, item.instructions])
       );
-      setConfig(await api.saveVideoNotesSettings({ ...settings, instructions }));
+      setConfig(await videoNotesApi.saveVideoNotesSettings({ ...settings, instructions }));
       setMsg(t("video.settings.saved"));
       onSaved?.();
     } catch (err) {

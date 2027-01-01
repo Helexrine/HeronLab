@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import type { MappingStatus } from "../../api";
+import type { MappingStatus } from "./api";
 import { ItemMap } from "../../components/framework/map/ItemMap";
 import { type MapNode, ROOT_KEY } from "../../components/framework/map/mapLayout";
 import type { MapLabels } from "../../components/framework/map/types";

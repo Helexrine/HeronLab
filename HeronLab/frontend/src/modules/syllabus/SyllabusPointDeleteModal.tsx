@@ -1,10 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import {
-  api,
-  SyllabusPoint,
-  SyllabusPointDeleteResult,
-  SyllabusPointReferences,
-} from "../../api";
+import { syllabusApi, SyllabusPoint, SyllabusPointDeleteResult, SyllabusPointReferences } from "./api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { useI18n } from "../../i18n";
@@ -49,7 +44,7 @@ export const SyllabusPointDeleteModal: React.FC<SyllabusPointDeleteModalProps> =
     setMode("unbind");
     setTargetPointId("");
     setConfirmUnbind(false);
-    api
+    syllabusApi
       .getSyllabusPointReferences(syllabusId, pointId)
       .then((res) => {
         if (!cancelled) {
@@ -101,7 +96,7 @@ export const SyllabusPointDeleteModal: React.FC<SyllabusPointDeleteModalProps> =
     setSubmitting(true);
     setError("");
     try {
-      const result = await api.deleteSyllabusPoint(syllabusId, pointId, {
+      const result = await syllabusApi.deleteSyllabusPoint(syllabusId, pointId, {
         mode: chosenMode,
         ...(chosenMode === "migrate" ? { target_point_id: targetPointId } : {}),
       });

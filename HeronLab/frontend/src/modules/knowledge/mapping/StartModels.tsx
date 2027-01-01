@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, type LLMProfile, type MaterialSettings, type MaterialSource } from "../../../api";
+import { knowledgeApi } from "../api";
 import { CustomSelect } from "../../../components/CustomSelect";
 import { type IsTabVisible, useModuleName } from "../../../components/framework/materials/useMaterialModules";
 import { useMaterialSources } from "../../../components/framework/materials/useMaterialSources";
@@ -25,7 +26,7 @@ export const StartModels: React.FC<{ isTabVisible?: IsTabVisible }> = ({ isTabVi
     const own = sources.filter((s) => s.has_settings);
     Promise.all([
       api.listLLMProfiles(),
-      api.getMappingSettings(),
+      knowledgeApi.getMappingSettings(),
       Promise.all(own.map((source) => api.getMaterialSettings(source))),
     ])
       .then(([pool, mapping, settings]) => {
@@ -61,7 +62,7 @@ export const StartModels: React.FC<{ isTabVisible?: IsTabVisible }> = ({ isTabVi
           {CARD_STEPS.map((step) =>
             pick(mt(`s_${step}`), String(graph[`${step}_profile_id`] || ""), (model) => {
               setGraph((old) => ({ ...old, [`${step}_profile_id`]: model }));
-              api.saveMappingSettings({ [`${step}_profile_id`]: model }).catch(fail);
+              knowledgeApi.saveMappingSettings({ [`${step}_profile_id`]: model }).catch(fail);
             })
           )}
         </div>

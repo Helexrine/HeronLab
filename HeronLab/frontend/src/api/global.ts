@@ -147,6 +147,13 @@ export interface JobRecord {
   error?: string;
 }
 
+/** Where an item is in review; modules send it with their own items. */
+export interface ReviewState {
+  status: "active" | "paused";
+  reps: number;
+  due_at: string;
+}
+
 export const globalApi = {
   getStorage: () => req<StorageSettings>("/api/global/storage"),
   getSpeech: () => req<SpeechStatus>("/api/global/speech"),

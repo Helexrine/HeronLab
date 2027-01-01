@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { KnowledgeCard } from "../../api";
+import type { KnowledgeCard } from "./api";
 import { useI18n } from "../../i18n";
 
 interface ConnectPopoverProps {

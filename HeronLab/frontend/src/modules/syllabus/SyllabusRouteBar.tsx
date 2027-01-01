@@ -1,11 +1,5 @@
 import React, { useEffect, useState } from "react";
-import {
-  api,
-  SyllabusPart,
-  SyllabusRoute,
-  SyllabusRouteRules,
-  SyllabusRouteValidation,
-} from "../../api";
+import { syllabusApi, SyllabusPart, SyllabusRoute, SyllabusRouteRules, SyllabusRouteValidation } from "./api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { picked, useDragPick } from "../../components/framework/useDragPick";
@@ -230,8 +224,8 @@ export const SyllabusRouteManagerModal: React.FC<SyllabusRouteManagerModalProps>
         is_active: setActive,
       };
       const res = editingId
-        ? await api.updateSyllabusRoute(syllabusId, editingId, payload)
-        : await api.createSyllabusRoute(syllabusId, payload);
+        ? await syllabusApi.updateSyllabusRoute(syllabusId, editingId, payload)
+        : await syllabusApi.createSyllabusRoute(syllabusId, payload);
       setPreviewValidation(res.validation);
       setEditingId(res.route.id);
       onChanged(res.route.is_active ? res.route.id : undefined, t("syllabus.route.saved"));
@@ -246,7 +240,7 @@ export const SyllabusRouteManagerModal: React.FC<SyllabusRouteManagerModalProps>
     setSaving(true);
     setError("");
     try {
-      const res = await api.activateSyllabusRoute(syllabusId, route.id);
+      const res = await syllabusApi.activateSyllabusRoute(syllabusId, route.id);
       setPreviewValidation(res.validation);
       onChanged(res.route.id, `${t("syllabus.route.activated")}${route.name}`);
     } catch (err) {
@@ -263,7 +257,7 @@ export const SyllabusRouteManagerModal: React.FC<SyllabusRouteManagerModalProps>
     setSaving(true);
     setError("");
     try {
-      await api.deleteSyllabusRoute(syllabusId, target.id);
+      await syllabusApi.deleteSyllabusRoute(syllabusId, target.id);
       if (editingId === target.id) startNew();
       onChanged(undefined, t("syllabus.route.deleted"));
     } catch (err) {

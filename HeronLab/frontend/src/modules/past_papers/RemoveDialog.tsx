@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, type StoredWork } from "../../api";
+import { pastPapersApi, type StoredWork } from "./api";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useI18n } from "../../i18n";
 import { notifyBankChanged, offerRestore } from "./restore";
@@ -31,19 +31,19 @@ export const RemoveDialog: React.FC<{
   const fail = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
 
   useEffect(() => {
-    api.getStoredWork(paperId, questionId).then(setWork).catch(fail);
+    pastPapersApi.getStoredWork(paperId, questionId).then(setWork).catch(fail);
   }, [paperId, questionId]);
 
   const confirm = async () => {
     setBusy(true);
     try {
       if (cutting) {
-        await api.cutPaperAgain(paperId);
+        await pastPapersApi.cutPaperAgain(paperId);
         onStarted();
       } else {
         const { removed } = questionId
-          ? await api.deleteQuestion(questionId)
-          : await api.deletePaper(paperId);
+          ? await pastPapersApi.deleteQuestion(questionId)
+          : await pastPapersApi.deletePaper(paperId);
         offerRestore(removed, t("papers.deleted", { title }));
         onDeleted();
         notifyBankChanged();

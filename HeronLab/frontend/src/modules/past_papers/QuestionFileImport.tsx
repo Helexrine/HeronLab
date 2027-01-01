@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { api, type QuestionPaper } from "../../api";
+import { pastPapersApi, type QuestionPaper } from "./api";
 import { ImportStep } from "../../components/framework/import/ImportDialog";
 import { LocalPathField } from "../../components/LocalPathField";
 import { useI18n } from "../../i18n";
@@ -54,7 +54,7 @@ export const QuestionFileImport: React.FC<{
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                await navigator.clipboard.writeText((await api.getQuestionFileFormat()).text);
+                await navigator.clipboard.writeText((await pastPapersApi.getQuestionFileFormat()).text);
                 setCopied(true);
               })
             }
@@ -67,7 +67,7 @@ export const QuestionFileImport: React.FC<{
             disabled={busy || !(path.trim() || text.trim())}
             onClick={() =>
               void run(async () => {
-                const { set_id } = await api.importQuestionFile(path.trim() ? { path } : { text });
+                const { set_id } = await pastPapersApi.importQuestionFile(path.trim() ? { path } : { text });
                 setPath("");
                 setText("");
                 setAdded(set_id);

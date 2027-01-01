@@ -1,4 +1,4 @@
-import type { KnowledgeCard } from "../../api";
+import type { KnowledgeCard } from "./api";
 import { isAbove as isItemAbove, listedBy as itemsListing } from "../../components/framework/map/mapLayout";
 import type { MapItem } from "../../components/framework/map/types";
 

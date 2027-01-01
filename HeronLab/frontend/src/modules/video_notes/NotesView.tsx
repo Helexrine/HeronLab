@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import type { VideoDoubt, VideoNotes, VideoNotesBlock } from "../../api";
+import type { VideoDoubt, VideoNotes, VideoNotesBlock } from "./api";
 import { MarkedText } from "../../components/framework/MarkedText";
 import { TextDoubtList, type DoubtDecision } from "../../components/framework/TextDoubtList";
 import { MarkdownBody } from "../../components/MarkdownReader";

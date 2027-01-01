@@ -1,4 +1,5 @@
 export const zh = {
+  "tab.quiz": "记忆测验",
   "quiz.mode.manage": "条目管理",
   "quiz.review.add": "加入复习",
   "quiz.review.added": "已在复习中",
@@ -335,9 +336,11 @@ export const zh = {
   "quiz.player.retryLeft": "回答错误，请重试（剩余 {count} 次）",
   "quiz.gridRecall.firstTry": "首答",
   "quiz.import.mcpIntro": "把下面这段配置粘贴到支持 MCP 的 AI 工具里，它就能把整理好的卡组送进来。已有的卡组不会被覆盖；它存成草案的会出现在“待处理”。",
+  "quiz.sourceMcp": "外部 AI 推送",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
+  "tab.quiz": "Memory Quiz",
   "quiz.mode.manage": "Manage",
   "quiz.review.add": "Add to review",
   "quiz.review.added": "In review",
@@ -674,4 +677,11 @@ export const en: Record<keyof typeof zh, string> = {
   "quiz.player.retryLeft": "Incorrect, please try again ({count} left)",
   "quiz.gridRecall.firstTry": "First-try",
   "quiz.import.mcpIntro": "Paste this into an AI tool that supports MCP, and it can hand decks in. Existing decks are not overwritten; what it stores as a draft appears under To review.",
+  "quiz.sourceMcp": "Sent by an AI",
 };
+
+type Texts = typeof zh;
+
+declare module "../../i18n" {
+  interface ModuleTexts extends Texts {}
+}

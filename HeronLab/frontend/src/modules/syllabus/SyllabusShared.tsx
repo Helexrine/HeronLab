@@ -1,5 +1,5 @@
 import React from "react";
-import type { SyllabusPoint } from "../../api";
+import type { SyllabusPoint } from "./api";
 import type { TranslationKey } from "../../i18n";
 
 export const CollapseHeading: React.FC<{

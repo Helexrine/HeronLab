@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, LLMProfile, OCRProfile, SyllabusToolSettings } from "../../api";
+import { api, LLMProfile, OCRProfile } from "../../api";
+import { syllabusApi, SyllabusToolSettings } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { useMappingText } from "../../components/mappingText";
 import { useI18n } from "../../i18n";
@@ -20,7 +21,7 @@ export const SyllabusSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
     try {
       setErrorMsg("");
       const [cfg, ocrs, llms] = await Promise.all([
-        api.getSyllabusSettings(),
+        syllabusApi.getSyllabusSettings(),
         api.listOCRProfiles(),
         api.listLLMProfiles(),
       ]);
@@ -42,7 +43,7 @@ export const SyllabusSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
     setMsg("");
     setErrorMsg("");
     try {
-      const updated = await api.updateSyllabusSettings(settings);
+      const updated = await syllabusApi.updateSyllabusSettings(settings);
       setSettings(updated);
       setMsg(t("syllabus.settings.saved"));
     } catch (err: unknown) {

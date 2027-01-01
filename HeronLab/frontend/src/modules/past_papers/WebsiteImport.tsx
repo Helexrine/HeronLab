@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { api, type JobRecord, type PaperCatalog, type QuestionPaper } from "../../api";
+import type { JobRecord } from "../../api";
+import { pastPapersApi, type PaperCatalog, type QuestionPaper } from "./api";
 import { ImportStep } from "../../components/framework/import/ImportDialog";
 import { picked, useDragPick } from "../../components/framework/useDragPick";
 import { isActiveJob } from "../../components/TaskProgressCenter";
@@ -39,7 +40,7 @@ export const WebsiteImport: React.FC<{
 
   useEffect(() => {
     let current = true;
-    api
+    pastPapersApi
       .getPaperCatalog(collection)
       .then((data) => current && setCatalog(data))
       .catch((err) => current && fail(err));
@@ -57,7 +58,7 @@ export const WebsiteImport: React.FC<{
     setRefreshing(true);
     setError("");
     try {
-      setCatalog(await api.refreshPaperCatalog(collection));
+      setCatalog(await pastPapersApi.refreshPaperCatalog(collection));
     } catch (err) {
       fail(err);
     } finally {
@@ -69,7 +70,7 @@ export const WebsiteImport: React.FC<{
     setStarting(true);
     setError("");
     try {
-      const started = await api.importPapers(
+      const started = await pastPapersApi.importPapers(
         collection,
         selected.map(({ series, paper_code }) => ({ series, paper_code }))
       );

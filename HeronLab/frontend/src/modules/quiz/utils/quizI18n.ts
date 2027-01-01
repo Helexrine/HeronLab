@@ -1,4 +1,4 @@
-import type { QuizDeckSummary, QuizDimensionSpec, QuizItemRecord } from "../../../api";
+import type { QuizDeckSummary, QuizDimensionSpec, QuizItemRecord } from "../api";
 import type { AppLanguage } from "../../../settings/appSettings";
 
 export interface DeckI18nEntry {

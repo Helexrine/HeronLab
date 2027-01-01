@@ -49,7 +49,7 @@ export const TextbookHeaderBar: React.FC<TextbookHeaderBarProps> = ({
     <JobBanner
       jobs={jobs}
       onCancelled={onJobCancelled}
-      failedAction={{ label: t("syllabus.jobBanner.openMaintain"), onClick: onEnterMaintain }}
+      failedAction={{ label: t("textbook.jobBanner.openMaintain"), onClick: onEnterMaintain }}
     />
   );
 
@@ -69,7 +69,7 @@ export const TextbookHeaderBar: React.FC<TextbookHeaderBarProps> = ({
       onRefresh={onRefresh}
       actions={
         <button type="button" className={isMaintain ? "primary" : ""} onClick={onToggleMode}>
-          {isMaintain ? t("syllabus.mode.backToBrowse") : t("syllabus.mode.maintain")}
+          {isMaintain ? t("textbook.mode.backToBrowse") : t("textbook.mode.maintain")}
         </button>
       }
       menuItems={[
@@ -91,12 +91,12 @@ export const TextbookHeaderBar: React.FC<TextbookHeaderBarProps> = ({
           disabled: !isMaintain,
           title: isMaintain
             ? t("layout.reset")
-            : t("syllabus.menu.resetLayoutMaintainOnly"),
+            : t("textbook.menu.resetLayoutMaintainOnly"),
           onSelect: onResetLayout,
         },
         {
           id: "delete",
-          label: t("syllabus.menu.delete"),
+          label: t("textbook.menu.delete"),
           danger: true,
           onSelect: onDeleteClick,
         },
