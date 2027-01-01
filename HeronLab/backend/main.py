@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.core import process_tree
+from backend.core import installed_modules, process_tree
 from backend.core.agent_mcp_bridge import router as agent_mcp_router
 from backend.core.agent_run_manager import agent_run_manager
 from backend.core.db import get_db
@@ -19,7 +19,6 @@ from backend.core.import_sources import router as import_sources_router
 from backend.core.mcp import config_router as mcp_config_router
 from backend.core.materials_api import router as materials_router
 from backend.core.mineru_manager import mineru_manager
-from backend.core.installed_modules import router as installed_modules_router
 from backend.core.module_registry import drop_failed_module, list_modules, list_public_modules
 from backend.routers.agent_chat import router as agent_chat_router
 from backend.routers.folders import router as folders_router
@@ -47,12 +46,14 @@ def create_app() -> FastAPI:
     # Added last so it runs first, before CORS handling and routing.
     app.add_middleware(LocalAccessMiddleware)
 
+    installed_modules.begin_start()
     # Ensure DB & module files are initialized on startup
     db = get_db()
     for manifest in list_modules():
         if manifest.prepare_data is not None:
             try:
-                manifest.prepare_data(db)
+                with installed_modules.starting(manifest.id):
+                    manifest.prepare_data(db)
             except Exception as exc:  # noqa: BLE001
                 drop_failed_module(manifest, exc)
 
@@ -64,14 +65,15 @@ def create_app() -> FastAPI:
     for manifest in list_modules():
         if manifest.get_routers is not None:
             try:
-                module_routers = list(manifest.get_routers())
+                with installed_modules.starting(manifest.id):
+                    module_routers = list(manifest.get_routers())
             except Exception as exc:  # noqa: BLE001
                 drop_failed_module(manifest, exc)
                 continue
             for module_router in module_routers:
                 app.include_router(module_router)
     app.include_router(module_manager_router)
-    app.include_router(installed_modules_router)
+    app.include_router(installed_modules.router)
     app.include_router(materials_router)
     app.include_router(import_sources_router)
     app.include_router(mcp_config_router)

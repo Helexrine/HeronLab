@@ -5,6 +5,7 @@ import {
   api,
   type ArchiveRestoreCheckResult,
   type ArchiveRestoreRequest,
+  type InstalledModule,
   type ManagedModuleSummary,
   type ModuleActiveItem,
   type ModuleArchivedItem,
@@ -14,7 +15,8 @@ import { ConfirmModal } from "../../components/ConfirmModal";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { HERON_TABS, type HeronModuleProps } from "../../moduleRegistry";
 import { ArchivePurgeModal } from "./ArchivePurgeModal";
-import { InstalledModules } from "./InstalledModules";
+import { ImportModuleDialog } from "./ImportModuleDialog";
+import { ModulePackage } from "./ModulePackage";
 import { ModuleAiToolsTab } from "./ModuleAiToolsTab";
 import { RestoreConflictModal } from "./RestoreConflictModal";
 import "./moduleManager.css";
@@ -54,8 +56,10 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
   onOpenModelSettings,
   reloadToken,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [modules, setModules] = useState<ManagedModuleSummary[]>([]);
+  const [installed, setInstalled] = useState<InstalledModule[]>([]);
+  const [importing, setImporting] = useState(false);
   const [loadingModules, setLoadingModules] = useState(false);
   const [pageMsg, setPageMsg] = useState("");
   const [pageErr, setPageErr] = useState("");
@@ -96,8 +100,12 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     setLoadingModules(true);
     setPageErr("");
     try {
-      const list = await api.listManagedModules();
+      const [list, packages] = await Promise.all([
+        api.listManagedModules(),
+        api.listInstalledModules(),
+      ]);
       setModules(list);
+      setInstalled(packages);
     } catch (err: unknown) {
       setPageErr(err instanceof Error ? err.message : String(err));
     } finally {
@@ -301,6 +309,8 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     [modules]
   );
 
+  const absentModules = installed.filter(({ id }) => !modules.some((mod) => mod.id === id));
+
   const renderVisibilityControl = (mod: ManagedModuleSummary) => {
     const togglable = isModuleTogglable(mod);
     const isHidden = hiddenSet.has(mod.id);
@@ -319,7 +329,20 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
     );
   };
 
+  const renderPackage = (module: InstalledModule) => (
+    <ModulePackage module={module} onChanged={() => void loadModules()} onError={setPageErr} />
+  );
+
+  /** One that could not be loaded, or is there from the next start. */
+  const renderAbsentCard = (module: InstalledModule) => (
+    <div key={module.id} className="mm-module-card mm-module-card--absent">
+      <h4 className="mm-module-name">{module.name[lang]}</h4>
+      {renderPackage(module)}
+    </div>
+  );
+
   const renderModuleCard = (mod: ManagedModuleSummary) => {
+    const ownPackage = installed.find((module) => module.id === mod.id);
     const hasSettings = Boolean(registryById.get(mod.id)?.settingsComponent);
     const caps: string[] = [];
     if (mod.supports_workspaces) caps.push(t("modules.cap.workspaces"));
@@ -356,6 +379,8 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
           {mod.description && <span className="muted mm-ellipsis">{mod.description}</span>}
         </div>
 
+        {ownPackage && renderPackage(ownPackage)}
+
         <div className="mm-module-card-bottom">
           <div className="mm-module-stats">
             {mod.supports_workspaces ? (
@@ -389,20 +414,28 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
               {modules.length} {t("modules.summaryCount")}
             </span>
           </div>
-          <button
-            type="button"
-            disabled={loadingModules}
-            onClick={handleRefresh}
-          >
-            {t("common.refresh")}
-          </button>
+          <div className="mm-header-actions">
+            <button type="button" onClick={() => setImporting(true)}>
+              {t("modules.install.import")}
+            </button>
+            <button type="button" disabled={loadingModules} onClick={handleRefresh}>
+              {t("common.refresh")}
+            </button>
+          </div>
         </div>
+        {importing && (
+          <ImportModuleDialog
+            onClose={() => setImporting(false)}
+            onImported={() => {
+              setImporting(false);
+              void loadModules();
+            }}
+          />
+        )}
 
         <div className="mm-scroll-body">
           {pageErr && <div className="status-inline status-inline--error">{pageErr}</div>}
           {pageMsg && <div className="status-inline status-inline--success">{pageMsg}</div>}
-
-          <InstalledModules reloadToken={reloadToken} />
 
           {loadingModules && modules.length === 0 ? (
             <div className="muted mm-empty-box">{t("common.loading")}</div>
@@ -414,6 +447,7 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
                 <h3 className="mm-section-title">{t("modules.section.business")}</h3>
                 <div className="mm-card-grid">
                   {businessModules.map(renderModuleCard)}
+                  {absentModules.map(renderAbsentCard)}
                 </div>
               </section>
 

@@ -5,7 +5,7 @@ import os
 import shutil
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .config import ensure_data_root_layout, is_disk_root, write_pointer_data_root
 from .db import HeronDB, utc_now
@@ -64,6 +64,10 @@ def _rewrite_prefix(value: str, old_roots: list[Path], new_root: Path) -> str:
             tail = raw[len(old_str) + 1 :]
             return str(new_root / tail)
     return value
+
+
+def path_rewriter(old_roots: list[Path], new_root: Path) -> Callable[[str], str]:
+    return lambda value: _rewrite_prefix(value, old_roots, new_root)
 
 
 def _storage_payload(db: HeronDB) -> dict[str, Any]:
@@ -131,7 +135,7 @@ def migrate_data_root(db: HeronDB, target_path: Path) -> dict[str, Any]:
             if manifest.rewrite_stored_paths is not None:
                 manifest.rewrite_stored_paths(
                     conn,
-                    lambda value: _rewrite_prefix(value, old_roots, target_resolved),
+                    path_rewriter(old_roots, target_resolved),
                     now,
                 )
         conn.commit()
