@@ -8,7 +8,7 @@
 
 | 要改什么 | 从这里开始（`backend/modules/video_notes/`） |
 | --- | --- |
-| 模块声明、接口 | `manifest.py`、`router.py` |
+| 模块声明、接口 | `manifest.py`、`router.py`；单独安装用的 `module.json`（`ADR-009`） |
 | 工作区、转写与整理任务 | `service.py` |
 | 默认模型、可编辑的整理要求 | `settings.py`（语音识别是框架设置，见 `backend/core/speech.py`） |
 | 识别链接、下载、分段 | `transcribe/source.py`、`fetch.py`、`segment.py`，由 `pipeline.py` 串联 |

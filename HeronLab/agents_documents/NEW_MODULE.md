@@ -12,8 +12,8 @@
    - `supports_workspaces`、`supports_agent_dock`、`supports_directory_sidebar` 默认都是 `True`，没有的要写成 `False`。
 2. **登记后端**：把 `<id>` 加进 `backend/modules/builtin.py` 的 `BUILTIN_MODULE_IDS`，顺序就是模块管理里的显示顺序。
 3. **前端页面** `frontend/src/modules/<id>/`：页面组件接收 `HeronModuleProps`。先读 `ui_design.md`，第 7 节列出了要复用的页头、弹窗和列表组件。
-4. **登记前端**：在 `frontend/src/moduleRegistry.ts` 的 `HERON_TABS` 加一项。`role`、`togglable` 必须与 manifest 相同；`navigationMode` 为 `directory` 时，manifest 的 `supports_directory_sidebar` 必须为 `True`；页面自己管导航时用 `none`。`remembers` 写离开后要记住的位置（打开的项、页签、滚动），没有就写 `"nothing"`，见 `frameworks/place.md`。新图标加在 `HeronTabIcon` 和 `App.tsx` 的 `TabIconSvg`。
-5. **界面文字和接口**（`ADR-019`）：中英文都写进 `frontend/src/modules/<id>/locale.ts`，至少要有 `tab.<id>`，文件末尾照别的模块补上 `ModuleTexts` 声明，再在 `HERON_TABS` 那一项写 `texts`。请求和类型写进 `frontend/src/modules/<id>/api.ts`，框架的从 `../../api` 取。别的模块的文字和接口不能用：几个模块都要的放进框架（`i18n/locales/`、`api/`），其余各写一份。
+4. **登记前端**：在 `frontend/src/modules/<id>/module.tsx` 默认导出一个 `HeronTabModule`，再在 `frontend/src/moduleRegistry.ts` 导入并加进 `IN_THIS_BUILD`。`role`、`togglable` 必须与 manifest 相同；`navigationMode` 为 `directory` 时，manifest 的 `supports_directory_sidebar` 必须为 `True`；页面自己管导航时用 `none`。`remembers` 写离开后要记住的位置（打开的项、页签、滚动），没有就写 `"nothing"`，见 `frameworks/place.md`。图标用 `TabIcon` 直接画在 `icon` 里。
+5. **界面文字和接口**（`ADR-019`）：中英文都写进 `frontend/src/modules/<id>/locale.ts`，至少要有 `tab.<id>`，文件末尾照别的模块补上 `ModuleTexts` 声明，再在 `module.tsx` 写 `texts`。请求和类型写进 `frontend/src/modules/<id>/api.ts`，框架的从 `../../api` 取。别的模块的文字和接口不能用：几个模块都要的放进框架（`i18n/locales/`、`api/`），其余各写一份。
 6. **数据**（需要时）：先读 `DATA_SCHEMA.md`。新表写在模块的 `tables.py`，用 `CREATE TABLE IF NOT EXISTS` 建，再由 manifest 的 `tables` 声明（照 `backend/modules/syllabus/tables.py`，见 `ADR-018`）；模块自己的设置用 `db.get_tool_settings("<id>", 默认值)`，不建表。
    - 有工作区的模块（`supports_workspaces=True`）还要声明 `list_workspaces`、`resolve_workspace_dir`、`get_archive_root`、`restore_handler`、`rewrite_stored_paths` 和 `agent`。使用 `workspaces` 表的，照 `backend/modules/video_notes/manifest.py` 写最省事。
 7. **声明框架**：在 manifest 的 `uses` 里写上第 2 节用到的名字。漏写、多写或写错名字，测试或启动会报错。
@@ -22,7 +22,8 @@
    - `tests/test_module_registry_and_archives.py` 里写死的模块顺序加上 `<id>`。
    - 业务逻辑写 `tests/test_<id>*.py`，页面写 `frontend/ui-tests/<id>.test.mjs`；不能依赖网络、显卡或真实模型。
 9. **文档**：按 `MAINTENANCE.md` 第 3 节新增模块文档并登记，再按第 2 节收尾。
-10. **打包验收**：按 `RELEASE.md` 第 4 节打包，再交给用户核验。
+10. **能单独安装**（需要时，`ADR-009`）：加 `backend/modules/<id>/module.json`（照 `video_notes`），用 `scripts/build_module.py <id>` 打包。脚本报缺少的组件，加进 `frontend/src/moduleHost.ts`。
+11. **打包验收**：按 `RELEASE.md` 第 4 节打包，再交给用户核验。
 
 运行测试的命令见 `project_architecture.md` 第 5 节；界面测试跑的是构建产物，改完前端要先 `npm run build`。
 

@@ -62,6 +62,24 @@ cd frontend; npm run build; cd ..
 - 安装包：`src-tauri/target/release/bundle/nsis/HeronLab_x.y.z_x64-setup.exe`
 - 便携版：`src-tauri/target/release/heronlab.exe`（需与 `heron-backend.exe` 放在一起）
 
+### 试用单独安装的模块
+
+> 模块包还没有签名（`ADR-009`），只供自己试用：不要发布 `.heronmod`，也不要发布下面这种缺模块的安装包。
+
+```powershell
+# 打模块包：build/modules/<id>-<版本>.heronmod
+.\.venv\Scripts\python.exe .\scripts\build_module.py video_notes
+
+# 打不含该模块的应用：设好变量后照上面三步构建，完成后清掉变量
+$env:HERON_EXTERNAL_MODULES = "video_notes"
+Remove-Item Env:HERON_EXTERNAL_MODULES
+
+# 关掉 HeronLab 后安装、卸载、查看；重新打开后生效，卸载不删除数据
+.\src-tauri\target\release\heron-backend.exe module install .\build\modules\video_notes-0.1.0.heronmod
+.\src-tauri\target\release\heron-backend.exe module remove video_notes
+.\src-tauri\target\release\heron-backend.exe module list
+```
+
 ## 5. 提交 GitHub 与 GitHub Release
 
 仅当用户明确要求提交 GitHub 或发布时执行：

@@ -49,7 +49,8 @@
 | `vault_publisher.py` | Mother/Child 发布契约：仅读取工作区 `output/manifest.json`，向 Obsidian Vault 同步文档与图片；覆盖前强制校验目标文件头含 `heron_managed: true`（详见 `decisions/ADR-002`）。 |
 
 ### 全局路由（`backend/routers/`）
-- `/api/health`（`backend/main.py`）：健康检查与 `REGISTERED_MODULES` 列表。
+- `/api/health`（`backend/main.py`）：健康检查与模块列表。
+- `/api/installed-modules`（`backend/core/installed_modules.py`）：单独安装的模块及其页面文件（`ADR-009`）。
 - `/api/global/*`（`global_settings.py`）：存储路径与迁移、原生选文件夹、LLM Profile CRUD/测试、OCR Profile CRUD/测试与本地服务启停、语音识别设置与检测（`/speech`、`/speech/check`）。
 - `/api/jobs/*`（`jobs.py`）：后台任务查询与 Reasoning Trace 列表/清空。
 - `/api/folders/*`（`folders.py`）：各模块左侧目录文件夹 CRUD 与拖拽重排（`/reorder`）。
@@ -75,7 +76,8 @@
 
 ## 4. 可插拔模块注册契约
 
-- 后端在 `backend/modules/<id>/manifest.py` 声明 `ModuleManifest`，前端在 `moduleRegistry.ts` 的 `HERON_TABS` 声明 `HeronTabModule`；`main.py` 与 `App.tsx` 只按注册表工作，不写业务模块名。步骤、可用框架和禁止事项见 `NEW_MODULE.md`。
+- 后端在 `backend/modules/<id>/manifest.py` 声明 `ModuleManifest`，前端在 `frontend/src/modules/<id>/module.tsx` 声明 `HeronTabModule`，由 `moduleRegistry.ts` 汇总成 `HERON_TABS`；`main.py` 与 `App.tsx` 只按注册表工作，不写业务模块名。步骤、可用框架和禁止事项见 `NEW_MODULE.md`。
+- 单独安装的模块（`.heronmod`）由 `backend/core/installed_modules.py` 与 `frontend/src/installedModules.ts` 在启动时加载；出错的不用，应用照常启动（`ADR-009`）。
 - 模块在 `uses` 里写明所用框架，名字取自 `module_registry.py` 的 `FRAMEWORKS`（`ADR-012`）。
 - `tests/test_module_contract.py` 守护：模块之间不互相导入、框架不导入模块、`uses` 与代码一致、前后端登记一致、拿掉任一模块仍能启动。
 
