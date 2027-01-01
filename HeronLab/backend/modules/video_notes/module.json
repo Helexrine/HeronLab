@@ -1,0 +1,6 @@
+{
+  "id": "video_notes",
+  "name": { "zh": "视频笔记", "en": "Video Notes" },
+  "version": "0.1.0",
+  "host_api": 1
+}

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
 const FRONTEND_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const REPO_DIR = path.resolve(FRONTEND_DIR, "..");
+export const REPO_DIR = path.resolve(FRONTEND_DIR, "..");
 
 export function findPython() {
   if (process.env.HERON_PYTHON) return process.env.HERON_PYTHON;
@@ -81,11 +81,13 @@ async function launchBrowser() {
   );
 }
 
-export async function startApp() {
-  if (!existsSync(path.join(FRONTEND_DIR, "dist", "index.html"))) {
+/** ``repoDir``: another copy of the application; ``prepare`` runs before it starts. */
+export async function startApp({ repoDir = REPO_DIR, prepare } = {}) {
+  if (!existsSync(path.join(repoDir, "frontend", "dist", "index.html"))) {
     throw new Error("frontend/dist is missing. Run `npm run build` first.");
   }
   const dataRoot = await mkdtemp(path.join(os.tmpdir(), "heron-ui-"));
+  await prepare?.(dataRoot);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   let log = "";
@@ -93,7 +95,7 @@ export async function startApp() {
     findPython(),
     ["-m", "backend.sidecar_entry", "--port", String(port)],
     {
-      cwd: REPO_DIR,
+      cwd: repoDir,
       env: {
         ...process.env,
         HERON_DATA_ROOT: path.join(dataRoot, "data"),

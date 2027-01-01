@@ -14,6 +14,7 @@ import { ConfirmModal } from "../../components/ConfirmModal";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { HERON_TABS, type HeronModuleProps } from "../../moduleRegistry";
 import { ArchivePurgeModal } from "./ArchivePurgeModal";
+import { InstalledModules } from "./InstalledModules";
 import { ModuleAiToolsTab } from "./ModuleAiToolsTab";
 import { RestoreConflictModal } from "./RestoreConflictModal";
 import "./moduleManager.css";
@@ -400,6 +401,8 @@ export const ModuleManagerPage: React.FC<HeronModuleProps> = ({
         <div className="mm-scroll-body">
           {pageErr && <div className="status-inline status-inline--error">{pageErr}</div>}
           {pageMsg && <div className="status-inline status-inline--success">{pageMsg}</div>}
+
+          <InstalledModules reloadToken={reloadToken} />
 
           {loadingModules && modules.length === 0 ? (
             <div className="muted mm-empty-box">{t("common.loading")}</div>

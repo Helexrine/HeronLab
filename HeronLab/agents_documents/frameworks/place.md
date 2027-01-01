@@ -4,7 +4,7 @@
 
 ## 要提供什么
 
-`moduleRegistry.ts` 的每一项必须写 `remembers`：字段名列表，没有位置可记的写 `"nothing"`。不写编译不过，`tests/test_module_contract.py` 也不通过；列了却没用到的字段同样不通过。页面从 `HeronModuleProps.place` 拿到只含这些字段的读写器，读写没列出的字段会直接报错。
+每个模块的 `module.tsx` 必须写 `remembers`：字段名列表，没有位置可记的写 `"nothing"`。不写编译不过，`tests/test_module_contract.py` 也不通过；列了却没用到的字段同样不通过。页面从 `HeronModuleProps.place` 拿到只含这些字段的读写器，读写没列出的字段会直接报错。
 
 代码在 `frontend/src/components/framework/place.ts`。
 

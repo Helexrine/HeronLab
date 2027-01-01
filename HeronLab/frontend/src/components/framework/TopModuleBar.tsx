@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
-import type { HeronTabIcon, HeronTabModule } from "../../moduleRegistry";
+import type { HeronTabModule } from "../../moduleRegistry";
 
 export interface TopModuleBarProps {
   tabs: HeronTabModule[];
@@ -11,7 +11,6 @@ export interface TopModuleBarProps {
   onSelectTab: (id: string) => void;
   onSwitchToLeft: () => void;
   onReorderTabs?: (orderedIds: string[]) => void;
-  renderIcon: (icon: HeronTabIcon) => React.ReactNode;
 }
 
 const LONG_PRESS_MS = 220;
@@ -57,7 +56,6 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
   onSelectTab,
   onSwitchToLeft,
   onReorderTabs,
-  renderIcon,
 }) => {
   const { t } = useI18n();
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
@@ -374,7 +372,7 @@ export const TopModuleBar: React.FC<TopModuleBarProps> = ({
               }}
             >
               <span className="top-module-bar-icon" style={{ position: "relative" }}>
-                {renderIcon(tab.icon)}
+                {tab.icon}
                 {badgeCount > 0 && (
                   <span
                     style={{

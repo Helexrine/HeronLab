@@ -1,6 +1,7 @@
 """PyInstaller sidecar entrypoint for HeronLab FastAPI backend.
 
 ``heron-backend mcp <module id>`` instead serves one module to an AI tool over stdin and stdout.
+``heron-backend module install <file> | remove <id> | list`` manages installed modules.
 """
 from __future__ import annotations
 
@@ -43,6 +44,10 @@ def main() -> int:
         from backend.core.mcp import run_module
 
         return run_module(sys.argv[2])
+    if len(sys.argv) > 1 and sys.argv[1] == "module":
+        from backend.core.installed_modules import run_command
+
+        return run_command(sys.argv[2:])
     serve()
     return 0
 

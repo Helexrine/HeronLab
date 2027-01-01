@@ -43,19 +43,18 @@ def test_i18n_locale_modules_have_parity_and_no_duplicates() -> None:
 
 def test_a_modules_texts_are_registered_and_used_by_itself_alone() -> None:
     """Another module or the framework would show nothing where this module is missing."""
-    registry = (SRC / "moduleRegistry.ts").read_text(encoding="utf-8")
     sources = {path: path.read_text(encoding="utf-8") for path in SRC.rglob("*.ts*")}
     for locale in sorted(SRC.glob("modules/*/locale.ts")):
         module = locale.parent
-        name = re.search(rf'import \* as (\w+) from "\./modules/{module.name}/locale";', registry)
-        assert name and f"    texts: {name[1]},\n" in registry, f"{module.name}: its texts are not registered"
+        entry = sources[module / "module.tsx"]
+        assert 'from "./locale"' in entry and "\n  texts,\n" in entry, f"{module.name}: its texts are not registered"
         keys = set(_extract_keys(sources[locale].split("export const en:")[0]))
         # Keys put together from parts, such as `quiz.manage.${action}`, share a prefix with a module's.
         prefixes = {key.split(".")[0] for key in keys} - {"tab", "notice"}
         found = {
             (str(path.relative_to(SRC)), text)
             for path, source in sources.items()
-            if module not in path.parents and path.name != "moduleRegistry.ts"
+            if module not in path.parents
             for text in re.findall(r'["`]([a-z]\w*\.[^"`\s]*)["`]', source)
             if text in keys or ("${" in text and text.split(".")[0] in prefixes)
         }

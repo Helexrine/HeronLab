@@ -118,6 +118,10 @@ export const zh = {
   "modules.aiTools.mcp.hideConfig": "收起配置",
   "modules.aiTools.mcp.showConfig": "查看配置 JSON",
   "modules.aiTools.saveFailed": "保存失败，请重试。",
+  "modules.installed.title": "单独安装的模块",
+  "modules.installed.ready": "正在使用",
+  "modules.installed.failed": "未能加载：",
+  "modules.installed.unused": "没有使用：应用已内置这个模块",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
@@ -240,4 +244,8 @@ export const en: Record<keyof typeof zh, string> = {
   "modules.aiTools.mcp.hideConfig": "Hide Config",
   "modules.aiTools.mcp.showConfig": "View Config JSON",
   "modules.aiTools.saveFailed": "Could not save change. Please try again.",
+  "modules.installed.title": "Separately Installed Modules",
+  "modules.installed.ready": "In use",
+  "modules.installed.failed": "Could not be loaded:",
+  "modules.installed.unused": "Not used: the application already has this module",
 };

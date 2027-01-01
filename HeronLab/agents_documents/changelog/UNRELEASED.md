@@ -20,8 +20,10 @@
 - 新增全局设置「目录栏折叠时鼠标悬停自动展开」（`settings.directorySidebarHoverExpand`，默认开启，位于「设置 › 通用」），统一控制所有模块的目录栏/大纲侧栏与映射审核侧栏，并移除 `VideoNotesPage` 的 `disableHoverExpand` 局部硬编码（2026-12-28）。
 - 知识图谱新增第 17 个 AI 工具 `kg_transfer_materials`（`min_policy="ask"`）及批量 `transfer_materials` op（零 SQLite Schema 变更）：支持按 `items`/`item_keys` 做 `move`/`copy`、可选 `move_blocks`/`insert_after` 无损块级搬运（`kind="transfer"` 留底并更新 `from_rev`/`to_rev`）、引用材料自动随行（剩文不引 `move`、仍引 `copy`，保全 `gone`/旧页码 `sources.items`）、搬运前会话读全门禁 `UNREAD_CARD_TRANSFER` 与 `locked_override` 审批、同单 `v_card_items` 虚拟材料校验与 `[#n]` 分次提交提示（R5）、以及 `kg_runs.sync_runs_on_transfer`（2026-12-29）。
 - `backend/core/mapping_store.py` 新增 `distribute_mappings_conn`，按 `workspace_id/source_id` 精确匹配且默认限定 `confirmed` 状态：独享条目原地更新保留 `id`/`created_at`，父子/多子共享复制新 `km-*` ID（多子不留源时删除源行），目标冲突按 `(_STATUS_PRIORITY, not is_auto)` 合并（2026-12-29）。
+- 模块可以单独安装（试用）：启动时加载 `modules/<id>/` 里的模块，出错的不用并在模块管理页说明原因；`scripts/build_module.py` 打 `.heronmod` 包，`heron-backend module install|remove|list` 安装、卸载、查看。视频笔记是第一个能单独安装的模块。平时的安装包仍内置全部模块；包还没有签名，不对外发布（`ADR-009`，2027-01-01）。
 
 ### Changed
+- 每个模块的页面、图标和登记内容移入 `modules/<id>/module.tsx`（`ADR-009`，2027-01-01）。
 - 数据表改由各模块自己声明（`ModuleTables`、`backend/modules/*/tables.py`），考纲读写函数移入 `modules/syllabus/store.py`；框架不再写模块的表名，没装考纲时教材也能恢复。表结构与数据不变（`ADR-018`，2027-01-01）。
 - 前端各模块的请求与界面文字移入 `modules/<id>/{api,locale}.ts`，由 `moduleRegistry.ts` 登记；材料与映射审核的接口归框架（`api/{materials,mapping}.ts`）。界面文字内容不变（`ADR-019`，2027-01-01）。
 - 知识图谱完成 M6 Batch 4b-2 加固 PR 2（16 → 17 个工具、零 SQLite Schema 变更）：`kg_split_card` 与 `split_apply` 支持 `rev`、`parent_blocks`、`children[].blocks`/`body_md`/`item_keys` 与 `drop_blocks`，经 `resolve_block_numbers` + `join_moved_blocks` 保留缩进/相邻间隔并回读核对边界（异常报 `BLOCK_BOUNDARY_BROKEN` 且零写入）、未分配段落报 `UNASSIGNED_BLOCKS`（R4）、双层 `UNREAD_CARD_SPLIT`（纯按块拆分认会话读全，含重写认本轮读全）、`branch_title` 冲突与锁块精确点名、撤销说明（R7）及增强回执；`_finalize_body_write` 新增 `mode="blocks"` 按会话/本轮独立换算段落已读状态（R3），`_fit_write_receipt` 覆盖拆分/搬运/合并全部新数组并严守 `SAFE_TOOL_JSON_CHARS = 11200`；`manifest.py` 更新 `kg-split-long-card` 预设优先按块无损拆分（2026-12-29）。

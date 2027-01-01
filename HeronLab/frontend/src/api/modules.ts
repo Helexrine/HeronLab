@@ -188,7 +188,21 @@ export interface ArchivePurgeResult {
   deleted_sessions_count: number;
 }
 
+/** A module installed on its own, next to those that come with the application. */
+export interface InstalledModule {
+  id: string;
+  name: { zh: string; en: string };
+  version: string;
+  /** ``unused``: this build already has the module. */
+  state: "ready" | "failed" | "unused";
+  /** Why it is not in use. */
+  error: string;
+  script: string;
+  style: string;
+}
+
 export const modulesApi = {
+  listInstalledModules: () => req<InstalledModule[]>("/api/installed-modules"),
   listModuleAttention: () =>
     req<ModuleAttentionStatus[]>("/api/modules-manager/attention"),
   listManagedModules: () =>

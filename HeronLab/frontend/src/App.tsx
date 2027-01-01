@@ -18,7 +18,7 @@ import type {
 } from "./components/framework/types";
 import { SettingsModal, type ModelsSubTab } from "./components/SettingsModal";
 import { I18nProvider, useI18n } from "./i18n";
-import { getVisibleTabs, HERON_TABS, HeronTabIcon } from "./moduleRegistry";
+import { getVisibleTabs, HERON_TABS } from "./moduleRegistry";
 import {
   applyFontsToRoot,
   applyThemeToRoot,
@@ -28,90 +28,6 @@ import {
   resolveTheme,
   saveAppSettings,
 } from "./settings/appSettings";
-
-const TabIconSvg: React.FC<{ icon: HeronTabIcon }> = ({ icon }) => {
-  if (icon === "syllabus") {
-    return (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-        <path d="M9 5H5v14h14V5h-4" />
-        <rect x="9" y="3" width="6" height="4" />
-        <path d="M9 12h6M9 16h4" />
-      </svg>
-    );
-  }
-  if (icon === "quiz") {
-    return (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-        <rect x="4" y="4" width="16" height="16" />
-        <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2" />
-        <circle cx="11.5" cy="17" r="0.8" fill="currentColor" stroke="none" />
-      </svg>
-    );
-  }
-  if (icon === "bank") {
-    return (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-        <path d="M5 3h10l4 4v14H5z" />
-        <path d="M9 11h6M9 15h6M9 7h3" />
-      </svg>
-    );
-  }
-  if (icon === "video") {
-    return (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="12" />
-        <path d="M10 7.5v5l4.5-2.5z" fill="currentColor" stroke="none" />
-        <path d="M3 20h12" />
-      </svg>
-    );
-  }
-  if (icon === "knowledge") {
-    return (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-        <rect x="3" y="9" width="6" height="6" />
-        <rect x="15" y="3" width="6" height="6" />
-        <rect x="15" y="15" width="6" height="6" />
-        <path d="M9 12h3M15 6h-3v12h3" />
-      </svg>
-    );
-  }
-  if (icon === "review") {
-    return (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-        <path d="M4.5 9a8 8 0 1 1-.5 3" />
-        <path d="M4 4v5h5" />
-        <path d="M12 8v4l3 2" />
-      </svg>
-    );
-  }
-  if (icon === "sessions") {
-    return (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-        <path d="M4 4h16v12H8l-4 4V4z" />
-        <path d="M8 9h8M8 12h5" />
-      </svg>
-    );
-  }
-  if (icon === "modules") {
-    return (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-        <rect x="4" y="4" width="6" height="6" />
-        <rect x="14" y="4" width="6" height="6" />
-        <rect x="4" y="14" width="6" height="6" />
-        <rect x="14" y="14" width="6" height="6" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5z" />
-      <path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20" />
-      <path d="M9 8h7" />
-    </svg>
-  );
-};
-
-const renderTabIcon = (icon: HeronTabIcon) => <TabIconSvg icon={icon} />;
 
 type WorkspaceSize = "wide" | "narrow" | "compact" | "tiny";
 
@@ -428,7 +344,6 @@ const AppContent: React.FC<{
           onSelectTab={setActiveTab}
           onSwitchToLeft={toggleNavLayout}
           onReorderTabs={handleReorderTabs}
-          renderIcon={renderTabIcon}
         />
       )}
 
@@ -445,7 +360,6 @@ const AppContent: React.FC<{
             }
             onSwitchToTop={toggleNavLayout}
             onReorderTabs={handleReorderTabs}
-            renderIcon={renderTabIcon}
           />
         )}
 
