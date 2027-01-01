@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { CoverageHit, MappingStatus, SyllabusCoveragePoint } from "../../api";
+import type { CoverageHit, MappingStatus, SyllabusCoveragePoint } from "./api";
 import { useI18n } from "../../i18n";
 import { MappingDialog } from "./MappingDetail";
 import { groupByBook, PointEvidence } from "./PointEvidence";
@@ -35,20 +35,20 @@ export const SyllabusCoverageEvidenceTable: React.FC<SyllabusCoverageEvidenceTab
 
   const covStatusLabel = (s: "refined" | "coarse" | "uncovered") =>
     s === "refined"
-      ? t("textbook.library.refined")
+      ? t("coverage.refined")
       : s === "coarse"
-        ? t("textbook.library.coarse")
-        : t("textbook.library.uncovered");
+        ? t("coverage.coarse")
+        : t("coverage.uncovered");
 
   return (
     <div className={`syl-table-scroll ${compact ? "syl-table-scroll--compact" : ""}`}>
       <table>
         <thead>
           <tr>
-            <th style={{ width: 112 }}>{t("textbook.library.col.code")}</th>
-            <th>{t("textbook.library.col.title")}</th>
-            <th style={{ width: 112 }}>{t("textbook.library.col.status")}</th>
-            <th>{t("textbook.library.col.books")}</th>
+            <th style={{ width: 112 }}>{t("syllabus.library.col.code")}</th>
+            <th>{t("syllabus.library.col.title")}</th>
+            <th style={{ width: 112 }}>{t("syllabus.library.col.status")}</th>
+            <th>{t("syllabus.library.col.books")}</th>
           </tr>
         </thead>
         <tbody>

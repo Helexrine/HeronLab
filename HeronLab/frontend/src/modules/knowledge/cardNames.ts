@@ -1,4 +1,4 @@
-import type { KnowledgeCard } from "../../api";
+import type { KnowledgeCard } from "./api";
 import { normalizeName } from "../../components/framework/map/search";
 
 export { searchItems as searchCards } from "../../components/framework/map/search";

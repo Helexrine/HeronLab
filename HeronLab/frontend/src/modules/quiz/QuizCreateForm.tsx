@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { api, type QuizDeckSummary, type QuizPlayModeId } from "../../api";
+import { quizApi, type QuizDeckSummary, type QuizPlayModeId } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { useI18n } from "../../i18n";
 
@@ -32,7 +32,7 @@ export const QuizCreateForm: React.FC<QuizCreateFormProps> = ({
     if (problem) return;
     setCreating(true);
     try {
-      const deck = await api.createQuizDeck({
+      const deck = await quizApi.createQuizDeck({
         title: trimmed,
         description: description.trim(),
         tags: tagsText.split(/[,，]/).map((s) => s.trim()).filter(Boolean),

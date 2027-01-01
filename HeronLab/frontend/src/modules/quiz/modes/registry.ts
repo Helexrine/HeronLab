@@ -1,9 +1,4 @@
-import type {
-  QuizDeckSummary,
-  QuizItemRecord,
-  QuizPlayModeId,
-  QuizToolSettings,
-} from "../../../api";
+import type { QuizDeckSummary, QuizItemRecord, QuizPlayModeId, QuizToolSettings } from "../api";
 
 export type { QuizPlayModeId };
 

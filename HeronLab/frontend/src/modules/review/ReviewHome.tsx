@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, type ReviewOverview } from "../../api";
+import { reviewApi, type ReviewOverview } from "./api";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { useI18n } from "../../i18n";
 import type { HeronTabModule } from "../../moduleRegistry";
@@ -47,7 +47,7 @@ export const ReviewHome: React.FC<ReviewHomeProps> = ({
 
   const load = useCallback(async () => {
     try {
-      setOverview(await api.getReviewOverview(ids ? ids.split(",") : []));
+      setOverview(await reviewApi.getReviewOverview(ids ? ids.split(",") : []));
       setError("");
     } catch (err: unknown) {
       setError(`Error: ${err instanceof Error ? err.message : String(err)}`);

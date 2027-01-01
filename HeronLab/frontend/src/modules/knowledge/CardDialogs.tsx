@@ -1,5 +1,5 @@
 import React, { useId, useState } from "react";
-import { api, type KnowledgeCard, type KnowledgeGraph } from "../../api";
+import { knowledgeApi, type KnowledgeCard, type KnowledgeGraph } from "./api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { ModalDialog } from "../../components/ModalDialog";
@@ -27,14 +27,14 @@ export async function removeLink(link: CardLink): Promise<KnowledgeGraph> {
     let graph: KnowledgeGraph | null = null;
     for (const r of link.relatedPair.removals) {
       graph = r.pruneIfEmpty
-        ? await api.deleteKnowledgeBranch(r.branchId)
-        : await api.removeFromKnowledgeBranch(r.branchId, r.cardId);
+        ? await knowledgeApi.deleteKnowledgeBranch(r.branchId)
+        : await knowledgeApi.removeFromKnowledgeBranch(r.branchId, r.cardId);
     }
     return graph!;
   }
   const { lower, branches: [first, ...rest] } = link;
-  let graph = await api.removeFromKnowledgeBranch(first.id, lower.id);
-  for (const branch of rest) graph = await api.removeFromKnowledgeBranch(branch.id, lower.id);
+  let graph = await knowledgeApi.removeFromKnowledgeBranch(first.id, lower.id);
+  for (const branch of rest) graph = await knowledgeApi.removeFromKnowledgeBranch(branch.id, lower.id);
   return graph;
 }
 
@@ -98,7 +98,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
           onConfirm={async (name) => {
             const taken = findByName(all, name);
             if (taken) throw new Error(t("knowledge.nameTaken", { title: taken.title }));
-            const { card_id } = await onChange(() => api.createKnowledgeCard(name, dialog.workspaceId));
+            const { card_id } = await onChange(() => knowledgeApi.createKnowledgeCard(name, dialog.workspaceId));
             onClose();
             onCreated(card_id);
           }}
@@ -209,7 +209,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
             if (dialog.card.branches.some((b) => b.id !== dialog.branchId && b.title === name)) {
               throw new Error(t("knowledge.branchTaken", { title: name }));
             }
-            await onChange(() => api.renameKnowledgeBranch(dialog.branchId, name));
+            await onChange(() => knowledgeApi.renameKnowledgeBranch(dialog.branchId, name));
             onClose();
           }}
         />
@@ -224,7 +224,7 @@ export const CardDialogs: React.FC<CardDialogsProps> = (props) => {
           message={failure || t("knowledge.deleteBranchMessage", { title: branch?.title || "" })}
           confirmLabel={t("common.delete")}
           onCancel={onClose}
-          onConfirm={() => void confirm(() => api.deleteKnowledgeBranch(dialog.branchId))}
+          onConfirm={() => void confirm(() => knowledgeApi.deleteKnowledgeBranch(dialog.branchId))}
         />
       );
     }
@@ -431,7 +431,7 @@ const PlaceDialog: React.FC<
       onSubmit={async () => {
         if (!owner) return;
         const { cards: updated } = await onChange(() =>
-          api.placeKnowledgeCard({
+          knowledgeApi.placeKnowledgeCard({
             owner_id: owner.id,
             ...(placed ? { card_id: placed.id } : { title: name.trim() }),
             ...(known ? { branch_id: known.id } : { branch_title: branch.title.trim(), kind }),
@@ -481,7 +481,7 @@ const NamesDialog: React.FC<CardDialogsProps & { dialog: CardDialog & { type: "n
       canSubmit={Boolean(title.trim()) && !taken}
       onClose={onClose}
       onSubmit={async () => {
-        await onChange(() => api.renameKnowledgeCard(card.id, title.trim(), names));
+        await onChange(() => knowledgeApi.renameKnowledgeCard(card.id, title.trim(), names));
       }}
     >
       <label className="field">
@@ -520,7 +520,7 @@ const MergeDialog: React.FC<CardDialogsProps & { dialog: CardDialog & { type: "m
       onClose={onClose}
       onSubmit={async () => {
         if (!target) return;
-        const res = await onChange(() => api.mergeKnowledgeCard(card.id, target.id), true);
+        const res = await onChange(() => knowledgeApi.mergeKnowledgeCard(card.id, target.id), true);
         const s = res.merge_summary;
         if (!s || !onMessage) return;
         const parts: string[] = [];
@@ -587,7 +587,7 @@ const NewBranchDialog: React.FC<
       canSubmit={Boolean(trimmed) && !taken}
       onClose={onClose}
       onSubmit={async () => {
-        const res = await onChange(() => api.createKnowledgeBranch(card.id, trimmed, kind));
+        const res = await onChange(() => knowledgeApi.createKnowledgeBranch(card.id, trimmed, kind));
         onAdded?.(res.branch_id);
       }}
     >

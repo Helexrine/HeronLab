@@ -23,6 +23,7 @@
 | [ADR-016](ADR-016-updating-card-texts.md) | 往已有短文里补第二本书：只做编辑、锁定手改段落、写入前留底 | Accepted（第 3 条对话例外见 ADR-017） | `backend/modules/knowledge/*` |
 | [ADR-017](ADR-017-locked-block-approval-override.md) | 经用户逐次批准后允许 Agent 改写锁定段落（改写后仍锁定并留底） | Accepted | `backend/modules/knowledge/{agent_tools,store,split}.py` |
 | [ADR-018](ADR-018-modules-own-their-tables.md) | 模块自己声明数据表，框架不再写模块的表名 | Accepted | `backend/core/{module_registry,db}.py`, `backend/modules/*/tables.py` |
+| [ADR-019](ADR-019-modules-own-their-frontend-api-and-texts.md) | 模块自己带前端接口和界面文字 | Accepted | `frontend/src/{api,i18n,moduleRegistry}.ts`, `frontend/src/modules/*/{api,locale}.ts` |
 
 ## 新增 ADR 轻量模板（单篇 ≤ 80 行）
 

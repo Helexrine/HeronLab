@@ -1,10 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  api,
-  type KnowledgeCard,
-  type KnowledgeWorkspace,
-} from "../../api";
+import { knowledgeApi, type KnowledgeCard, type KnowledgeWorkspace } from "./api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { ModalDialog } from "../../components/ModalDialog";
 import { CustomSelect } from "../../components/CustomSelect";
@@ -180,7 +176,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
     setSavingWs(true);
     setActionError("");
     try {
-      const created = await api.createKnowledgeWorkspace({
+      const created = await knowledgeApi.createKnowledgeWorkspace({
         title,
         subject: newWsSubject.trim() || undefined,
       });
@@ -206,7 +202,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
     setSavingWs(true);
     setActionError("");
     try {
-      await api.updateKnowledgeWorkspace(renamingWs.id, {
+      await knowledgeApi.updateKnowledgeWorkspace(renamingWs.id, {
         title,
         subject: renameSubject.trim(),
       });
@@ -223,7 +219,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
     if (!deletingWs) return;
     setActionError("");
     try {
-      await api.deleteKnowledgeWorkspace(deletingWs.id);
+      await knowledgeApi.deleteKnowledgeWorkspace(deletingWs.id);
       await onRefreshWorkspaces();
       setDeletingWs(null);
       if (drilledWsId === deletingWs.id) {
@@ -237,7 +233,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
 
   const handleSetDefaultWorkspace = async (workspaceId: string) => {
     try {
-      await api.setDefaultKnowledgeWorkspace(workspaceId);
+      await knowledgeApi.setDefaultKnowledgeWorkspace(workspaceId);
       await onRefreshWorkspaces();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -253,7 +249,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
       if (onMoveCardToWorkspace) {
         await onMoveCardToWorkspace(movingCard.id, targetMoveWsId);
       } else {
-        await api.moveKnowledgeCard(movingCard.id, targetMoveWsId);
+        await knowledgeApi.moveKnowledgeCard(movingCard.id, targetMoveWsId);
         await onRefreshWorkspaces();
       }
       setMovingCard(null);

@@ -1,5 +1,5 @@
 import React from "react";
-import type { QuizDeckSummary } from "../../api";
+import type { QuizDeckSummary } from "./api";
 import { useI18n } from "../../i18n";
 import type { QuizPlayerMode } from "./QuizPlayerView";
 import { resolveDeckDescription, resolveDeckTitle } from "./utils/quizI18n";

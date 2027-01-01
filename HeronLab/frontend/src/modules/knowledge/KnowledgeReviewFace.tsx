@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../../api";
+import { knowledgeApi } from "./api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { citationAt, PageImageModal, type PageRef } from "../../components/PageImage";
 import { useI18n } from "../../i18n";
@@ -16,7 +16,7 @@ export const KnowledgeReviewFace: React.FC<ReviewFaceProps> = ({ itemId, reveale
 
   useEffect(() => {
     let cancelled = false;
-    api
+    knowledgeApi
       .getKnowledgeCard(itemId)
       .then((res) => {
         if (!cancelled) setCard(res);

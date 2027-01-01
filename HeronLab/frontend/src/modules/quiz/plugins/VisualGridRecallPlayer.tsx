@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type QuizItemRecord } from "../../../api";
+import { quizApi, type QuizItemRecord } from "../api";
 import { useI18n } from "../../../i18n";
 import { QuizAssetViewer } from "../components/QuizAssetViewer";
 import { isVisualAssetItem } from "../modes/registry";
@@ -218,7 +218,7 @@ export const VisualGridRecallPlayer: React.FC<VisualGridRecallPlayerProps> = ({
     setSubmitting(true);
     setFeedbackError("");
     try {
-      const res = await api.checkQuizAnswer(
+      const res = await quizApi.checkQuizAnswer(
         deckId,
         selectedItem.id,
         trimmed,

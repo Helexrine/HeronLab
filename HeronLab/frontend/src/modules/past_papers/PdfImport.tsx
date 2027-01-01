@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { api, type JobRecord, type PdfSubject, type QuestionPaper } from "../../api";
+import type { JobRecord } from "../../api";
+import { pastPapersApi, type PdfSubject, type QuestionPaper } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { ImportStep } from "../../components/framework/import/ImportDialog";
 import { LocalPathField } from "../../components/LocalPathField";
@@ -32,7 +33,7 @@ export const PdfImport: React.FC<{
   const fail = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
 
   useEffect(() => {
-    api.listPdfSubjects().then((data) => setSubjects(data.subjects)).catch(fail);
+    pastPapersApi.listPdfSubjects().then((data) => setSubjects(data.subjects)).catch(fail);
   }, []);
 
   // The cover says which paper it is; a path being typed is read once it stops changing.
@@ -42,7 +43,7 @@ export const PdfImport: React.FC<{
     if (!/\.pdf"?$/i.test(paperPath.trim())) return;
     let current = true;
     const timer = window.setTimeout(() => {
-      api
+      pastPapersApi
         .readPaperCover(paperPath)
         .then(({ cover }) => {
           if (!current) return;
@@ -69,7 +70,7 @@ export const PdfImport: React.FC<{
     setBusy(true);
     setError("");
     try {
-      const started = await api.importPaperPdf({
+      const started = await pastPapersApi.importPaperPdf({
         paper_path: paperPath,
         scheme_path: schemePath,
         collection: subjectId,

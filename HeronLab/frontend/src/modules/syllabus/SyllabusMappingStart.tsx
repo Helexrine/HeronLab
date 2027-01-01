@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { api, type LLMProfile, type MaterialUnitRef, type SyllabusMappingSummary } from "../../api";
+import type { LLMProfile, MaterialUnitRef } from "../../api";
+import { syllabusApi, type SyllabusMappingSummary } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { MaterialPicker } from "../../components/framework/materials/MaterialPicker";
 import type { IsTabVisible } from "../../components/framework/materials/useMaterialModules";
@@ -43,7 +44,7 @@ export const SyllabusMappingStart: React.FC<Props> = ({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api.getSyllabusMappingSummary(syllabusId, routeId).then(setSummary, (e) => setError(String(e.message || e)));
+    syllabusApi.getSyllabusMappingSummary(syllabusId, routeId).then(setSummary, (e) => setError(String(e.message || e)));
   }, [syllabusId, routeId]);
 
   const known = new Map((summary?.units ?? []).map((u) => [unitName(u), u]));
@@ -51,7 +52,7 @@ export const SyllabusMappingStart: React.FC<Props> = ({
 
   const recompute = async () => {
     try {
-      await api.recomputeStaleMappings(syllabusId, { llm_profile_id: model });
+      await syllabusApi.recomputeStaleMappings(syllabusId, { llm_profile_id: model });
       onOpen({ everything: true, units: [], routeId: "" });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -72,7 +73,7 @@ export const SyllabusMappingStart: React.FC<Props> = ({
       onChoose={setUnits}
       onConfirm={async (chosen) => {
         if (asking.length) {
-          await api.runSyllabusMappings(syllabusId, {
+          await syllabusApi.runSyllabusMappings(syllabusId, {
             units: chosen,
             remap,
             llm_profile_id: model,

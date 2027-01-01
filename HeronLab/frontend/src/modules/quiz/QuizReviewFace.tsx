@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  api,
+  quizApi,
   type QuizAnswerCheckResult,
   type QuizDeckSummary,
   type QuizDimensionSpec,
   type QuizItemRecord,
-} from "../../api";
+} from "./api";
 import { useI18n } from "../../i18n";
 import type { ReviewFaceProps } from "../../moduleRegistry";
 import { QuizAssetViewer } from "./components/QuizAssetViewer";
@@ -52,10 +52,10 @@ export const QuizReviewFace: React.FC<ReviewFaceProps> = ({
     let cancelled = false;
     void (async () => {
       try {
-        const res = await api.getQuizItem(itemId);
+        const res = await quizApi.getQuizItem(itemId);
         const mapItems =
           res.deck.question_type === "svg_map_click"
-            ? (await api.listQuizDeckItems(res.deck.id)).items
+            ? (await quizApi.listQuizDeckItems(res.deck.id)).items
             : null;
         if (!cancelled) setData({ ...res, mapItems });
       } catch (err: unknown) {
@@ -87,7 +87,7 @@ export const QuizReviewFace: React.FC<ReviewFaceProps> = ({
     }
     setChecking(true);
     try {
-      const res = await api.checkQuizAnswer(data.deck.id, itemId, typed, dimension || undefined);
+      const res = await quizApi.checkQuizAnswer(data.deck.id, itemId, typed, dimension || undefined);
       setResult(res);
       onSuggest(res.correct ? 3 : 1);
     } catch (err: unknown) {

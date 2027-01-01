@@ -1,4 +1,4 @@
-import { api } from "../../api";
+import { pastPapersApi } from "./api";
 import { offerUndo } from "../../components/framework/undo";
 
 const EVENT = "heron:workspace-mutated";
@@ -22,7 +22,7 @@ export function offerRestore(removed: string, message: string, replace = false):
     groupKey: `past-papers-${removed}`,
     message: () => message,
     undo: async () => {
-      await api.restoreRemoved(removed, replace);
+      await pastPapersApi.restoreRemoved(removed, replace);
       notifyBankChanged();
     },
   });

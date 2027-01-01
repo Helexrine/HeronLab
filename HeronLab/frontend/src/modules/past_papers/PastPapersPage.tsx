@@ -1,13 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRememberedScroll } from "../../components/framework/place";
-import {
-  api,
-  type FolderItem,
-  type JobRecord,
-  type QuestionPaper,
-  type QuestionSummary,
-  type StoredCollection,
-} from "../../api";
+import { api, type FolderItem, type JobRecord } from "../../api";
+import { pastPapersApi, type QuestionPaper, type QuestionSummary, type StoredCollection } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
 import { PageHeader } from "../../components/framework/PageHeader";
@@ -68,8 +62,8 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
     try {
       await takeFormerSettings();
       const [data, stored, folderList] = await Promise.all([
-        api.listQuestionPapers(),
-        api.listQuestionCollections(),
+        pastPapersApi.listQuestionPapers(),
+        pastPapersApi.listQuestionCollections(),
         api.listFolders("past_papers"),
       ]);
       setCollections(stored.collections);
@@ -150,7 +144,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
     }
     const request = ++listRequest.current;
     const timer = window.setTimeout(() => {
-      api
+      pastPapersApi
         .listQuestions({ q: query, collection: collectionId, series, paper_code: paperCode, flagged, doubtful })
         .then((data) => request === listRequest.current && setQuestions(data.questions))
         .catch((err) => request === listRequest.current && fail(err));
@@ -204,7 +198,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
   const busy = ownJobs.some(isActiveJob);
   const transcribe = async (paperId: string, questionId = "", discard = false) => {
     try {
-      await api.recognisePaper(paperId, engine, questionId, discard);
+      await pastPapersApi.recognisePaper(paperId, engine, questionId, discard);
       await reloadJobs();
     } catch (err) {
       fail(err);
@@ -213,7 +207,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
   // The same choice as in the module settings.
   const chooseEngine = (id: string) => {
     setEngine(id);
-    api.saveQuestionBankSettings({ ocr_profile: id }).catch(fail);
+    pastPapersApi.saveQuestionBankSettings({ ocr_profile: id }).catch(fail);
   };
   const engineSelect = engines.length > 0 && (
     <div className="pp-select" title={t("papers.engine")}>
@@ -241,7 +235,7 @@ export const PastPapersPage: React.FC<HeronModuleProps> = ({
   const startCheck = async (target: CheckTarget, profileId: string) => {
     setCheckTarget(null);
     try {
-      await api.checkPaper(target.paperId, profileId, target.questionId, target.again);
+      await pastPapersApi.checkPaper(target.paperId, profileId, target.questionId, target.again);
       setMsg(t("papers.aiCheckStarted"));
       await reloadJobs();
     } catch (err) {

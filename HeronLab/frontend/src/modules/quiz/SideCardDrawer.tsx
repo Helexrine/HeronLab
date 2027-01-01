@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, type QuizPrivateCard } from "../../api";
+import { quizApi, type QuizPrivateCard } from "./api";
 import { hostBridge } from "../../api/hostBridge";
 import { useI18n } from "../../i18n";
 import { CardImages } from "./components/CardImages";
@@ -51,7 +51,7 @@ export const SideCardDrawer: React.FC<SideCardDrawerProps> = ({
     let cancelled = false;
     setLoading(true);
     setErrorMsg("");
-    api
+    quizApi
       .getQuizCard(cardId)
       .then((data) => {
         if (!cancelled) setCard(data);

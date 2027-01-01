@@ -1,4 +1,5 @@
 export const zh = {
+  "tab.review": "复习",
   "review.title": "复习",
   "review.home.today": "今天 {count} 项",
   "review.home.minutes": "大约 {count} 分钟",
@@ -128,9 +129,12 @@ export const zh = {
   "review.settings.pressKey": "请按键...",
   "review.settings.on": "开",
   "review.settings.off": "关",
+  "notice.reviewDue": "今天有 {count} 项要复习",
+  "notice.reviewGo": "去复习",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
+  "tab.review": "Review",
   "review.title": "Review",
   "review.home.today": "{count} items today",
   "review.home.minutes": "about {count} min",
@@ -260,4 +264,12 @@ export const en: Record<keyof typeof zh, string> = {
   "review.settings.pressKey": "Press a key...",
   "review.settings.on": "On",
   "review.settings.off": "Off",
+  "notice.reviewDue": "{count} items to review today",
+  "notice.reviewGo": "Review now",
 };
+
+type Texts = typeof zh;
+
+declare module "../../i18n" {
+  interface ModuleTexts extends Texts {}
+}

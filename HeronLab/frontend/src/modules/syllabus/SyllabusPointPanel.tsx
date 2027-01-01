@@ -1,5 +1,12 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { api, type CoverageHit, type MappingStatus, type SyllabusCoveragePoint, type SyllabusPoint } from "../../api";
+import { api } from "../../api";
+import {
+  syllabusApi,
+  type CoverageHit,
+  type MappingStatus,
+  type SyllabusCoveragePoint,
+  type SyllabusPoint,
+} from "./api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { ResizeCorner } from "../../components/framework/ResizeCorner";
 import { SidecarPageCard } from "../../components/framework/SidecarPageCard";
@@ -210,8 +217,8 @@ export const SyllabusPointPanel: React.FC<SyllabusPointPanelProps> = ({
           <button
             type="button"
             className="kg-reader-btn"
-            aria-label={t("knowledge.resetSize")}
-            title={t("knowledge.resetSize")}
+            aria-label={t("pageCard.resetSize")}
+            title={t("pageCard.resetSize")}
             onClick={() => setMainSize(null)}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -272,7 +279,7 @@ export const SyllabusPointPanel: React.FC<SyllabusPointPanelProps> = ({
           minHeight={260}
           onResize={setMainSize}
           onReset={() => setMainSize(null)}
-          title={t("knowledge.resetSize")}
+          title={t("pageCard.resetSize")}
         />
       </div>
 
@@ -302,7 +309,7 @@ export const SyllabusPointPanel: React.FC<SyllabusPointPanelProps> = ({
             page={entry.page}
             loadPage={(p) =>
               entry.kind === "syllabus"
-                ? api.getSyllabusPdfPage(syllabusId, p, entry.find)
+                ? syllabusApi.getSyllabusPdfPage(syllabusId, p, entry.find)
                 : api.getMaterialPage(entry.workspaceId, p, entry.find)
             }
             pinned={entry.pinned}

@@ -1,10 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  api,
-  type QuizAnswerCheckResult,
-  type QuizDeckSummary,
-  type QuizItemRecord,
-} from "../../../api";
+import { quizApi, type QuizAnswerCheckResult, type QuizDeckSummary, type QuizItemRecord } from "../api";
 import { hostBridge } from "../../../api/hostBridge";
 import { useI18n } from "../../../i18n";
 import {
@@ -274,7 +269,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
       return;
     }
     let cancelled = false;
-    api
+    quizApi
       .getQuizSettings()
       .then((cfg) => {
         if (cancelled) return;
@@ -714,7 +709,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
   // Extract matched item ids from flexible backend match-input response
   const callMatchInput = useCallback(
     async (rawInput: string): Promise<string[]> => {
-      const data = await api.matchQuizDeckInput(
+      const data = await quizApi.matchQuizDeckInput(
         deck.id,
         rawInput,
         Array.from(matchedIds)
@@ -978,7 +973,7 @@ export const SvgMapPlayer: React.FC<SvgMapPlayerProps> = ({
     setLocateBusy(true);
     setLocateClickedRegion(clickedId);
     try {
-      const res = await api.checkQuizAnswer(
+      const res = await quizApi.checkQuizAnswer(
         deck.id,
         currentLocateItem.id,
         `region:${clickedId}`

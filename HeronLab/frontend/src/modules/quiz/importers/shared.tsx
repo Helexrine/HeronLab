@@ -1,11 +1,11 @@
 import React from "react";
+import { RequestError } from "../../../api";
 import {
-  api,
-  RequestError,
+  quizApi,
   type QuizImporterDraftResult,
   type QuizIngestionResult,
   type QuizValidationIssue,
-} from "../../../api";
+} from "../api";
 import { CustomSelect } from "../../../components/CustomSelect";
 import { useI18n } from "../../../i18n";
 
@@ -45,7 +45,7 @@ export async function commitDraft(
   t: Translate
 ): Promise<QuizIngestionResult> {
   try {
-    return await api.commitQuizDraft(draftId, policy);
+    return await quizApi.commitQuizDraft(draftId, policy);
   } catch (err) {
     if (err instanceof RequestError && err.code === "DECK_CONFLICT") {
       throw new Error(t("quiz.import.deckExists", { title: existingTitle(err) }));

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { api, type JobRecord, type QuestionPaper } from "../../api";
+import type { JobRecord } from "../../api";
+import { pastPapersApi, type QuestionPaper } from "./api";
 import { ImportDialog } from "../../components/framework/import/ImportDialog";
 import { McpImport } from "../../components/framework/import/McpImport";
 import { useI18n } from "../../i18n";
@@ -29,7 +30,7 @@ export const BankImportDialog: React.FC<{
 
   const dismiss = async (paper: QuestionPaper) => {
     try {
-      await api.dismissPaperWarnings(paper.id);
+      await pastPapersApi.dismissPaperWarnings(paper.id);
       setDismissError("");
       onChanged();
     } catch (err) {

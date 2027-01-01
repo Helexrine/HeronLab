@@ -234,8 +234,8 @@ export const SidecarPageCard: React.FC<SidecarPageCardProps> = ({
                 setCropLocked(false);
               }
             }}
-            title={isCropping ? t("knowledge.cancelCrop") : t("knowledge.cropImage")}
-            aria-label={t("knowledge.cropImage")}
+            title={isCropping ? t("pageCard.cancelCrop") : t("pageCard.cropImage")}
+            aria-label={t("pageCard.cropImage")}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
               <path d="M4 1v11h11M1 4h11v11" />
@@ -246,8 +246,8 @@ export const SidecarPageCard: React.FC<SidecarPageCardProps> = ({
           type="button"
           className="kg-reader-btn"
           onClick={onResetSize}
-          title={t("knowledge.resetSize")}
-          aria-label={t("knowledge.resetSize")}
+          title={t("pageCard.resetSize")}
+          aria-label={t("pageCard.resetSize")}
         >
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             <path d="M3 8a5 5 0 1 1 1.5 3.6M3 4v4h4" />
@@ -258,8 +258,8 @@ export const SidecarPageCard: React.FC<SidecarPageCardProps> = ({
           className={`kg-reader-btn ${pinned ? "active" : ""}`}
           aria-pressed={pinned}
           onClick={onTogglePin}
-          title={pinned ? t("knowledge.unpin") : t("knowledge.pin")}
-          aria-label={pinned ? t("knowledge.unpin") : t("knowledge.pin")}
+          title={pinned ? t("pageCard.unpin") : t("pageCard.pin")}
+          aria-label={pinned ? t("pageCard.unpin") : t("pageCard.pin")}
         >
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             <path d="M5 2h6l-1 4 2 2v1H4V8l2-2-1-4ZM8 9v5" />
@@ -280,12 +280,12 @@ export const SidecarPageCard: React.FC<SidecarPageCardProps> = ({
         <div
           className="kg-crop-toolbar"
           role="toolbar"
-          aria-label={t("knowledge.cropImage")}
+          aria-label={t("pageCard.cropImage")}
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
         >
           <span className="kg-crop-hint">
-            {cropLocked && selection ? t("knowledge.cropLockedPrompt") : t("knowledge.cropPrompt")}
+            {cropLocked && selection ? t("pageCard.cropLockedPrompt") : t("pageCard.cropPrompt")}
           </span>
           <div className="kg-crop-toolbar-actions">
             {cropLocked && selection && (
@@ -296,19 +296,19 @@ export const SidecarPageCard: React.FC<SidecarPageCardProps> = ({
                   disabled={croppingBusy}
                   onClick={() => void handleConfirmCrop()}
                 >
-                  {croppingBusy ? "…" : t("knowledge.insertCard")}
+                  {croppingBusy ? "…" : t("pageCard.insertCard")}
                 </button>
                 <button
                   type="button"
                   disabled={croppingBusy}
                   onClick={handleReselectCrop}
                 >
-                  {t("knowledge.reselect")}
+                  {t("pageCard.reselect")}
                 </button>
               </>
             )}
             <button type="button" disabled={croppingBusy} onClick={handleCancelCrop}>
-              {t("knowledge.cancelCrop")}
+              {t("pageCard.cancelCrop")}
             </button>
           </div>
         </div>
@@ -354,7 +354,7 @@ export const SidecarPageCard: React.FC<SidecarPageCardProps> = ({
                     onMouseDown={handleOverlayMouseDown}
                     onMouseMove={handleOverlayMouseMove}
                     onMouseUp={handleOverlayMouseUp}
-                    title={cropLocked ? t("knowledge.cropLockedPrompt") : t("knowledge.cropPrompt")}
+                    title={cropLocked ? t("pageCard.cropLockedPrompt") : t("pageCard.cropPrompt")}
                   >
                     {selection && (
                       <div
@@ -381,7 +381,7 @@ export const SidecarPageCard: React.FC<SidecarPageCardProps> = ({
         minHeight={300}
         onResize={onResize}
         onReset={onResetSize}
-        title={t("knowledge.resetSize")}
+        title={t("pageCard.resetSize")}
       />
     </div>
   );

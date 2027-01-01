@@ -424,37 +424,16 @@ def test_backend_modules_do_not_name_each_other() -> None:
     assert found == set()
 
 
-def _api_owners() -> dict[str, str]:
-    """Which module serves each function of ``api.ts`` (split under ``api/*.ts``)."""
-    owners: dict[str, str] = {}
-    for path in sorted((SRC / "api").glob("*.ts")):
-        text = path.read_text(encoding="utf-8")
-        match_body = re.search(r"^export const \w+Api = \{", text, re.M)
-        if not match_body:
-            continue
-        bases: dict[str, str] = {}
-        for name, value in re.findall(r"^const (\w+) =[^`\"]*[`\"]([^`\"]*)", text, re.M):
-            bases[name] = re.sub(r"\$\{(\w+)\}", lambda m: bases.get(m[1], ""), value)
-        body = text[match_body.start():]
-        parts = re.split(r"^  (\w+): (?=async |\(|req)", body, flags=re.M)
-        for name, code in zip(parts[1::2], parts[2::2]):
-            for base, value in bases.items():
-                code = re.sub(rf"\b{base}\b", value, code)
-            if match := re.search(r"/api/(?:modules/)?(%s)\b" % "|".join(MODULE_IDS), code):
-                owners[name] = match[1]
-    return owners
-
-
 def test_frontend_modules_do_not_use_each_other() -> None:
-    owners = _api_owners()
-    assert owners["listSections"] == "textbook" and owners["getMappingRun"] == "knowledge"
+    """That only the registry imports a module is checked in ``test_module_contract.py``."""
+    url = re.compile(r"/api/(?:modules/)?(%s)\b" % "|".join(MODULE_IDS))
+    assert url.search((SRC / "modules/knowledge/api.ts").read_text(encoding="utf-8"))
     found = set()
-    for path in [*(SRC / "modules").rglob("*.ts*"), *(SRC / "components").rglob("*.ts*")]:
+    for path in [p for folder in ("modules", "components", "api") for p in (SRC / folder).rglob("*.ts*")]:
         parts = path.relative_to(SRC).parts
         owner = parts[1] if parts[0] == "modules" else ""
         text = path.read_text(encoding="utf-8")
-        used = {owners[name] for name in re.findall(r"\bapi\s*\.(\w+)", text) if name in owners}
-        used |= set(re.findall(r"/api/modules/(%s)\b" % "|".join(MODULE_IDS), text))
+        used = set(url.findall(text))
         # "quiz" is also the name of a way to play a deck.
         used |= _names(text) if owner in MODULE_IDS or parts[0] == "components" else set()
         found |= {("/".join(parts), name) for name in used - {owner}}

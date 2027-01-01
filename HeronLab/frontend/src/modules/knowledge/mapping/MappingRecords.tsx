@@ -1,5 +1,5 @@
 import React from "react";
-import { api, type MappingRunSummary } from "../../../api";
+import { knowledgeApi, type MappingRunSummary } from "../api";
 import { useCardText } from "./cardText";
 
 const STEPS = ["card", "assign", "draft"] as const;
@@ -72,7 +72,7 @@ export const MappingRecords: React.FC<Props> = ({ runs, onOpen, onForgotten }) =
                   <button
                     type="button"
                     title={mt("forgetHint")}
-                    onClick={() => void api.deleteMappingRun(run.id).then(onForgotten)}
+                    onClick={() => void knowledgeApi.deleteMappingRun(run.id).then(onForgotten)}
                   >
                     {mt("forget")}
                   </button>

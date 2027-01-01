@@ -1,5 +1,5 @@
 import React from "react";
-import type { QuestionPaper } from "../../api";
+import type { QuestionPaper } from "./api";
 import { useI18n } from "../../i18n";
 import { setName } from "./names";
 

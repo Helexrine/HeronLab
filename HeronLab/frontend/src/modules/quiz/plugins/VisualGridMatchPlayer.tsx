@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { QuizItemRecord } from "../../../api";
+import type { QuizItemRecord } from "../api";
 import { useI18n } from "../../../i18n";
 import { QuizAssetViewer } from "../components/QuizAssetViewer";
 import { isVisualAssetItem } from "../modes/registry";

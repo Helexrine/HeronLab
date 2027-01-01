@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  api,
+  quizApi,
   type QuizDeckSummary,
   type QuizDimensionSpec,
   type QuizItemRecord,
   type QuizPlayModeId,
-} from "../../api";
+} from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { ModalDialog } from "../../components/ModalDialog";
 import { useGuardedConfirm } from "../../components/framework/useGuardedConfirm";
@@ -358,7 +358,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     setItemsLoading(true);
     setItemsMsg(null);
     try {
-      const res = await api.listQuizDeckItems(deckId);
+      const res = await quizApi.listQuizDeckItems(deckId);
       const list = Array.isArray(res.items) ? res.items : [];
       setItems(list);
       if (Array.isArray(res.dimensions)) {
@@ -389,7 +389,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     if (!open || tab !== "items" || !deckId) return;
     const onMutated = (e: Event) => {
       if ((e as CustomEvent<{ workspaceId?: string }>).detail?.workspaceId !== deckId) return;
-      void api.listQuizDeckItems(deckId).then((res) => {
+      void quizApi.listQuizDeckItems(deckId).then((res) => {
         setItems(res.items);
         setItemDrafts((prev) =>
           Object.fromEntries(res.items.map((it) => [it.id, prev[it.id] ?? itemToDraft(it)]))
@@ -509,7 +509,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     setSavingBasic(true);
     setBasicMsg(null);
     try {
-      await api.updateQuizDeck(deck.id, {
+      await quizApi.updateQuizDeck(deck.id, {
         title: trimmedTitle,
         description: descInput.trim(),
         tags: nextTags,
@@ -548,7 +548,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     setItemsMsg(null);
     try {
       const nextPayload = buildPayloadWithDraft(item.payload, draft, isMapDeck);
-      const updated = await api.updateQuizDeckItem(deck.id, item.id, {
+      const updated = await quizApi.updateQuizDeckItem(deck.id, item.id, {
         prompt: draft.prompt.trim(),
         answer_canonical: draft.answer_canonical.trim(),
         aliases: parseAliases(draft.aliasesText),
@@ -616,7 +616,7 @@ export const QuizDeckSettingsModal: React.FC<QuizDeckSettingsModalProps> = ({
     setItemsMsg(null);
     try {
       const payload = buildPayloadWithDraft({}, addDraft, isMapDeck);
-      const created = await api.createQuizDeckItem(deck.id, {
+      const created = await quizApi.createQuizDeckItem(deck.id, {
         prompt: promptVal || ansVal,
         answer_canonical: ansVal || promptVal,
         aliases: parseAliases(addDraft.aliasesText),

@@ -53,6 +53,7 @@ jobs:
       - name: Run UI tests
         working-directory: HeronLab/frontend
         run: |
+          set -o pipefail  # without it `tee` hides a failed run
           CHROME=$(which google-chrome || which chromium-browser || which chromium || true)
           if [ -z "$CHROME" ]; then
             echo "No Chromium/Chrome binary found on runner"

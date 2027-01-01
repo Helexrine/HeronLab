@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { api, type QuestionPaper } from "../../api";
+import { pastPapersApi, type QuestionPaper } from "./api";
 import { ImportStep } from "../../components/framework/import/ImportDialog";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
@@ -68,7 +68,7 @@ export const ManualEntry: React.FC<{
     setError("");
     try {
       const used = Object.entries(pictures).filter(([name]) => `${markdown}${answer}`.includes(name));
-      const { paper_id } = await api.addManualQuestion({
+      const { paper_id } = await pastPapersApi.addManualQuestion({
         collection,
         set,
         label: label.trim(),

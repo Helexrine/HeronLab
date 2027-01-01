@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type QuizItemRecord, type QuizMatchInputResult } from "../../../api";
+import { quizApi, type QuizItemRecord, type QuizMatchInputResult } from "../api";
 import { useI18n } from "../../../i18n";
 import { resolveDimensionAnswer } from "../utils/quizDimensions";
 import { resolveItemPrompt, resolveItemSectionTitle } from "../utils/quizI18n";
@@ -134,7 +134,7 @@ export const ListFillPlayer: React.FC<ListFillPlayerProps> = ({
     const asked = roundRef.current;
     let res: QuizMatchInputResult;
     try {
-      res = await api.matchQuizDeckInput(deckId, value, [...filledRef.current.keys()], {
+      res = await quizApi.matchQuizDeckInput(deckId, value, [...filledRef.current.keys()], {
         dimension_key: activeDimensionKey,
         exact_only: !submitted,
       });
@@ -177,7 +177,7 @@ export const ListFillPlayer: React.FC<ListFillPlayerProps> = ({
     onFirstAnswer();
     const asked = roundRef.current;
     try {
-      const res = await api.checkQuizAnswer(
+      const res = await quizApi.checkQuizAnswer(
         deckId,
         item.id,
         rowText,

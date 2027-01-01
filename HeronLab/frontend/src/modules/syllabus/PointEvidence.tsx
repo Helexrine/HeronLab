@@ -1,5 +1,5 @@
 import React from "react";
-import type { CoverageHit, MappingStatus, SyllabusCoveragePoint } from "../../api";
+import type { CoverageHit, MappingStatus, SyllabusCoveragePoint } from "./api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 import { evidenceOf } from "./syllabusMap";

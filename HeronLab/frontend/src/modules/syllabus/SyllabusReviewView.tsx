@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api, type JobRecord, type MaterialUnitRef, type SyllabusReview } from "../../api";
+import type { JobRecord, MaterialUnitRef } from "../../api";
+import { syllabusApi, type SyllabusReview } from "./api";
 import { MappingReview } from "../../components/framework/mapping/MappingReview";
 import { TargetSidebar } from "../../components/framework/mapping/TargetSidebar";
 import { useMappingText } from "../../components/mappingText";
@@ -65,11 +66,11 @@ export const SyllabusReviewView: React.FC<Props> = ({
       setError(message(e));
     }
   }, []);
-  const load = useCallback(() => show(() => api.getSyllabusReview(syllabusId)), [syllabusId, show]);
+  const load = useCallback(() => show(() => syllabusApi.getSyllabusReview(syllabusId)), [syllabusId, show]);
 
   useEffect(() => {
     void show(() =>
-      api.openSyllabusReview(syllabusId, {
+      syllabusApi.openSyllabusReview(syllabusId, {
         units: selection.units,
         everything: selection.everything,
         route_id: selection.routeId,
@@ -171,11 +172,11 @@ export const SyllabusReviewView: React.FC<Props> = ({
             targetWord={rt("pointWord")}
             homes={review.assignments}
             onHomes={async (change) => {
-              await show(() => api.changeSyllabusHomes(syllabusId, change));
+              await show(() => syllabusApi.changeSyllabusHomes(syllabusId, change));
               return 0;
             }}
             byRule={review.by_rule}
-            onConfirmByRule={async () => void (await show(() => api.confirmSyllabusByRule(syllabusId)))}
+            onConfirmByRule={async () => void (await show(() => syllabusApi.confirmSyllabusByRule(syllabusId)))}
             onTextChanged={async () => void (await load())}
           />
         )}

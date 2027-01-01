@@ -1,16 +1,16 @@
-import { api } from "../../api";
+import { quizApi } from "./api";
 import { offerUndo } from "../../components/framework/undo";
 import type { Translate } from "../../i18n";
 import { notifyQuizMutated } from "./quizEvents";
 
 /** Deletes one item and offers to bring it back, review schedule included. */
 export async function deleteItemWithUndo(t: Translate, deckId: string, itemId: string) {
-  const { undo_token } = await api.deleteQuizDeckItem(deckId, itemId);
+  const { undo_token } = await quizApi.deleteQuizDeckItem(deckId, itemId);
   offerUndo({
     groupKey: `quiz-delete:${deckId}`,
     message: (count) => t("quiz.undo.deleted", { count }),
     undo: async () => {
-      await api.restoreQuizDeckItem(deckId, undo_token);
+      await quizApi.restoreQuizDeckItem(deckId, undo_token);
       notifyQuizMutated(deckId);
     },
   });
@@ -22,14 +22,14 @@ export async function pauseReviewWithUndo(
   groupKey: string,
   target: { deck_ids?: string[]; item_ids?: string[] }
 ) {
-  const { changed } = await api.changeQuizReview("pause", target);
+  const { changed } = await quizApi.changeQuizReview("pause", target);
   if (changed.length === 0) return;
   offerUndo({
     groupKey,
     count: changed.length,
     message: (count) => t("quiz.undo.paused", { count }),
     undo: async () => {
-      await api.changeQuizReview("resume", { item_ids: changed });
+      await quizApi.changeQuizReview("resume", { item_ids: changed });
       notifyQuizMutated(groupKey.split(":")[1]);
     },
   });

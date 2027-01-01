@@ -1,4 +1,5 @@
 export const zh = {
+  "tab.video_notes": "视频笔记",
   "video.add": "添加视频",
   "video.list": "视频",
   "video.empty": "还没有视频。",
@@ -107,6 +108,7 @@ export const zh = {
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
+  "tab.video_notes": "Video Notes",
   "video.add": "Add video",
   "video.list": "Videos",
   "video.empty": "No videos yet.",
@@ -213,3 +215,9 @@ export const en: Record<keyof typeof zh, string> = {
   "video.warn.emptySubtitle": "The subtitles were empty; the audio was transcribed instead.",
   "video.warn.subtitle": "The subtitles could not be downloaded; the audio was transcribed instead. {a}",
 };
+
+type Texts = typeof zh;
+
+declare module "../../i18n" {
+  interface ModuleTexts extends Texts {}
+}

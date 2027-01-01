@@ -73,10 +73,10 @@ test("a mapping opens beside the point, one at a time, and leads to the textbook
     await card.getByText(text, { exact: true }).waitFor();
   }
   assert.equal(await card.getByText("推导", { exact: true }).count(), 0);
-  // Both cards are one node of the map, side by side.
+  // Both cards are one node of the map, side by side; the map slides to make room for the second.
+  await page.waitForTimeout(600);
   const [left, right] = [await point.boundingBox(), await card.boundingBox()];
   assert.ok(right.x > left.x + left.width, "the second card is to the right");
-  await page.waitForTimeout(600);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/mapping-card.png` });
 
   await point.getByRole("button", { name: /Differentiating exponentials/ }).click();

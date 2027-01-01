@@ -37,7 +37,7 @@ export const TitleCreateForm: React.FC<Props> = ({ placeholder, onCreate, onCanc
           {t("common.cancel")}
         </button>
         <button type="submit" className="primary">
-          {t("textbook.createBtn")}
+          {t("common.create")}
         </button>
       </div>
     </form>

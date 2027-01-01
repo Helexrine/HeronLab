@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, FolderItem, LLMProfile, OCRProfile } from "../../api";
 import {
-  api,
-  FolderItem,
-  LLMProfile,
+  syllabusApi,
   MappingStatus,
-  OCRProfile,
   SyllabusCoverage,
   SyllabusDetail,
   SyllabusPart,
@@ -13,7 +11,7 @@ import {
   SyllabusRoute,
   SyllabusSection,
   SyllabusSummary,
-} from "../../api";
+} from "./api";
 import { TitleCreateForm } from "../../components/TitleCreateForm";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CoverageProgress } from "../../components/CoverageProgress";
@@ -181,11 +179,11 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   const loadList = useCallback(async (keepId?: string) => {
     const [items, folderList, ocrs, llms, cfg] = await Promise.all([
-      api.listSyllabi(),
+      syllabusApi.listSyllabi(),
       api.listFolders("syllabus"),
       api.listOCRProfiles(),
       api.listLLMProfiles(),
-      api.getSyllabusSettings(),
+      syllabusApi.getSyllabusSettings(),
     ]);
     setList(items);
     setFolders(folderList);
@@ -219,7 +217,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const loadMarkdown = useCallback(async (id: string, kind: MdKind) => {
     if (!id) return;
     try {
-      const res = await api.getSyllabusMarkdown(id, kind);
+      const res = await syllabusApi.getSyllabusMarkdown(id, kind);
       setMdContent(res.markdown || "");
     } catch {
       setMdContent("");
@@ -229,15 +227,15 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const loadDetail = useCallback(
     async (id: string, overrideRouteId?: string) => {
       if (!id) return;
-      const d = await api.getSyllabus(id);
+      const d = await syllabusApi.getSyllabus(id);
       const nextRouteId =
         overrideRouteId !== undefined
           ? overrideRouteId
           : d.active_route_id || d.active_route?.id || "";
       const [cov, routeRes] = await Promise.all([
-        api.syllabusCoverage(id, nextRouteId || undefined),
+        syllabusApi.syllabusCoverage(id, nextRouteId || undefined),
         (d.parts?.length ?? 0) > 0
-          ? api.listSyllabusRoutes(id).catch(() => ({
+          ? syllabusApi.listSyllabusRoutes(id).catch(() => ({
               syllabus_id: id,
               active_route_id: nextRouteId,
               routes: d.routes || [],
@@ -327,7 +325,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     async (routeId: string) => {
       if (!activeId || !routeId) return;
       try {
-        await api.activateSyllabusRoute(activeId, routeId);
+        await syllabusApi.activateSyllabusRoute(activeId, routeId);
         const target = routes.find((r) => r.id === routeId);
         await loadDetail(activeId, routeId);
         setMsg(`${t("syllabus.route.activated")}${target?.name || routeId}`);
@@ -345,7 +343,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
   const handleCreate = async (title: string) => {
     try {
-      const created = await api.createSyllabus({
+      const created = await syllabusApi.createSyllabus({
         title,
         subject: newSubject.trim() || "General",
       });
@@ -365,9 +363,9 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     if (!activeId || (!file && !localPath.trim())) return;
     try {
       if (file) {
-        await api.digitizeSyllabusUpload(activeId, file, pageOffset, ocrProfileId);
+        await syllabusApi.digitizeSyllabusUpload(activeId, file, pageOffset, ocrProfileId);
       } else {
-        await api.digitizeSyllabusLocal(activeId, localPath.trim(), pageOffset, ocrProfileId);
+        await syllabusApi.digitizeSyllabusLocal(activeId, localPath.trim(), pageOffset, ocrProfileId);
       }
       setFile(null);
       setLocalPath("");
@@ -383,7 +381,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     if (!activeId) return;
     setAnalyzingParts(true);
     try {
-      const res = await api.analyzeSyllabusParts(activeId, {
+      const res = await syllabusApi.analyzeSyllabusParts(activeId, {
         llm_profile_id: useLlmAnalyze ? llmProfileId : "",
         use_llm: useLlmAnalyze,
       });
@@ -402,7 +400,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     if (!activeId) return;
     setSavingParts(true);
     try {
-      await api.saveSyllabusParts(activeId, {
+      await syllabusApi.saveSyllabusParts(activeId, {
         exam_board: metaDraft.exam_board,
         spec_code: metaDraft.spec_code,
         spec_version: metaDraft.spec_version,
@@ -432,7 +430,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const handleSlice = async () => {
     if (!activeId) return;
     try {
-      const res = await api.sliceSyllabus(activeId, tocDraft);
+      const res = await syllabusApi.sliceSyllabus(activeId, tocDraft);
       setMsg(`${t("syllabus.step2.sliced")} (${res.exam_section_count})`);
       await loadDetail(activeId);
       await loadList(activeId);
@@ -444,7 +442,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const handleExtract = async () => {
     if (!activeId) return;
     try {
-      await api.extractSyllabus(activeId, llmProfileId);
+      await syllabusApi.extractSyllabus(activeId, llmProfileId);
       setMsg(t("syllabus.step3.started"));
       await reloadJobs();
     } catch (err) {
@@ -455,7 +453,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const handleExtractPart = async (part: SyllabusPart) => {
     if (!activeId) return;
     try {
-      await api.extractSyllabusPart(activeId, part.id, llmProfileId);
+      await syllabusApi.extractSyllabusPart(activeId, part.id, llmProfileId);
       setMsg(`${t("syllabus.step3.partStarted")}${part.part_code}`);
       await reloadJobs();
     } catch (err) {
@@ -467,12 +465,12 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     if (!activeId) return;
     setSavingPoints(true);
     try {
-      await api.updateSyllabus(activeId, {
+      await syllabusApi.updateSyllabus(activeId, {
         title: editTitle,
         subject: editSubject,
         points: editPoints,
       });
-      setMsg(t("textbook.library.saved"));
+      setMsg(t("syllabus.library.saved"));
       await loadList(activeId);
       await loadDetail(activeId);
     } catch (err) {
@@ -502,7 +500,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     if (!activeId) return;
     setConfirmDelete(false);
     try {
-      const res = await api.deleteSyllabus(activeId);
+      const res = await syllabusApi.deleteSyllabus(activeId);
       lastAutoModeIdRef.current = "";
       await loadList();
       setDetail(null);
@@ -523,7 +521,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
   const handleRecomputeStale = useCallback(async () => {
     if (!activeId) return;
     try {
-      await api.recomputeStaleMappings(activeId, {
+      await syllabusApi.recomputeStaleMappings(activeId, {
         llm_profile_id: defaultMappingProfileId,
       });
       setMsg(t("syllabus.mapping.recomputeStarted"));
@@ -538,7 +536,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
       if (!activeId || !mappingId) return;
       setBusyMappingId(mappingId);
       try {
-        await api.updateSyllabusMappingStatus(activeId, mappingId, { status });
+        await syllabusApi.updateSyllabusMappingStatus(activeId, mappingId, { status });
         await loadDetail(activeId, activeRouteId || undefined);
         setMsg(t("syllabus.mapping.statusUpdated"));
       } catch (err) {
@@ -554,7 +552,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     async (workspaceId: string, chapterNo: string) => {
       if (!activeId || !workspaceId || !chapterNo) return;
       try {
-        await api.runSyllabusMappings(activeId, {
+        await syllabusApi.runSyllabusMappings(activeId, {
           workspace_ids: [workspaceId],
           mode: "refined",
           chapter_nos_by_workspace: { [workspaceId]: [chapterNo] },
@@ -574,7 +572,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     if (!activeId) return;
     setPublishingOutline(true);
     try {
-      const res = await api.publishSyllabusOutline(activeId, {
+      const res = await syllabusApi.publishSyllabusOutline(activeId, {
         route_id: activeRouteId,
         include_unconfirmed: true,
       });
@@ -653,7 +651,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
     }
     registerDirectory({
       moduleType: "syllabus",
-      title: t("textbook.library.title"),
+      title: t("syllabus.library.title"),
       items: list.map((s) => ({
         id: s.id,
         title: s.title,
@@ -716,8 +714,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
             <h3>{t("syllabus.step1.title")}</h3>
             <div className="row form-row-aligned" style={{ marginBottom: 8 }}>
               <label className="field" style={{ width: 175, marginBottom: 0, flexShrink: 0 }}>
-                <span className="field-label" title={t("textbook.stepB.pageOffset")}>
-                  {t("textbook.stepB.pageOffset")}
+                <span className="field-label" title={t("syllabus.stepB.pageOffset")}>
+                  {t("syllabus.stepB.pageOffset")}
                 </span>
                 <input
                   type="number"
@@ -726,8 +724,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                 />
               </label>
               <label className="field" style={{ flex: 1, marginBottom: 0, minWidth: 0 }}>
-                <span className="field-label" title={t("textbook.stepB.ocrModel")}>
-                  {t("textbook.stepB.ocrModel")}
+                <span className="field-label" title={t("syllabus.stepB.ocrModel")}>
+                  {t("syllabus.stepB.ocrModel")}
                 </span>
                 <CustomSelect
                   value={ocrProfileId}
@@ -737,7 +735,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
               </label>
             </div>
             <label className="field">
-              <span className="field-label">{t("textbook.stepA.upload")}</span>
+              <span className="field-label">{t("syllabus.stepA.upload")}</span>
               <FilePickerInput
                 key={`s1-${fileKey}`}
                 file={file}
@@ -750,7 +748,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
             <div className="row form-row-aligned">
               <input
                 type="text"
-                placeholder={t("textbook.stepA.localPlaceholder")}
+                placeholder={t("syllabus.stepA.localPlaceholder")}
                 value={localPath}
                 onChange={(e) => setLocalPath(e.target.value)}
                 style={{ flex: 1, minWidth: 0 }}
@@ -761,7 +759,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                 disabled={(!file && !localPath.trim()) || !ocrProfileId}
                 onClick={handleDigitize}
               >
-                {t("textbook.stepB.startBtn")}
+                {t("syllabus.stepB.startBtn")}
               </button>
             </div>
             <InlineJobProgress jobs={jobs} kinds={["syllabus_digitize", "syllabus_ingest"]} />
@@ -887,9 +885,9 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
               <>
                 <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                   <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                    <span className="muted">{t("textbook.library.books")}:</span>
+                    <span className="muted">{t("syllabus.library.books")}:</span>
                     {coverage.books.length === 0 ? (
-                      <span className="muted">{t("textbook.library.noBooks")}</span>
+                      <span className="muted">{t("syllabus.library.noBooks")}</span>
                     ) : (
                       coverage.books.map((b) => (
                         <span key={b.id} className="badge">
@@ -938,7 +936,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
                 <div className="panel-header-bar" style={{ marginTop: 10, marginBottom: coverageTableCollapsed ? 0 : 12 }}>
                   <CollapseHeading
                     collapsed={coverageTableCollapsed}
-                    title={t("textbook.library.tab.coverage")}
+                    title={t("syllabus.library.tab.coverage")}
                     onToggle={() => setCoverageTableCollapsed((v) => !v)}
                   />
                 </div>
@@ -1143,8 +1141,8 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
 
       <ConfirmModal
         open={confirmDelete}
-        title={t("textbook.library.deleteConfirmTitle")}
-        message={t("textbook.library.deleteConfirmMsg")}
+        title={t("syllabus.library.deleteConfirmTitle")}
+        message={t("syllabus.library.deleteConfirmMsg")}
         detail={detail?.title}
         confirmLabel={t("common.delete")}
         cancelLabel={t("common.cancel")}
@@ -1191,7 +1189,7 @@ export const SyllabusToolPage: React.FC<HeronModuleProps> = ({
             currentName={detail.title}
             onCancel={() => setRenameOpen(false)}
             onConfirm={async (nextName) => {
-              await api.updateSyllabus(detail.id, {
+              await syllabusApi.updateSyllabus(detail.id, {
                 title: nextName,
                 subject: detail.subject,
                 points: detail.points,

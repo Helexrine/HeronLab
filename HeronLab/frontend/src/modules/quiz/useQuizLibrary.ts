@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type FolderItem, type QuizDeckSummary } from "../../api";
+import { api, type FolderItem } from "../../api";
+import { quizApi, type QuizDeckSummary } from "./api";
 
 export interface QuizLibrary {
   decks: QuizDeckSummary[];
@@ -23,9 +24,9 @@ export function useQuizLibrary(reloadToken?: number): QuizLibrary {
     setError("");
     try {
       const [deckList, folderList, draftList] = await Promise.all([
-        api.listQuizDecks(),
+        quizApi.listQuizDecks(),
         api.listFolders("quiz"),
-        api.listQuizDrafts("pending"),
+        quizApi.listQuizDrafts("pending"),
       ]);
       setDecks(deckList);
       setFolders(folderList);

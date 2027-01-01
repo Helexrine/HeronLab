@@ -36,7 +36,7 @@ export const JobBanner: React.FC<JobBannerProps> = ({ jobs, onCancelled, failedA
     const reason = failed.error || failed.message;
     return (
       <div className="job-banner job-banner--failed">
-        <span className="badge failed">{t("syllabus.jobBanner.failed")}</span>
+        <span className="badge failed">{t("jobBanner.failed")}</span>
         <span className="job-banner-text" title={reason}>
           {[failed.title, reason].filter(Boolean).join(" — ")}
         </span>
@@ -65,7 +65,7 @@ export const JobBanner: React.FC<JobBannerProps> = ({ jobs, onCancelled, failedA
             ? t("common.stopping")
             : active.status === "queued"
               ? t("job.status.queued")
-              : t("syllabus.jobBanner.running")}
+              : t("jobBanner.running")}
         </span>
         <span className="job-banner-text" title={active.message}>
           {facts.join(" · ")}

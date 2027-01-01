@@ -13,11 +13,24 @@ def add_missing_columns(
     conn: sqlite3.Connection, table: str, columns: tuple[tuple[str, str], ...]
 ) -> list[str]:
     """Add the columns, given as (name, definition), that an older table lacks; returns their names."""
-    present = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
-    added = [(name, definition) for name, definition in columns if name not in present]
-    for name, definition in added:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
-    return [name for name, _ in added]
+
+    def present() -> set[str]:
+        return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+    added = []
+    before = present()
+    for name, definition in columns:
+        if name in before:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+        except sqlite3.OperationalError:
+            # Another process that opened the database at the same time may have added it first.
+            if name not in present():
+                raise
+        else:
+            added.append(name)
+    return added
 
 
 SCHEMA_SQL = """

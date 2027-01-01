@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api, type ReviewQueue, type ReviewQueueItem, type ReviewSettings } from "../../api";
+import { reviewApi, type ReviewQueue, type ReviewQueueItem, type ReviewSettings } from "./api";
 import { PageHeader, type PageHeaderMenuItem } from "../../components/framework/PageHeader";
 import { offerUndo } from "../../components/framework/undo";
 import { useI18n, type Translate } from "../../i18n";
@@ -104,7 +104,7 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
 
   const loadSettings = useCallback(async () => {
     try {
-      setReviewSettings(await api.getReviewSettings());
+      setReviewSettings(await reviewApi.getReviewSettings());
     } catch {
       // Keep built-in defaults if settings cannot be fetched.
     }
@@ -113,7 +113,7 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
   const reload = useCallback(async (): Promise<ReviewQueue | null> => {
     const mine = ++request.current;
     try {
-      const next = await api.getReviewQueue(
+      const next = await reviewApi.getReviewQueue(
         ids ? ids.split(",") : [],
         onlyModule !== undefined ? { module: onlyModule, group: onlyGroup ?? "" } : undefined
       );
@@ -216,7 +216,7 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
       try {
         for (const { row, rating } of rows) {
           const { item } = row;
-          await api.rateReview({
+          await reviewApi.rateReview({
             module_id: item.module_id,
             item_id: item.item_id,
             rating,
@@ -277,9 +277,9 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
 
   const undo = () =>
     run(async () => {
-      let undone: Awaited<ReturnType<typeof api.undoReview>>;
+      let undone: Awaited<ReturnType<typeof reviewApi.undoReview>>;
       try {
-        undone = await api.undoReview(
+        undone = await reviewApi.undoReview(
           sources.map((s) => s.id),
           onlyModule !== undefined ? { module: onlyModule, group: onlyGroup ?? "" } : undefined
         );
@@ -330,12 +330,12 @@ export const ReviewSession: React.FC<ReviewSessionProps> = ({
   const pause = (row: Row) =>
     run(async () => {
       const target = { module_id: row.item.module_id, item_id: row.item.item_id };
-      await api.pauseReview(target);
+      await reviewApi.pauseReview(target);
       offerUndo({
         groupKey: "review-pause",
         message: (count) => t("review.session.paused", { count }),
         undo: async () => {
-          await api.resumeReview(target);
+          await reviewApi.resumeReview(target);
           notifyReviewChanged();
         },
       });

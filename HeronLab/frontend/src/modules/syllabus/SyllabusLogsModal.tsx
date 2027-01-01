@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
-import type { JobRecord, SyllabusPart } from "../../api";
+import type { JobRecord } from "../../api";
+import type { SyllabusPart } from "./api";
 import { useI18n } from "../../i18n";
 
 export interface SyllabusLogsModalProps {

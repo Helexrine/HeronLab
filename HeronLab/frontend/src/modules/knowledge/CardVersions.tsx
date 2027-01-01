@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { CardVersion } from "../../api";
+import type { CardVersion } from "./api";
 import { MarkdownBody } from "../../components/MarkdownReader";
 import { useI18n } from "../../i18n";
 

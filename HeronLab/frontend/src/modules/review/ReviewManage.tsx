@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type ReviewBatchAction, type ReviewItemRow } from "../../api";
+import { reviewApi, type ReviewBatchAction, type ReviewItemRow } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { PageHeader } from "../../components/framework/PageHeader";
 import { offerUndo } from "../../components/framework/undo";
@@ -55,7 +55,7 @@ export const ReviewManage: React.FC<ReviewManageProps> = ({
 
   const load = useCallback(async () => {
     try {
-      setItems((await api.getReviewItems(ids ? ids.split(",") : [])).items);
+      setItems((await reviewApi.getReviewItems(ids ? ids.split(",") : [])).items);
     } catch (err: unknown) {
       setError(`Error: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -104,7 +104,7 @@ export const ReviewManage: React.FC<ReviewManageProps> = ({
     setWorking(true);
     setError("");
     try {
-      const res = await api.batchReview(
+      const res = await reviewApi.batchReview(
         action,
         chosen.map(({ module_id, item_id }) => ({ module_id, item_id }))
       );
@@ -117,7 +117,7 @@ export const ReviewManage: React.FC<ReviewManageProps> = ({
         count: res.changed,
         message: (count) => t(`review.manage.done.${action}`, { count }),
         undo: async () => {
-          await api.undoReviewBatch(res.undo);
+          await reviewApi.undoReviewBatch(res.undo);
           notifyReviewChanged();
         },
       });

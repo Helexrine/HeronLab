@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { api } from "../../api";
+import { textbookApi } from "./api";
 import { useI18n } from "../../i18n";
 import { ZoomPane } from "../../components/framework/ZoomPane";
 import { ModalDialog } from "../../components/ModalDialog";
@@ -51,7 +51,7 @@ export const ContentsReader: React.FC<Props> = ({
   return (
     <div style={{ marginBottom: 10 }}>
       <div className="map-row">
-        <button type="button" disabled={!ready} onClick={() => void run(() => api.findContents(workspaceId, ocrProfileId))}>
+        <button type="button" disabled={!ready} onClick={() => void run(() => textbookApi.findContents(workspaceId, ocrProfileId))}>
           {t("textbook.contents.find")}
         </button>
         <span>{t("textbook.contents.pages")}</span>
@@ -76,7 +76,7 @@ export const ContentsReader: React.FC<Props> = ({
         <button
           type="button"
           disabled={!ready || !hasModel || !range}
-          onClick={() => void run(() => api.readContents(workspaceId, Number(first), Number(last), ocrProfileId))}
+          onClick={() => void run(() => textbookApi.readContents(workspaceId, Number(first), Number(last), ocrProfileId))}
         >
           {t("textbook.contents.read")}
         </button>
@@ -146,7 +146,7 @@ export const ContentsImage: React.FC<{
   useEffect(() => {
     let current = true;
     setImage("");
-    api
+    textbookApi
       .getPdfPageImage(workspaceId, page)
       .then((r) => current && setImage(r.image))
       .catch(() => undefined);

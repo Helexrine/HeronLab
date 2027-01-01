@@ -212,7 +212,7 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
 
   if (!config) return null;
 
-  const sortLabel = (mode: WorkspaceSortMode) => t(`textbook.sort.${mode}`);
+  const sortLabel = (mode: WorkspaceSortMode) => t(`sidebar.sort.${mode}`);
 
   const handleToggleFolderCollapse = async (folder: FolderItem) => {
     try {
@@ -442,8 +442,8 @@ export const DirectorySidebar: React.FC<DirectorySidebarProps> = ({
               <button
                 type="button"
                 className="icon-btn-utility"
-                title={config.createItemTitle || t("textbook.newWorkspace")}
-                aria-label={config.createItemTitle || t("textbook.newWorkspace")}
+                title={config.createItemTitle || t("sidebar.new")}
+                aria-label={config.createItemTitle || t("sidebar.new")}
                 onClick={config.onCreateItemClick}
               >
                 +

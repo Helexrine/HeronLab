@@ -1,4 +1,5 @@
 export const zh = {
+  "tab.knowledge": "知识图谱",
   "knowledge.review.add": "加入复习",
   "knowledge.review.pause": "暂停复习",
   "knowledge.review.needText": "这张卡片还没有短文，写了内容才能复习",
@@ -107,12 +108,6 @@ export const zh = {
   "knowledge.alsoHere": "同时放在这里（还是同一张卡片）",
   "knowledge.trashDeletes": "卡片、短文和复习进度都会删除。",
   "knowledge.noMatch": "没有符合条件的卡片。",
-  "knowledge.pin": "钉住",
-  "knowledge.unpin": "取消钉住",
-  "knowledge.resetSize": "复原尺寸",
-  "knowledge.cropImage": "框选截图",
-  "knowledge.insertCard": "插入短文",
-  "knowledge.cancelCrop": "取消截图",
   "knowledge.uploadImage": "上传图片",
   "knowledge.split": "拆分短文",
   "knowledge.splitTitle": "拆分「{title}」",
@@ -129,9 +124,6 @@ export const zh = {
   "knowledge.rename": "改名",
   "knowledge.save": "保存",
   "knowledge.cancel": "取消",
-  "knowledge.cropPrompt": "在页面上拖拽框选区域",
-  "knowledge.cropLockedPrompt": "已锁定选区，点击「插入短文」或「重选」",
-  "knowledge.reselect": "重选",
   "knowledge.pageImageCard": "原书页图",
   "knowledge.newBranchTitle": "在「{title}」下新建分支",
   "knowledge.createBranch": "新建分支",
@@ -207,6 +199,7 @@ export const zh = {
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
+  "tab.knowledge": "Knowledge Graph",
   "knowledge.review.add": "Add to review",
   "knowledge.review.pause": "Pause review",
   "knowledge.review.needText": "This card has no text yet, so there is nothing to recall",
@@ -315,12 +308,6 @@ export const en: Record<keyof typeof zh, string> = {
   "knowledge.alsoHere": "List it here too (same card)",
   "knowledge.trashDeletes": "The card, its text and review progress are deleted.",
   "knowledge.noMatch": "No matching cards.",
-  "knowledge.pin": "Pin",
-  "knowledge.unpin": "Unpin",
-  "knowledge.resetSize": "Reset size",
-  "knowledge.cropImage": "Crop screenshot",
-  "knowledge.insertCard": "Insert into card",
-  "knowledge.cancelCrop": "Cancel crop",
   "knowledge.uploadImage": "Upload image",
   "knowledge.split": "Split card",
   "knowledge.splitTitle": "Split '{title}'",
@@ -337,9 +324,6 @@ export const en: Record<keyof typeof zh, string> = {
   "knowledge.rename": "Rename",
   "knowledge.save": "Save",
   "knowledge.cancel": "Cancel",
-  "knowledge.cropPrompt": "Drag to select a region on the page",
-  "knowledge.cropLockedPrompt": "Selection locked — click 'Insert into card' or 'Reselect'",
-  "knowledge.reselect": "Reselect",
   "knowledge.pageImageCard": "Page image",
   "knowledge.newBranchTitle": "New branch under {title}",
   "knowledge.createBranch": "New branch",
@@ -413,3 +397,9 @@ export const en: Record<keyof typeof zh, string> = {
   "knowledge.settings.agentMaterialReadMaxChars": "Material item read max chars",
   "knowledge.settings.agentFocusMaxOpenCards": "Max open cards in focus context",
 };
+
+type Texts = typeof zh;
+
+declare module "../../i18n" {
+  interface ModuleTexts extends Texts {}
+}

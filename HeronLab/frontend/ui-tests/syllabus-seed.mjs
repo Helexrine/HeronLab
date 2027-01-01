@@ -64,6 +64,7 @@ export function attachSyllabusPdf(app, syllabusId) {
 import sys, pymupdf
 from pathlib import Path
 from backend.core.db import get_db
+from backend.modules.syllabus import store
 from backend.modules.syllabus.library import syllabus_dir
 sid, root = sys.argv[1], Path(sys.argv[2])
 pdf_path = root / f"{sid}.pdf"
@@ -74,7 +75,7 @@ for i in (1, 2):
 doc.save(str(pdf_path))
 doc.close()
 db = get_db()
-db.update_syllabus(sid, source_file=str(pdf_path))
+store.update_syllabus(db, sid, source_file=str(pdf_path))
 sdir = syllabus_dir(sid, db)
 (sdir / "raw.md").write_text('<a id="p0001"></a>\\nExtracted text page 1\\n\\n<a id="p0002"></a>\\nExtracted text page 2\\n', encoding="utf-8")
 `;

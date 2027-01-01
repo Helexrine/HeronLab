@@ -4,45 +4,39 @@ import * as common from "./locales/common";
 import * as settings from "./locales/settings";
 import * as agent from "./locales/agent";
 import * as modules from "./locales/modules";
-import * as textbook from "./locales/textbook";
-import * as syllabus from "./locales/syllabus";
-import * as quiz from "./locales/quiz";
-import * as review from "./locales/review";
-import * as pastPapers from "./locales/pastPapers";
-import * as videoNotes from "./locales/videoNotes";
-import * as knowledge from "./locales/knowledge";
 
-const zh = {
+const frameworkZh = {
   ...common.zh,
   ...settings.zh,
   ...agent.zh,
   ...modules.zh,
-  ...textbook.zh,
-  ...syllabus.zh,
-  ...quiz.zh,
-  ...review.zh,
-  ...pastPapers.zh,
-  ...videoNotes.zh,
-  ...knowledge.zh,
 } as const;
 
-export type TranslationKey = keyof typeof zh;
+/** The texts of every module; each `modules/<id>/locale.ts` adds its own keys. */
+export interface ModuleTexts {}
 
-const en: Record<TranslationKey, string> = {
+export type TranslationKey = keyof typeof frameworkZh | keyof ModuleTexts;
+
+const frameworkEn: Record<keyof typeof frameworkZh, string> = {
   ...common.en,
   ...settings.en,
   ...agent.en,
   ...modules.en,
-  ...textbook.en,
-  ...syllabus.en,
-  ...quiz.en,
-  ...review.en,
-  ...pastPapers.en,
-  ...videoNotes.en,
-  ...knowledge.en,
 };
 
-const DICTS: Record<AppLanguage, Record<TranslationKey, string>> = { zh, en };
+type Dict = Record<TranslationKey, string>;
+
+// The modules' texts are missing until `registerTexts` has run for each of them.
+const DICTS: Record<AppLanguage, Dict> = {
+  zh: { ...frameworkZh } as unknown as Dict,
+  en: { ...frameworkEn } as unknown as Dict,
+};
+
+/** Adds a module's texts; the module registry does this before anything is shown. */
+export function registerTexts(texts: Record<AppLanguage, Partial<Dict>>): void {
+  Object.assign(DICTS.zh, texts.zh);
+  Object.assign(DICTS.en, texts.en);
+}
 
 export type TranslationParams = Record<string, string | number>;
 
@@ -62,14 +56,14 @@ interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue>({
   lang: "zh",
-  t: (key, params) => fillParams(zh[key], params),
+  t: (key, params) => fillParams(DICTS.zh[key], params),
 });
 
 export const I18nProvider: React.FC<{ lang: AppLanguage; children: React.ReactNode }> = ({
   lang,
   children,
 }) => {
-  const dict = DICTS[lang] || zh;
+  const dict = DICTS[lang] || DICTS.zh;
   const t = useCallback<Translate>(
     (key, params) => fillParams(dict[key], params),
     [dict]

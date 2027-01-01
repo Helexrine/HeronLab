@@ -1,4 +1,4 @@
-import { api, type QuestionBankSettings } from "../../api";
+import { pastPapersApi, type QuestionBankSettings } from "./api";
 
 /** The models used to be kept in this window's storage; the first visit moves them to the module settings. */
 export async function takeFormerSettings(): Promise<void> {
@@ -14,7 +14,7 @@ export async function takeFormerSettings(): Promise<void> {
   }
   if (Object.keys(former).length === 0) return;
   try {
-    await api.saveQuestionBankSettings(former);
+    await pastPapersApi.saveQuestionBankSettings(former);
     Object.values(keys).forEach((key) => window.localStorage.removeItem(key));
   } catch {
     /* tried again next time */

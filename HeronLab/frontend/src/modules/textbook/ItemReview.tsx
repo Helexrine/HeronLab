@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, type SectionItems } from "../../api";
+import { textbookApi, type SectionItems } from "./api";
 import { TextDoubtList } from "../../components/framework/TextDoubtList";
 import { useMappingText } from "../../components/mappingText";
 import { MarkdownBody } from "../../components/MarkdownReader";
@@ -34,7 +34,7 @@ export const ItemReview: React.FC<Props> = ({ workspaceId, sectionKey, onClose }
 
   useEffect(() => {
     void run(async () => {
-      const next = await api.getSectionItems(workspaceId, sectionKey);
+      const next = await textbookApi.getSectionItems(workspaceId, sectionKey);
       const open = next.corrections.filter((c) => !c.decision);
       const first = open.find((c) => !c.confident) ?? open[0];
       setPage(first?.page ?? next.page_start);
@@ -89,14 +89,14 @@ export const ItemReview: React.FC<Props> = ({ workspaceId, sectionKey, onClose }
                 setPage(c.page);
               }}
               onDecide={(c, decision, custom) =>
-                void run(() => api.decideCorrection(workspaceId, sectionKey, c.id, decision, custom))
+                void run(() => textbookApi.decideCorrection(workspaceId, sectionKey, c.id, decision, custom))
               }
               onDecideMany={(chosen, decision) =>
                 void run(() =>
-                  api.decideCorrections(workspaceId, sectionKey, chosen.map((c) => c.id), decision)
+                  textbookApi.decideCorrections(workspaceId, sectionKey, chosen.map((c) => c.id), decision)
                 )
               }
-              onAcceptConfident={() => void run(() => api.acceptConfident(workspaceId, sectionKey))}
+              onAcceptConfident={() => void run(() => textbookApi.acceptConfident(workspaceId, sectionKey))}
               renderSource={(c) => mt("pageNo", { page: c.page })}
             />
           )}

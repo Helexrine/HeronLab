@@ -1,6 +1,5 @@
-import { req, jsonBody } from "./client";
-import type { JobRecord } from "./global";
-import type { ReviewState } from "./review";
+import { req, jsonBody } from "../../api";
+import type { JobRecord, ReviewState } from "../../api";
 
 export interface QuizDimensionSpec {
   key: string;

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { api, type KnowledgeCard, type KnowledgeGraph } from "../../api";
+import { knowledgeApi, type KnowledgeCard, type KnowledgeGraph } from "./api";
 import type { PageHeaderMenuItem } from "../../components/framework/PageHeader";
 import { offerUndo } from "../../components/framework/undo";
 import { useI18n } from "../../i18n";
@@ -47,7 +47,7 @@ export function useBranchReview({ byId, apply, reload, settle, onMessage }: Bran
   const add = async (branchId: string) => {
     try {
       await settle();
-      const { added, without_text: withoutText, graph } = await api.addKnowledgeBranchToReview(branchId);
+      const { added, without_text: withoutText, graph } = await knowledgeApi.addKnowledgeBranchToReview(branchId);
       apply(graph);
       onMessage(withoutText ? t("knowledge.review.branchNoText", { count: withoutText }) : "");
       if (added.length === 0) return;
@@ -56,7 +56,7 @@ export function useBranchReview({ byId, apply, reload, settle, onMessage }: Bran
         count: added.length,
         message: (count) => t("knowledge.review.branchAdded", { count }),
         undo: async () => {
-          await api.pauseKnowledgeReviews(added);
+          await knowledgeApi.pauseKnowledgeReviews(added);
           window.dispatchEvent(new Event(CHANGED));
         },
       });

@@ -1,12 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDragPick } from "../../components/framework/useDragPick";
-import {
-  api,
-  ExtractionPreset,
-  FolderItem,
-  OCRProfile,
-  WorkspaceReferencesSummary,
-} from "../../api";
+import { api, FolderItem, OCRProfile } from "../../api";
+import { textbookApi, ExtractionPreset, WorkspaceReferencesSummary } from "./api";
 import { ChapterPages, pdfRange, unmatched, type Unlocated } from "./ChapterPages";
 import { ChapterPreview, type Picked } from "./ChapterPreview";
 import { ContentsReader } from "./ContentsReader";
@@ -150,11 +145,11 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
   const loadList = useCallback(async (resetOcrDefault = false) => {
     const [wsList, folderList, prs, ocrs, cfg] = await Promise.all([
-      api.listWorkspaces(),
+      textbookApi.listWorkspaces(),
       api.listFolders("textbook"),
-      api.listPresets(),
+      textbookApi.listPresets(),
       api.listOCRProfiles(),
-      api.getTextbookSettings(),
+      textbookApi.getTextbookSettings(),
     ]);
     setWorkspaces(wsList);
     setFolders(folderList);
@@ -170,12 +165,16 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     setActiveId((prev) => resume(wsList, prev, wantedRef.current, place.read("item", "")));
   }, []);
 
+  /** The open book; an answer that arrives after another one was opened is dropped. */
+  const shownIdRef = useRef("");
+
   const loadDetail = async (id: string) => {
     if (!id) return;
     const [d, refs] = await Promise.all([
-      api.getWorkspace(id),
-      api.getWorkspaceReferences(id).catch(() => null),
+      textbookApi.getWorkspace(id),
+      textbookApi.getWorkspaceReferences(id).catch(() => null),
     ]);
+    if (shownIdRef.current !== id) return;
     setDetail(d);
     setReferences(refs);
     const before = diskTocRef.current;
@@ -210,7 +209,13 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   }, [initialWorkspaceId, workspaces, onConsumeInitialWorkspace]);
 
   useEffect(() => {
-    if (activeId) loadDetail(activeId);
+    shownIdRef.current = activeId;
+    // Until the book is loaded, the rows of the one before must not be edited or saved as its own.
+    setDetail(null);
+    setReferences(null);
+    setTocDraft([]);
+    diskTocRef.current = null;
+    if (activeId) void loadDetail(activeId);
   }, [activeId]);
 
   const chooseMode = useCallback(
@@ -224,7 +229,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
   const handleCreateWorkspace = async (title: string) => {
     try {
-      const ws = await api.createWorkspace({ title, subject: newSubject.trim() || "General" });
+      const ws = await textbookApi.createWorkspace({ title, subject: newSubject.trim() || "General" });
       setCreateOpen(false);
       lastAutoModeIdRef.current = "";
       await loadList();
@@ -242,9 +247,9 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     if (!bookFile && !bookLocalPath.trim()) return;
     try {
       if (bookFile) {
-        await api.uploadBook(activeId, bookFile, pageOffset, ocrProfileId, onDemand);
+        await textbookApi.uploadBook(activeId, bookFile, pageOffset, ocrProfileId, onDemand);
       } else {
-        await api.importLocalBook(activeId, bookLocalPath.trim(), pageOffset, ocrProfileId, onDemand);
+        await textbookApi.importLocalBook(activeId, bookLocalPath.trim(), pageOffset, ocrProfileId, onDemand);
       }
       setMsg(onDemand ? "Reading contents." : "Textbook digitization started.");
       setBookFile(null);
@@ -267,7 +272,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         const lost = chosen.includes(no) ? unmatched(ch, unlocated) : undefined;
         return lost ? { ...ch, ...pdfRange(ch, lost) } : ch;
       });
-      await api.recognizeChapters(activeId, rows, chosen, ocrProfileId, pageOffset);
+      await textbookApi.recognizeChapters(activeId, rows, chosen, ocrProfileId, pageOffset);
       // The rows sent are saved now.
       diskTocRef.current = { id: activeId, toc: rows };
       setTocDraft(rows);
@@ -281,7 +286,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   const handleSliceToc = async () => {
     if (!activeId) return;
     try {
-      await api.sliceToc(activeId, tocDraft, false, detail?.state?.book?.on_demand ? pageOffset : undefined);
+      await textbookApi.sliceToc(activeId, tocDraft, false, detail?.state?.book?.on_demand ? pageOffset : undefined);
       setMsg(detail?.state?.book?.on_demand ? "Contents saved." : "Chapters sliced.");
       diskTocRef.current = null;
       await loadDetail(activeId);
@@ -298,7 +303,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       return;
     }
     try {
-      await api.refineChapters(activeId, {
+      await textbookApi.refineChapters(activeId, {
         chapter_nos: chosen,
         preset_id: selectedPreset,
         custom_feedback: customFeedback,
@@ -314,7 +319,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
   const handlePreviewChapter = async (chNo: string, version?: number, chTitle?: string) => {
     if (!activeId) return;
-    const res = await api.getChapterMarkdown(activeId, chNo, version);
+    const res = await textbookApi.getChapterMarkdown(activeId, chNo, version);
     const verLabel = version !== undefined ? ` (v${version})` : "";
     setPreviewTitle(`Chapter ${chNo}${chTitle ? `: ${chTitle}` : ""}${verLabel}`);
     setPreviewMd(res.exists ? res.markdown : t("textbook.stepC.notRefined"));
@@ -377,7 +382,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
       if (!activeId || latestRef.current.activatingVersion !== null) return;
       setActivatingVersion(version);
       try {
-        const res = await api.activateChapterVersion(activeId, chNo, version);
+        const res = await textbookApi.activateChapterVersion(activeId, chNo, version);
         await latestRef.current.loadDetail(activeId);
         setVersionModalChapter(null);
         if (latestRef.current.previewMd && latestRef.current.previewTitle.startsWith(`Chapter ${chNo}:`)) {
@@ -402,7 +407,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
 
   const handlePublish = useCallback(async () => {
     if (!activeId) return;
-    const res = await api.publishToObsidian(activeId);
+    const res = await textbookApi.publishToObsidian(activeId);
     setMsg(
       res.publish?.published
         ? `Published ${res.publish.synced_count} file(s) to Obsidian.`
@@ -418,7 +423,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     if (!activeId) return;
     setConfirmDelete(false);
     try {
-      await api.deleteWorkspace(activeId);
+      await textbookApi.deleteWorkspace(activeId);
       lastAutoModeIdRef.current = "";
       await loadList();
       setDetail(null);
@@ -489,7 +494,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
         place.write("item", id);
       },
       onCreateItemClick: () => setCreateOpen((o) => !o),
-      createItemTitle: t("textbook.newWorkspace"),
+      createItemTitle: t("sidebar.new"),
       createFormNode: createOpen ? (
         <TitleCreateForm
           placeholder={t("textbook.titlePlaceholder")}
@@ -1013,7 +1018,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
                   markdown={previewMd}
                   title={previewTitle}
                   obsidianUri={previewObsUri || undefined}
-                  obsidianLabel={t("textbook.stepC.openObsidian")}
+                  obsidianLabel={t("common.openObsidian")}
                   filePath={previewFilePath || undefined}
                 />
               </div>
@@ -1145,7 +1150,7 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
           currentName={activeWorkspace.title}
           onCancel={() => setRenameOpen(false)}
           onConfirm={async (nextName) => {
-            await api.renameWorkspace(activeWorkspace.id, { title: nextName });
+            await textbookApi.renameWorkspace(activeWorkspace.id, { title: nextName });
             setRenameOpen(false);
             await loadList();
             await loadDetail(activeWorkspace.id);

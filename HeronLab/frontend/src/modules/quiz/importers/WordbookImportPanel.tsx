@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, type JobRecord, type LLMProfile, type OCRProfile } from "../../../api";
+import { quizApi } from "../api";
 import { CustomSelect } from "../../../components/CustomSelect";
 import { LocalPathField } from "../../../components/LocalPathField";
 import { hasJobBanner } from "../../../components/framework/JobBanner";
@@ -108,7 +109,7 @@ export const WordbookImportPanel: React.FC<WordbookImportPanelProps> = ({
     setSubmitting(true);
     setErrorMsg("");
     try {
-      const job = await api.importWordbookLocal({
+      const job = await quizApi.importWordbookLocal({
         file_path: trimmedPath,
         title: title.trim() || null,
         tags: parseTags(tagsRaw),

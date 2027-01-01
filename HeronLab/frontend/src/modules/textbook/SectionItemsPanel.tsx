@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { picked as ticked, useDragPick } from "../../components/framework/useDragPick";
-import { api, type BookSection, type JobRecord } from "../../api";
+import type { JobRecord } from "../../api";
+import { textbookApi, type BookSection } from "./api";
 import { MapToButtons } from "../../components/framework/materials/MapButtons";
 import type { StartMapping } from "../../components/framework/types";
 import { useMappingText } from "../../components/mappingText";
@@ -41,7 +42,7 @@ export const SectionItemsPanel: React.FC<Props> = ({
 
   const load = useCallback(async () => {
     try {
-      setSections(await api.listSections(workspaceId));
+      setSections(await textbookApi.listSections(workspaceId));
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     }
@@ -71,7 +72,7 @@ export const SectionItemsPanel: React.FC<Props> = ({
   const chosen = sections.filter((s) => picked.has(s.key) && s.has_text).map((s) => s.key);
   const extract = async () => {
     try {
-      await api.extractSections(workspaceId, chosen);
+      await textbookApi.extractSections(workspaceId, chosen);
       setPicked(new Set());
       onStarted();
     } catch (e) {

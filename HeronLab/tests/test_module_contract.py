@@ -183,6 +183,20 @@ def test_business_modules_do_not_import_each_other() -> None:
     assert not found
 
 
+def test_frontend_modules_are_imported_by_the_registry_alone() -> None:
+    modules = FRONTEND_SRC / "modules"
+    found = set()
+    for path in FRONTEND_SRC.rglob("*.ts*"):
+        source = path.read_text(encoding="utf-8")
+        for target in re.findall(r"""(?:from|import|import\()\s*["'](\.[^"']+)["']""", source):
+            resolved = Path(os.path.normpath(path.parent / target))
+            if path != TAB_REGISTRY and resolved.is_relative_to(modules):
+                module = modules / resolved.relative_to(modules).parts[0]
+                if module not in path.parents:
+                    found.add((str(path.relative_to(FRONTEND_SRC)), target))
+    assert not found
+
+
 def _created_tables(sql: str) -> list[str]:
     return re.findall(r"CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS (\w+)", sql)
 

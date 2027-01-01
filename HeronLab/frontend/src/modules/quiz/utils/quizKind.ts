@@ -1,4 +1,4 @@
-import type { QuizDeckSummary } from "../../../api";
+import type { QuizDeckSummary } from "../api";
 
 /** What the player sees: words, pictures or a map. How it is answered is the play mode. */
 export type QuizKind = "text" | "picture" | "map";

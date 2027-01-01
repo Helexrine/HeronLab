@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { api, type LLMProfile, type QuestionBankSettings } from "../../api";
+import { api, type LLMProfile } from "../../api";
+import { pastPapersApi, type QuestionBankSettings } from "./api";
 import { CustomSelect } from "../../components/CustomSelect";
 import { ImportSourcesSettings } from "../../components/framework/import/ImportSourcesSettings";
 import { useNoteModels } from "../../components/textModels";
@@ -22,7 +23,7 @@ export const PastPapersSettingsPanel: React.FC<HeronModuleSettingsProps> = () =>
   const fail = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
 
   useEffect(() => {
-    Promise.all([api.getQuestionBankSettings(), api.listQuestionPapers(), api.listLLMProfiles()])
+    Promise.all([pastPapersApi.getQuestionBankSettings(), pastPapersApi.listQuestionPapers(), api.listLLMProfiles()])
       .then(([saved, papers, llm]) => {
         setSettings(saved);
         setEngines(papers.engines);
@@ -33,7 +34,7 @@ export const PastPapersSettingsPanel: React.FC<HeronModuleSettingsProps> = () =>
 
   const save = (patch: Partial<QuestionBankSettings>) => {
     setError("");
-    api.saveQuestionBankSettings(patch).then(setSettings).catch(fail);
+    pastPapersApi.saveQuestionBankSettings(patch).then(setSettings).catch(fail);
   };
   // Something chosen earlier that has been removed since counts as not chosen.
   const known = (id: string, options: { value: string }[]) =>

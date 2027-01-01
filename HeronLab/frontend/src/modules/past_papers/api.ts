@@ -1,7 +1,7 @@
-import { req, jsonBody, hostBridge } from "./client";
-import type { TextMark } from "../components/framework/MarkedText";
-import type { DoubtDecision, TextDoubt } from "../components/framework/TextDoubtList";
-import type { JobRecord } from "./global";
+import { req, jsonBody, hostBridge } from "../../api";
+import type { JobRecord } from "../../api";
+import type { TextMark } from "../../components/framework/MarkedText";
+import type { DoubtDecision, TextDoubt } from "../../components/framework/TextDoubtList";
 
 export interface QuestionCollection {
   id: string;

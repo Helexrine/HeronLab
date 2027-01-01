@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { api, type QuizDeckSummary } from "../../api";
+import { quizApi, type QuizDeckSummary } from "./api";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { CustomSelect } from "../../components/CustomSelect";
 import { hasJobBanner, JobBanner } from "../../components/framework/JobBanner";
@@ -59,7 +59,7 @@ async function renameDeck(deck: QuizDeckSummary, title: string, lang: string) {
   const localized = i18n?.[lang];
   const hasLocalizedTitle =
     typeof localized?.title === "string" && localized.title.trim() !== "";
-  await api.updateQuizDeck(deck.id, {
+  await quizApi.updateQuizDeck(deck.id, {
     title,
     ...(hasLocalizedTitle && {
       meta: { ...deck.meta, i18n: { ...i18n, [lang]: { ...localized, title } } },
@@ -68,7 +68,7 @@ async function renameDeck(deck: QuizDeckSummary, title: string, lang: string) {
 }
 
 async function downloadDeckJson(deck: QuizDeckSummary) {
-  const payload = await api.exportQuizDeck(deck.id, true);
+  const payload = await quizApi.exportQuizDeck(deck.id, true);
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" })
   );
@@ -146,7 +146,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
   useEffect(() => {
     if (!initialWorkspaceId?.startsWith("item:")) return;
     const itemId = initialWorkspaceId.slice("item:".length);
-    void api
+    void quizApi
       .getQuizItem(itemId)
       .then(({ deck }) => {
         setActiveId(deck.id);
@@ -305,7 +305,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
 
   const checkedIds = () => checkedDecks.map((d) => d.id);
   const addDecksToReview = async () => {
-    const res = await api.changeQuizReview("add", { deck_ids: checkedIds() });
+    const res = await quizApi.changeQuizReview("add", { deck_ids: checkedIds() });
     setNotice(
       res.changed.length > 0
         ? t("quiz.review.addedCount", { count: res.changed.length })
@@ -583,7 +583,7 @@ export const QuizToolPage: React.FC<HeronModuleProps> = ({
         onConfirm={() => {
           setArchiveOpen(false);
           void run(async () => {
-            await api.batchArchiveQuizDecks(checkedDecks.map((d) => d.id));
+            await quizApi.batchArchiveQuizDecks(checkedDecks.map((d) => d.id));
             notifyQuizMutated();
           });
         }}

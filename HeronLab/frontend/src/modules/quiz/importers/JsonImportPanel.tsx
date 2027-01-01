@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { api, type QuizValidationResult, RequestError } from "../../../api";
+import { RequestError } from "../../../api";
+import { quizApi, type QuizValidationResult } from "../api";
 import { FilePickerInput } from "../../../components/FilePickerInput";
 import { ImportStep } from "../../../components/framework/import/ImportDialog";
 import { useI18n } from "../../../i18n";
@@ -135,12 +136,12 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft, onImp
       setZip(cleaned);
       return;
     }
-    void run(async () => change((await api.readLocalQuizJson(cleaned)).content));
+    void run(async () => change((await quizApi.readLocalQuizJson(cleaned)).content));
   };
 
   const validate = async () => {
     const payload = parseJsonObject(raw, t);
-    const result = await api.validateQuizImport(payload);
+    const result = await quizApi.validateQuizImport(payload);
     setValidation(result);
     return { payload, result };
   };
@@ -149,7 +150,7 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft, onImp
     run(async () => {
       const { payload, result } = await validate();
       if (!result.valid) return;
-      const { draft_id } = await api.ingestQuizImport({ payload, mode: "draft" });
+      const { draft_id } = await quizApi.ingestQuizImport({ payload, mode: "draft" });
       onDraft(draft_id, goOn && result.warnings.length === 0);
     });
 
@@ -159,9 +160,9 @@ export const JsonImportPanel: React.FC<ImportResultHandlers> = ({ onDraft, onImp
       try {
         const res =
           typeof zip === "string"
-            ? await api.importLocalQuizZip(zip, policy)
-            : await api.uploadQuizZip(zip, policy);
-        const deck = await api.getQuizDeck(res.deck_id);
+            ? await quizApi.importLocalQuizZip(zip, policy)
+            : await quizApi.uploadQuizZip(zip, policy);
+        const deck = await quizApi.getQuizDeck(res.deck_id);
         onImported(res.deck_id, deck.title);
       } catch (err) {
         if (!(err instanceof RequestError) || err.code !== "DECK_CONFLICT") throw err;

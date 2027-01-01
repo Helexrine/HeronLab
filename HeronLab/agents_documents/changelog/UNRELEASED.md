@@ -23,6 +23,7 @@
 
 ### Changed
 - 数据表改由各模块自己声明（`ModuleTables`、`backend/modules/*/tables.py`），考纲读写函数移入 `modules/syllabus/store.py`；框架不再写模块的表名，没装考纲时教材也能恢复。表结构与数据不变（`ADR-018`，2027-01-01）。
+- 前端各模块的请求与界面文字移入 `modules/<id>/{api,locale}.ts`，由 `moduleRegistry.ts` 登记；材料与映射审核的接口归框架（`api/{materials,mapping}.ts`）。界面文字内容不变（`ADR-019`，2027-01-01）。
 - 知识图谱完成 M6 Batch 4b-2 加固 PR 2（16 → 17 个工具、零 SQLite Schema 变更）：`kg_split_card` 与 `split_apply` 支持 `rev`、`parent_blocks`、`children[].blocks`/`body_md`/`item_keys` 与 `drop_blocks`，经 `resolve_block_numbers` + `join_moved_blocks` 保留缩进/相邻间隔并回读核对边界（异常报 `BLOCK_BOUNDARY_BROKEN` 且零写入）、未分配段落报 `UNASSIGNED_BLOCKS`（R4）、双层 `UNREAD_CARD_SPLIT`（纯按块拆分认会话读全，含重写认本轮读全）、`branch_title` 冲突与锁块精确点名、撤销说明（R7）及增强回执；`_finalize_body_write` 新增 `mode="blocks"` 按会话/本轮独立换算段落已读状态（R3），`_fit_write_receipt` 覆盖拆分/搬运/合并全部新数组并严守 `SAFE_TOOL_JSON_CHARS = 11200`；`manifest.py` 更新 `kg-split-long-card` 预设优先按块无损拆分（2026-12-29）。
 - 知识图谱合并升级（`store.plan_merge_dedup`、`merge_cards_conn`、`router.merge_card`、`MergeDialog`）：按 `child > related`、同型留目标自动去重同父挂载与共同下级（删除因去重变空的源分支，不动合并前已有重复）；同名不同类型分支双方保留并改名为 `<原名>（<源卡标题>）`（R2）；`merge_cards` 返回结构化 `merge_summary` 并在审批预览与回执中对齐，`place_card` 重复挂载预警并附 `duplicate_parent_placements`；手动合并仅在发生去重、改名或同步警告时经 `setMsg` 展示简短提示（2026-12-29）。
 - 知识图谱 Agent 工具与 Harness 完成 M6 Batch 4b-2 加固 PR 1（仍为 16 个工具、零 SQLite Schema 变更）：新增 `rev` 段落版本锁与会话/当轮双层已读、`kg_read_card` 支持 `version_id`（以版本正文为准、`marked` 仅补出处保留 `---`）与 `char_offset` 超长段续读并移除 `formatted_text`、`kg_get_card_materials` 支持 `from_item`/`limit`/`max_chars`/`mode`/`state` 与固定会话编号（作废编号不复用且不提示不存在的 `item_keys`）、`kg_list_card_versions` 支持 `from_index`；统一 `kg_read_card`、`kg_get_card_materials`、`kg_list_card_versions`、`kg_search_cards`、`kg_get_card_neighborhood` 与写入/批量回执至 `SAFE_TOOL_JSON_CHARS = 11200` 上限并附实时统计（`mapping_store.count_by_targets`）；全部错误转为结构化 JSON（新卡引用 `[#n]` 单独返回 `CITATION_ERROR`）；`kg_apply_changes` 允许连续/链式合并仅拦正文与合并混写或双写；写入提交后比对整篇正文再沿用已读记录并输出 `block_number_map`；`agent_harness` 历史轮工具输出改为前置提示截断（`MAX_HISTORY_TOOL_CHARS = 4000`）并在 `ui_context` 为空时仍调用 `format_ui_context` 播报 `[Focus] 外部变更:`（2026-12-28）。
@@ -39,6 +40,8 @@
 - 模块恢复接口 `module_manager.py` 在 `HTTPException` 时同样回滚已移动的归档/被替换项，避免恢复冲突丢失数据（2026-12-26）。
 
 ### Fixed
+- 两个进程同时打开旧版数据库时，不再因重复补列而启动失败（2027-01-01）。
+- 教材切换工作区时，新书载入前不再显示上一本的章节表，避免刚填的页码丢失或存进另一本（2027-01-01）。
 - 测验：中文（或中英混合）标题的卡组不再互相被当成重复；重名提示改为说明哪个卡组重复；名称带括号或 Cross-Coupling 时人名判定不再漏认（2026-12-30）。
 - 修复拆分后 `_sync_runs_on_split` 误用卡内编号查 `run["assignments"]` 且丢失共享归属的问题（改用 `items` + `others` 建立精确条目键映射，并同步更新母卡与子卡 `ns`）；修复卡片合并后 `kg_runs` 仍指向已删除源卡导致后续批准写入不存在卡片的问题（新增 `runs.sync_runs_on_merge`，覆盖手动/Agent/批量合并）（2026-12-29）。
 - 修复知识图谱多处 `TRIM(body_md) <> ''` 未识别制表符/换行纯空白正文的问题（`store.py` 与 `branch_review.py` 统一改用 `TRIM(body_md, char(9, 10, 13, 32)) <> ''`），修复只读邻域/材料/版本列表覆盖快照吞掉 `[外部变更]` 提示、超长卡片/回执静默截断破坏 JSON、`kg_read_card(version_id=...)` 丢失 `---` 分隔线以及写入后仅比对段落数导致并发改写误沿用已读记录的问题（2026-12-28）。

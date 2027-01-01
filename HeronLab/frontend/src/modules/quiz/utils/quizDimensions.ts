@@ -1,4 +1,4 @@
-import type { QuizDimensionSpec, QuizItemRecord } from "../../../api";
+import type { QuizDimensionSpec, QuizItemRecord } from "../api";
 
 const storageKey = (deckId: string) => `heron.quiz.dimension.${deckId}`;
 
