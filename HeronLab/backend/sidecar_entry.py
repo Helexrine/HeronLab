@@ -15,6 +15,10 @@ if not getattr(sys, "frozen", False):
 
 
 def serve() -> None:
+    # The desktop shell's splash screen moves on when it sees this line: the program is
+    # unpacked and running, loading the application and its data comes next.
+    print("[HeronLab] stage: data", flush=True)
+
     import uvicorn
 
     from backend.main import app
