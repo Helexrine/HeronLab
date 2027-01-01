@@ -44,7 +44,7 @@ const AppContent: React.FC<{
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
 }> = ({ settings, resolvedTheme, onUpdateSettings }) => {
   const { t } = useI18n();
-  const [activeTab, setActiveTab] = useState<string>("textbook");
+  const [activeTab, setActiveTab] = useState<string>("modules");
   const [tabOrder, setTabOrder] = useState<string[]>(() => {
     try {
       const raw = window.localStorage.getItem("heron.moduleTabOrder");
