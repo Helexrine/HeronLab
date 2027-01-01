@@ -108,6 +108,8 @@ class MappingTarget:
 
     target_type: str
     accepts: tuple[str, ...] = ()
+    # ``title`` and ``subject`` of what holds the targets (``target_scope_id``), by id.
+    describe_scopes: Callable[["HeronDB", list[str]], dict[str, dict[str, str]]] | None = None
 
 
 def list_sources() -> list[tuple[str, MaterialSource]]:

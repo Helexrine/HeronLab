@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
+from backend.modules.syllabus import store
 
 
 @pytest.fixture
@@ -32,7 +33,7 @@ def _make_sample_pdf(path: Path) -> Path:
 
 
 def _insert_syllabus(db: HeronDB, sid: str, source_file: str) -> None:
-    db.create_syllabus(title=f"Syllabus {sid}", subject="Mathematics", source_file=source_file, syllabus_id=sid)
+    store.create_syllabus(db, title=f"Syllabus {sid}", subject="Mathematics", source_file=source_file, syllabus_id=sid)
 
 
 def test_syllabus_pdf_page_renders_and_highlights(env) -> None:

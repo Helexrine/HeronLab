@@ -14,6 +14,7 @@ import pytest
 from backend.core import mapping_store
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
+from backend.modules.syllabus import store
 from backend.modules.textbook.chapter_harness import (
     activate_chapter_version,
     build_kp_source_id,
@@ -207,7 +208,7 @@ def test_unbound_slice_refine_stale_activate_and_references() -> None:
             assert kp_row["is_beyond_syllabus"] == 0
 
             # 4. Seed mappings in knowledge_mappings for a syllabus referencing Ch 1 & Ch 2
-            syl = db.create_syllabus(title="Pure Math Spec", subject="Mathematics", status="done")
+            syl = store.create_syllabus(db, title="Pure Math Spec", subject="Mathematics", status="done")
             syl_id = syl["id"]
             mapping_store.upsert_mappings(
                 db,

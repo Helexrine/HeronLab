@@ -20,7 +20,7 @@
 | 删除、恢复、重新切题 | `removal.py`；页面在 `RemoveDialog.tsx`、`RemovedList.tsx`、`restore.ts` |
 | 下载→切题→转写的流程 | `service.py` |
 | AI 检查文字（提示词、程序把关、整卷任务） | `check.py`；存疑与决定用 `core/text_check.py` |
-| 表与全文索引 | `store.py`（建表在 `backend/core/db.py`） |
+| 表与全文索引 | `store.py`（建表在 `tables.py`） |
 | 页面；导入窗口与设置 | `frontend/src/modules/past_papers/`；`BankImportDialog.tsx`、`WebsiteImport.tsx`、`PdfImport.tsx`、`QuestionFileImport.tsx`、`ManualEntry.tsx`、`PastPapersSettingsPanel.tsx`（框架见 `frameworks/import_sources.md`） |
 | 测试 | `tests/test_question_import.py`、`tests/test_past_papers.py`（PDF 在测试里现造，不联网）、`frontend/ui-tests/past-papers.test.mjs` |
 

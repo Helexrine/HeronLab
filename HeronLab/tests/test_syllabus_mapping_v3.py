@@ -18,6 +18,7 @@ from backend.core.jobs import job_manager
 from backend.main import create_app
 from backend.modules.syllabus import library as syl_library
 from backend.modules.syllabus import mapper as syl_mapper
+from backend.modules.syllabus import store
 from backend.modules.syllabus.settings import (
     get_syllabus_settings,
     resolve_mapping_profile_id,
@@ -89,10 +90,11 @@ def _make_textbook(
 
 
 def _make_v2_syllabus(db: HeronDB, title: str = "Edexcel 9FM0") -> tuple[str, dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    syl = db.create_syllabus(title, "Further Mathematics", status="ready")
+    syl = store.create_syllabus(db, title, "Further Mathematics", status="ready")
     sid = syl["id"]
-    db.update_syllabus_meta(sid, exam_board="Edexcel", spec_code="9FM0", schema_version=2)
-    parts = db.replace_syllabus_parts(
+    store.update_syllabus_meta(db, sid, exam_board="Edexcel", spec_code="9FM0", schema_version=2)
+    parts = store.replace_syllabus_parts(
+        db,
         sid,
         [
             {"part_code": "CP", "title": "Core Pure", "requirement": "compulsory", "sort_order": 0},
@@ -100,7 +102,8 @@ def _make_v2_syllabus(db: HeronDB, title: str = "Edexcel 9FM0") -> tuple[str, di
         ],
     )
     parts_by_code = {p["part_code"]: p for p in parts}
-    cp_pts = db.replace_part_library_points(
+    cp_pts = store.replace_part_library_points(
+        db,
         sid,
         parts_by_code["CP"]["id"],
         [
@@ -108,7 +111,8 @@ def _make_v2_syllabus(db: HeronDB, title: str = "Edexcel 9FM0") -> tuple[str, di
             {"code": "1.2", "title": "Complex numbers", "description": "Argand plane"},
         ],
     )
-    fp1_pts = db.replace_part_library_points(
+    fp1_pts = store.replace_part_library_points(
+        db,
         sid,
         parts_by_code["FP1"]["id"],
         [
@@ -120,7 +124,8 @@ def _make_v2_syllabus(db: HeronDB, title: str = "Edexcel 9FM0") -> tuple[str, di
         "CP:1.2": cp_pts[1],
         "FP1:1.1": fp1_pts[0],
     }
-    db.upsert_syllabus_route(
+    store.upsert_syllabus_route(
+        db,
         sid, name="CP+FP1", part_ids=[parts_by_code["CP"]["id"], parts_by_code["FP1"]["id"]], is_active=True
     )
     syl_library.sync_syllabus_json_v2(sid, db)
@@ -348,7 +353,7 @@ def test_available_books_multibook_mapping_coverage_and_patch(monkeypatch: pytes
             assert r_rej.json()["status"] == "rejected"
             assert r_rej.json()["role"] == "example"
 
-            other_syl = db.create_syllabus("Other", "Physics")
+            other_syl = store.create_syllabus(db, "Other", "Physics")
             assert (
                 await c.patch(
                     f"/api/modules/syllabus/{other_syl['id']}/mappings/{ref_a_cp11['id']}",
@@ -682,10 +687,10 @@ def test_delete_library_syllabus_rolls_back_mappings(monkeypatch: pytest.MonkeyP
     def _boom(*_a: Any, **_kw: Any) -> None:
         raise RuntimeError("simulated db delete failure")
 
-    monkeypatch.setattr(db, "delete_syllabus", _boom)
+    monkeypatch.setattr(store, "delete_syllabus", _boom)
     with pytest.raises(RuntimeError, match="simulated db delete failure"):
         syl_library.delete_library_syllabus(sid, db)
 
     restored = mapping_store.list_by_target(db, target_type="syllabus_point", target_scope_id=sid)
     assert restored == orig_rows
-    assert db.get_syllabus(sid) is not None
+    assert store.get_syllabus(db, sid) is not None

@@ -14,6 +14,7 @@ from backend.core.db import HeronDB, get_db
 from backend.core.llm_client import LLMClient
 from backend.modules.textbook.settings import get_preset
 from backend.modules.textbook.state import file_sha256, load_state, save_state
+from backend.modules.textbook.store import replace_chapter_kps
 
 BLOCK_ID_RE = re.compile(r"<!--\s*blk\s+([a-zA-Z0-9_-]+)\s*-->")
 IMAGE_REF_RE = re.compile(r"!\[[^\]]*\]\((images/[^)\s]+)\)")
@@ -609,7 +610,7 @@ async def run_chapter_refinement(
                     "summary_en": str(kp.get("core_statement") or "")[:300],
                 }
             )
-        database.replace_chapter_kps(workspace["id"], ch_no, kp_records)
+        replace_chapter_kps(database, workspace["id"], ch_no, kp_records)
 
         # Update atomic state.json
         state = load_state(ws_dir, workspace["id"], workspace["slug"], workspace["title"], workspace["subject"])
@@ -787,7 +788,7 @@ def activate_chapter_version(
                 "summary_en": str(kp.get("core_statement") or "")[:300],
             }
         )
-    database.replace_chapter_kps(workspace["id"], ch_no, kp_records)
+    replace_chapter_kps(database, workspace["id"], ch_no, kp_records)
 
     # Atomically save updated state.json
     next_info = {

@@ -26,6 +26,7 @@ from backend.modules.syllabus.prompts import (
     STAGE2_PART_EXTRACT_SYSTEM_PROMPT,
 )
 from backend.core.page_anchors import PAGE_ANCHOR_RE, split_markdown_by_page
+from backend.modules.syllabus import store
 
 SYLLABUS_TOC_SYSTEM_PROMPT = """You are an academic exam syllabus structure analyzer.
 Given the opening pages and headings of a syllabus Markdown (with page anchors like <a id="p0012"></a>),
@@ -584,7 +585,8 @@ async def parse_syllabus_markdown(
     (parsed_dir / "syllabus.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    database.replace_syllabus_points(
+    store.replace_syllabus_points(
+        database,
         workspace_id=workspace_id,
         syllabus_id=result["syllabus_id"],
         subject=subject,
@@ -636,7 +638,8 @@ def save_syllabus_manual(
     (parsed_dir / "syllabus.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    database.replace_syllabus_points(
+    store.replace_syllabus_points(
+        database,
         workspace_id=workspace_id,
         syllabus_id=result["syllabus_id"],
         subject=subject,

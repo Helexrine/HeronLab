@@ -11,6 +11,7 @@
 | 模块声明与 Agent 预设目标 | `backend/modules/syllabus/manifest.py` |
 | 接口 | `router.py`（含 `GET /{syllabus_id}/pdf-page` 原 PDF 页面渲染）、`schemas.py` |
 | 考纲增删改、归档、路线、覆盖率、考点迁移 | `library.py` |
+| 考纲各表的读写；建表与升级 | `store.py`；`tables.py` |
 | Part 识别与考点提取 | `parser.py`、`preprocessor.py`、`prompts.py` |
 | AI 配对、重算与大纲发布 | `mapper.py`（材料经材料接口读取，不认识来源模块；见 `frameworks/materials.md`） |
 | 映射审核 | `review.py`（归属以映射表为准，见 `frameworks/mapping_review.md`）、`records.py`（`syllabus_mapping_runs`）、`sources.py` |

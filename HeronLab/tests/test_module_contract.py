@@ -20,6 +20,7 @@ from backend.core import module_registry
 from backend.core.agent_harness import get_preset_goal, list_preset_goals
 from backend.core.agent_tools import execute_tool, get_openai_tools
 from backend.core.db import HeronDB, reset_db_singleton
+from backend.core.db_parts.schema import SCHEMA_SQL
 from backend.core.module_registry import (
     FRAMEWORKS,
     ModuleAttention,
@@ -182,6 +183,36 @@ def test_business_modules_do_not_import_each_other() -> None:
     assert not found
 
 
+def _created_tables(sql: str) -> list[str]:
+    return re.findall(r"CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS (\w+)", sql)
+
+
+def test_every_table_has_one_owner() -> None:
+    created = _created_tables(SCHEMA_SQL)
+    for manifest in load_builtin_manifests():
+        if manifest.tables is not None:
+            own = _created_tables(manifest.tables.create)
+            assert {*manifest.tables.per_workspace, manifest.tables.folder_items} - {""} <= set(own)
+            created += own
+    assert len(created) == len(set(created))
+
+
+def test_only_a_module_itself_touches_its_tables() -> None:
+    for manifest in load_builtin_manifests():
+        if manifest.tables is None:
+            continue
+        names = "|".join(_created_tables(manifest.tables.create))
+        use = re.compile(rf"\b(?:FROM|INTO|UPDATE|JOIN|TABLE|EXISTS|table_info\()\s*(?:{names})\b")
+        own = BACKEND / "modules" / manifest.id
+        found = {
+            (str(path.relative_to(BACKEND)), match.group())
+            for path in BACKEND.rglob("*.py")
+            if not path.is_relative_to(own)
+            for match in use.finditer(path.read_text(encoding="utf-8"))
+        }
+        assert not found, manifest.id
+
+
 @pytest.mark.parametrize("manifest", [*load_builtin_manifests(), EXAMPLE], ids=lambda m: m.id)
 def test_modules_declare_exactly_the_frameworks_they_use(manifest: ModuleManifest) -> None:
     folder = EXAMPLE_DIR if manifest is EXAMPLE else BACKEND / "modules" / manifest.id
@@ -261,6 +292,27 @@ import json, sys
 from fastapi.testclient import TestClient
 from backend.main import app
 
+from pathlib import Path
+from backend.core import mapping_store
+from backend.core.db import get_db
+from backend.core.workspace_rows import restore_workspace, snapshot_child_rows
+
+# What the framework does with modules' tables works with the tables of a missing module gone.
+db = get_db()
+for module in json.loads(sys.argv[2]):
+    folder = db.create_folder(module, "f")
+    db.reorder_folders_and_items(module, [], [{"id": "x", "folder_id": folder["id"]}])
+    assert db.delete_folder(folder["id"])
+ws = db.create_workspace("textbook", "b", "B", "", Path("b"), Path("b/output"))
+rows = snapshot_child_rows(db, ws["id"])
+assert db.delete_workspace(ws["id"])
+restore_workspace(db, ws, rows)
+assert db.get_workspace(ws["id"])
+mapping_store.upsert_mappings(db, [{"source_type": "textbook_toc", "source_workspace_id": ws["id"],
+    "source_id": "s", "target_type": "syllabus_point", "target_scope_id": "syl", "target_id": "p",
+    "match_level": "coarse"}])
+assert mapping_store.summarize_source_references(db, ws["id"])["total_mappings"] == 1
+
 client = TestClient(app, base_url="http://127.0.0.1")
 urls = ["/api/health", "/api/modules-manager/modules", "/api/modules-manager/attention",
         "/api/agent/tree", *json.loads(sys.argv[1])]
@@ -288,7 +340,7 @@ def test_app_runs_without_a_module(removed: str, tmp_path: Path) -> None:
     env = {**os.environ, "PYTHONPATH": str(tmp_path), "HERON_DATA_ROOT": str(tmp_path / "data"),
            "HERON_POINTER_DIR": str(tmp_path)}
     result = subprocess.run(
-        [sys.executable, "-c", _PROBE, json.dumps(list(_LIST_URLS.values()))],
+        [sys.executable, "-c", _PROBE, json.dumps(list(_LIST_URLS.values())), json.dumps(BUILTIN_MODULE_IDS)],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
     )
     assert result.returncode == 0, result.stderr

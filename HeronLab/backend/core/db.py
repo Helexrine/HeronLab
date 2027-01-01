@@ -9,13 +9,13 @@ from typing import Iterator
 
 from .config import ensure_data_root_layout, get_bootstrap_data_root
 from .db_parts.chat import ChatMixin
-from .db_parts.schema import SCHEMA_SQL, utc_now
+from .db_parts.schema import SCHEMA_SQL, add_missing_columns, utc_now
 from .db_parts.settings_profiles import SettingsProfilesMixin
-from .db_parts.syllabus import SyllabusMixin
 from .db_parts.workspaces import WorkspacesMixin
+from .module_registry import module_tables
 
 
-class HeronDB(SettingsProfilesMixin, SyllabusMixin, WorkspacesMixin, ChatMixin):
+class HeronDB(SettingsProfilesMixin, WorkspacesMixin, ChatMixin):
     """Thread-safe SQLite wrapper using short-lived connections."""
 
     def __init__(self, db_path: Path | None = None) -> None:
@@ -27,78 +27,26 @@ class HeronDB(SettingsProfilesMixin, SyllabusMixin, WorkspacesMixin, ChatMixin):
     def _init_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
-            # Idempotent column migrations for existing databases
-            for tbl in ("workspaces", "syllabi"):
-                cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
-                if "folder_id" not in cols:
-                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN folder_id TEXT NOT NULL DEFAULT ''")
-                if "sort_order" not in cols:
-                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
-            syl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(syllabi)").fetchall()}
-            syl_migrations = (
-                ("exam_board", "TEXT NOT NULL DEFAULT ''"),
-                ("spec_code", "TEXT NOT NULL DEFAULT ''"),
-                ("spec_version", "TEXT NOT NULL DEFAULT ''"),
-                ("route_rules_json", "TEXT NOT NULL DEFAULT '{}'"),
-                ("schema_version", "INTEGER NOT NULL DEFAULT 1"),
-            )
-            for col_name, col_def in syl_migrations:
-                if col_name not in syl_cols:
-                    conn.execute(f"ALTER TABLE syllabi ADD COLUMN {col_name} {col_def}")
-            msg_cols = {
-                r["name"] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()
-            }
-            if "usage_json" not in msg_cols:
-                conn.execute(
-                    "ALTER TABLE chat_messages ADD COLUMN usage_json TEXT NOT NULL DEFAULT ''"
-                )
-            ses_cols = {
-                r["name"] for r in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()
-            }
-            for col_name, default in (
-                ("engine_id", "api"),
-                ("engine_session_id", ""),
-                ("engine_model", ""),
-                ("reasoning_effort", ""),
-            ):
-                if col_name not in ses_cols:
-                    conn.execute(
-                        f"ALTER TABLE chat_sessions ADD COLUMN {col_name} TEXT NOT NULL DEFAULT '{default}'"
-                    )
-            llm_cols = {
-                r["name"] for r in conn.execute("PRAGMA table_info(llm_profiles)").fetchall()
-            }
-            if "agent_max_steps" not in llm_cols:
-                conn.execute(
-                    "ALTER TABLE llm_profiles ADD COLUMN agent_max_steps INTEGER DEFAULT NULL"
-                )
-            if "reasoning_effort" not in llm_cols:
-                conn.execute(
-                    "ALTER TABLE llm_profiles ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT ''"
-                )
-            for table, name, definition in (
-                ("question_groups", "text_check_json", "TEXT NOT NULL DEFAULT '{}'"),
-                ("question_groups", "label", "TEXT NOT NULL DEFAULT ''"),
-                ("question_papers", "title", "TEXT NOT NULL DEFAULT ''"),
-                ("question_papers", "source_type", "TEXT NOT NULL DEFAULT ''"),
-                ("question_collections", "folder_id", "TEXT NOT NULL DEFAULT ''"),
-                ("question_collections", "sort_order", "INTEGER NOT NULL DEFAULT 0"),
-                ("question_collections", "updated_at", "TEXT NOT NULL DEFAULT ''"),
-            ):
-                cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-                if name not in cols:
-                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
-            branch_cols = {
-                r["name"] for r in conn.execute("PRAGMA table_info(kg_branches)").fetchall()
-            }
-            if "kind" not in branch_cols:
-                conn.execute(
-                    "ALTER TABLE kg_branches ADD COLUMN kind TEXT NOT NULL DEFAULT 'child'"
-                )
-                # Only the sample data could create branches before this column existed.
-                conn.execute(
-                    "UPDATE kg_branches SET kind = 'related' WHERE title IN ('依赖', '联系', '相关')"
-                )
+            # Columns that older databases lack
+            add_missing_columns(conn, "workspaces", (
+                ("folder_id", "TEXT NOT NULL DEFAULT ''"),
+                ("sort_order", "INTEGER NOT NULL DEFAULT 0"),
+            ))
+            add_missing_columns(conn, "chat_messages", (("usage_json", "TEXT NOT NULL DEFAULT ''"),))
+            add_missing_columns(conn, "chat_sessions", (
+                ("engine_id", "TEXT NOT NULL DEFAULT 'api'"),
+                ("engine_session_id", "TEXT NOT NULL DEFAULT ''"),
+                ("engine_model", "TEXT NOT NULL DEFAULT ''"),
+                ("reasoning_effort", "TEXT NOT NULL DEFAULT ''"),
+            ))
+            add_missing_columns(conn, "llm_profiles", (
+                ("agent_max_steps", "INTEGER DEFAULT NULL"),
+                ("reasoning_effort", "TEXT NOT NULL DEFAULT ''"),
+            ))
+            for tables in module_tables():
+                conn.executescript(tables.create)
+                if tables.upgrade is not None:
+                    tables.upgrade(conn)
             now = utc_now()
             defaults = {
                 "data_root": str(self._data_root),

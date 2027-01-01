@@ -14,7 +14,7 @@ from backend.core.archive import ARCHIVE_META_FILENAME, move_to_archive
 from backend.core.db import HeronDB, get_db
 from backend.core.ocr_providers import load_ocr_output_dir
 from backend.core.workspace_state import load_state, save_state
-from backend.modules.syllabus import records, sources
+from backend.modules.syllabus import records, sources, store
 
 
 def _now() -> str:
@@ -38,7 +38,7 @@ def find_syllabus_title_conflict(
     """Return another syllabus whose normalized title equals *title*, if any."""
     database = db or get_db()
     key = normalize_syllabus_title(title)
-    for row in database.list_syllabi():
+    for row in store.list_syllabi(database):
         if exclude_id and row["id"] == exclude_id:
             continue
         if normalize_syllabus_title(str(row.get("title") or "")) == key:
@@ -74,7 +74,7 @@ def find_syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path | Non
     legacy = root / syllabus_id
     if legacy.is_dir():
         return legacy
-    row = database.get_syllabus(syllabus_id)
+    row = store.get_syllabus(database, syllabus_id)
     title = str((row or {}).get("title") or "").strip()
     safe_name = _safe_folder_name(title, syllabus_id) if title else ""
     # 2. Existing directory whose syllabus.json names this syllabus as owner.
@@ -122,7 +122,7 @@ def syllabus_dir(syllabus_id: str, db: HeronDB | None = None) -> Path:
     database = db or get_db()
     root = database.get_data_root() / "workspaces" / "syllabus"
     os.makedirs(root, exist_ok=True)
-    row = database.get_syllabus(syllabus_id)
+    row = store.get_syllabus(database, syllabus_id)
     found = find_syllabus_dir(syllabus_id, database)
     if found is not None:
         _ensure_syllabus_meta_stub(found, syllabus_id, row)
@@ -339,12 +339,12 @@ def validate_syllabus_route(
 def sync_syllabus_json_v2(syllabus_id: str, db: HeronDB | None = None) -> dict[str, Any]:
     """Assemble authoritative v2 syllabus data from SQLite and atomically write syllabus.json."""
     database = db or get_db()
-    row = database.get_syllabus(syllabus_id)
+    row = store.get_syllabus(database, syllabus_id)
     if not row:
         raise FileNotFoundError(f"Syllabus '{syllabus_id}' not found.")
-    parts = database.list_syllabus_parts(syllabus_id)
-    routes = database.list_syllabus_routes(syllabus_id)
-    raw_points = database.list_syllabus_library_points(syllabus_id)
+    parts = store.list_syllabus_parts(database, syllabus_id)
+    routes = store.list_syllabus_routes(database, syllabus_id)
+    raw_points = store.list_syllabus_library_points(database, syllabus_id)
     part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
     points_out = _format_v2_points(raw_points, part_code_by_id)
     active_route = next((r for r in routes if r.get("is_active")), None)
@@ -374,10 +374,10 @@ def load_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict[s
     Strictly read-only: never creates directories on disk.
     """
     database = db or get_db()
-    row = database.get_syllabus(syllabus_id)
-    parts = database.list_syllabus_parts(syllabus_id) if row else []
-    routes = database.list_syllabus_routes(syllabus_id) if row else []
-    db_points = database.list_syllabus_library_points(syllabus_id) if row else []
+    row = store.get_syllabus(database, syllabus_id)
+    parts = store.list_syllabus_parts(database, syllabus_id) if row else []
+    routes = store.list_syllabus_routes(database, syllabus_id) if row else []
+    db_points = store.list_syllabus_library_points(database, syllabus_id) if row else []
 
     sdir = find_syllabus_dir(syllabus_id, database)
     disk_data: dict[str, Any] | None = None
@@ -617,7 +617,8 @@ def _rollback_library_save(
     # 1. Restore the DB row first so workspace state picks up the old source_file.
     if old_row:
         try:
-            database.update_syllabus(
+            store.update_syllabus(
+                database,
                 syllabus_id,
                 title=old_row.get("title"),
                 subject=old_row.get("subject"),
@@ -672,13 +673,13 @@ def save_library_syllabus(
     """
     database = db or get_db()
     normalized = _normalize_points(points)
-    existing = database.get_syllabus(syllabus_id) or {}
+    existing = store.get_syllabus(database, syllabus_id) or {}
     final_title = title.strip() or existing.get("title") or f"{subject} Syllabus"
     final_subject = subject or existing.get("subject", "")
     effective_source = (
         source_file if source_file is not None else str(existing.get("source_file") or "")
     )
-    existing_parts = database.list_syllabus_parts(syllabus_id) if existing else []
+    existing_parts = store.list_syllabus_parts(database, syllabus_id) if existing else []
     is_v2_save = bool(
         existing_parts
         or (existing and int(existing.get("schema_version") or 1) >= 2)
@@ -686,7 +687,7 @@ def save_library_syllabus(
     if is_v2_save and existing_parts:
         parts_by_id = {str(p["id"]): p for p in existing_parts}
         parts_by_code = {str(p.get("part_code") or ""): p for p in existing_parts if p.get("part_code")}
-        existing_db_pts = database.list_syllabus_library_points(syllabus_id)
+        existing_db_pts = store.list_syllabus_library_points(database, syllabus_id)
         existing_by_pid = {str(p["point_id"]): p for p in existing_db_pts if p.get("point_id")}
         existing_by_key = {
             (str(p["part_id"]), str(p["code"])): p for p in existing_db_pts
@@ -733,7 +734,7 @@ def save_library_syllabus(
                 }
             )
         part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in existing_parts}
-        routes = database.list_syllabus_routes(syllabus_id)
+        routes = store.list_syllabus_routes(database, syllabus_id)
         active_route = next((r for r in routes if r.get("is_active")), None)
         result = {
             "schema_version": max(2, int(existing.get("schema_version") or 2)),
@@ -778,7 +779,7 @@ def save_library_syllabus(
                 old_library = parsed if isinstance(parsed, dict) else None
             except json.JSONDecodeError:
                 old_library = None
-    bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
+    bound_workspaces = store.list_workspaces_by_syllabus(database, syllabus_id)
     target_dir = _choose_syllabus_target_dir(
         database.get_data_root() / "workspaces" / "syllabus", old_dir, final_title, syllabus_id
     )
@@ -797,13 +798,14 @@ def save_library_syllabus(
             effective_source = _rewrite_path_prefix(effective_source, old_dir, target_dir)
             cur_dir = target_dir
         if v2_rows is not None:
-            saved_db_pts = database.replace_syllabus_library_points(syllabus_id, v2_rows)
+            saved_db_pts = store.replace_syllabus_library_points(database, syllabus_id, v2_rows)
             part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in existing_parts}
             result["points"] = _format_v2_points(saved_db_pts, part_code_by_id)
             disk_result["points"] = result["points"]
             point_count_to_save = len(saved_db_pts)
         _write_json_atomic(cur_dir / "syllabus.json", disk_result)
-        database.update_syllabus(
+        store.update_syllabus(
+            database,
             syllabus_id,
             title=final_title,
             subject=final_subject,
@@ -839,7 +841,7 @@ def _select_materialized_points(
     syllabus_id = str(library.get("syllabus_id") or "")
     parts = list(library.get("parts") or [])
     if not parts and syllabus_id:
-        parts = db.list_syllabus_parts(syllabus_id)
+        parts = store.list_syllabus_parts(db, syllabus_id)
 
     if not parts:
         points = [{**p, "id": f"sp-{ws_id}-{p['code']}"} for p in library.get("points") or []]
@@ -849,7 +851,7 @@ def _select_materialized_points(
     part_order = {str(p["id"]): idx for idx, p in enumerate(parts)}
     active_route = library.get("active_route")
     if not isinstance(active_route, dict) and syllabus_id:
-        active_route = db.get_active_syllabus_route(syllabus_id)
+        active_route = store.get_active_syllabus_route(db, syllabus_id)
     if isinstance(active_route, dict):
         selected_part_ids = {str(pid) for pid in (active_route.get("part_ids") or [])}
     else:
@@ -858,7 +860,7 @@ def _select_materialized_points(
     is_multi_part = len(parts) > 1
     raw_points = list(library.get("points") or [])
     if not raw_points and syllabus_id:
-        raw_points = db.list_syllabus_library_points(syllabus_id)
+        raw_points = store.list_syllabus_library_points(db, syllabus_id)
 
     filtered = [p for p in raw_points if str(p.get("part_id") or "") in selected_part_ids]
     filtered.sort(key=lambda p: part_order.get(str(p.get("part_id") or ""), 999999))
@@ -920,13 +922,13 @@ def _write_workspace_materialization(ws: dict[str, Any], library: dict[str, Any]
     (ws_dir / "parsed" / "syllabus.json").write_text(
         json.dumps(local, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    db.replace_syllabus_points(ws["id"], library["syllabus_id"], ws["subject"], points)
+    store.replace_syllabus_points(db, ws["id"], library["syllabus_id"], ws["subject"], points)
     state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
     state["syllabus"] = {
         "status": "done",
         "syllabus_id": library["syllabus_id"],
         "syllabus_title": library["syllabus_title"],
-        "source_file": (db.get_syllabus(library["syllabus_id"]) or {}).get("source_file", ""),
+        "source_file": (store.get_syllabus(db, library["syllabus_id"]) or {}).get("source_file", ""),
         "point_count": len(points),
         "updated_at": _now(),
     }
@@ -946,7 +948,7 @@ def _bind_workspace_impl(ws: dict[str, Any], syllabus_id: str, database: HeronDB
         local = ws_dir / "parsed" / "syllabus.json"
         if local.exists():
             local.unlink()
-        database.replace_syllabus_points(ws["id"], "", ws["subject"], [])
+        store.replace_syllabus_points(database, ws["id"], "", ws["subject"], [])
         state = load_state(ws_dir, ws["id"], ws["slug"], ws["title"], ws["subject"])
         state["syllabus"] = {
             "status": "pending",
@@ -960,7 +962,7 @@ def _bind_workspace_impl(ws: dict[str, Any], syllabus_id: str, database: HeronDB
         return {"syllabus_id": "", "point_count": 0}
 
     library = load_library_syllabus(syllabus_id, database)
-    if not library or not database.get_syllabus(syllabus_id):
+    if not library or not store.get_syllabus(database, syllabus_id):
         raise FileNotFoundError(f"Syllabus '{syllabus_id}' not found in library or not digitized yet.")
     database.update_workspace_status(ws["id"], ws.get("status", "created"), {"syllabus_id": syllabus_id})
     refreshed = database.get_workspace(ws["id"]) or ws
@@ -989,7 +991,8 @@ def migrate_legacy_workspace(ws: dict[str, Any], db: HeronDB | None = None) -> b
     points = data.get("points") or []
     if not points:
         return False
-    row = database.create_syllabus(
+    row = store.create_syllabus(
+        database,
         title=data.get("syllabus_title") or f"{ws['subject']} Syllabus",
         subject=ws["subject"],
         source_file=str(load_state(Path(ws["workspace_path"])).get("syllabus", {}).get("source_file", "")),
@@ -1132,11 +1135,11 @@ def migrate_legacy_syllabi_dir(db: HeronDB | None = None) -> dict[str, int]:
             pass
 
     # Rewrite legacy source_file paths in SQLite syllabi table
-    for row in database.list_syllabi():
+    for row in store.list_syllabi(database):
         old_src = str(row.get("source_file") or "")
         new_src = _rewrite_legacy_syllabus_path(old_src, legacy_root, new_root, moved_pairs)
         if new_src != old_src:
-            database.update_syllabus(row["id"], source_file=new_src)
+            store.update_syllabus(database, row["id"], source_file=new_src)
             rewritten_syllabi += 1
 
     # Rewrite legacy syllabus.source_file paths in existing textbook state.json files
@@ -1208,8 +1211,8 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
     and the original exception is re-raised.
     """
     database = db or get_db()
-    bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
-    row = database.get_syllabus(syllabus_id) or {}
+    bound_workspaces = store.list_workspaces_by_syllabus(database, syllabus_id)
+    row = store.get_syllabus(database, syllabus_id) or {}
     sdir = find_syllabus_dir(syllabus_id, database)
     old_km_rows = _snapshot_syllabus_mappings(database, syllabus_id)
     archive_root = database.get_data_root() / "workspaces" / "syllabus" / "ARCHIVED"
@@ -1234,7 +1237,7 @@ def delete_library_syllabus(syllabus_id: str, db: HeronDB | None = None) -> dict
             bind_workspace(ws, "", database)
         mappings_deleted = True
         mapping_store.delete_by_target(database, "syllabus_point", target_scope_id=syllabus_id)
-        ok = database.delete_syllabus(syllabus_id)
+        ok = store.delete_syllabus(database, syllabus_id)
         if ok:
             records.forget(database, syllabus_id)
     except Exception:
@@ -1384,8 +1387,8 @@ def compute_cross_book_coverage(
     and ``status_counts``.
     """
     database = db or get_db()
-    row = database.get_syllabus(syllabus_id) or {}
-    parts = database.list_syllabus_parts(syllabus_id)
+    row = store.get_syllabus(database, syllabus_id) or {}
+    parts = store.list_syllabus_parts(database, syllabus_id)
 
     all_mappings = mapping_store.list_by_target(
         database,
@@ -1401,7 +1404,7 @@ def compute_cross_book_coverage(
         ws_id = str(m.get("source_workspace_id") or "").strip()
         if ws_id:
             referenced_ws_ids.add(ws_id)
-    for b in database.list_workspaces_by_syllabus(syllabus_id):
+    for b in store.list_workspaces_by_syllabus(database, syllabus_id):
         referenced_ws_ids.add(str(b["id"]))
 
     ws_lookup = {
@@ -1425,11 +1428,11 @@ def compute_cross_book_coverage(
     if parts:
         target_route: dict[str, Any] | None = None
         if route_id:
-            cand = database.get_syllabus_route(route_id)
+            cand = store.get_syllabus_route(database, route_id)
             if cand and str(cand.get("syllabus_id") or "") == syllabus_id:
                 target_route = cand
         else:
-            target_route = database.get_active_syllabus_route(syllabus_id)
+            target_route = store.get_active_syllabus_route(database, syllabus_id)
 
         if target_route is not None:
             selected_part_ids = list(target_route.get("part_ids") or [])
@@ -1440,7 +1443,7 @@ def compute_cross_book_coverage(
 
         part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
         all_v2_points = _format_v2_points(
-            database.list_syllabus_library_points(syllabus_id, part_ids=selected_part_ids),
+            store.list_syllabus_library_points(database, syllabus_id, part_ids=selected_part_ids),
             part_code_by_id,
         )
         pts_by_part: dict[str, list[dict[str, Any]]] = {}
@@ -1580,12 +1583,12 @@ def _chapter_sort_key(ch_no: str) -> tuple[int, Any]:
 def _get_syllabus_point_context(
     database: HeronDB, syllabus_id: str, point_id: str
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
-    row = database.get_syllabus(syllabus_id)
+    row = store.get_syllabus(database, syllabus_id)
     if not row:
         raise LookupError("Syllabus not found")
-    parts = database.list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(database, syllabus_id)
     part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
-    points = _format_v2_points(database.list_syllabus_library_points(syllabus_id), part_code_by_id)
+    points = _format_v2_points(store.list_syllabus_library_points(database, syllabus_id), part_code_by_id)
     target = next((p for p in points if str(p.get("point_id") or "") == point_id), None)
     if not target:
         raise LookupError("Syllabus point not found")
@@ -1729,7 +1732,7 @@ def delete_or_migrate_syllabus_point(
         if not trow:
             raise ValueError(f"Target point '{clean_target_id}' not found in this syllabus.")
 
-    bound_workspaces = database.list_workspaces_by_syllabus(syllabus_id)
+    bound_workspaces = store.list_workspaces_by_syllabus(database, syllabus_id)
 
     # ---- Snapshot DB state ----
     old_km_rows = _snapshot_syllabus_mappings(database, syllabus_id)
@@ -1813,7 +1816,7 @@ def delete_or_migrate_syllabus_point(
         # 3. Re-materialize bound workspaces (M1 compat until M2-5 cleanup)
         part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
         remaining_lib_points = _format_v2_points(
-            database.list_syllabus_library_points(syllabus_id), part_code_by_id
+            store.list_syllabus_library_points(database, syllabus_id), part_code_by_id
         )
         updated_library = load_library_syllabus(syllabus_id, database) or {
             "syllabus_id": syllabus_id,
@@ -1833,9 +1836,9 @@ def delete_or_migrate_syllabus_point(
                 file_snapshots.append((p, _snapshot_file_bytes(p)))
         import backend.modules.syllabus.parser as parser_mod
 
-        latest_row = database.get_syllabus(syllabus_id) or row
-        latest_parts = database.list_syllabus_parts(syllabus_id)
-        latest_points = database.list_syllabus_library_points(syllabus_id)
+        latest_row = store.get_syllabus(database, syllabus_id) or row
+        latest_parts = store.list_syllabus_parts(database, syllabus_id)
+        latest_points = store.list_syllabus_library_points(database, syllabus_id)
         part_markdowns = _load_part_markdown_cache_readonly(target_sdir)
         rendered_md = parser_mod.render_syllabus_v2_markdown(
             latest_row, latest_parts, latest_points, part_markdowns=part_markdowns

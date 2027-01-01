@@ -15,6 +15,7 @@ from backend.core import mapping_store
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
 from backend.modules.syllabus import library as syl_library
+from backend.modules.syllabus import store
 
 TMP_ROOT = Path(__file__).resolve().parent / ".test_tmp"
 
@@ -44,10 +45,11 @@ def _make_ws(db: HeronDB, slug: str, title: str = "", chapters: list[dict[str, A
 
 
 def _setup_multipart_syllabus(db: HeronDB, title: str = "Edexcel 9FM0") -> tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    syl = db.create_syllabus(title, "Further Mathematics", status="ready")
+    syl = store.create_syllabus(db, title, "Further Mathematics", status="ready")
     sid = syl["id"]
-    db.update_syllabus_meta(sid, exam_board="Edexcel", spec_code="9FM0", spec_version="2017", schema_version=2)
-    parts = db.replace_syllabus_parts(
+    store.update_syllabus_meta(db, sid, exam_board="Edexcel", spec_code="9FM0", spec_version="2017", schema_version=2)
+    parts = store.replace_syllabus_parts(
+        db,
         sid,
         [
             {"part_code": "CP", "title": "Core Pure", "requirement": "compulsory", "sort_order": 0},
@@ -55,7 +57,8 @@ def _setup_multipart_syllabus(db: HeronDB, title: str = "Edexcel 9FM0") -> tuple
         ],
     )
     parts_by_code = {p["part_code"]: p for p in parts}
-    cp_pts = db.replace_part_library_points(
+    cp_pts = store.replace_part_library_points(
+        db,
         sid,
         parts_by_code["CP"]["id"],
         [
@@ -64,7 +67,8 @@ def _setup_multipart_syllabus(db: HeronDB, title: str = "Edexcel 9FM0") -> tuple
             {"code": "2.1", "title": "Matrices", "description": "Inverses and determinants"},
         ],
     )
-    fp1_pts = db.replace_part_library_points(
+    fp1_pts = store.replace_part_library_points(
+        db,
         sid,
         parts_by_code["FP1"]["id"],
         [
@@ -77,13 +81,14 @@ def _setup_multipart_syllabus(db: HeronDB, title: str = "Edexcel 9FM0") -> tuple
         "CP:2.1": cp_pts[2],
         "FP1:1.1": fp1_pts[0],
     }
-    db.upsert_syllabus_route(
+    store.upsert_syllabus_route(
+        db,
         sid, name="CP+FP1", part_ids=[parts_by_code["CP"]["id"], parts_by_code["FP1"]["id"]], is_active=True
     )
     syl_library.sync_syllabus_json_v2(sid, db)
     sdir = syl_library.syllabus_dir(sid, db)
     (sdir / "Syllabus_Points.md").write_text("# Original Syllabus\n- CP 1.1 Proof by induction\n", encoding="utf-8")
-    return db.get_syllabus(sid) or syl, parts_by_code, pts_map
+    return store.get_syllabus(db, sid) or syl, parts_by_code, pts_map
 
 
 def _get_ws_syllabus_points(db: HeronDB, ws_id: str) -> list[dict[str, Any]]:
@@ -110,16 +115,16 @@ def _reset_singleton():
 
 def test_references_readonly_no_dir_and_404() -> None:
     db = _fresh_db("pt_del_refs_readonly")
-    syl = db.create_syllabus("No Dir Yet", "Mathematics", status="ready")
+    syl = store.create_syllabus(db, "No Dir Yet", "Mathematics", status="ready")
     sid = syl["id"]
-    db.update_syllabus_meta(sid, schema_version=2)
-    parts = db.replace_syllabus_parts(sid, [{"part_code": "P1", "title": "Pure 1", "requirement": "compulsory"}])
-    pts = db.replace_part_library_points(sid, parts[0]["id"], [{"code": "1.1", "title": "Algebra"}])
+    store.update_syllabus_meta(db, sid, schema_version=2)
+    parts = store.replace_syllabus_parts(db, sid, [{"part_code": "P1", "title": "Pure 1", "requirement": "compulsory"}])
+    pts = store.replace_part_library_points(db, sid, parts[0]["id"], [{"code": "1.1", "title": "Algebra"}])
     pid = pts[0]["point_id"]
 
-    other_syl = db.create_syllabus("Other", "Physics", status="ready")
-    other_parts = db.replace_syllabus_parts(other_syl["id"], [{"part_code": "P1", "title": "Mech"}])
-    other_pts = db.replace_part_library_points(other_syl["id"], other_parts[0]["id"], [{"code": "1.1", "title": "Forces"}])
+    other_syl = store.create_syllabus(db, "Other", "Physics", status="ready")
+    other_parts = store.replace_syllabus_parts(db, other_syl["id"], [{"part_code": "P1", "title": "Mech"}])
+    other_pts = store.replace_part_library_points(db, other_syl["id"], other_parts[0]["id"], [{"code": "1.1", "title": "Forces"}])
 
     syl_root = db.get_data_root() / "workspaces" / "syllabus"
     before_entries = sorted(p.relative_to(syl_root).as_posix() for p in syl_root.rglob("*")) if syl_root.exists() else []
@@ -176,9 +181,9 @@ def test_delete_unreferenced_point_empty_body() -> None:
             }
 
     asyncio.run(_run())
-    remaining = db.list_syllabus_library_points(sid)
+    remaining = store.list_syllabus_library_points(db, sid)
     assert all(p["point_id"] != target_pid for p in remaining)
-    assert (db.get_syllabus(sid) or {})["point_count"] == len(remaining)
+    assert (store.get_syllabus(db, sid) or {})["point_count"] == len(remaining)
     sdir = syl_library.syllabus_dir(sid, db)
     disk = json.loads((sdir / "syllabus.json").read_text(encoding="utf-8"))
     assert all(p["point_id"] != target_pid for p in disk["points"])
@@ -304,7 +309,7 @@ def test_references_and_unbind_multipart_no_collision() -> None:
 
     asyncio.run(_run())
 
-    rem_ids = {p["point_id"] for p in db.list_syllabus_library_points(sid)}
+    rem_ids = {p["point_id"] for p in store.list_syllabus_library_points(db, sid)}
     assert cp11["point_id"] not in rem_ids
     assert fp11["point_id"] in rem_ids
 
@@ -431,9 +436,9 @@ def test_migrate_validation_400_cases() -> None:
     sid = syl["id"]
     src_pid = pts["CP:1.1"]["point_id"]
 
-    other = db.create_syllabus("Other Syl", "Physics", status="ready")
-    oparts = db.replace_syllabus_parts(other["id"], [{"part_code": "P1", "title": "Optics"}])
-    opts = db.replace_part_library_points(other["id"], oparts[0]["id"], [{"code": "1.1", "title": "Waves"}])
+    other = store.create_syllabus(db, "Other Syl", "Physics", status="ready")
+    oparts = store.replace_syllabus_parts(db, other["id"], [{"part_code": "P1", "title": "Optics"}])
+    opts = store.replace_part_library_points(db, other["id"], oparts[0]["id"], [{"code": "1.1", "title": "Waves"}])
 
     async def _run() -> None:
         app = create_app()
@@ -448,7 +453,7 @@ def test_migrate_validation_400_cases() -> None:
                 assert r.status_code == 400, f"Expected 400 for target={bad_target!r}, got {r.status_code}"
 
     asyncio.run(_run())
-    assert any(p["point_id"] == src_pid for p in db.list_syllabus_library_points(sid))
+    assert any(p["point_id"] == src_pid for p in store.list_syllabus_library_points(db, sid))
 
 
 def test_rollback_on_materialize_and_sync_failures(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -485,13 +490,13 @@ def test_rollback_on_materialize_and_sync_failures(monkeypatch: pytest.MonkeyPat
     orig_syl_md = (sdir / "Syllabus_Points.md").read_bytes()
     orig_ws_syl = (ws_dir / "parsed" / "syllabus.json").read_bytes()
     orig_state = (ws_dir / "state.json").read_bytes()
-    orig_lib_pts = db.list_syllabus_library_points(sid)
+    orig_lib_pts = store.list_syllabus_library_points(db, sid)
     orig_km = _get_km_rows(db, sid)
     orig_ws_sp = _get_ws_syllabus_points(db, ws["id"])
 
     def _assert_all_restored() -> None:
-        assert db.list_syllabus_library_points(sid) == orig_lib_pts
-        assert (db.get_syllabus(sid) or {})["point_count"] == len(orig_lib_pts)
+        assert store.list_syllabus_library_points(db, sid) == orig_lib_pts
+        assert (store.get_syllabus(db, sid) or {})["point_count"] == len(orig_lib_pts)
         assert _get_km_rows(db, sid) == orig_km
         assert _get_ws_syllabus_points(db, ws["id"]) == orig_ws_sp
         assert (sdir / "syllabus.json").read_bytes() == orig_syl_json

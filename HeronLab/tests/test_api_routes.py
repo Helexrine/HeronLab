@@ -14,6 +14,7 @@ import pytest
 from backend.core import archive as archive_mod
 from backend.core.db import HeronDB, reset_db_singleton
 from backend.main import create_app
+from backend.modules.syllabus import store
 
 
 def _fresh_db(name: str) -> HeronDB:
@@ -172,7 +173,7 @@ def test_delete_workspace_archives_directory_and_keeps_chat_and_syllabus() -> No
             assert db.get_chat_message(message["id"]) is not None
             assert db.list_chat_messages(session["id"])[0]["content"] == "still here?"
             # The syllabus library entry and its folder remain untouched.
-            assert db.get_syllabus(syl_id) is not None
+            assert store.get_syllabus(db, syl_id) is not None
             assert (data_root / "workspaces" / "syllabus" / "Keep Me" / "syllabus.json").is_file()
             summaries = (await client.get("/api/modules/syllabus")).json()
             assert [s["id"] for s in summaries] == [syl_id]

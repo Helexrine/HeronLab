@@ -1,4 +1,4 @@
-"""Workspaces, legacy syllabus/vault links, and folders mixin for HeronDB."""
+"""Workspaces, published documents, and folders mixin for HeronDB."""
 from __future__ import annotations
 
 import json
@@ -7,16 +7,16 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from ..module_registry import get_module, module_tables
 from .schema import utc_now
 
-class WorkspacesMixin:
-    def list_workspaces_by_syllabus(self, syllabus_id: str) -> list[dict[str, Any]]:
-        return [
-            w
-            for w in self.list_workspaces(module_type="textbook")
-            if (w.get("meta") or {}).get("syllabus_id") == syllabus_id
-        ]
 
+def workspace_child_tables() -> list[str]:
+    """Tables with a ``workspace_id`` whose rows go when that row of ``workspaces`` goes."""
+    return [*(name for t in module_tables() for name in t.per_workspace), "vault_documents"]
+
+
+class WorkspacesMixin:
     # ---- Workspaces ----
     def create_workspace(
         self,
@@ -133,86 +133,12 @@ class WorkspacesMixin:
 
     def delete_workspace(self, workspace_id: str) -> bool:
         with self.connect() as conn:
-            conn.execute("DELETE FROM syllabus_points WHERE workspace_id = ?", (workspace_id,))
-            conn.execute("DELETE FROM knowledge_points WHERE workspace_id = ?", (workspace_id,))
-            conn.execute("DELETE FROM syllabus_kp_links WHERE workspace_id = ?", (workspace_id,))
-            conn.execute("DELETE FROM vault_documents WHERE workspace_id = ?", (workspace_id,))
+            for table in workspace_child_tables():
+                conn.execute(f"DELETE FROM {table} WHERE workspace_id = ?", (workspace_id,))
             cur = conn.execute("DELETE FROM workspaces WHERE id = ?", (workspace_id,))
             return cur.rowcount > 0
 
-    # ---- Cross-module Knowledge Registry ----
-    def replace_syllabus_points(
-        self, workspace_id: str, syllabus_id: str, subject: str, points: list[dict[str, Any]]
-    ) -> None:
-        with self.connect() as conn:
-            conn.execute("DELETE FROM syllabus_points WHERE workspace_id = ?", (workspace_id,))
-            for idx, pt in enumerate(points):
-                pid = pt.get("id") or f"sp-{workspace_id}-{pt['code']}"
-                conn.execute(
-                    """
-                    INSERT INTO syllabus_points (id, workspace_id, syllabus_id, subject, code, title, description, parent_code, sort_order)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        pid,
-                        workspace_id,
-                        syllabus_id,
-                        subject,
-                        str(pt["code"]),
-                        str(pt["title"]),
-                        str(pt.get("description", "")),
-                        str(pt.get("parent_code", "")),
-                        idx,
-                    ),
-                )
-
-    def replace_chapter_kps(
-        self, workspace_id: str, chapter_no: str, kps: list[dict[str, Any]]
-    ) -> None:
-        with self.connect() as conn:
-            conn.execute(
-                "DELETE FROM knowledge_points WHERE workspace_id = ? AND chapter_no = ?",
-                (workspace_id, str(chapter_no)),
-            )
-            for kp in kps:
-                conn.execute(
-                    """
-                    INSERT INTO knowledge_points (id, workspace_id, chapter_no, title, pages_json, block_ids_json, obsidian_link, is_beyond_syllabus, summary_en)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        kp["id"],
-                        workspace_id,
-                        str(chapter_no),
-                        kp["title"],
-                        json.dumps(kp.get("pages", []), ensure_ascii=False),
-                        json.dumps(kp.get("block_ids", []), ensure_ascii=False),
-                        kp.get("obsidian_link", ""),
-                        1 if kp.get("is_beyond_syllabus") else 0,
-                        kp.get("summary_en", ""),
-                    ),
-                )
-
-    def replace_syllabus_links(self, workspace_id: str, links: list[dict[str, Any]]) -> None:
-        with self.connect() as conn:
-            conn.execute("DELETE FROM syllabus_kp_links WHERE workspace_id = ?", (workspace_id,))
-            for lk in links:
-                conn.execute(
-                    """
-                    INSERT INTO syllabus_kp_links (id, workspace_id, syllabus_point_id, kp_id, chapter_no, match_level, note)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        f"lnk-{uuid.uuid4().hex[:10]}",
-                        workspace_id,
-                        lk["syllabus_point_id"],
-                        lk.get("kp_id", ""),
-                        str(lk.get("chapter_no", "")),
-                        lk["match_level"],
-                        lk.get("note", ""),
-                    ),
-                )
-
+    # ---- Documents published to the vault ----
     def upsert_vault_document(
         self,
         doc_id: str,
@@ -305,10 +231,8 @@ class WorkspacesMixin:
 
     def delete_folder(self, folder_id: str) -> bool:
         with self.connect() as conn:
-            conn.execute("UPDATE workspaces SET folder_id = '' WHERE folder_id = ?", (folder_id,))
-            conn.execute("UPDATE syllabi SET folder_id = '' WHERE folder_id = ?", (folder_id,))
-            conn.execute("UPDATE quiz_decks SET folder_id = '' WHERE folder_id = ?", (folder_id,))
-            conn.execute("UPDATE question_collections SET folder_id = '' WHERE folder_id = ?", (folder_id,))
+            for table in ("workspaces", *(t.folder_items for t in module_tables() if t.folder_items)):
+                conn.execute(f"UPDATE {table} SET folder_id = '' WHERE folder_id = ?", (folder_id,))
             cur = conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
             return cur.rowcount > 0
 
@@ -325,14 +249,9 @@ class WorkspacesMixin:
                     "UPDATE folders SET sort_order=?, updated_at=? WHERE id=? AND module_type=?",
                     (int(fo.get("sort_order", 0)), now, str(fo["id"]), module_type),
                 )
-            if module_type == "syllabus":
-                table = "syllabi"
-            elif module_type == "quiz":
-                table = "quiz_decks"
-            elif module_type == "past_papers":
-                table = "question_collections"
-            else:
-                table = "workspaces"
+            manifest = get_module(module_type)
+            tables = manifest.tables if manifest is not None else None
+            table = (tables.folder_items if tables is not None else "") or "workspaces"
             for io in item_orders:
                 conn.execute(
                     f"UPDATE {table} SET folder_id=?, sort_order=?, updated_at=? WHERE id=?",

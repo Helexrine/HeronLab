@@ -203,6 +203,22 @@ class ReviewSource:
     describe: Callable[["HeronDB", list[str]], dict[str, ReviewItem]]
 
 
+@dataclass(frozen=True)
+class ModuleTables:
+    """The database tables a module owns (ADR-018). Only the module itself names them."""
+
+    # ``CREATE ... IF NOT EXISTS`` statements; they run each time the database is opened.
+    create: str
+    # Brings tables of an older database up to date; runs after ``create`` and may run again.
+    upgrade: Callable[["sqlite3.Connection"], None] | None = None
+    # The table with the module's sidebar items (``folder_id``, ``sort_order``), if
+    # they are not rows of ``workspaces``.
+    folder_items: str = ""
+    # Tables whose rows belong to a row of ``workspaces`` (column ``workspace_id``),
+    # whichever module's it is. They are deleted and put back with it.
+    per_workspace: tuple[str, ...] = ()
+
+
 @dataclass
 class ModuleManifest:
     id: str
@@ -237,6 +253,7 @@ class ModuleManifest:
     import_sources: "ImportSources | None" = None
     # Lets AI tools outside the app hand content in (``backend.core.mcp``).
     mcp: "Callable[[], McpModule] | None" = None
+    tables: ModuleTables | None = None
     # HTTP routes mounted by ``create_app``.
     get_routers: Callable[[], list["APIRouter"]] | None = None
     # Idempotent setup of the module's files (presets, legacy layouts); runs at
@@ -334,6 +351,10 @@ def get_module(module_id: str) -> ModuleManifest | None:
 
 def list_modules() -> list[ModuleManifest]:
     return list(_modules().values())
+
+
+def module_tables() -> list[ModuleTables]:
+    return [m.tables for m in _modules().values() if m.tables is not None]
 
 
 def list_public_modules() -> list[dict[str, Any]]:

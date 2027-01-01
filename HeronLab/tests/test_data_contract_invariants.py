@@ -24,6 +24,7 @@ from backend.core.module_registry import list_workspace_modules, resolve_module_
 from backend.main import create_app
 from backend.modules.quiz.repository import create_deck as create_quiz_deck
 from backend.modules.quiz.repository import get_deck as get_quiz_deck
+from backend.modules.syllabus import store
 from backend.modules.syllabus.library import (
     find_syllabus_dir,
     migrate_legacy_syllabi_dir,
@@ -100,7 +101,7 @@ def test_read_only_probes_never_create_directories() -> None:
         ws_dir,
         ws_dir / "output",
     )
-    syl = db.create_syllabus("Phantom Syllabus", "AL-Mathematics")
+    syl = store.create_syllabus(db, "Phantom Syllabus", "AL-Mathematics")
     quiz_dir = data_root / "workspaces" / "quiz" / "phantom-deck"
     deck = create_quiz_deck(
         db,
@@ -196,7 +197,7 @@ def test_syllabus_dir_writes_ownership_stub_and_prefers_exact_owner() -> None:
     syllabi_root = data_root / "workspaces" / "syllabus"
 
     # Creating via syllabus_dir() immediately writes a lightweight syllabus.json stub.
-    syl = db.create_syllabus("Fresh Draft", "Physics")
+    syl = store.create_syllabus(db, "Fresh Draft", "Physics")
     sdir = syllabus_dir(syl["id"], db)
     stub_path = sdir / "syllabus.json"
     assert stub_path.is_file()
@@ -210,7 +211,7 @@ def test_syllabus_dir_writes_ownership_stub_and_prefers_exact_owner() -> None:
     assert find_syllabus_dir(syl["id"], db) == sdir
 
     # Returning an existing unowned dir via syllabus_dir() also writes the ownership stub.
-    syl_unowned = db.create_syllabus("Preexisting Unowned", "Chemistry")
+    syl_unowned = store.create_syllabus(db, "Preexisting Unowned", "Chemistry")
     unowned_dir = syllabi_root / "Preexisting Unowned"
     unowned_dir.mkdir(parents=True, exist_ok=True)
     assert find_syllabus_dir(syl_unowned["id"], db) == unowned_dir
@@ -221,7 +222,7 @@ def test_syllabus_dir_writes_ownership_stub_and_prefers_exact_owner() -> None:
     assert unowned_stub["points"] == []
 
     # Exact owner match in another dir MUST beat an unowned candidate matching the title.
-    syl_renamed = db.create_syllabus("Target Title", "Math")
+    syl_renamed = store.create_syllabus(db, "Target Title", "Math")
     owned_dir = syllabi_root / "Moved Owner Folder"
     owned_dir.mkdir(parents=True, exist_ok=True)
     (owned_dir / "syllabus.json").write_text(
@@ -242,7 +243,7 @@ def test_syllabus_dir_writes_ownership_stub_and_prefers_exact_owner() -> None:
     # Must never fall back to the ARCHIVED directory even if a syllabus is literally named "ARCHIVED".
     archived_dir = syllabi_root / "ARCHIVED"
     archived_dir.mkdir(parents=True, exist_ok=True)
-    syl_reserved = db.create_syllabus("ARCHIVED", "Math")
+    syl_reserved = store.create_syllabus(db, "ARCHIVED", "Math")
     assert find_syllabus_dir(syl_reserved["id"], db) is None
 
 
@@ -266,7 +267,7 @@ def test_delete_partial_syllabus_archives_and_restores(
     archive_root = syllabi_root / "ARCHIVED"
 
     title = f"Partial {case_name}"
-    syl = db.create_syllabus(title, "AL-Mathematics", status="ocr_done" if "raw.md" in files else "pending")
+    syl = store.create_syllabus(db, title, "AL-Mathematics", status="ocr_done" if "raw.md" in files else "pending")
     if via_syllabus_dir:
         sdir = syllabus_dir(syl["id"], db)
         assert (sdir / "syllabus.json").is_file()
@@ -295,7 +296,7 @@ def test_delete_partial_syllabus_archives_and_restores(
             assert archived.parent == archive_root
             assert not sdir.exists()
             assert _non_archive_dirs(syllabi_root) == []
-            assert db.get_syllabus(syl["id"]) is None
+            assert store.get_syllabus(db, syl["id"]) is None
 
             meta_file = archived / ARCHIVE_META_FILENAME
             assert meta_file.is_file()
@@ -596,7 +597,7 @@ def test_all_workspace_modules_use_unified_workspaces_layout() -> None:
     ws = db.create_workspace(
         "textbook", "layout-book", "Layout Book", "Math", ws_dir, ws_dir / "output"
     )
-    syl = db.create_syllabus("Layout Syllabus", "Math")
+    syl = store.create_syllabus(db, "Layout Syllabus", "Math")
     deck = create_quiz_deck(db, title="Layout Deck", slug="layout-deck", create_dir=False)
     video_dir = data_root / "workspaces" / "video_notes" / "phantom-video"
     video = db.create_workspace(
@@ -662,18 +663,20 @@ def test_migrate_legacy_syllabi_dir_is_safe_and_idempotent() -> None:
     (existing_arch_dup / "note.txt").write_text("new archive", encoding="utf-8")
 
     # DB rows: one pointing into legacy syllabi (mixed slashes), one pointing into syllabi_backup (untouched)
-    syl = db.create_syllabus(
+    syl = store.create_syllabus(
+        db,
         "Edexcel 9MA0",
         "AL-Mathematics",
         source_file=str(legacy_pdf).replace("\\", "/"),
     )
-    syl_dup = db.create_syllabus(
+    syl_dup = store.create_syllabus(
+        db,
         "Shared Name Legacy",
         "AL-Mathematics",
         source_file=str(legacy_dup / "origin.txt"),
     )
     unrelated_src = str(data_root / "syllabi_backup" / "keep.pdf")
-    syl_keep = db.create_syllabus("Unrelated", "Physics", source_file=unrelated_src)
+    syl_keep = store.create_syllabus(db, "Unrelated", "Physics", source_file=unrelated_src)
 
     # Bound textbook workspace state.json pointing into legacy syllabi
     ws_dir = data_root / "workspaces" / "textbook" / "bound-book"
@@ -725,11 +728,11 @@ def test_migrate_legacy_syllabi_dir_is_safe_and_idempotent() -> None:
     ) == "legacy archive"
 
     # DB source_file paths rewritten accurately (and unrelated prefix untouched)
-    assert db.get_syllabus(syl["id"])["source_file"] == str(migrated_dir / "spec.pdf")
-    assert db.get_syllabus(syl_dup["id"])["source_file"] == str(
+    assert store.get_syllabus(db, syl["id"])["source_file"] == str(migrated_dir / "spec.pdf")
+    assert store.get_syllabus(db, syl_dup["id"])["source_file"] == str(
         new_root / "Shared Name-2" / "origin.txt"
     )
-    assert db.get_syllabus(syl_keep["id"])["source_file"] == unrelated_src
+    assert store.get_syllabus(db, syl_keep["id"])["source_file"] == unrelated_src
 
     # Bound textbook state.json rewritten accurately
     state_after = json.loads(state_path.read_text(encoding="utf-8"))
@@ -754,14 +757,14 @@ def test_create_app_auto_migrates_legacy_syllabi() -> None:
     legacy_syl.mkdir(parents=True, exist_ok=True)
     legacy_pdf = legacy_syl / "syllabus.pdf"
     legacy_pdf.write_bytes(b"%PDF")
-    syl = db.create_syllabus("Startup Syl", "Physics", source_file=str(legacy_pdf))
+    syl = store.create_syllabus(db, "Startup Syl", "Physics", source_file=str(legacy_pdf))
 
     create_app()
 
     assert not legacy_root.exists()
     expected = data_root / "workspaces" / "syllabus" / "Startup Syl" / "syllabus.pdf"
     assert expected.is_file()
-    assert db.get_syllabus(syl["id"])["source_file"] == str(expected)
+    assert store.get_syllabus(db, syl["id"])["source_file"] == str(expected)
 
 
 def test_migrate_data_root_unifies_legacy_syllabi(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -780,7 +783,7 @@ def test_migrate_data_root_unifies_legacy_syllabi(monkeypatch: pytest.MonkeyPatc
     legacy_arch = old_root / "syllabi" / "ARCHIVED" / "Old Move_20250101-000000"
     legacy_arch.mkdir(parents=True, exist_ok=True)
     (legacy_arch / "marker.txt").write_text("archived move", encoding="utf-8")
-    syl = db.create_syllabus("Legacy Move", "Chemistry", source_file=str(legacy_pdf))
+    syl = store.create_syllabus(db, "Legacy Move", "Chemistry", source_file=str(legacy_pdf))
 
     target_root = old_root.parent / "heron_data_new"
     migrate_data_root(db, target_root)
@@ -798,4 +801,4 @@ def test_migrate_data_root_unifies_legacy_syllabi(monkeypatch: pytest.MonkeyPatc
     )
     assert expected_pdf.is_file()
     assert expected_arch.read_text(encoding="utf-8") == "archived move"
-    assert db.get_syllabus(syl["id"])["source_file"] == str(expected_pdf)
+    assert store.get_syllabus(db, syl["id"])["source_file"] == str(expected_pdf)

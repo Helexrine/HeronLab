@@ -18,7 +18,7 @@
 | 模块 | 职责 |
 | --- | --- |
 | `config.py` | 解析 `HERON_DATA_ROOT` / `data_root_pointer.json` / 默认 `heron_data`，初始化 `workspaces/{textbook,syllabus,quiz,past_papers,video_notes,external}`、`assets/quiz`、`presets/`、`folders/` 骨架；禁止磁盘根目录。 |
-| `db.py` & `db_parts/` | `HeronDB` 线程安全 SQLite 封装（拆分为 `schema` / `settings_profiles` / `syllabus` / `workspaces` / `chat` 五个模块并由 `db.py` 组合暴露，`heron.db` 共 40 张幂等表，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
+| `db.py` & `db_parts/` | `HeronDB` 线程安全 SQLite 封装（拆分为 `schema` / `settings_profiles` / `workspaces` / `chat`，只含框架自己的表；各模块的表由 manifest 的 `tables` 声明并在打开数据库时建好，见 `ADR-018`，完整清单见 `DATA_SCHEMA.md`），支持幂等列迁移、`rebind_data_root`、保留原 ID 恢复与按 `(module_type, workspace_id)` 批量删会话。 |
 | `mapping_store.py` | 跨模块共享映射仓储（`ADR-007`）：统一收口 `knowledge_mappings` 的 `upsert_mappings`、`get_mapping`、`list_by_target`、`list_by_source`、`count_by_targets`、`update_status`、`mark_chapter_mappings_stale`、`delete_by_target`、`delete_by_source`、`migrate_target`、`distribute_mappings_conn` 与 `summarize_source_references`。 |
 | `mcp.py` | 让外部 AI 推送数据的 MCP 协议部分（JSON-RPC、HTTP 路由、stdio 循环）；工具由模块提供，测验与题库共用；经 `handle_module_jsonrpc` 与 `http_router(module_id=...)` 实时按 `global_settings.mcp_tools.<module_id>` 过滤 `tools/list`、`GET /tools` 并拦截禁用工具返回 `TOOL_DISABLED`。 |
 | `text_check.py` | 文字核对：存疑的统一格式、决定与显示文字、AI 没说的改动；只处理内存数据（`frameworks/text_check.md`）。 |

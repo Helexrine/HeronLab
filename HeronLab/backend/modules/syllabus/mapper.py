@@ -24,7 +24,7 @@ from backend.modules.syllabus.library import (
     load_library_syllabus,
     syllabus_dir,
 )
-from backend.modules.syllabus import records, sources
+from backend.modules.syllabus import records, sources, store
 from backend.modules.syllabus.settings import auto_confirm_on, resolve_mapping_profile_id
 
 ProgressCallback = Callable[..., None]
@@ -165,20 +165,20 @@ def _load_syllabus_points_for_mapping(
     route_id: str = "",
 ) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
     """Return (syllabus_row, mapping_points, is_multi_part)."""
-    row = database.get_syllabus(syllabus_id)
+    row = store.get_syllabus(database, syllabus_id)
     if not row:
         raise LookupError(f"Syllabus '{syllabus_id}' not found.")
-    parts = database.list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(database, syllabus_id)
     if parts:
         is_multi_part = len(parts) > 1
         part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
         selected_part_ids: list[str] | None = None
         if route_id:
-            route = database.get_syllabus_route(route_id)
+            route = store.get_syllabus_route(database, route_id)
             if not route or str(route.get("syllabus_id") or "") != syllabus_id:
                 raise LookupError(f"Syllabus route '{route_id}' not found.")
             selected_part_ids = list(route.get("part_ids") or [])
-        raw_pts = database.list_syllabus_library_points(syllabus_id, part_ids=selected_part_ids)
+        raw_pts = store.list_syllabus_library_points(database, syllabus_id, part_ids=selected_part_ids)
         points: list[dict[str, Any]] = []
         for pt in raw_pts:
             part_id = str(pt.get("part_id") or "")
@@ -792,25 +792,25 @@ def render_syllabus_mapping_outline(
 ) -> tuple[str, dict[str, Any]]:
     """Render syllabus-centric Mapping Outline Markdown with heron_managed: true frontmatter."""
     database = db or get_db()
-    row = database.get_syllabus(syllabus_id)
+    row = store.get_syllabus(database, syllabus_id)
     if not row:
         raise LookupError(f"Syllabus '{syllabus_id}' not found.")
 
     title = str(row.get("title") or syllabus_id).strip()
     subject = str(row.get("subject") or "General").strip() or "General"
-    parts = database.list_syllabus_parts(syllabus_id)
+    parts = store.list_syllabus_parts(database, syllabus_id)
     route_name = ""
     effective_route_id = ""
 
     if parts:
         target_route = None
         if route_id:
-            cand = database.get_syllabus_route(route_id)
+            cand = store.get_syllabus_route(database, route_id)
             if not cand or str(cand.get("syllabus_id") or "") != syllabus_id:
                 raise LookupError(f"Syllabus route '{route_id}' not found.")
             target_route = cand
         else:
-            target_route = database.get_active_syllabus_route(syllabus_id)
+            target_route = store.get_active_syllabus_route(database, syllabus_id)
         if target_route is not None:
             selected_part_ids = list(target_route.get("part_ids") or [])
             effective_route_id = str(target_route.get("id") or "")
@@ -820,7 +820,7 @@ def render_syllabus_mapping_outline(
         selected_set = set(selected_part_ids)
         part_code_by_id = {str(p["id"]): str(p.get("part_code") or "") for p in parts}
         is_multi_part = len(parts) > 1
-        raw_pts = database.list_syllabus_library_points(syllabus_id, part_ids=selected_part_ids)
+        raw_pts = store.list_syllabus_library_points(database, syllabus_id, part_ids=selected_part_ids)
         grouped_parts: list[tuple[dict[str, Any] | None, list[dict[str, Any]]]] = []
         pts_by_part: dict[str, list[dict[str, Any]]] = {}
         for pt in raw_pts:
@@ -1007,7 +1007,7 @@ def generate_and_publish_syllabus_outline(
 ) -> dict[str, Any]:
     """Generate <syllabus_dir>/output/Syllabus_Mapping_Outline.md + manifest.json (ADR-002) and publish to Vault."""
     database = db or get_db()
-    row = database.get_syllabus(syllabus_id)
+    row = store.get_syllabus(database, syllabus_id)
     if not row:
         raise LookupError(f"Syllabus '{syllabus_id}' not found.")
 
