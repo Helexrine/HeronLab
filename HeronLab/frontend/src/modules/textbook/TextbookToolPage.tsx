@@ -165,12 +165,16 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
     setActiveId((prev) => resume(wsList, prev, wantedRef.current, place.read("item", "")));
   }, []);
 
+  /** The open book; an answer that arrives after another one was opened is dropped. */
+  const shownIdRef = useRef("");
+
   const loadDetail = async (id: string) => {
     if (!id) return;
     const [d, refs] = await Promise.all([
       textbookApi.getWorkspace(id),
       textbookApi.getWorkspaceReferences(id).catch(() => null),
     ]);
+    if (shownIdRef.current !== id) return;
     setDetail(d);
     setReferences(refs);
     const before = diskTocRef.current;
@@ -205,7 +209,13 @@ export const TextbookToolPage: React.FC<HeronModuleProps> = ({
   }, [initialWorkspaceId, workspaces, onConsumeInitialWorkspace]);
 
   useEffect(() => {
-    if (activeId) loadDetail(activeId);
+    shownIdRef.current = activeId;
+    // Until the book is loaded, the rows of the one before must not be edited or saved as its own.
+    setDetail(null);
+    setReferences(null);
+    setTocDraft([]);
+    diskTocRef.current = null;
+    if (activeId) void loadDetail(activeId);
   }, [activeId]);
 
   const chooseMode = useCallback(
