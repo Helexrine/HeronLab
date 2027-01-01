@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
@@ -165,25 +166,30 @@ def get_speech_settings(db: HeronDB) -> dict[str, str]:
     return {k: str(saved.get(k) or v) for k, v in DEFAULT_SETTINGS.items()}
 
 
+_SAVING = threading.Lock()
+
+
 def save_speech_settings(db: HeronDB, patch: dict[str, str]) -> None:
-    settings = get_speech_settings(db)
-    patch = {k: v.strip() for k, v in patch.items() if k in settings}
-    old_host = urlsplit(settings["api_base_url"]).netloc
-    settings.update(patch)
-    if settings["engine"] not in ENGINES:
-        raise ValueError("Unknown engine.")
-    url = urlsplit(settings["api_base_url"])
-    if settings["api_base_url"] and (url.scheme not in ("http", "https") or not url.hostname):
-        raise ValueError("The address must start with http:// or https://.")
-    if old_host and url.netloc != old_host and "api_key" not in patch:
-        settings["api_key"] = ""  # a key is never sent to another service
-    if settings["device"] not in ("", *DEVICES):
-        raise ValueError("Unknown device.")
-    if re.search(r"[\\/:]", settings["model"]):
-        raise ValueError("The model must be a name, not a path.")
-    if not re.fullmatch(r"[a-z]{0,3}", settings["language"]):
-        raise ValueError("Unknown language.")
-    db.set_global_setting(SETTINGS_KEY, json.dumps(settings, ensure_ascii=False))
+    # Each save writes all settings back, so two at once would undo one of them.
+    with _SAVING:
+        settings = get_speech_settings(db)
+        patch = {k: v.strip() for k, v in patch.items() if k in settings}
+        old_host = urlsplit(settings["api_base_url"]).netloc
+        settings.update(patch)
+        if settings["engine"] not in ENGINES:
+            raise ValueError("Unknown engine.")
+        url = urlsplit(settings["api_base_url"])
+        if settings["api_base_url"] and (url.scheme not in ("http", "https") or not url.hostname):
+            raise ValueError("The address must start with http:// or https://.")
+        if old_host and url.netloc != old_host and "api_key" not in patch:
+            settings["api_key"] = ""  # a key is never sent to another service
+        if settings["device"] not in ("", *DEVICES):
+            raise ValueError("Unknown device.")
+        if re.search(r"[\\/:]", settings["model"]):
+            raise ValueError("The model must be a name, not a path.")
+        if not re.fullmatch(r"[a-z]{0,3}", settings["language"]):
+            raise ValueError("Unknown language.")
+        db.set_global_setting(SETTINGS_KEY, json.dumps(settings, ensure_ascii=False))
 
 
 def speech_status(db: HeronDB) -> dict[str, Any]:
