@@ -132,14 +132,21 @@ const IN_THIS_BUILD: (HeronTabModule | null)[] = [
   moduleManager,
 ];
 
+/** The order on the rail, however a module got here; others follow, then the framework's pages. */
+const ORDER = ["syllabus", "textbook", "video_notes", "quiz", "review", "past_papers", "knowledge"];
+
+const rank = ({ id, role }: HeronTabModule): number => {
+  if (role === "framework") return ORDER.length + 1;
+  return ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length;
+};
+
 /** Every module with a page. Installed modules are added by ``installedModules.ts`` at the start. */
 export const HERON_TABS: HeronTabModule[] = [];
 
 export function addTab(tab: HeronTabModule): void {
   if (tab.texts) registerTexts(tab.texts);
-  const pages = HERON_TABS.findIndex((other) => other.role === "framework");
-  if (tab.role === "framework" || pages < 0) HERON_TABS.push(tab);
-  else HERON_TABS.splice(pages, 0, tab);
+  const next = HERON_TABS.findIndex((other) => rank(other) > rank(tab));
+  HERON_TABS.splice(next < 0 ? HERON_TABS.length : next, 0, tab);
 }
 
 for (const tab of IN_THIS_BUILD) if (tab) addTab(tab);

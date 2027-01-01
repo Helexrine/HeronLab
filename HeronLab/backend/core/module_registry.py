@@ -318,7 +318,7 @@ def _modules() -> dict[str, ModuleManifest]:
     """Registry contents; built-in manifests load on first use to avoid import cycles."""
     global _builtins_loaded
     if not _builtins_loaded:
-        from backend.modules.builtin import load_builtin_manifests
+        from backend.modules.builtin import BUILTIN_MODULE_IDS, load_builtin_manifests
 
         for manifest in (*load_builtin_manifests(), *_FRAMEWORK_PAGES):
             _check_declarations(manifest)
@@ -330,6 +330,10 @@ def _modules() -> dict[str, ModuleManifest]:
                 _MODULES[manifest.id] = manifest
             except ValueError as exc:
                 installed_modules.leave_out(manifest.id, exc)
+        # The same order whether a module came with this build or was installed; pages come last.
+        order = (*BUILTIN_MODULE_IDS, "", *(page.id for page in _FRAMEWORK_PAGES))
+        for module_id in sorted(_MODULES, key=lambda i: order.index(i if i in order else "")):
+            _MODULES[module_id] = _MODULES.pop(module_id)
     return _MODULES
 
 

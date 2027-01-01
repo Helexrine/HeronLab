@@ -70,10 +70,10 @@ cd frontend; npm run build; cd ..
 
 ```powershell
 # 打包并签名：build/modules/<id>-<版本>.heronmod；发新版本前先改模块的 module.json
-.\.venv\Scripts\python.exe .\scripts\build_module.py video_notes
+.\.venv\Scripts\python.exe .\scripts\build_module.py all          # 或写几个模块 id
 
-# 打不含该模块的应用：设好变量后照上面三步构建，完成后清掉变量
-$env:HERON_EXTERNAL_MODULES = "video_notes"
+# 打不含业务模块的应用：设好变量后照上面三步构建，完成后清掉变量；也可以只写其中几个
+$env:HERON_EXTERNAL_MODULES = "textbook,video_notes,syllabus,quiz,past_papers,review,knowledge"
 Remove-Item Env:HERON_EXTERNAL_MODULES
 ```
 

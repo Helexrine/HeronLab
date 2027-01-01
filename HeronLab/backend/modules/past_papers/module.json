@@ -1,0 +1,6 @@
+{
+  "id": "past_papers",
+  "name": { "zh": "题库", "en": "Question Bank" },
+  "version": "0.1.0",
+  "host_api": 1
+}

@@ -22,7 +22,7 @@
    - `tests/test_module_registry_and_archives.py` 里写死的模块顺序加上 `<id>`。
    - 业务逻辑写 `tests/test_<id>*.py`，页面写 `frontend/ui-tests/<id>.test.mjs`；不能依赖网络、显卡或真实模型。
 9. **文档**：按 `MAINTENANCE.md` 第 3 节新增模块文档并登记，再按第 2 节收尾。
-10. **能单独安装**（需要时，`ADR-009`）：加 `backend/modules/<id>/module.json`（照 `video_notes`），用 `scripts/build_module.py <id>` 打包。脚本报缺少的组件，加进 `frontend/src/moduleHost.ts`。改了数据格式、旧版本读不了时，把 manifest 的 `data_version` 加一。
+10. **能单独安装**（`ADR-009`，业务模块都要做）：加 `backend/modules/<id>/module.json`（照 `video_notes`），用 `scripts/build_module.py <id>` 打包。脚本报缺少的组件，加进 `frontend/src/moduleHost.ts`；框架的样式由框架组件自己导入，模块不导入，也不用别的模块的样式类。`<id>` 加进 `moduleRegistry.ts` 的 `ORDER`。改了数据格式、旧版本读不了时，把 manifest 的 `data_version` 加一。
 11. **打包验收**：按 `RELEASE.md` 第 4 节打包，再交给用户核验。
 
 运行测试的命令见 `project_architecture.md` 第 5 节；界面测试跑的是构建产物，改完前端要先 `npm run build`。

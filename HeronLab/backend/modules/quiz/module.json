@@ -1,0 +1,6 @@
+{
+  "id": "quiz",
+  "name": { "zh": "记忆测验", "en": "Memory Quiz" },
+  "version": "0.1.0",
+  "host_api": 1
+}

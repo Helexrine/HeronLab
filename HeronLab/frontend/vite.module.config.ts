@@ -17,6 +17,9 @@ const useHost: Plugin = {
     if (!importer || !source.startsWith(".")) return undefined;
     const target = path.resolve(path.dirname(importer), source);
     if (target.startsWith(folder + path.sep)) return undefined;
+    if (target.endsWith(".css")) {
+      throw new Error(`${importer} uses ${source}: the component it styles has to import it`);
+    }
     return PREFIX + path.relative(src, target).split(path.sep).join("/");
   },
   load(source) {

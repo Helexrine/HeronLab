@@ -7,7 +7,6 @@ import { useMappingText } from "../../components/mappingText";
 import { InlineJobProgress, useJobs } from "../../components/TaskProgressCenter";
 import type { AppSettings } from "../../settings/appSettings";
 import { useReviewText } from "./reviewText";
-import "../../components/mapping.css";
 import "./syllabus.css";
 
 /** What a review looks at: chosen units, or everything the syllabus has. */

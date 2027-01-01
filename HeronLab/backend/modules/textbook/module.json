@@ -1,0 +1,6 @@
+{
+  "id": "textbook",
+  "name": { "zh": "教材解构", "en": "Textbook Deconstruction" },
+  "version": "0.1.0",
+  "host_api": 1
+}

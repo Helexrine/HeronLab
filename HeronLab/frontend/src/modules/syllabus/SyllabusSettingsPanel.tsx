@@ -5,7 +5,6 @@ import { CustomSelect } from "../../components/CustomSelect";
 import { useMappingText } from "../../components/mappingText";
 import { useI18n } from "../../i18n";
 import type { HeronModuleSettingsProps } from "../../moduleRegistry";
-import "../../components/mapping.css";
 
 export const SyllabusSettingsPanel: React.FC<HeronModuleSettingsProps> = () => {
   const { t } = useI18n();
