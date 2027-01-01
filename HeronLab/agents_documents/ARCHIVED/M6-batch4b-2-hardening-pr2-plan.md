@@ -241,7 +241,7 @@ cd frontend && npm run build && npm run test:ui
 - [project_architecture.md](../project_architecture.md)：在 `mapping_store.py` 补上 `distribute_mappings_conn`（保持 ≤ 220 行）。
 - [project_state.md](../project_state.md)：同步知识图谱现状与待办数。
 - [ADR-017](../decisions/ADR-017-locked-block-approval-override.md)：在可走 `locked_override` 的工具里加入 `kg_transfer_materials`。
-- [roadmap/README.md](README.md)：M6 行更新为 PR 1、PR 2 已完成，并链接两份执行方案（保持 ≤ 60 行）。
+- [roadmap/README.md](../roadmap/README.md)：M6 行更新为 PR 1、PR 2 已完成，并链接两份执行方案（保持 ≤ 60 行）。
 - [changelog/UNRELEASED.md](../changelog/UNRELEASED.md)：按 [MAINTENANCE.md](../MAINTENANCE.md) 追加 PR 2 变更条目。
 - [BOARD.md](../../../BOARD.md)：清理已合入占坑项，补充 PR 1 / PR 2 打包验收清单。
 - 人工核验提醒：按 `AGENTS.md` 硬约束 #3 与 [RELEASE.md](../RELEASE.md) 第 4 节，代码 PR 交付人工核验前须在 Windows 本机或经 `.github/workflows/release-windows.yml` 完成桌面端打包。
