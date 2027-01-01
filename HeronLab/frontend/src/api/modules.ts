@@ -193,15 +193,46 @@ export interface InstalledModule {
   id: string;
   name: { zh: string; en: string };
   version: string;
-  /** ``unused``: this build already has the module. */
-  state: "ready" | "failed" | "unused";
-  /** Why it is not in use. */
+  /** ``unused``: this build already has the module. ``new``: it is there from the next start. */
+  state: "ready" | "failed" | "unused" | "new";
+  /** Why it is not in use; ``error_code`` is set where there is a text for it. */
   error: string;
+  error_code: string;
+  /** Empty if there is none to go back to. */
+  previous_version: string;
+  /** What happens at the next start, and the version it leads to. */
+  pending: { action: "install" | ModuleChange; version: string } | null;
   script: string;
   style: string;
 }
 
+export type ModuleChange = "rollback" | "remove" | "retry";
+
+/** What a package holds. */
+export interface ModulePackageInfo {
+  id: string;
+  name: { zh: string; en: string };
+  version: string;
+  /** Empty if the module is not installed. */
+  installed_version: string;
+}
+
+/** The desktop app names the file, a browser sends it. */
+const packageForm = (source: File | string): RequestInit => {
+  const body = new FormData();
+  body.append(typeof source === "string" ? "file_path" : "file", source);
+  return { method: "POST", body };
+};
+
 export const modulesApi = {
+  inspectModulePackage: (source: File | string) =>
+    req<ModulePackageInfo>("/api/installed-modules/inspect", packageForm(source)),
+  importModulePackage: (source: File | string) =>
+    req<{ id: string }>("/api/installed-modules/import", packageForm(source)),
+  changeInstalledModule: (id: string, action: ModuleChange) =>
+    req<{ ok: boolean }>(`/api/installed-modules/${id}/change`, jsonBody("POST", { action })),
+  cancelModuleChange: (id: string) =>
+    req<{ ok: boolean }>(`/api/installed-modules/${id}/change`, { method: "DELETE" }),
   listInstalledModules: () => req<InstalledModule[]>("/api/installed-modules"),
   listModuleAttention: () =>
     req<ModuleAttentionStatus[]>("/api/modules-manager/attention"),

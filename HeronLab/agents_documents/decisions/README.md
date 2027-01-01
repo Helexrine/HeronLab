@@ -14,7 +14,7 @@
 | [ADR-006](ADR-006-syllabus-three-layer-model-and-partwise-parsing.md) | 考纲三层数据模型、选修路线与两段式逐 Part 解析 | Accepted | `backend/core/db.py`, `backend/modules/syllabus/*`, `frontend/src/modules/syllabus/*` |
 | [ADR-007](ADR-007-knowledge-mappings-and-material-decoupling.md) | 独立共享映射层（`knowledge_mappings`）、教材解耦与映射入口反转 | Accepted | `backend/core/{db,mapping_store}.py`, `backend/modules/{textbook,syllabus}/*`, `frontend/src/modules/{textbook,syllabus}/*` |
 | [ADR-008](ADR-008-memory-quiz-decoupled-architecture-and-controlled-mcp.md) | Memory Quiz 生产消费解耦、私有小卡与受控领域 MCP（`ADR-007` 预留给并行 M2 分支） | Accepted | `backend/modules/quiz/*`, `frontend/src/modules/quiz/*`, `backend/routers/module_manager.py`, `scripts/heron_quiz_mcp_stdio.py` |
-| [ADR-009](ADR-009-separately-installed-modules.md) | 核心与业务模块分开打包，启动时加载本地安装的模块 | Accepted，签名与导入界面待做 | `backend/core/installed_modules.py`, `frontend/src/{installedModules,moduleHost}.ts`, `scripts/build_module.py` |
+| [ADR-009](ADR-009-separately-installed-modules.md) | 核心与业务模块分开打包，启动时加载本地安装的模块 | Accepted | `backend/core/{installed_modules,module_package}.py`, `frontend/src/{installedModules,moduleHost}.ts`, `scripts/build_module.py` |
 | [ADR-010](ADR-010-pluggable-chat-engines.md) | 对话引擎可替换，Claude Code 以官方程序方式接入 | Accepted | `backend/core/chat_engines/`, `agent_run_manager.py`, `chat_sessions` |
 | [ADR-011](ADR-011-knowledge-cards.md) | 知识图谱采用独立卡片模型 | Accepted，第 1、17 条被 ADR-012 取代 | `backend/modules/knowledge/`, `frontend/src/modules/knowledge/` |
 | [ADR-012](ADR-012-knowledge-module-and-framework-declarations.md) | 知识图谱改为普通模块，模块声明所用框架 | Accepted | `backend/core/module_registry.py`, `backend/modules/*/manifest.py`, `tests/test_module_contract.py` |

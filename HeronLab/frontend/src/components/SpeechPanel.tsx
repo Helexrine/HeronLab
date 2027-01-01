@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, type SpeechCheck, type SpeechStatus } from "../api";
 import { hostBridge } from "../api/hostBridge";
 import { useI18n, type Translate, type TranslationKey } from "../i18n";
@@ -84,6 +84,8 @@ export const SpeechPanel: React.FC = () => {
   const [status, setStatus] = useState<SpeechStatus | null>(null);
   const [check, setCheck] = useState<SpeechCheck | "running" | null>(null);
   const [error, setError] = useState("");
+  /** Saves run one after another, so an older answer never replaces a newer one. */
+  const saving = useRef<Promise<void>>(Promise.resolve());
 
   const load = useCallback(async (request: Promise<SpeechStatus>) => {
     setError("");
@@ -99,10 +101,11 @@ export const SpeechPanel: React.FC = () => {
 
   const save = (patch: Parameters<typeof api.updateSpeech>[0]) => {
     setCheck(null);
-    void load(api.updateSpeech(patch));
+    saving.current = saving.current.then(() => load(api.updateSpeech(patch)));
   };
   const runCheck = async () => {
     setCheck("running");
+    await saving.current;
     try {
       setCheck(await api.checkSpeech());
     } catch (e: unknown) {

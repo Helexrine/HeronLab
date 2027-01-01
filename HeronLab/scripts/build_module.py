@@ -2,11 +2,12 @@
 
     python scripts/build_module.py video_notes
 
-The package is not signed yet, so it is for trying out and not for publishing.
+The package is signed with the key made by ``scripts/module_key.py``, which only the maintainer has.
 """
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import re
@@ -14,10 +15,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
+
+from backend.core.module_package import TRUSTED_KEYS, write_package  # noqa: E402
+from module_key import KEY_FILE, load_key, public_key  # noqa: E402
+
 FRONTEND = ROOT / "frontend"
 OUT_DIR = ROOT / "build" / "modules"
 
@@ -39,25 +45,27 @@ def _shared_block() -> str:
     return source[source.index("const SHARED = {") : source.index("\n};")] + "\n"
 
 
-def build_module(module_id: str, out_dir: Path = OUT_DIR) -> Path:
+def build_module(module_id: str, private_key: Any, out_dir: Path = OUT_DIR, version: str = "") -> Path:
     source = ROOT / "backend" / "modules" / module_id
     description = source / "module.json"
     if not description.is_file():
         raise SystemExit(f"{description} is missing: this module cannot be packed yet")
-    info = json.loads(description.read_text(encoding="utf-8"))
+    manifest = importlib.import_module(f"backend.modules.{module_id}.manifest").MANIFEST
+    info = {**json.loads(description.read_text(encoding="utf-8")), "data_version": manifest.data_version}
+    if version:
+        info["version"] = version
+    files = {"module.json": json.dumps(info, ensure_ascii=False, indent=2).encode()}
+    for path in sorted(source.rglob("*")):
+        if path.is_file() and "__pycache__" not in path.parts and path != description:
+            files[f"backend/{module_id}/{path.relative_to(source).as_posix()}"] = path.read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        build_page(module_id, Path(tmp))
+        for name in ("module.js", "module.css"):
+            if (Path(tmp) / name).is_file():
+                files[f"ui/{name}"] = (Path(tmp) / name).read_bytes()
     out_dir.mkdir(parents=True, exist_ok=True)
     package = out_dir / f"{module_id}-{info['version']}.heronmod"
-    with tempfile.TemporaryDirectory() as tmp:
-        ui = Path(tmp) / "ui"
-        build_page(module_id, ui)
-        with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.write(description, "module.json")
-            for path in sorted(source.rglob("*")):
-                if path.is_file() and "__pycache__" not in path.parts and path != description:
-                    archive.write(path, f"backend/{module_id}/{path.relative_to(source).as_posix()}")
-            for name in ("module.js", "module.css"):
-                if (ui / name).is_file():
-                    archive.write(ui / name, f"ui/{name}")
+    write_package(package, files, private_key)
     print(f"[HeronLab] Module package ready: {package} ({package.stat().st_size / 1024:.0f} KB)")
     return package
 
@@ -65,5 +73,10 @@ def build_module(module_id: str, out_dir: Path = OUT_DIR) -> Path:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("module")
-    build_module(parser.parse_args().module)
-    sys.exit(0)
+    parser.add_argument("--key", type=Path, default=KEY_FILE, help="private key (default: %(default)s)")
+    parser.add_argument("--version", default="", help="instead of the one in module.json, to try an upgrade")
+    args = parser.parse_args()
+    key = load_key(args.key)
+    if public_key(key) not in TRUSTED_KEYS:
+        raise SystemExit(f"{args.key} is not one of TRUSTED_KEYS in backend/core/module_package.py")
+    build_module(args.module, key, version=args.version)

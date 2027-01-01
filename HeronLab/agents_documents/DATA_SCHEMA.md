@@ -7,6 +7,7 @@
 ```text
 <HERON_DATA_ROOT>/
 ├── heron.db                     # SQLite 主库（由 backend/core/db.py 维护）
+├── db-backup/                   # 模块升级数据格式前自动备份的 heron.db（ADR-009）
 ├── workspaces/
 │   ├── textbook/
 │   │   ├── <slug>/              # 教材工作区（必含 state.json，含 workspace_id 归属）
@@ -56,13 +57,14 @@
 
 > **归档数据文件 `.heron_archive_state.json`**：仅由 `ModuleRestoreHandler.persist_state_in_archive=True` 的模块写入（目前为 `quiz` 与 `knowledge`），格式 `{"schema_version": 1, "state": {<表名>: [<行>...]}}`。恢复成功后删除；文件缺失（旧归档）时只恢复工作区/卡组本身，文件损坏时拒绝恢复（422）且不改动归档。
 
-## 2. SQLite 核心表清单（`heron.db`，43 张表）
+## 2. SQLite 核心表清单（`heron.db`，44 张表）
 
 | 分类 | 表名 | 主键 / 关键关联 | 职责 |
 | --- | --- | --- | --- |
 | 全局配置 | `global_settings` | `key` | 全局 KV 设置（如 Vault 路径；`speech` 为语音识别设置 JSON，空值表示沿用默认；`import_sources.<模块>` 为停用的导入来源 JSON 列表） |
 | 全局配置 | `llm_profiles` / `ocr_profiles` | `id` | LLM 与 OCR 模型池；`llm_profiles.reasoning_effort` 为默认思考强度，空为模型默认 |
 | 全局配置 | `tool_settings` | `module_id` | 各模块专属 JSON 配置（`textbook`、`syllabus` 等） |
+| 模块 | `module_data` | `module_id` | 各模块数据的版本（`data_version`）与上次所在的数据目录，卸载后保留（`ADR-009`） |
 | 教材工作区 | `workspaces` | `id`（`module_type`, `slug`, `workspace_path`, `syllabus_id`） | 业务工作区索引（目前承载 `textbook`） |
 | 教材产物 | `syllabus_points` / `knowledge_points` / `syllabus_kp_links` | `workspace_id` | 教材绑定的考纲物化点、知识点与映射关联 |
 | 教材产物 | `vault_documents` | `workspace_id` | Obsidian 发布记录 |

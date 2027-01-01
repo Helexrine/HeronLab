@@ -6,6 +6,8 @@ export interface DesktopHostApi {
   listSystemFonts(): Promise<string[]>;
   pickFolder(initialDir?: string): Promise<string | null>;
   isDesktop(): boolean;
+  /** Closes the desktop app and opens it again. */
+  restart(): Promise<void>;
   pickFile(opts: {
     title?: string;
     extensions?: string[];
@@ -35,6 +37,10 @@ let cachedSystemFonts: string[] | null = null;
 export const hostBridge: DesktopHostApi = {
   isDesktop(): boolean {
     return getTauriInvoke() !== null;
+  },
+
+  async restart(): Promise<void> {
+    await getTauriInvoke()?.("restart_app");
   },
 
   getCachedBackendUrl(): string {

@@ -64,6 +64,13 @@ CREATE TABLE IF NOT EXISTS ocr_profiles (
     updated_at TEXT NOT NULL
 );
 
+-- What each module last ran with, also while it is not installed (ADR-009)
+CREATE TABLE IF NOT EXISTS module_data (
+    module_id TEXT PRIMARY KEY,
+    data_version INTEGER NOT NULL,
+    data_root TEXT NOT NULL -- the stored paths of the module lie below it
+);
+
 CREATE TABLE IF NOT EXISTS tool_settings (
     module_id TEXT PRIMARY KEY,
     settings_json TEXT NOT NULL,

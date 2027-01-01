@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -117,3 +118,15 @@ def test_check_reports_the_gpu_or_the_error(
 
     monkeypatch.setattr(speech.subprocess, "run", slow)
     assert client.post(f"{API}/check").json()["ok"] is False
+
+
+def test_settings_saved_at_the_same_time_are_all_kept(db):
+    with ThreadPoolExecutor(2) as pool:
+        for _ in range(10):
+            speech.save_speech_settings(db, {"model": "large-v3", "device": "cuda"})
+            list(pool.map(
+                lambda patch: speech.save_speech_settings(db, patch),
+                [{"model": "small"}, {"device": "cpu"}],
+            ))
+            saved = speech.get_speech_settings(db)
+            assert (saved["model"], saved["device"]) == ("small", "cpu")

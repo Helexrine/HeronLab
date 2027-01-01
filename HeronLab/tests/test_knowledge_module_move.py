@@ -48,5 +48,7 @@ def test_old_database_is_read_without_changing_a_row(tmp_path: Path) -> None:
     assert len(runs) == 2 and "用中文写。" in str(settings)
     after = _tables(path)
     assert {name: after[name] for name in before} == before
-    # Tables that other modules added since are created empty (the FTS index keeps tables of its own).
+    # Tables that other modules added since are created empty (the FTS index keeps tables of its own);
+    # ``module_data`` notes the data version of each module.
+    after.pop("module_data")
     assert not any(rows for name, rows in after.items() if name not in before and "_search_" not in name)

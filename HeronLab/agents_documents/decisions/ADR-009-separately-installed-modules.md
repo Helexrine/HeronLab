@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2027-01-01
-- **Scope**: `backend/core/{installed_modules,module_registry}.py`, `frontend/src/{installedModules,moduleHost,moduleRegistry}.ts`, `frontend/src/modules/*/module.tsx`, `scripts/build_{sidecar,module}.py`
+- **Scope**: `backend/core/{installed_modules,module_package,module_registry,db}.py`, `frontend/src/{installedModules,moduleHost,moduleRegistry}.ts`, `frontend/src/modules/*/module.tsx`, `scripts/{build_sidecar,build_module,module_key}.py`
 
 ## 背景（Context）
 
@@ -12,21 +12,28 @@
 
 1. **范围**：核心可以在启动时加载用户从本地文件导入、并由项目私钥签名的模块。模块与应用权限相同，没有沙箱。第三方模块原则上允许，待安全设计完成后另立决定开放。私用模块不进入公开仓库和公开安装包。
 2. **继续排除**：应用自行从网络下载并安装模块、由 Agent 安装模块、远程安装 MCP。
-3. **包**：`.heronmod` 是 zip，含 `module.json`（id、中英文名、版本、`host_api`）、`backend/<id>/`、`ui/module.{js,css}`。装在指针目录的 `modules/<id>/`，与数据目录分开，重启后生效。
+3. **包**：`.heronmod` 是 zip，含 `module.json`（id、中英文名、版本、`host_api`、`data_version`）、`backend/<id>/`、`ui/module.{js,css}`，以及文件哈希清单 `files.json` 和它的 Ed25519 签名 `files.sig`。装在指针目录的 `modules/<id>/`，与数据目录分开。
 4. **加载**：后端把包目录接到 `backend.modules` 的搜索路径，导入路径与内置时相同。前端页面是一个 ES 模块，React 和框架组件从 `moduleHost.ts` 取，与应用共用一份。
 5. **出错隔离**：装来的模块在导入、建表、挂接口或载入页面时出错，就不用它，应用照常启动，原因显示在模块管理页。内置模块出错仍直接报错。
 6. **同名时内置优先**：装来的那份不加载，显示为“没有使用”。
 7. **卸载不删除用户数据**，重装后数据仍在。
+8. **签名**：私钥只在维护者的电脑上，公钥写在 `TRUSTED_KEYS`。导入时和每次启动都核对签名与哈希，不符就不用。从源码运行时内置的模块不需要签名。
+9. **重启后生效**：导入、退回、卸载只记在 `.pending/`，由下次启动执行，之前可以撤销；界面随即询问是否重启，桌面端用 `restart_app` 先结束后端再重开；中途被打断，下次接着做完。上一个版本留在 `.previous/`。
+10. **启动中断**：启动每一步前记下正在处理的模块（`.starting`）。应用若在那里中断，下次停用该模块，用户可以再试。
+11. **模块数据**：表 `module_data` 记录每个模块的 `data_version` 和数据目录。版本升高前把 `heron.db` 备份到数据目录的 `db-backup/`，升级失败就恢复；旧版本不打开更新的数据。模块没装时数据目录搬走的，装回后自动改写路径。
+12. **只能由用户导入**：在模块管理页选文件并确认；没有命令行入口，也不做成 Agent 工具。
 
 ## 放弃的备选方案（Rejected Alternatives）
 
 - **每个模块一个进程**：模块直接用 `backend.core` 的任务、数据库和设置，分进程要把它们全改成远程接口。
 - **安装时重新打包**：用户电脑上没有构建工具。
+- **不重启就换掉模块**：运行中的代码可能还没导入完，会混用两个版本。
 
 ## 后果与约束（Consequences）
 
-- **目前还没有签名校验**，只能用命令行安装自己打的包。签名和导入界面完成前，不对外发布 `.heronmod`，也不发布缺模块的安装包。
+- 私钥丢失就要换密钥，并先发布带新公钥的核心；泄露则任何人都能签出被接受的模块。私钥不进仓库、CI 和任何对话。
+- 签名证明来源，不限制模块能做什么。能改写本机文件的程序本来就有同样的权限，签名不防这种情况。
 - 删改 `backend.core`、`ModuleManifest` 或 `moduleHost.ts` 里模块用得到的东西，会弄坏已装的模块：把 `HOST_API` 加一。
 - 模块要用的第三方库必须随核心打包；`build_sidecar.py` 会按全部模块的导入自动带上。模块新用了一个库，就要发新的核心。
 - 核心不得依赖某个模块带来的文件或样式。
-- 还没做：升级前备份与回滚、连续启动失败时自动停用、模块数据的版本号。
+- 改了数据格式、旧版本读不了时，把 manifest 的 `data_version` 加一。备份只含 `heron.db`，不含工作区文件。

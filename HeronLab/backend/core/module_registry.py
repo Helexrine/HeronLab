@@ -256,6 +256,9 @@ class ModuleManifest:
     # Lets AI tools outside the app hand content in (``backend.core.mcp``).
     mcp: "Callable[[], McpModule] | None" = None
     tables: ModuleTables | None = None
+    # Raised when older versions of the module cannot use the data any more. The database is
+    # backed up before a higher one runs for the first time (``HeronDB._open_module``).
+    data_version: int = 1
     # HTTP routes mounted by ``create_app``.
     get_routers: Callable[[], list["APIRouter"]] | None = None
     # Idempotent setup of the module's files (presets, legacy layouts); runs at

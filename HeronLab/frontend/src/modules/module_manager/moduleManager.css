@@ -722,19 +722,29 @@
 }
 
 
-.mm-installed {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mm-installed li {
+/* Version, state and actions of a module that was installed on its own */
+.mm-package {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 6px 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
 }
 
-.mm-installed-error {
+.mm-package-state {
+  flex: 1 1 auto;
+}
+
+.mm-package-state--failed {
   color: var(--color-danger-text);
+}
+
+.mm-package button {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.mm-package-bar {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--color-row-divider);
 }

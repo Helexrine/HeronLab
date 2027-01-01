@@ -81,45 +81,50 @@ async function launchBrowser() {
   );
 }
 
-/** ``repoDir``: another copy of the application; ``prepare`` runs before it starts. */
-export async function startApp({ repoDir = REPO_DIR, prepare } = {}) {
+/** ``repoDir``: another copy of the application. */
+export async function startApp({ repoDir = REPO_DIR } = {}) {
   if (!existsSync(path.join(repoDir, "frontend", "dist", "index.html"))) {
     throw new Error("frontend/dist is missing. Run `npm run build` first.");
   }
   const dataRoot = await mkdtemp(path.join(os.tmpdir(), "heron-ui-"));
-  await prepare?.(dataRoot);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   let log = "";
-  const server = spawn(
-    findPython(),
-    ["-m", "backend.sidecar_entry", "--port", String(port)],
-    {
-      cwd: repoDir,
-      env: {
-        ...process.env,
-        HERON_DATA_ROOT: path.join(dataRoot, "data"),
-        HERON_POINTER_DIR: path.join(dataRoot, "pointer"),
-        PYTHONDONTWRITEBYTECODE: "1",
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    }
-  );
-  server.stdout.on("data", (d) => (log += d));
-  server.stderr.on("data", (d) => (log += d));
+  let server;
+  const launch = () => {
+    server = spawn(
+      findPython(),
+      ["-m", "backend.sidecar_entry", "--port", String(port)],
+      {
+        cwd: repoDir,
+        env: {
+          ...process.env,
+          HERON_DATA_ROOT: path.join(dataRoot, "data"),
+          HERON_POINTER_DIR: path.join(dataRoot, "pointer"),
+          PYTHONDONTWRITEBYTECODE: "1",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+    server.stdout.on("data", (d) => (log += d));
+    server.stderr.on("data", (d) => (log += d));
+  };
 
   let browser = null;
+  const quit = async () => {
+    if (server.exitCode !== null) return;
+    const exited = new Promise((resolve) => server.once("exit", resolve));
+    server.kill();
+    await exited;
+  };
   const stop = async () => {
     await browser?.close();
-    if (server.exitCode === null) {
-      const exited = new Promise((resolve) => server.once("exit", resolve));
-      server.kill();
-      await exited;
-    }
+    await quit();
     await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
 
-  try {
+  const begin = async () => {
+    launch();
     for (let i = 0; ; i++) {
       if (server.exitCode !== null) throw new Error(`Backend exited early:\n${log}`);
       try {
@@ -130,6 +135,10 @@ export async function startApp({ repoDir = REPO_DIR, prepare } = {}) {
       if (i > 150) throw new Error(`Backend did not start:\n${log}`);
       await new Promise((r) => setTimeout(r, 200));
     }
+  };
+
+  try {
+    await begin();
     browser = await launchBrowser();
   } catch (err) {
     await stop();
@@ -151,6 +160,11 @@ export async function startApp({ repoDir = REPO_DIR, prepare } = {}) {
     dataRoot,
     browser,
     stop,
+    /** Closes and opens the application again on the same data. */
+    restart: async () => {
+      await quit();
+      await begin();
+    },
     get: (url) => call("GET", url),
     post: (url, body) => call("POST", url, body),
     put: (url, body) => call("PUT", url, body),
