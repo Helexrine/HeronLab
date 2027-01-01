@@ -1,6 +1,11 @@
-"""Build the FastAPI backend as a standalone Windows PyInstaller sidecar for Tauri."""
+"""Build the FastAPI backend as a standalone Windows PyInstaller sidecar for Tauri.
+
+``HERON_EXTERNAL_MODULES=video_notes`` leaves modules out, to be installed on their own
+(``scripts/build_module.py``); build the frontend with the same value.
+"""
 from __future__ import annotations
 
+import ast
 import os
 import shutil
 import subprocess
@@ -18,7 +23,26 @@ TARGET_TRIPLE = "x86_64-pc-windows-msvc"
 OUTPUT_NAME = f"heron-backend-{TARGET_TRIPLE}"
 
 
+def module_requirements() -> list[str]:
+    """What the modules import apart from our own code.
+
+    PyInstaller only finds what the code in this build needs. A module that is left out, or an
+    updated one, must find the same libraries, so they are all named.
+    """
+    found: set[str] = set()
+    for path in (HERON_LAB_ROOT / "backend" / "modules").rglob("*.py"):
+        if path == ASR_WORKER:  # runs in another Python
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                found.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                found.add(node.module)
+    return sorted(name for name in found if name.split(".")[0] not in {"backend", "__future__"})
+
+
 def main() -> None:
+    external = [name for name in os.environ.get("HERON_EXTERNAL_MODULES", "").split(",") if name]
     BINARIES_DIR.mkdir(parents=True, exist_ok=True)
     dist_dir = HERON_LAB_ROOT / "build" / "sidecar_dist"
     work_dir = HERON_LAB_ROOT / "build" / "sidecar_work"
@@ -67,14 +91,16 @@ def main() -> None:
         "python_multipart",
         "--collect-submodules",
         "backend",
-        # Run by the external Whisper Python, so it has to exist as a real file.
-        "--add-data",
-        f"{ASR_WORKER}{os.pathsep}backend/modules/video_notes/transcribe",
+        *(arg for name in module_requirements() for arg in ("--hidden-import", name)),
+        *(arg for name in external for arg in ("--exclude-module", f"backend.modules.{name}")),
         # Likewise run by the PaddleOCR-VL Python.
         "--add-data",
         f"{PADDLE_WORKER}{os.pathsep}backend/core",
-        str(ENTRY_SCRIPT),
     ]
+    if "video_notes" not in external:
+        # Run by the external Whisper Python, so it has to exist as a real file.
+        cmd += ["--add-data", f"{ASR_WORKER}{os.pathsep}backend/modules/video_notes/transcribe"]
+    cmd.append(str(ENTRY_SCRIPT))
 
     print("[HeronLab] Building PyInstaller sidecar:", " ".join(cmd))
     subprocess.run(cmd, cwd=str(HERON_LAB_ROOT), check=True)

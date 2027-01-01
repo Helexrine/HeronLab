@@ -19,15 +19,13 @@ from backend.core.import_sources import router as import_sources_router
 from backend.core.mcp import config_router as mcp_config_router
 from backend.core.materials_api import router as materials_router
 from backend.core.mineru_manager import mineru_manager
-from backend.core.module_registry import list_modules, list_public_modules
+from backend.core.installed_modules import router as installed_modules_router
+from backend.core.module_registry import drop_failed_module, list_modules, list_public_modules
 from backend.routers.agent_chat import router as agent_chat_router
 from backend.routers.folders import router as folders_router
 from backend.routers.global_settings import router as global_router
 from backend.routers.jobs import router as jobs_router
 from backend.routers.module_manager import router as module_manager_router
-
-# Pluggable module metadata registry (new modules such as past_papers, video_notes, knowledge_hub plug in here)
-REGISTERED_MODULES: list[dict[str, Any]] = list_public_modules()
 
 
 @asynccontextmanager
@@ -53,7 +51,10 @@ def create_app() -> FastAPI:
     db = get_db()
     for manifest in list_modules():
         if manifest.prepare_data is not None:
-            manifest.prepare_data(db)
+            try:
+                manifest.prepare_data(db)
+            except Exception as exc:  # noqa: BLE001
+                drop_failed_module(manifest, exc)
 
     app.include_router(global_router)
     app.include_router(jobs_router)
@@ -62,16 +63,22 @@ def create_app() -> FastAPI:
     app.include_router(agent_mcp_router)
     for manifest in list_modules():
         if manifest.get_routers is not None:
-            for module_router in manifest.get_routers():
+            try:
+                module_routers = list(manifest.get_routers())
+            except Exception as exc:  # noqa: BLE001
+                drop_failed_module(manifest, exc)
+                continue
+            for module_router in module_routers:
                 app.include_router(module_router)
     app.include_router(module_manager_router)
+    app.include_router(installed_modules_router)
     app.include_router(materials_router)
     app.include_router(import_sources_router)
     app.include_router(mcp_config_router)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"ok": True, "modules": REGISTERED_MODULES}
+        return {"ok": True, "modules": list_public_modules()}
 
     # Serve built frontend if frontend/dist exists
     dist_dir = Path(__file__).resolve().parents[1] / "frontend" / "dist"

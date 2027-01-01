@@ -12,7 +12,7 @@ from .db_parts.chat import ChatMixin
 from .db_parts.schema import SCHEMA_SQL, add_missing_columns, utc_now
 from .db_parts.settings_profiles import SettingsProfilesMixin
 from .db_parts.workspaces import WorkspacesMixin
-from .module_registry import module_tables
+from .module_registry import drop_failed_module, list_modules
 
 
 class HeronDB(SettingsProfilesMixin, WorkspacesMixin, ChatMixin):
@@ -43,10 +43,15 @@ class HeronDB(SettingsProfilesMixin, WorkspacesMixin, ChatMixin):
                 ("agent_max_steps", "INTEGER DEFAULT NULL"),
                 ("reasoning_effort", "TEXT NOT NULL DEFAULT ''"),
             ))
-            for tables in module_tables():
-                conn.executescript(tables.create)
-                if tables.upgrade is not None:
-                    tables.upgrade(conn)
+            for manifest in list_modules():
+                if manifest.tables is None:
+                    continue
+                try:
+                    conn.executescript(manifest.tables.create)
+                    if manifest.tables.upgrade is not None:
+                        manifest.tables.upgrade(conn)
+                except Exception as exc:  # noqa: BLE001
+                    drop_failed_module(manifest, exc)
             now = utc_now()
             defaults = {
                 "data_root": str(self._data_root),

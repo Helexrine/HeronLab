@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
-import type { HeronTabIcon, HeronTabModule } from "../../moduleRegistry";
+import type { HeronTabModule } from "../../moduleRegistry";
 
 export interface LeftModuleRailProps {
   tabs: HeronTabModule[];
@@ -11,7 +11,6 @@ export interface LeftModuleRailProps {
   onTogglePin: () => void;
   onSwitchToTop: () => void;
   onReorderTabs?: (orderedIds: string[]) => void;
-  renderIcon: (icon: HeronTabIcon) => React.ReactNode;
 }
 
 const LayoutSwitchToTopIcon: React.FC = () => (
@@ -38,7 +37,6 @@ export const LeftModuleRail: React.FC<LeftModuleRailProps> = ({
   onTogglePin,
   onSwitchToTop,
   onReorderTabs,
-  renderIcon,
 }) => {
   const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
@@ -182,7 +180,7 @@ export const LeftModuleRail: React.FC<LeftModuleRailProps> = ({
                 }}
               >
                 <span className="left-rail-icon" style={{ position: "relative" }}>
-                  {renderIcon(tab.icon)}
+                  {tab.icon}
                   {badgeCount > 0 && (
                     <span
                       style={{

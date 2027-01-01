@@ -263,38 +263,39 @@ def test_every_framework_is_provided_by_a_core_file() -> None:
         assert core is None or (BACKEND.parent / f"{core.replace('.', '/')}.py").is_file(), name
 
 
-def test_frontend_tabs_match_the_manifests() -> None:
-    source = TAB_REGISTRY.read_text(encoding="utf-8")
-    entries = re.split(r"\n  \{\n", source[source.index("HERON_TABS: HeronTabModule[] = ["):])[1:]
+def _tabs() -> dict[str, tuple[Path, dict[str, str]]]:
+    """Folder and declared fields of every module's ``module.tsx``, by tab id."""
     tabs = {}
-    for entry in entries:
-        entry = entry.split("\n  },\n")[0]
-        fields = dict(re.findall(r"^    (\w+): (.+),$", entry, re.M))
-        tabs[json.loads(fields["id"])] = (
+    for path in FRONTEND_SRC.glob("modules/*/module.tsx"):
+        fields = dict(re.findall(r"^  (\w+): (.+),$", path.read_text(encoding="utf-8"), re.M))
+        tabs[json.loads(fields["id"])] = (path.parent, fields)
+        assert f'from "./modules/{path.parent.name}/module"' in TAB_REGISTRY.read_text(encoding="utf-8")
+    return tabs
+
+
+def test_frontend_tabs_match_the_manifests() -> None:
+    assert {
+        tab: (
             json.loads(fields["role"]),
             json.loads(fields["togglable"]),
             json.loads(fields["navigationMode"]) == "directory",
         )
-    assert tabs == {
+        for tab, (_, fields) in _tabs().items()
+    } == {
         m.id: (m.role, m.togglable, m.supports_directory_sidebar) for m in module_registry.list_modules()
     }
 
 
 def test_every_tab_says_what_it_remembers() -> None:
     """``frameworks/place.md``: a list of fields, or "nothing"; each listed field is used."""
-    source = TAB_REGISTRY.read_text(encoding="utf-8")
-    entries = re.split(r"\n  \{\n", source[source.index("HERON_TABS: HeronTabModule[] = ["):])[1:]
-    for entry in entries:
-        fields = dict(re.findall(r"^    (\w+): (.+),$", entry.split("\n  },\n")[0], re.M))
-        tab = json.loads(fields["id"])
+    for tab, (folder, fields) in _tabs().items():
         assert "remembers" in fields, f"{tab}: list what it remembers, or say \"nothing\""
         remembers = json.loads(fields["remembers"])
         if remembers == "nothing":
             continue
         assert remembers, f"{tab}: say \"nothing\" instead of an empty list"
-        page = re.search(rf'import \{{ {fields["component"]} \}} from "\./(.+)";', source)
         code = "\n".join(
-            p.read_text(encoding="utf-8") for p in (FRONTEND_SRC / page[1]).parent.rglob("*.ts*")
+            p.read_text(encoding="utf-8") for p in folder.rglob("*.ts*") if p.name != "module.tsx"
         )
         for name in remembers:
             used = "useRememberedScroll(" if name == "scroll" else f'"{name}"'

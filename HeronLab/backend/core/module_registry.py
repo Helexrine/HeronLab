@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
+from backend.core import installed_modules
+
 if TYPE_CHECKING:
     import sqlite3
 
@@ -319,7 +321,20 @@ def _modules() -> dict[str, ModuleManifest]:
             _check_declarations(manifest)
             _MODULES[manifest.id] = manifest
         _builtins_loaded = True
+        for manifest in installed_modules.load_installed_manifests(set(_MODULES)):
+            try:
+                _check_declarations(manifest)
+                _MODULES[manifest.id] = manifest
+            except ValueError as exc:
+                installed_modules.leave_out(manifest.id, exc)
     return _MODULES
+
+
+def drop_failed_module(manifest: ModuleManifest, exc: Exception) -> None:
+    """Goes on without an installed module that failed while starting; a built-in one raises."""
+    if not installed_modules.leave_out(manifest.id, exc):
+        raise exc
+    _MODULES.pop(manifest.id, None)
 
 
 def _check_declarations(manifest: ModuleManifest) -> None:

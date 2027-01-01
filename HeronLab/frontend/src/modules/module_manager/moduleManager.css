@@ -721,3 +721,20 @@
   align-items: flex-start;
 }
 
+
+.mm-installed {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mm-installed li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.mm-installed-error {
+  color: var(--color-danger-text);
+}
